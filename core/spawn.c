@@ -3099,6 +3099,10 @@ static volatile sig_atomic_t child_hangup_counted;
 /* The stamp the innermost guard last read, which [`cosmic_signal_caught`]
  * asks after. */
 static long long child_signal_read_to;
+/* Whether the innermost guard only passes its signals on, so that they end
+ * no wait. Each SIGHUP counts then: it asks a server to reload, and a
+ * second one asks again. */
+static volatile sig_atomic_t child_guard_passes;
 /* The signals a guard holds, and for each what the first guard found
  * and whether it caught it: one this process ignored stays ignored, as a
  * shell's `&`, `nohup` or `trap '' INT` asked. */
@@ -3115,7 +3119,7 @@ static bool guarded_caught[GUARDED_COUNT];
    (`child_hangup_counted`). */
 static void catch_child_cancel (int number) {
   int saved = errno;
-  if (number == SIGHUP) {
+  if (number == SIGHUP && !child_guard_passes) {
     if (child_hangup_counted) {
       errno = saved;
       return;
@@ -3136,7 +3140,7 @@ static void catch_child_cancel (int number) {
 }
 
 bool cosmic_signal_caught (void) {
-  return child_guard_depth > 0 &&
+  return child_guard_depth > 0 && !child_guard_passes &&
          atomic_load(&child_signal_stamp) != child_signal_read_to;
 }
 
@@ -3220,14 +3224,17 @@ static int uninstall_child_guard (void) {
   return first;
 }
 
-COSMIC_SYSCALL(guard_child_signals, 0) {
+COSMIC_SYSCALL(guard_child_signals, 1) {
+  int passes = lua_toboolean(L, 1);
   sigset_t blocked, previous_mask;
   child_signal_set(&blocked);
   if (sigprocmask(SIG_BLOCK, &blocked, &previous_mask) != 0)
     return cosmic_fail(L, errno);
   int failure = child_guard_depth == 0 ? install_child_guard() : 0;
   long long outer_read_to = child_signal_read_to;
+  sig_atomic_t outer_passes = child_guard_passes;
   if (failure == 0) {
+    child_guard_passes = passes;
     child_guard_depth++;
     child_signal_read_to = atomic_load(&child_signal_stamp);
     child_hangup_counted = 0;
@@ -3236,6 +3243,7 @@ COSMIC_SYSCALL(guard_child_signals, 0) {
     failure = errno;
     child_guard_depth--;
     child_signal_read_to = outer_read_to;
+    child_guard_passes = outer_passes;
     if (child_guard_depth == 0) uninstall_child_guard();
   }
   if (failure != 0) return cosmic_fail(L, failure);
@@ -3243,8 +3251,9 @@ COSMIC_SYSCALL(guard_child_signals, 0) {
   return 1;
 }
 
-COSMIC_SYSCALL(unguard_child_signals, 1) {
+COSMIC_SYSCALL(unguard_child_signals, 2) {
   lua_Integer read_to = luaL_checkinteger(L, 1);
+  int passes = lua_toboolean(L, 2);
   sigset_t blocked, previous_mask;
   child_signal_set(&blocked);
   if (sigprocmask(SIG_BLOCK, &blocked, &previous_mask) != 0)
@@ -3253,6 +3262,7 @@ COSMIC_SYSCALL(unguard_child_signals, 1) {
   int first = 0;
   if (child_guard_depth > 0) {
     child_guard_depth--;
+    child_guard_passes = child_guard_depth > 0 && passes;
     if (child_guard_depth == 0) first = uninstall_child_guard();
     else child_signal_read_to = read_to;
   }

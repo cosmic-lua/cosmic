@@ -452,6 +452,18 @@ local function test_a_server_runs_until_a_signal(tmp: string)
   assert(ended.signal == sys.SIGTERM, ended.stderr)
   local alive, _ = sys.kill(pid, 0)
   assert(not alive, "the program outlived its machine")
+  -- One that takes SIGHUP to reload still has the commands of the machine after it, and after a SIGTERM too.
+  local reloads, told = start("command() { { read id; echo \"exec $1\" >&0; cat /cmd/$id/data; } <> /cmd/clone; }; " ..
+      "trap 'command \"cosmic sh -c pwd\"' HUP; trap 'over=1' TERM; echo up; " ..
+      "while [ -z \"$over\" ]; do sleep 0.1; done; command \"cosmic sh -c pwd\"; exit 4")
+  local _ <close> = reloads
+  assert(told:next() == "up")
+  assert(reloads:stop(sys.SIGHUP))
+  assert(told:next() == "/machine")
+  assert(reloads:stop(sys.SIGTERM))
+  assert(told:next() == "/machine")
+  local reloaded = assert(reloads:wait())
+  assert(reloaded.code == 4, reloaded.stderr)
   -- It may also end first.
   local short, _ = start("exit 7")
   local _ <close> = short

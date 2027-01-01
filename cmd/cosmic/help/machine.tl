@@ -13,13 +13,14 @@
 --- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
 --- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
---- If the first of these words has a `/` and names an executable file, it is the first program itself, such as one that `cosmic build` made:
+--- If the first of these words has a `/`, does not end in `.tl` and names an executable file, it is the first program itself, such as one that `cosmic build` made:
 --- `cosmic machine home.db /opt/notes serve`. A path that does not start with `/` begins in `/machine`.
 ---
 --- With `--server`, the machine has no client, as a service of systemd has none: `cosmic machine --server home.db serve.tl`. It
 --- reads nothing from standard input after the keys, and the first program writes to the machine's standard output and standard error. There is no `/dev/draw`.
 --- The machine runs until the first program ends, and has its status. It passes SIGTERM, SIGINT and SIGHUP to the first program and its process group, and then
---- waits for the first program, however long that takes. Then all other programs of the machine end.
+--- waits for the first program, however long that takes. Then the commands of `/cmd` and what is left in that process group end. A program
+--- in a process group of its own goes on, unless the program that started it ends it.
 ---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.

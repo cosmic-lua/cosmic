@@ -516,21 +516,23 @@ COSMIC_SYSCALL(ignore_sigpipe, 0);
 COSMIC_SYSCALL(unix_socket, 0);
 
 /*
- * --- Opens a guard over SIGHUP, SIGINT and SIGTERM for bounded child supervision, the innermost of those open. The first open catches each signal this process does not ignore, and opens the wake pipe (`child_signal_fd`); an ignored signal stays ignored. Each caught signal moves the stamp, `SIGNAL_STAMP_UNIT` times the count of signals caught plus the last one's number, which is never reset. Every open must be closed by `unguard_child_signals`.
+ * --- Opens a guard over SIGHUP, SIGINT and SIGTERM for bounded child supervision, the innermost of those open. The first open catches each signal this process does not ignore, and opens the wake pipe (`child_signal_fd`); an ignored signal stays ignored. Each caught signal moves the stamp, `SIGNAL_STAMP_UNIT` times the count of signals caught plus the last one's number, which is never reset. Every open must be closed by `unguard_child_signals`. With `passes`, a signal ends none of the core's waits while this guard is the innermost, and each SIGHUP counts, also a repeated one.
+ * ---@param passes? boolean whether the holder only passes the signals on
  * ---@return integer|nil stamp the stamp as this guard opens, which it has read, or nil on failure
  * ---@return string error what went wrong, when stamp is nil
  * ---@return integer errno the error number, when stamp is nil
  */
-COSMIC_SYSCALL(guard_child_signals, 0);
+COSMIC_SYSCALL(guard_child_signals, 1);
 
 /*
  * --- Closes one open guard. The last close restores the dispositions the first open found and closes the wake pipe; any other hands the core's waits to the guard now innermost, which has read up to `read_to`. With no guard open it closes nothing.
  * ---@param read_to integer the stamp the guard innermost after this close last read; unread by the last close
+ * ---@param passes? boolean what that guard was opened with
  * ---@return integer|nil stamp the stamp as the guard closed, or nil when the dispositions could not be restored
  * ---@return string error what went wrong, when stamp is nil
  * ---@return integer errno the error number, when stamp is nil
  */
-COSMIC_SYSCALL(unguard_child_signals, 1);
+COSMIC_SYSCALL(unguard_child_signals, 2);
 
 /*
  * --- The stamp now. When `innermost`, the innermost guard has read it, and the core's waits are no longer ended by the signals it counts.

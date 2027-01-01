@@ -480,7 +480,7 @@ local function hears(input: Stream.Reader, screen: Draw.Screen): (true) | (nil, 
 end
 
 --- Returns how to start the first program of `words`, for [`Child.start`]: its command line, environment and descriptors. A first
---- word with a `/` that names an executable file, such as a program of `cosmic build`, is the program itself. All other words are
+--- word with a `/` that names an executable file and does not end in `.tl`, such as a program of `cosmic build`, is the program itself. All other words are
 --- those after `cosmic`.
 local function first_program(words: {string}): ({string}, {string: string}?, {integer: integer | string}?) | (nil, Failure)
   local first = words[1]
@@ -499,7 +499,7 @@ end
 --- has this process's standard streams, but reads nothing from its input.
 ---
 --- Each signal that `guard` catches goes to the program and its process group, and this waits until the program has ended, however long that
---- takes. The guard stays open. Programs that the first one leaves in its process group get SIGTERM then, and 5 seconds to end. Returns nil
+--- takes. The guard stays open, and needs `ends_waits = false` ([`Signal.guard`]): else the first signal also ends what this process does for its programs. Programs that the first one leaves in its process group get SIGTERM then, and 5 seconds to end. Returns nil
 --- and a [`Failure`] if the program cannot start, or if the task of [`Poll.run`] is cancelled. On Linux this process can no longer be
 --- dumped or traced by its user from then on ([`sys.dumpable`]).
 function Machine.unattended(words: {string}, guard: Signal.Guard): (Child.Result) | (nil, Failure)
@@ -519,18 +519,17 @@ function Machine.unattended(words: {string}, guard: Signal.Guard): (Child.Result
       local _, _ = child:stop(signal)
     end
   end)
-  -- Not `child:wait`, which a caught signal ends together with the child.
-  local over, unwaited = Child.wait_any({ child })
+  local result, unwaited = child:wait()
   Poll.shielded(function()
     passing:cancel()
     ended(passing)
   end)
-  if over == nil then return nil, unwaited end
-  return over:wait()
+  if result == nil then return nil, unwaited end
+  return result
 end
 
 --- Hosts `cosmic` with `words` for a client that shows a person what is drawn at `screen`, and returns its exit
---- status, as a shell has it. If the first word has a `/` and names an executable file, such as a program of `cosmic build`, it is that
+--- status, as a shell has it. If the first word has a `/`, does not end in `.tl` and names an executable file, such as a program of `cosmic build`, it is that
 --- program and not `cosmic`. The program reads nothing from its standard input, and what it writes goes to the standard
 --- error of this process. It starts others by itself, or through `/cmd` ([`cosmic.child.srv`]).
 ---

@@ -64,7 +64,7 @@ local function restore_guard(self: Guard): string, boolean, integer
   local owing = 0
   if last then owing, owed = owed % raw.SIGNAL_STAMP_UNIT, 0 end
   local fd = raw.child_signal_fd()
-  local stamp, trouble = raw.unguard_child_signals(if active ~= nil then active.state.read else 0 end)
+  local stamp, trouble = raw.unguard_child_signals(if active ~= nil then active.state.read else 0 end, active ~= nil and active.state.passes)
   -- Every task waiting on the pipe checks again. A task waiting on this guard sees it closed and returns; a task
   -- waiting on a still-open guard sees its stamp unchanged and waits again.
   Poll.closing(fd)
@@ -243,18 +243,18 @@ local class Watch
 end
 
 --- A guard not yet open: [`opened`] opens it.
-local function make_guard(): Guard
-  local g: Guard = { state = Innermost.fresh_state(), _signal = 0, _trouble = "", _opened = 0 }
+local function make_guard(passes: boolean): Guard
+  local g: Guard = { state = Innermost.fresh_state(passes), _signal = 0, _trouble = "", _opened = 0 }
   return g
 end
 
 --- Opens a guard, the innermost of those open. The guard is made, and
 --- given its place, before the core opens it, so nothing between that
 --- and the result allocates.
-local function opened(): Guard?, string
-  local g = make_guard()
+local function opened(passes: boolean): Guard?, string
+  local g = make_guard(passes)
   open_guards[#open_guards + 1] = g
-  local stamp, trouble = raw.guard_child_signals()
+  local stamp, trouble = raw.guard_child_signals(passes)
   if stamp == nil then
     open_guards[#open_guards] = nil
     return nil, trouble
@@ -268,6 +268,14 @@ end
 local record Signal
   type Guard = Guard
   type Watch = Watch
+
+  --- How [`Signal.guard`] holds the signals.
+  record GuardOptions
+    --- False for a holder that passes each signal on to a child and goes on meanwhile, also after it: a caught signal then ends no wait in
+    --- [`cosmic.child`], [`cosmic.net`], [`cosmic.http`] or [`cosmic.sqlite`] while this guard is the innermost. Each SIGHUP counts
+    --- then, as a server may take it to reload. Nil means true.
+    ends_waits?: boolean
+  end
 end
 
 --- Holds SIGHUP, SIGINT and SIGTERM for this process while it supervises children, so it can end them before a signal
@@ -310,8 +318,10 @@ end
 --- The first guard fails with nil and a Failure if the process has no descriptor left for the pipe `g:wait` waits on.
 --- In [`Poll.run`], a wait that another task started while no guard was open is not ended by signals from a guard
 --- opened later.
-function Signal.guard(): (Guard) | (nil, Failure)
-  local guard, why = opened()
+---
+--- With `ends_waits = false` in `options`, a caught signal ends no wait: `g:wait()` passes each one on, and the work of this process goes on.
+function Signal.guard(options?: Signal.GuardOptions): (Guard) | (nil, Failure)
+  local guard, why = opened(options ~= nil and options.ends_waits == false)
   if guard == nil then return nil, Failure.new(why) end
   return guard
 end

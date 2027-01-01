@@ -446,7 +446,8 @@ local function run(read: verb_spec.Read): integer
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
-  local guard <close> = assert(Signal.guard())
+  -- That of a server passes each one on, and serves its programs as before until the first has ended.
+  local guard <close> = assert(Signal.guard({ ends_waits = not server }))
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
   -- Whether the first program of a server ended by itself, and not of a signal that was passed to it.

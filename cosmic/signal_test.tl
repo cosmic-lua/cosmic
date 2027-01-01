@@ -5,6 +5,8 @@
 
 local Signal = require("cosmic.signal")
 local Clock = require("cosmic.clock")
+local Innermost = require("internal.cosmic.innermost_guard")
+local process = require("internal.cosmic.process")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -174,6 +176,29 @@ local function test_a_guard_catches_sighup()
     assert(released == sys.SIGHUP)
   end
   assert(sys.disposition(sys.SIGHUP) == before, "the guard's release restored SIGHUP")
+end
+
+--- A guard with `ends_waits = false` catches each signal, also each SIGHUP, and a wait for a child goes on. An ordinary guard inside it
+--- ends its own waits, and leaves the outer one as it was.
+local function test_a_guard_that_ends_no_wait()
+  local guard = assert(Signal.guard({ ends_waits = false }))
+  for _, signal in ipairs({ sys.SIGHUP, sys.SIGHUP, sys.SIGTERM }) do
+    assert(sys.kill(sys.getpid(), signal))
+    -- Before the guard has read it, and after.
+    assert(not process.child_signal_caught())
+    assert(Innermost.active() == nil)
+    assert(guard:take() == signal)
+  end
+  assert(guard:count() == 3)
+  do
+    local inner <close> = assert(Signal.guard())
+    assert(Innermost.active() == inner)
+    assert(sys.kill(sys.getpid(), sys.SIGINT))
+    assert(process.child_signal_caught() and inner:take() == sys.SIGINT)
+  end
+  assert(Innermost.active() == nil and not process.child_signal_caught())
+  assert(guard:cancelled() == sys.SIGINT)
+  assert(guard:release() == sys.SIGINT)
 end
 
 --- A guard counts every signal it caught, where a take keeps only the
