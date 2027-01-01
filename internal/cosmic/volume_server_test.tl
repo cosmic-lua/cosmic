@@ -59,6 +59,13 @@ local function away(volume: Volume.Open, directory: string): MountedFiles.Files
   return files
 end
 
+--- Asks `files` to store a file by one message.
+local function store(files: MountedFiles.Files, path: string, mode: integer, data: string, kept: boolean): integer?
+  if files.store == nil then error("these files cannot store one at once") end
+  local _, _, errno = files:store(path, mode, data, kept)
+  return errno
+end
+
 --- The pieces of a large file go a few at a time, and other tasks run between them. What they remove goes too, and they do not
 --- wait for the large file.
 local function test_other_tasks_run_while_a_large_file_goes(tmp: string)
@@ -504,6 +511,13 @@ local function test_a_part_of_a_volume(tmp: string)
       local _, _, errno = sys.open(at .. "/d/new", sys.O_WRONLY | sys.O_CREAT, 0x180)
       return errno
     end)
+    refuses("store", sys.ENOENT, function(): integer?
+      return store(all, "/d/new", 0x180, "no", false)
+    end)
+    refuses("store above", sys.EISDIR, function(): integer?
+      return store(all, "/d", 0x180, "no", false)
+    end)
+    assert(Fs.write(tmp .. "/part/stored", "in the part") and Fs.read(tmp .. "/v/d/part/stored") == "in the part")
     refuses("chmod", sys.ENOENT, function(): integer?
       local _, _, errno = sys.chmod(at .. "/d/beside", 0x1ff)
       return errno
@@ -596,6 +610,46 @@ local function test_a_part_of_a_volume(tmp: string)
   end)
 end
 
+--- A program writes a file with one message, and all else is as with a temporary file and a rename.
+local function test_a_file_is_stored_at_once(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    local files = away(volume, tmp .. "/w")
+    -- No single call makes a file, so what is there came by the message alone.
+    local asked = 0
+    for _, size in ipairs({ 0, 1, 16384, 16385, 100000 }) do
+      for _, writes in ipairs({ Fs.write, Fs.save }) do
+        asked = asked + 1
+        local data = tostring(asked):rep(size):sub(1, size)
+        assert(store(files, "/d/one", 0x1a4, data, asked % 2 == 0) == nil)
+        assert(assert(Fs.read(tmp .. "/v/d/one")) == data)
+        assert(writes(tmp .. "/w/d/two", data, 0x1b6))
+        assert(assert(Fs.read(tmp .. "/v/d/two")) == data)
+      end
+    end
+    assert((assert(sys.stat(tmp .. "/v/d/two")).mode & 0xfff) == (0x1b6 & ~0x12))
+    assert(table.concat(assert(Fs.list(tmp .. "/v/d")), " ") == "one two", "no temporary file stays")
+    -- Who has the file open keeps the old one.
+    local open = assert(sys.open(tmp .. "/w/d/two", sys.O_RDONLY))
+    assert(Fs.write(tmp .. "/w/d/two", "new"))
+    assert(#assert(sys.pread(open, 200000, 0)) == 100000 and Fs.read(tmp .. "/w/d/two") == "new")
+    assert(sys.close(open))
+    -- More than one message holds goes by single calls, as a link does, which is replaced and not followed.
+    local long = ("y"):rep(ninep.MSIZE)
+    assert(Fs.write(tmp .. "/w/d/two", long))
+    assert(Fs.read(tmp .. "/v/d/two") == long)
+    assert(Fs.symlink("one", tmp .. "/v/d/link"))
+    assert(Fs.symlink("d", tmp .. "/v/by"))
+    assert(Fs.write(tmp .. "/w/d/link", "not a link"))
+    assert(assert(sys.lstat(tmp .. "/v/d/link")).kind == "file" and Fs.read(tmp .. "/v/d/one") ~= "not a link")
+    assert(Fs.write(tmp .. "/w/by/three", "through"))
+    assert(Fs.read(tmp .. "/v/d/three") == "through")
+    for path, errno in pairs({ ["/d"] = sys.EISDIR, ["/none/x"] = sys.ENOENT, ["/d/one/x"] = sys.ENOTDIR, ["/d/"] = sys.ENOTDIR }) do
+      local done, why = Fs.write(tmp .. "/w" .. path, "no")
+      assert(done == nil and why.errno == errno and tostring(why):find(path, 1, true) ~= nil, path .. ": " .. tostring(why))
+    end
+  end)
+end
+
 --- SQLite's calls wait for no task, so they do not go by the connection on which a task can be part way through a message.
 local function test_a_database_is_used_while_tasks_write_long_files(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
@@ -654,6 +708,11 @@ local function test_the_messages_of_9p2000_l(tmp: string)
     refused(17, ninep.Tlcreate, { 0, "two", 1 | ninep.O_EXCL, 0x180, 0 })
     refused(40, ninep.Tlcreate, { 0, "two", 1, 0x180, 0 })
     refused(22, ninep.Tlcreate, { 0, "a/b", 1, 0x180, 0 })
+    refused(40, ninep.Tstore, { 0, "two", 0x180, 0, "text" })
+    refused(22, ninep.Tstore, { 0, "a/b", 0x180, 0, "text" })
+    local _ = does(ninep.Tstore, { 0, "stored", 0x180, ninep.STORE_KEPT, "text" })
+    assert(Fs.read(tmp .. "/v/stored") == "text")
+    assert(Fs.remove(tmp .. "/v/stored"))
     -- The fid of the directory then stands for the file.
     assert(#ask(ninep.walk(1, 0, 3, {})).qids == 0)
     local _ = does(ninep.Tlcreate, { 3, "new", ninep.O_WRONLY, 0x180, 0 })

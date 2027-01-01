@@ -890,6 +890,17 @@ function Fs.create(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   return staged
 end
 
+--- Does all of an [`Fs.write`], or of an [`Fs.save`] if `kept`, with one question to the program that serves the file. Returns
+--- false if no program serves it, or if that question is not enough.
+local function stored(path: string, data: string, mode: integer?, kept: boolean): (boolean) | (nil, Failure)
+  local mounted = Mounts.now
+  if mounted == nil then return false end
+  local done, why, errno = mounted.store(path, data, mode or 0x1a4, kept)
+  if done then return true end
+  if why == "" then return false end
+  return nil, Failure.of_errno(errno, why, path)
+end
+
 --- Writes `data` to `path` through a temporary file and a rename, in place of io.open/io.write: [`Fs.create`], one
 --- write, and a close. A reader sees the old contents or the new, never a mix, and a failure before the rename leaves
 --- the old file. The file is always new, so it gets `mode` (default 0644, less the umask) and never keeps an existing
@@ -897,6 +908,9 @@ end
 --- file. For a file that must not be lost, use [`Fs.save`]. A device, FIFO or socket at `path` is refused, as
 --- [`Fs.create`] says. Returns true, or nil and a [`Failure`] that names `path` and the errno.
 function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  local done, refused = stored(path, data, mode, false)
+  if done == nil then return nil, refused end
+  if done then return true end
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
   -- Bypasses `file:write`, which would hold a small write back until `close`.
@@ -917,6 +931,9 @@ end
 ---
 ---     assert(Fs.save(dir .. "/state.json", text, 0x180))
 function Fs.save(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  local done, refused = stored(path, data, mode, true)
+  if done == nil then return nil, refused end
+  if done then return true end
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
   local ok, why = file:write(data)
