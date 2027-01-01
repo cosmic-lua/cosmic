@@ -159,10 +159,10 @@ not.
 
 `ps` and `kill` use the programs of `/prog` ([`cosmic.proc.srv`]) if the
 shell has that directory, and those of the system if not. So with the
-`/prog` of another computer, they list and end the programs there:
+programs of another computer there, they list and end those:
 
 ```text
-bind /n/mack/prog /prog   # where mack serves its own
+bind /n/mack/dev/machine/prog /prog   # with a machine of mack at /n/mack
 ps
 kill 4711
 ```
@@ -222,7 +222,8 @@ continuation lines go to the shell. `set -o nowords` or
 `os` runs a command through the files of [`cosmic.child.srv`],
 as in Inferno. A program must serve them at `/cmd`, or at the directory
 that `-m` names. They can be those of another computer
-([`Directory.mount`]).
+([`Directory.mount`]). In a `cosmic machine`, `mount /dev/machine/cmd /cmd`
+has its own there.
 
 ```text
 os uname -a

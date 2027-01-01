@@ -4,6 +4,8 @@
 ---
 ---     local files <close> = assert(Directory.serve("/prog", Programs.open()))
 ---
+--- In a `cosmic machine`, `mount /dev/machine/prog /prog` has them.
+---
 --- `README` there says what each file is ([`Service.readme`]). What `ns` calls `from` is the database of a [`cosmic.volume`], or
 --- for served files the socket, the address or the URL. One with a slash at its end is a folder of sockets
 --- ([`Directory.mount_services`]).

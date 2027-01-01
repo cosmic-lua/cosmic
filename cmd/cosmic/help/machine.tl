@@ -17,22 +17,33 @@
 --- `cosmic machine home.db /opt/notes serve`. A path that does not start with `/` begins in `/machine`.
 ---
 --- With `--no-client`, the machine has no client, as a service of systemd has none: `cosmic machine --no-client home.db serve.tl`. It
---- reads nothing from standard input after the keys, and the first program writes to the machine's standard output and standard error. There is no `/dev/draw`.
+--- reads nothing from standard input after the keys, and the first program writes to the machine's standard output and standard error. There is no service `draw`.
 --- The machine runs until the first program ends, and has its status. It passes SIGTERM, SIGINT and SIGHUP to the first program and its process group, and then
---- waits for the first program, however long that takes. Then the commands of `/cmd` and what is left in that process group end. A program
+--- waits for the first program, however long that takes. Then the commands of its service `cmd` and what is left in that process group end. A program
 --- in a process group of its own goes on, unless the program that started it ends it.
 ---
---- The machine has services, and mounts none of them, at `/n` or elsewhere. Their sockets are in `/dev/machine`. A program
---- mounts what it wants, for itself and those that it starts: `mount /dev/machine/notes /n/notes`. These services are there:
+--- The machine has services, and mounts none of them. Their sockets are in `/dev/machine`. A program
+--- mounts what it wants, for itself and those that it starts: `mount /dev/machine/notes /n/notes`. A program that looks for a service at a
+--- path of its own, such as `ps` at `/prog`, finds it after you mount it there. These services are there:
 ---
 --- - `NAME`: each one that a program of the machine serves with [`Service.run`]. In a page or its app, they are in `/srv`.
 --- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
 ---   tells how to use them. `cosmic agent` mounts them there itself.
 --- - `dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), if there is a disk. A program makes a snapshot:
 ---   `mount /dev/machine/dump /n/dump; { echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
+--- - `prog`: each program that runs ([`cosmic.proc.srv`]): `mount /dev/machine/prog /prog; cat /prog/1/status`.
+--- - `cmd`: starts commands ([`cosmic.child.srv`]). Its usual place is `/cmd`.
+--- - `draw`: draws on the screen of the client ([`cosmic.draw.srv`]). Its usual place is `/dev/draw`.
+--- - `unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page. Its usual place is `/net/unix`.
+--- - `tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]), but not in a page:
+---   `mount /dev/machine/tailnet /net/tailnet; cat /net/tailnet/status` tells its state, and `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service
+---   in `/dev/machine` to its other machines.
+---
+--- The folder `/dev/machine/host` has all files of this computer, but not in a page. `/home/ann/plan.md` is also
+--- `/dev/machine/host/home/ann/plan.md`, and what has no such name is not a file of this computer, such as the disk.
 ---
 --- A program has a service of this computer by its path: `mount ~ann/.local/state/cosmic/srv/notes.sock /n/notes`. In a machine with a
---- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one.
+--- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one, but for `draw`.
 ---
 --- `cosmic machine --name lab services.tl` starts the machine `lab`. It owns the directory `~/.local/state/cosmic/machines/lab`, which is made
 --- if it does not exist, and all words are the first program:
@@ -76,20 +87,10 @@
 --- No file of that service deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
 --- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
 ---
---- The programs also have these files. `/prog` and `/net/unix` are not there if this computer has something at the path itself:
----
---- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
---- - `/cmd`: starts commands ([`cosmic.child.srv`]).
---- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]). It is always that of this machine.
---- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
---- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]): `cat /net/tailnet/status` tells its state, and
----   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service in `/dev/machine` to its other machines. In a page it is the
----   tailnet of the page, where no service can be offered.
----
 --- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
---- that is listed above, by the paths that its programs have ([`cosmic.fs.srv`]). A service in `/dev/machine` is
---- only a socket there, which another program cannot connect to. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
---- can connect to the socket can run programs as you, by the files in `/cmd`.
+--- files of this computer, by the paths that its programs have ([`cosmic.fs.srv`]). A service in `/dev/machine` is a folder with its files there, and not a
+--- socket: with the machine at `/n/laptop`, `bind /n/laptop/dev/machine/prog /prog` has its programs. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
+--- can connect to the socket can run programs as you, by the files of `cmd`.
 --- [The guide](../../../doc/guides/file-service.md#serve-the-files-you-have) says how another computer has the files over ssh.
 ---
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address

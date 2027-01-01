@@ -321,13 +321,13 @@ local function main(words: {string}): integer
           prints = "by the agent\nexit 0\n", input = asked({ { id = "cat", start = { words = { "sh", "-c", "cat work/made.txt" } } } }) } },
       -- The machine sends what its first program prints to standard error, so the status of that shell is what this checks.
       { name = "ends a program", tool = true, prints = "",
-        words = { "machine", "/tmp/ps.db", "sh", "-c", "cosmic sh -c 'echo $$ > pid; sleep 60; :' & while [ ! -s pid ]; do sleep 0.05; done; " ..
+        words = { "machine", "/tmp/ps.db", "sh", "-c", "mount /dev/machine/prog /prog; cosmic sh -c 'echo $$ > pid; sleep 60; :' & while [ ! -s pid ]; do sleep 0.05; done; " ..
           "ps | grep -q \"^ *$(cat pid) .*sleep 60\" && kill $(cat pid); wait $!; [ $? = 143 ]" } },
       -- A part of the machine's disk is the new root of a program there: what it starts has that part, with a database in it, and no more.
       { name = "rooted disk", tool = true, closes = '"said"', input = "",
         reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
         words = { "machine", "/tmp/machine.db", "sh", "-c", "mkdir -p part/in part/app; echo kept > part/in/file; echo no > out; cat > part/app/looks.tl <<'END'\n" .. LOOKS .. "END\n" ..
-          "said=$(cosmic -e '" ..
+          "mount /dev/machine/draw /dev/draw; said=$(cosmic -e '" ..
           'local Child, Proc = require("cosmic.child"), require("cosmic.proc") assert(require("cosmic.directory").bind("/machine/part", "/")) ' ..
           'local ran = assert(Child.run({ assert(Proc.executable()), "/app/looks.tl" }, { stdout = "inherit", stderr = "inherit", timeout_ns = 20000000000 })) print(ran.code)' ..
           "' | tr '\\n' ' '); { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
@@ -335,7 +335,7 @@ local function main(words: {string}): integer
       -- A machine that is saved goes on with its disk, which one of its programs serves to the others.
       { name = "saved with a disk", tool = true, saves = '"before"', input = "",
         reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end, closes = '"after"',
-        words = { "machine", "/tmp/machine.db", "sh", "-c", "echo one > file; { read id; echo '{\"said\":\"before\"}' > /dev/draw/$id/data; sleep 2; " ..
+        words = { "machine", "/tmp/machine.db", "sh", "-c", "mount /dev/machine/draw /dev/draw; echo one > file; { read id; echo '{\"said\":\"before\"}' > /dev/draw/$id/data; sleep 2; " ..
           "echo two >> file; cosmic -e 'print((assert(require(\"cosmic.fs\").read(\"file\")):gsub(\"\\n\", \" \")))' > said; echo \"{\\\"after\\\":\\\"$(cat said)\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
         prints = '{"id":"ID","draw":{"said":"before"}}\n{"id":"ID","draw":{"after":"one two "}}\n{"id":"ID","eof":true}\n' },
       -- An app's machine, whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
@@ -343,7 +343,7 @@ local function main(words: {string}): integer
         words = { "machine", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
           "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
             "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; said=$(cosmic agent ask --sandbox off hi 2>/dev/null); " ..
-            "{ read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
+            "mount /dev/machine/draw /dev/draw; { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
             "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; cat /mnt/factotum/ctl && echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/clone" },
         prints = '{"id":"ID","draw":{"said":"done"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },

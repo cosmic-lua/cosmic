@@ -27,7 +27,7 @@ local class Services is FileTree.Tree
     for _, ending in ipairs({ ".sock", "" }) do
       local socket = self.folder .. "/" .. (name or "") .. ending
       local there, _ = sys.stat(Mounts.first(socket))
-      if there ~= nil then
+      if there ~= nil and there.kind ~= "dir" then
         local client = self.clients[socket] or ninep_client.new({ kind = "unix", path = socket }, 0)
         self.clients[socket] = client
         return client, if rest == nil or rest == "" then "/" else rest end
@@ -54,7 +54,9 @@ local class Services is FileTree.Tree
     local entries, why, errno = sys.readdir(Mounts.first(self.folder))
     if entries == nil then return nil, why, errno end
     local names: mut {string: FileTree.Kind} = {}
-    for name in pairs(entries) do
+    for name, kind in pairs(entries) do
+      -- `cosmic machine` has the files of the computer beside its sockets.
+      if kind == "dir" then continue end
       local service = name:match("^(.+)%.sock$") or name
       if service ~= self.without then names[service] = "dir" end
     end

@@ -1,6 +1,7 @@
 --- A tailnet as files, for [`cosmic.directory`]: a program reads the state of a node, follows its changes, and controls it with
---- `cat` and `echo`, and needs no client. `cosmic machine` serves one at `/net/tailnet` for its programs.
+--- `cat` and `echo`, and needs no client. A program of `cosmic machine` mounts its service `tailnet`:
 ---
+---     mount /dev/machine/tailnet /net/tailnet
 ---     cat /net/tailnet/README                     what each file is, and which commands `ctl` takes
 ---     cat /net/tailnet/status                     the state of this node
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet

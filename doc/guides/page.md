@@ -35,8 +35,8 @@ cosmic machine --page 8100 --service notes --service /cmd
   `.sock`.
 - `/cmd` is the commands of your computer ([`cosmic.child.srv`]),
   at `/n/cmd` in the page. The page can then run any program with your
-  rights. `/cmd` in the page starts programs in the page, and
-  `/prog` has the programs that run there ([`cosmic.proc.srv`]).
+  rights. Programs in the page start with `/cmd` there, and `/prog` has
+  those that run there ([`cosmic.proc.srv`]).
 - `/net/unix` is the Unix sockets of your computer
   ([`cosmic.net.unix.srv`]), at `/n/unix` in the page. The page can then
   connect to each socket that you can connect to, such as the one of an

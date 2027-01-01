@@ -288,6 +288,8 @@ end
 --- it stops to serve them.
 ---
 ---     local files <close> = assert(Directory.serve("/cmd", Commands.open()))
+---
+--- In a `cosmic machine`, `mount /dev/machine/cmd /cmd` has them.
 function Commands.open(): Service.At
   return clones.folder(README, function(id: string, keeps: clones.Keeps): clones.One
     local command: Command = {

@@ -306,7 +306,7 @@ local record Service
     remove?: function(name: string): (true) | (nil, Failure)
   end
 
-  --- Where a `cosmic machine` has the sockets of its services: `/dev/machine`.
+  --- Where a `cosmic machine` has the sockets of its services, and the folder `host` with the files of the computer: `/dev/machine`.
   MACHINE: string
 
   --- Where the files of [`Service.files`] are kept.

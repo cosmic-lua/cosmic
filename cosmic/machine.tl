@@ -20,7 +20,7 @@
 ---     {"id": "1", "error": "start names no program"}
 ---
 --- A client that shows a person what programs draw is their screen ([`cosmic.draw.srv`]). Each message of a program is an
---- event with the `id` of its folder in `/dev/draw`, not one that the client chose, and `act` answers it:
+--- event with the `id` of its folder in those files, not one that the client chose, and `act` answers it:
 ---
 ---     {"id": "k3f9a2xq", "draw": {"kind": "tag", "text": "home.md Get"}}
 ---     {"id": "k3f9a2xq", "act": {"path": "page/ctl", "data": "press Newcol"}}
@@ -419,7 +419,7 @@ end
 --- `own` are keys of the person whose proxy this process has in its environment ([`Factotum.Keys.proxy`]). The programs
 --- of a client that names a key can then use those keys too, and the key of the client comes first.
 ---
---- `screen` is what the programs have at `/dev/draw`, if the client shows a person what they draw. It belongs to this client alone.
+--- `screen` is what the programs have as the service `draw`, if the client shows a person what they draw. It belongs to this client alone.
 ---
 --- On Linux this process can no longer be dumped or traced by its user from then on ([`sys.dumpable`]).
 function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factotum.Keys, screen?: Draw.Screen): (true) | (nil, Failure)
@@ -531,7 +531,7 @@ end
 --- Hosts `cosmic` with `words` for a client that shows a person what is drawn at `screen`, and returns its exit
 --- status, as a shell has it. If the first word has a `/`, does not end in `.tl` and names an executable file, such as a program of `cosmic build`, it is that
 --- program and not `cosmic`. The program reads nothing from its standard input, and what it writes goes to the standard
---- error of this process. It starts others by itself, or through `/cmd` ([`cosmic.child.srv`]).
+--- error of this process. It starts others by itself, or through the service `cmd` ([`cosmic.child.srv`]).
 ---
 --- `output` gets a line for each message that a program draws, and one when such a program is gone. Each line of `input` is what the
 --- person did ([`Machine.Act`]):

@@ -25,7 +25,7 @@
 ---   (`--kind disco|ICMP|TSMP|peerapi`).
 ---
 --- To join or leave a tailnet with this node, or to offer a service there, write `up`, `down`, `logout` or `serve` to
---- `/net/tailnet/ctl` in a `cosmic machine` ([`cosmic.tailscale.srv`]).
+--- the `ctl` of the service `tailnet` of a `cosmic machine` ([`cosmic.tailscale.srv`]).
 ---
 --- Taildrop (`file`):
 ---

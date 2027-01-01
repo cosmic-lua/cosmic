@@ -228,8 +228,9 @@ buy bread
 ```
 
 `cosmic machine --serve laptop home.db` serves all files of a machine in
-this way, as the service `laptop`: its disk, `/cmd`, `/prog`
-and the rest. Who can connect can run programs as you.
+this way, as the service `laptop`: its disk at `/machine`, and its
+services as folders in `/dev/machine`, such as `/dev/machine/cmd`. Who can
+connect can run programs as you.
 
 9front has them by ssh as above, and `-c` lets it make files:
 
