@@ -26,7 +26,8 @@ local volume_server = require("internal.cosmic.volume_server")
 local volume_tree = require("internal.cosmic.volume_tree")
 local Watch = require("cosmic.watch")
 
-Test.policy{ loopback = { "127.0.0.1" } }
+-- A worker's filter refuses to watch files unless it can hold a root of its own.
+Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" } }
 
 --- Its number on each system.
 local EFBIG <const> = 27
