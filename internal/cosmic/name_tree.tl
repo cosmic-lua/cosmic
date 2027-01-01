@@ -426,11 +426,6 @@ local class Names is FileTree.Disk
     return sys.utimensat(path, nil, nil, seconds, ns)
   end
 
-  --- Who asks then makes the file by single calls.
-  function store(self, _: string, _: integer, _: string, _: boolean): (true) | (false, string, integer)
-    return false, refused(sys.EOPNOTSUPP)
-  end
-
   function marks(self, _: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
     return nil, refused(sys.EOPNOTSUPP)
   end
