@@ -186,14 +186,19 @@ local function test_the_events_tell_what_changed(tmp: string)
   end)
 end
 
---- What the control of a tailscaled asks it for.
---- The events of a tailscaled that says nothing until it is `ready`.
+--- The events of a tailscaled that says only `first` until it is `ready`.
 local class Later is Stream.Reader
   ready: function(): boolean
+  mut first: string
   mut told: boolean
 
   function read(self, _?: integer): (string | false) | (nil, Failure)
     if self.told then return false end
+    if self.first ~= "" then
+      local first = self.first
+      self.first = ""
+      return first
+    end
     while not self.ready() do
       local slept, why = Clock.sleep(Clock.ms(5))
       if slept == nil then return nil, why end
@@ -247,7 +252,16 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     assert(Fs.write(at .. "/ctl", "up"))
     same(Fs.read(at .. "/login"), "https://login.example/a/2\n")
     assert(compact(at .. "/status"):find("the server did not take it in time", 1, true) ~= nil)
-    login = ""
+    -- The server takes the key, and tells of the tailnet only after the limit.
+    kept, login = "tskey-taken", ""
+    Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(1500)))
+      state = "Running"
+    end)
+    assert(Fs.write(at .. "/ctl", "up"))
+    same(Fs.read(at .. "/login"), "")
+    assert(compact(at .. "/status"):find("the stored auth key", 1, true) == nil)
+    kept, state = false, "NeedsLogin"
     assert(Fs.write(at .. "/ctl", "up authkey="))
     assert(compact(at .. "/status"):find("the stored auth key", 1, true) == nil)
     state = "Running"
@@ -278,7 +292,11 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
           Health = Json.null, MagicDNSSuffix = "tail1.ts.net", Peer = { a = mack } })) }
       end
       if what == "watch-ipn-bus" and kept == "tskey-silent" and login == "" then
-        local later: Later = { ready = function(): boolean return login ~= "" end, told = false, skip = nil }
+        local later: Later = { ready = function(): boolean return login ~= "" end, first = "", told = false, skip = nil }
+        return { status = 200, body = later }
+      end
+      if what == "watch-ipn-bus" and kept == "tskey-taken" then
+        local later: Later = { ready = function(): boolean return state == "Running" end, first = '{"LoginFinished":{}}\n', told = false, skip = nil }
         return { status = 200, body = later }
       end
       if what == "watch-ipn-bus" then
@@ -319,6 +337,9 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     'POST start {"AuthKey":"tskey-silent","UpdatePrefs":' .. PREFS .. "}",
     "POST login-interactive {}",
     'POST start {"AuthKey":""}',
+    "POST login-interactive {}",
+    'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
+    'POST start {"AuthKey":"tskey-taken","UpdatePrefs":' .. PREFS .. "}",
     "POST login-interactive {}",
     'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
     'POST start {"AuthKey":""}',

@@ -592,9 +592,9 @@ local class Daemon is Files.Control
         -- It tells of no error if the server refuses a key by an HTTP status, as Headscale does.
         limit = Poll.spawn(function()
           local slept, _ = Clock.sleep(self.wait_ns)
-          local now = if slept ~= nil then ts:status() else nil end
-          -- It is `Starting` once the server has taken the key.
-          local waits = now ~= nil and now.auth_url == nil and (now.backend_state == "NeedsLogin" or now.backend_state == "NoState")
+          if slept == nil then return end
+          local now = ts:status()
+          local waits = now == nil or (now.auth_url == nil and (now.backend_state == "NeedsLogin" or now.backend_state == "NoState"))
           if waits and stored ~= nil then
             local _, _ = asks_person(kept, "the server did not take it in time")
           end
@@ -616,6 +616,8 @@ local class Daemon is Files.Control
       local event, ended = events:next()
       if event == nil then return nil, ended end
       if event == false then return nil, Failure.new("tailscaled ended") end
+      -- The server took the key. The state stays `NeedsLogin` until the server also tells of the tailnet.
+      if event.login_finished then stored = nil end
       if event.error ~= nil then
         if stored ~= nil then
           done, unset = asks_person(stored!, event.error)
