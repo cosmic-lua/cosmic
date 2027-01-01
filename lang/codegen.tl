@@ -126,6 +126,12 @@ local record Codegen
     --- Otherwise it becomes a function called on the spot with the spread value and the other items' values. Each
     --- expression is evaluated once, in the order written.
     mut spreads?: {integer: {string}}
+    --- The table literals with a leading spread that copies the entries of a map, by node id ([`Check.Checked`]'s
+    --- `map_spreads`). Each becomes a function called on the spot, as above, whose loop copies every entry.
+    mut map_spreads?: {integer: boolean}
+    --- The binding of the module that each record extends, by the id of the record's node
+    --- ([`Declarations.Lowered`]'s `extended`). The table of the record starts as a copy of the module's.
+    mut extended?: {integer: integer}
     --- Maps each tested type node to how `v is R` tests a record by its tag ([`Check.Checked`]'s `tags`).
     mut tags?: {integer: {string}}
     --- Maps each [`Ast.Return`] node to the check for its returned values ([`lang.boundary_checks`]). Values up to
@@ -214,6 +220,10 @@ local record State
   mut tags: {integer: {string}}
   --- The names of the fields the spread of a table literal copies, by the id of the literal.
   mut spreads: {integer: {string}}
+  --- The table literals whose spread copies the entries of a map, by the id of the literal.
+  mut map_spreads: {integer: boolean}
+  --- The binding of the module that a record extends, by the id of the record.
+  mut extended: {integer: integer}
   --- The Lua expression for the record table of a method call, by call id.
   mut receivers: {integer: string}
   --- Prefixes for variables the generator adds around the program's code, chosen so none is a name in the chunk
@@ -228,7 +238,7 @@ local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {}, unlisted = {}, unlisted_members = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, schemas = {},
   truthy = Truthy.never_false, guarded = nil, classes = {}, types = {}, wraps = {}, tags = {}, served = false,
-  checks = {}, returns = {}, fields = {}, spreads = {}, receivers = {},
+  checks = {}, returns = {}, fields = {}, spreads = {}, map_spreads = {}, extended = {}, receivers = {},
   hidden = "", held_value = "",
 }
 
@@ -683,11 +693,48 @@ local function spread_literal(node: Ast.Table, spread: Ast.Spread, fields: {stri
   return out
 end
 
+--- A function that returns a new table with the entries of its argument. `next` is the global, because no local may
+--- have that name (`shadows`).
+local COPY <const> = "(function(s) local c = {} for k, v in next, s do c[k] = v end return c end)"
+
+--- A function that puts the entries of its second argument into its first and returns that.
+local MERGE <const> = "(function(c, own) for k, v in next, own do c[k] = v end return c end)"
+
+--- Emits `{ ...source, a = 1, [k] = v }` when `source` is a map: `MERGE(COPY(source), { a = 1, [k] = v })`. The copy is
+--- made before the items evaluate, and the items evaluate in the order written.
+local function map_spread(node: Ast.Table, spread: Ast.Spread): Output
+  local y = line_of(node.first)
+  local yend = line_of(node.last)
+  local items: mut {Ast.Item} = {}
+  for i, it in ipairs(node.items) do
+    if i > 1 then
+      items[#items + 1] = it
+    end
+  end
+  local first = items[1]
+  local out = new(y)
+  put(out, if first ~= nil then MERGE .. "(" .. COPY .. "(" else COPY .. "(" end)
+  local child_y = line_of(spread.first)
+  indent_in(y, child_y)
+  add_child(out, Make.exp(spread.value))
+  put(out, ")")
+  if first ~= nil then
+    put(out, ",")
+    add_child(out, Make.exp({ kind = "Table", id = 0, first = first.first, last = node.last, items = items }), " ", G.indent)
+  end
+  indent_out(y, child_y)
+  add_child(out, text(yend, if first ~= nil then ")" else "" end), "", G.indent)
+  return out
+end
+
 local function table_literal(node: Ast.Table): Output
   local y = line_of(node.first)
   local yend = line_of(node.last)
   local items = node.items
   local spread = items[1]
+  if spread ~= nil and (spread.kind == "Spread") and G.map_spreads[node.id] == true then
+    return map_spread(node, spread)
+  end
   if spread ~= nil and (spread.kind == "Spread") then
     local fields = G.spreads[node.id]
     if fields == nil then
@@ -1422,7 +1469,14 @@ local function used_as_value(name: Ast.Binding): boolean
   return var ~= nil and (#var.reads > 0 or #var.writes > 0)
 end
 
---- Writes a `local record` used as a value as `local R = {}`, holding its nested records.
+--- Returns the binding of the module that `record` extends.
+local function extended_module(record: Ast.Record): Scopes.Var?
+  local id = G.extended[record.id]
+  return if id ~= nil then G.scoped.vars[id] else nil end
+end
+
+--- Writes a `local record` used as a value as `local R = {}`, holding its nested records. A record that extends a module
+--- starts as a copy of the module's table, in which its own nested tables replace those of the same name.
 local function record_statement(node: Ast.Record): Output
   refuse_nested_classes(node.members)
   if not used_as_value(node.name) then
@@ -1433,7 +1487,13 @@ local function record_statement(node: Ast.Record): Output
   put(out, "local")
   add_child(out, text(line_of(node.name.first), node.name.name), " ")
   put(out, " =")
-  add_child(out, text(y, if #node.typeparams > 0 then "{}" else record_table(node.members, true) end), " ")
+  local written = if #node.typeparams > 0 then "{}" else record_table(node.members, true) end
+  local came = extended_module(node)
+  if came ~= nil then
+    written = if written == "{}" then COPY .. "(" .. came.name .. ")" else
+      MERGE .. "(" .. COPY .. "(" .. came.name .. "), " .. written .. ")" end
+  end
+  add_child(out, text(y, written), " ")
   return out
 end
 
@@ -1456,10 +1516,14 @@ end
 --- build that serves every module (`G.served`) erases every `local type`.
 local function import_statement(node: Ast.Import): Output
   local var = G.scoped.vars[node.name.id]
-  if G.served and (var == nil or (#var.reads == 0 and #var.writes == 0)) then
+  local extended = false
+  for _, id in pairs(G.extended) do
+    extended = extended or id == node.name.id
+  end
+  if G.served and not extended and (var == nil or (#var.reads == 0 and #var.writes == 0)) then
     return new(1)
   end
-  if var ~= nil and #var.reads == 0 and #var.writes == 0 and #var.type_uses > 0 then
+  if var ~= nil and not extended and #var.reads == 0 and #var.writes == 0 and #var.type_uses > 0 then
     return new(1)
   end
   local at = node.name.last + 2
@@ -1917,7 +1981,7 @@ function Codegen.inputs_of(checked: Check.Checked, lowered: Declarations.Lowered
   for id, decl in pairs(checked.literals) do
     classes[id] = decl.name
   end
-  return { classes = classes, types = lowered.types, spreads = checked.spreads, tags = checked.tags }
+  return { classes = classes, types = lowered.types, spreads = checked.spreads, map_spreads = checked.map_spreads, extended = lowered.extended, tags = checked.tags }
 end
 
 --- Loads `inputs` into the generator state, using defaults for omitted fields.
@@ -1927,6 +1991,7 @@ local function take(inputs: Codegen.Inputs)
   G.wraps, G.checks = inputs.wraps or {}, inputs.checks or {}
   G.returns, G.fields = inputs.returns or {}, inputs.fields or {}
   G.spreads, G.receivers = inputs.spreads or {}, inputs.receivers or {}
+  G.map_spreads, G.extended = inputs.map_spreads or {}, inputs.extended or {}
 end
 
 function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Codegen.Inputs): Codegen.Generated

@@ -135,12 +135,16 @@ local function test_what_mount_refuses(tmp: string)
         "mount: tcp://h:564/x: a tcp:// address has a host and a port only, as tcp://HOST:564 does\n1")
     same(sh(tmp, "mount s n ''; mount s n a/../b"), "mount: the part is empty\nmount: a/../b: `..` cannot be a name in a part\n1")
     same(sh(tmp, "mount s 2> /dev/null"), "2")
+    -- A mount of nothing leaves what is there.
+    local unanswered = "mount: s: Connection refused\n"
+    same(sh(tmp, "mkdir e; echo in > e/f; mount s e; echo $?; cat e/f; mount unix:s e || cat e/f"),
+      unanswered .. "1\nin\nmount: unix:s: Connection refused\nin\n0")
+    local server <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
+    same(sh(tmp, "mount unix:s n; cat n/notes/car; mount unix:" .. tmp .. "/s n notes; cat n/car; mount s n none"),
+      "first\nfirst\nmount: s: No such file or directory\n1")
     assert(Fs.write(tmp .. "/f", ""))
     same(sh(tmp, "mount s f/n"), "mount: s at f/n: Not a directory\n1")
     same(sh(tmp, "mkdir d; cd d; mount ../s .; echo $?; pwd; bind " .. tmp .. " /t; pwd; unmount .; pwd"), "0\n" .. tmp .. "/d\n" .. tmp .. "/d\n" .. tmp .. "/d\n0")
-    -- Nobody is asked until a file is used.
-    same(sh(tmp, "mount s n/s; ls n"), "ls: n/s: the program that serves these files has ended\n1")
-    same(sh(tmp, "mount s n && ls n; cat n/car; stat n/car"), "ls: n: the program that serves these files has ended\ncat: n/car: Connection refused\n" ..
-        "stat: n/car: the program that serves these files has ended\n1")
+    server:close()
   end)
 end

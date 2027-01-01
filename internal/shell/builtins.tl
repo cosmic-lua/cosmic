@@ -14,6 +14,7 @@ local Machine = require("internal.shell.machine")
 local Mounts = require("internal.cosmic.mounts")
 local ninep_address = require("internal.cosmic.ninep_address")
 local type Net = require("cosmic.net")
+local ninep_client = require("internal.cosmic.ninep_client")
 local Number = require("internal.shell.arithmetic")
 local Jobs = require("internal.shell.job")
 local type Shells = require("internal.shell.shell")
@@ -633,7 +634,11 @@ local function bind(shell: Shell, command: Command): integer
   return 0
 end
 
+--- How long `mount` waits for the program that serves the files to answer.
+local MOUNT_NS <const> = Clock.seconds(30)
+
 --- Mounts the files that a program serves, as [`Directory.mount`] does, but for the shell and in place of what is mounted there.
+--- It fails if that program does not answer.
 local function mount(shell: Shell, command: Command): integer
   local options = command:options("")
   local from, to, part = options.words[1], options.words[2], options.words[3]
@@ -652,7 +657,19 @@ local function mount(shell: Shell, command: Command): integer
     local trouble = ninep_address.trouble(from)
     if trouble ~= nil then command:stop(from .. ": " .. trouble) end
   else
-    address = { kind = "unix", path = Mounts.first_name(shell:place(from)) }
+    -- As services print their addresses.
+    local path = from:match("^unix:(.+)") or from
+    address = { kind = "unix", path = Mounts.first_name(shell:place(path)) }
+  end
+  if not shell.beginning then
+    -- A connection of its own, as nothing ends that of the files with the shell.
+    local asked = ninep_client.new(address, 0, part)
+    local reached, unreached = ninep_client.reach(asked, MOUNT_NS, from)
+    ninep_client.hang_up(asked)
+    if reached == nil then
+      if unreached.kind == "cancelled" then Flow.give_up(unreached) end
+      command:stop(tostring(unreached))
+    end
   end
   local names = volume_calls.copy_names(shell.names)
   local at = normal(shell:whole(to))

@@ -65,6 +65,11 @@ local function nested_integer_enum(ctx: Ctx, decl: Decl, name: string): Decl?
       found = made
     end
   end
+  if found == nil then
+    -- One of the module that the record extends.
+    local entry = ctx.program.entries[decl.module .. "\0" .. path]
+    found = if entry ~= nil then entry.decl else nil end
+  end
   if found ~= nil and found.kind == "integer_enum" then
     return found
   end
