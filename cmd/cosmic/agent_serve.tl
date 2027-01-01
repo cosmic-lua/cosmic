@@ -1,5 +1,5 @@
---- `cosmic agent serve`: serves the Claude Code of this computer as files ([`cosmic.agent.claude_service`]), and offers them on
---- the tailnet for as long as it runs.
+--- `cosmic agent serve`: serves the Claude Code of this computer as files ([`cosmic.agent.claude_service`]), and with `--port`
+--- offers them on the tailnet for as long as it runs.
 
 local ClaudeService = require("cosmic.agent.claude_service")
 local Clock = require("cosmic.clock")
@@ -46,18 +46,23 @@ function AgentServe.keep(connect: AgentServe.Connect, offers: Offers, kept: Agen
     local now: Tailscale.Status? = nil
     if client ~= nil then now, why = client:status() end
     if now == nil then
+      if why!.kind == "cancelled" then return end
       -- What listens can go on, so the offer stays.
       tell("no answer from Tailscale, trying again: " .. why!.message)
+    elseif now.backend_state == "Starting" then
+      -- It was in the tailnet, and soon is again: what listens goes on.
+      tell("waiting for Tailscale, which starts")
     elseif now.backend_state ~= "Running" then
       local _ = offers:stop(kept.name)
       held = ""
-      tell("not offered: this computer is not in a tailnet now. This goes on once it is")
+      tell("not offered: this computer is not in a tailnet now (" .. now.backend_state .. "). This goes on once it is")
     else
       local addresses = table.concat(now.addresses, " ")
       if addresses ~= held or offers:ports()[kept.name] == nil then
         local _ = offers:stop(kept.name)
         local done, undone = offers:serve(kept.name, kept.port)
         held = if done ~= nil then addresses else "" end
+        if undone ~= nil and undone.kind == "cancelled" then return end
         if undone ~= nil then tell("not offered, trying again: " .. undone.message) end
       end
       if held ~= "" then
@@ -81,6 +86,8 @@ function AgentServe.run(port: integer?, say: function(line: string)): (true) | (
     local keeper: Poll.Task? = nil
     if port ~= nil then
       keeper = Poll.spawn(function()
+        -- A service that cannot listen ends this before there is an offer.
+        if Clock.sleep(Clock.ms(100)) == nil then return end
         AgentServe.keep(Tailscale.connect, offers, { name = NAME, port = port, say = say, every = Clock.seconds(5) })
       end)
     end

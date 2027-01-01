@@ -331,7 +331,6 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
 end
 
 --- Serves Claude Code of this computer at the socket of the service `claude`, until a signal comes.
---- @entry a person, with `cosmic -e`
 function ClaudeService.run(): (true) | (nil, Failure)
   return AgentService.run("claude", ClaudeService.agent(Program.here))
 end

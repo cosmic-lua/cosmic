@@ -15,26 +15,27 @@ local Test = require("cosmic.test")
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
 
 --- Returns what tailscaled says of its node, which has the address of the loopback.
-local function status(state: string): string
+local function status(state: string, address: string): string
   local mack: Json.Value = { ID = "nMACK", HostName = "mack", DNSName = "mack.tail1.ts.net.", OS = "linux", UserID = 1,
-    TailscaleIPs = Json.array({ "127.0.0.1" }), Online = true, Active = false, ExitNode = false, ExitNodeOption = true, Relay = "", CurAddr = "" }
+    TailscaleIPs = Json.array({ address }), Online = true, Active = false, ExitNode = false, ExitNodeOption = true, Relay = "", CurAddr = "" }
   return assert(Json.encode({ Version = "1.106.6", BackendState = state, AuthURL = "", Self = mack,
-    TailscaleIPs = Json.array({ "127.0.0.1" }), Health = Json.null, MagicDNSSuffix = "tail1.ts.net", Peer = Json.null }))
+    TailscaleIPs = Json.array({ address }), Health = Json.null, MagicDNSSuffix = "tail1.ts.net", Peer = Json.null }))
 end
 
---- The offer waits for the tailnet, ends while this computer is in none, and comes back after it ended by itself.
+--- The offer waits for the tailnet, ends while this computer is in none, leaves addresses that it lost, and comes back if
+--- it ends.
 local function test_the_offer_stays(tmp: string)
   local port: integer
   do
     local one <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     port = one.address.port!
   end
-  local state = "Stopped"
+  local state, address = "Stopped", "127.0.0.1"
   local there = false
   assert(Server.serve{
     listeners = { Net.unix(tmp .. "/t.sock") },
     handle = function(_: Server.Request): Server.Reply
-      return { status = 200, body = status(state) }
+      return { status = 200, body = status(state, address) }
     end,
     on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
@@ -71,21 +72,29 @@ local function test_the_offer_stays(tmp: string)
           state = "Running"
           wait_for("not offered, trying again")
         end
-        local address = ("offered at tcp://mack.tail1.ts.net:%d"):format(port)
-        wait_for(address)
+        local offered = ("offered at tcp://mack.tail1.ts.net:%d"):format(port)
+        wait_for(offered)
         assert(connects())
+        state = "Starting"
+        wait_for("waiting for Tailscale")
+        assert(connects(), "the offer ended while Tailscale starts")
         state = "Stopped"
         wait_for("not in a tailnet now")
         assert(not connects())
         state = "Running"
-        wait_for(address)
-        assert(#said == 6, table.concat(said, "\n"))
+        wait_for(offered)
+        assert(#said == 7, table.concat(said, "\n"))
         assert(offers:stop("claude"))
         local deadline = Clock.monotonic_ns() + Clock.seconds(10)
         while not connects() do
           assert(Clock.monotonic_ns() < deadline, "the offer did not come back")
           assert(Clock.sleep(Clock.ms(1)))
         end
+        address = "192.0.2.1"
+        wait_for("not offered, trying again")
+        assert(not connects(), "the old address still has the offer")
+        address = "127.0.0.1"
+        wait_for(offered)
         keeper:cancel()
       end)
     end,
