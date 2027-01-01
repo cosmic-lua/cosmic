@@ -85,7 +85,7 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
 end
 
---- A key that `cosmic agent key` kept signs the requests, of a session held and of one that is not; a snippet of either
+--- A key that `cosmic keys add` kept signs the requests, of a session held and of one that is not; a snippet of either
 --- finds no key in its environment.
 local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   local key <const> = "sk-ant-0123456789abcdef"
