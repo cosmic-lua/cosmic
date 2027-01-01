@@ -1,5 +1,6 @@
 --- The files of a service with conversations, and the test of them ([`cosmic.service.conversations`]).
 
+local Clock = require("cosmic.clock")
 local Conversations = require("cosmic.service.conversations")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
@@ -61,10 +62,11 @@ local function service(fault: Fault): Service.At
         return "more yes\n" .. (if fault == "ctl says nothing" then "" else "state " .. talk.state .. "\n" end)
       end, function(name: string, value: string): (true) | (nil, Failure)
         if name ~= "state" or (value ~= "open" and value ~= "closed") then
+          if fault == "ctl refuses and closes" then talk.state = "closed" end
           if fault == "ctl takes all" then return true end
           return nil, Failure.new("use: state open or state closed")
         end
-        talk.state = value
+        if fault ~= "ctl stays closed" or value == "closed" then talk.state = value end
         tell(talk, value)
         return true
       end),
@@ -76,7 +78,7 @@ local function service(fault: Fault): Service.At
       local out: mut {string} = {}
       for _, talk in ipairs(talks) do
         if talk.state == "open" or fault == "index has closed" then
-          out[#out + 1] = assert(Json.encode({ id = talk.id, state = talk.state, at = AT, more = { 1 } })) .. "\n"
+          out[#out + 1] = assert(Json.encode({ id = if fault == "id is a number" then 7285 else talk.id end, state = talk.state, at = AT, more = { 1 } })) .. "\n"
         end
       end
       return table.concat(out)
@@ -88,7 +90,9 @@ local function service(fault: Fault): Service.At
       talks[#talks + 1] = talk
       tell(talk, "new")
       local answer = Service.log()
-      answer:append(talk.id .. (if fault == "id without end" then "" else "\n" end))
+      -- An answer can come in pieces.
+      answer:append(talk.id)
+      if fault ~= "id without end" then answer:append("\n") end
       answer:finish()
       return answer
     end, function(): Service.Log? return nil end),
@@ -125,7 +129,7 @@ local function said_of(tmp: string, fault: Fault): string?
   local why: string? = nil
   Poll.run(function()
     local _files <close> = assert(Directory.serve(tmp .. "/" .. fault:gsub(" ", "-") .. "-files", service(fault)))
-    local ok, raised = pcall(Conversations.check, tmp .. "/" .. fault:gsub(" ", "-") .. "-files", '{"text":"hello"}')
+    local ok, raised = pcall(Conversations.check, tmp .. "/" .. fault:gsub(" ", "-") .. "-files", '{"text":"hello"}', if fault:find("^no event") ~= nil then Clock.ms(300) else nil end)
     if not ok then why = tostring(raised) end
   end)
   return why
@@ -139,14 +143,19 @@ end
 local function test_each_fault_is_found(tmp: string)
   for _, case in ipairs({
       { "said time", "7285/said: `at` is not a time" },
-      { "empty text", "7285/said: white space alone is a text" },
-      { "text by lines", "7285/said: a text of two lines is not one more line at the end" },
+      { "empty text", "7285/said: has not the right texts after white space alone" },
+      { "text by lines", "7285/said: has not the right texts after a text of two lines" },
       { "ctl says nothing", "7285/ctl: has no line `state open`" },
-      { "ctl takes all", '7285/ctl: takes "state none-of-these\\\n"' },
+      { "ctl takes all", '7285/ctl: takes "state none-of-these' },
+      { "ctl refuses and closes", "7285/ctl: has no line `state open`" },
+      { "ctl stays closed", "7285/ctl: has no line `state open`" },
       { "index has closed", "index: 7285 is listed and its `state` is not open" },
+      { "id is a number", "index: the `id` of a line is not a string" },
       { "new takes all", 'new: takes "this is no JSON"' },
       { "id without end", 'new: the answer "7285" is not an id on a line' },
       { "old events", "event: has `new` of 7285 before `closed` of 7285" },
+      { "no event new", "event: has no line `new` for 7285" },
+      { "no event said", "event: has no line `said` for 7285" },
       { "closed is listed", "7285: is closed and in the listing" },
       { "closed is gone", "7285/ctl: " },
   }) do

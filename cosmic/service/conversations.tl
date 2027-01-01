@@ -5,17 +5,25 @@
 ---
 --- The folder has:
 ---
---- - `index`: a line of JSON for each open conversation, with `id`, `state` and `at`, which is when it began. `by` is who
----   began it, if the service knows that.
+--- - `index`: a line of JSON for each open conversation, with `id`, `state` and `at`. The `id` is a string, also if it is a
+---   number, because it is the name of the folder.
 --- - `new`: takes one conversation as JSON. If the file stays open, a read then gives its id on a line.
 --- - `event`: a read waits for the next change, and gives a line of JSON with `id` and `op`. Each program gets the changes
----   since it opened the file. So open it before you read `index`. An `op` is `new`, `said`, `closed` or `open`.
+---   since it opened the file. So open it before you read `index`. An `op` is `new`, `said`, `closed` or `open`. A service
+---   that can delete a conversation says `del`. A text that came with `new` gives no `said`.
 --- - `ID/`: a folder for each conversation. The listing leaves out the closed ones, but their files are still there.
---- - `ID/said`: what was said, a line of JSON for each text, with `at`, `text` and `by`. What a program writes until it
----   closes the file is one more text, with `>` and with `>>`. White space alone is no text.
---- - `ID/ctl`: a read gives the line `state open` or `state closed`, and a write takes it.
+--- - `ID/said`: what was said, a line of JSON for each text, with `at` and `text`. What a program writes until it closes the
+---   file is one more text, with `>` and with `>>`. White space alone is no text. A text for a closed conversation can open
+---   it again, be added to it or be refused, and `event` says what happened.
+--- - `ID/ctl`: a read gives the line `state open` or `state closed`, and a write takes it. A service can refuse to open some
+---   conversations again, such as a merged pull request.
 ---
---- A time is as [`Time.parse_rfc3339`] reads it. A write that fails has changed nothing.
+--- `at` is a time as [`Time.parse_rfc3339`] reads it. In `index` it is when the conversation began, or when it was last
+--- changed. Each line can have `by`, a string that says who wrote this. Without it, the service does not know, or it was
+--- the person who uses the machine.
+---
+--- A write that fails has changed nothing. After one that succeeds, the next read of each file has the change, and `event`
+--- gives it at once.
 ---
 --- A service can have more files, more fields, more lines in `ctl` and other values of `op`. A program ignores those that
 --- it does not know.
@@ -38,7 +46,7 @@ local Time = require("cosmic.time")
 local record Conversations
 end
 
---- How long a change may take until `event` has it.
+--- How long [`Conversations.check`] waits for a line of `event` if the caller does not say.
 local LONG <const> = Clock.seconds(10)
 --- A text of two lines, which is one text in `said`.
 local WORDS <const> = "one\ntwo \u{e9}"
@@ -82,7 +90,7 @@ local function indexed(at: string, id: string): integer
   local found = 0
   for _, object in ipairs(objects(at, "index")) do
     local its = object["id"]
-    if not (its is string) then wrong("index", "a line has no `id`") end
+    if not (its is string) then wrong("index", "the `id` of a line is not a string") end
     if object["state"] ~= "open" then
       wrong("index", its .. " is listed and its `state` is not open")
     end
@@ -137,9 +145,11 @@ end
 local class Watch
   file: Fs.File
   mut rest: string
+  --- How long a change may take.
+  most: integer
 
-  --- Returns the next line, or a Failure if none comes in time.
-  function line(self): (string) | (nil, Failure)
+  --- Returns the next line, or a Failure if none comes until `by`, a time of [`Clock.monotonic_ns`].
+  function line(self, by: integer): (string) | (nil, Failure)
     while true do
       local line, rest = self.rest:match("^([^\n]*)\n(.*)$")
       if line ~= nil and rest ~= nil then
@@ -151,7 +161,7 @@ local class Watch
         local got, failed = self.file:read(4096)
         if got == nil then why = failed else data = if got == false then "" else got end end
       end)
-      local ended, late = reader:join(LONG)
+      local ended, late = reader:join(math.max(by - Clock.monotonic_ns(), 1))
       if ended == nil then
         reader:cancel()
         return nil, late
@@ -162,11 +172,11 @@ local class Watch
     end
   end
 
-  --- Waits for the change `op` of the conversation `id`. Changes that the contract does not have can come before it. With
-  --- `is_first`, no other change that the contract has can.
-  function expect(self, id: string, op: string, is_first: boolean)
+  --- Waits for the change `op` of the conversation `id`. Only changes that the contract does not have can come before it.
+  function expect(self, id: string, op: string)
+    local by = Clock.monotonic_ns() + self.most
     while true do
-      local line, why = self:line()
+      local line, why = self:line(by)
       if line == nil then
         wrong("event", ("has no line `%s` for %s: %s"):format(op, id, tostring(why)))
       end
@@ -174,89 +184,134 @@ local class Watch
       if object == nil then wrong("event", ("the line %q is not a JSON object"):format(line)) end
       local its, what = object["id"], object["op"]
       if not (its is string) or not (what is string) then
-        wrong("event", ("the line %q has no `id` or no `op`"):format(line))
+        wrong("event", ("the `id` or the `op` of the line %q is not a string"):format(line))
       end
       if its == id and what == op then return end
-      if is_first and (what == "new" or what == "said" or what == "closed" or what == "open") then
+      if what == "new" or what == "said" or what == "closed" or what == "open" then
         wrong("event", ("has `%s` of %s before `%s` of %s"):format(what, its, op, id))
       end
     end
   end
 end
 
-local function watch(at: string): Watch
+local function watch(at: string, most: integer): Watch
   local file, why = Fs.open_read(at .. "/event")
   if file == nil then wrong("event", tostring(why)) end
-  return { file = file, rest = "" }
+  return { file = file, rest = "", most = most }
 end
 
 --- Makes the conversation `draft`, and returns its id.
-local function begin(at: string, draft: string): string
+local function begin(at: string, draft: string, most: integer): string
   local fd, unopened = sys.open(at .. "/new", sys.O_RDWR)
   if fd == nil then wrong("new", tostring(unopened)) end
-  local put_in, unwritten = sys.write(fd, draft)
-  local answer, unread = sys.read(fd, 4096)
+  local answer, why: string, string? = "", nil
+  local asker = Poll.spawn(function()
+    local written, unwritten = sys.write(fd, draft)
+    if written == nil then
+      why = unwritten
+      return
+    end
+    while answer:find("\n", 1, true) == nil do
+      local part, unread = sys.read(fd, 4096)
+      if part == nil then
+        why = unread
+        return
+      end
+      if part == "" then return end
+      answer = answer .. part
+    end
+  end)
+  local ended, late = asker:join(most)
+  if ended == nil then
+    asker:cancel()
+    why = tostring(late)
+  end
   local closed, unclosed = sys.close(fd)
-  if put_in == nil then wrong("new", tostring(unwritten)) end
-  if answer == nil then wrong("new", tostring(unread)) end
+  local failed = why
+  if failed ~= nil then wrong("new", failed) end
   if not closed then wrong("new", tostring(unclosed)) end
   local id = answer:match("^([^/%c%s]+)\n$")
   if id == nil then wrong("new", ("the answer %q is not an id on a line"):format(answer)) end
   return id
 end
 
+--- Checks that `said` of the conversation `id` has the texts `wanted`.
+local function has_texts(at: string, id: string, wanted: {string}, after: string)
+  local now = texts(at, id)
+  local same = #now == #wanted
+  for i, text in ipairs(wanted) do
+    same = same and now[i] == text
+  end
+  if not same then
+    wrong(id .. "/said", ("has not the right texts after %s: %q"):format(after, table.concat(now, "|")))
+  end
+end
+
+--- Checks that the conversation `id` is open in each file, or closed in each file.
+local function is_all(at: string, id: string, state: string)
+  has_state(at, id, state)
+  local wanted = if state == "open" then 1 else 0 end
+  local lines = indexed(at, id)
+  if lines ~= wanted then
+    wrong("index", ("has %d lines for %s, which is %s"):format(lines, id, state))
+  end
+  if lists(at, id) ~= (state == "open") then
+    wrong(id, if state == "open" then "is open and not in the listing" else "is closed and in the listing" end)
+  end
+end
+
 --- Tests the service whose folder is at `at`, and raises an error that names the file which is not as it must be. `draft`
---- is the JSON of a conversation that `new` takes. The test makes one, speaks in it, closes it and opens it again. It stays
---- there, so use a service that is only for the test. No other program may change it meanwhile. Call this in a task of
---- [`Poll.run`].
-function Conversations.check(at: string, draft: string)
+--- is the JSON of a conversation that `new` takes twice. The test speaks in one, closes it and opens it again. Both stay
+--- there. So use a service that is only for the test, and for one that speaks to another server, a fake of that server. No
+--- other program may change a conversation meanwhile. `timeout_ns` is how long a change may take until `event` has it, 10
+--- seconds if nil. Call this in a task of [`Poll.run`].
+function Conversations.check(at: string, draft: string, timeout_ns?: integer)
+  local most = timeout_ns or LONG
   for _, name in ipairs({ "index", "new", "event" }) do
     if not lists(at, name) then wrong(name, "is not in the listing") end
   end
-  local events = watch(at)
+  local events = watch(at, most)
   local _file <close> = events.file
 
+  local index = text_of(at, "index")
   refused(at, "new", "this is no JSON")
-  local id = begin(at, draft)
-  events:expect(id, "new", true)
-  if indexed(at, id) ~= 1 then
-    wrong("index", "has not one line for the new conversation " .. id)
-  end
-  if not lists(at, id) then wrong(id, "is open and not in the listing") end
-  has_state(at, id, "open")
+  if text_of(at, "index") ~= index then wrong("new", "has made a conversation that it refused") end
+  local id = begin(at, draft, most)
+  events:expect(id, "new")
+  is_all(at, id, "open")
 
-  local before = texts(at, id)
+  local first = texts(at, id)
+  local said = table.move(first, 1, #first, 1, {})
   put(at, id .. "/said", WORDS .. "\n")
-  events:expect(id, "said", false)
-  local after = texts(at, id)
-  if #after ~= #before + 1 or after[#after] ~= WORDS then
-    wrong(id .. "/said", "a text of two lines is not one more line at the end")
-  end
+  events:expect(id, "said")
+  said[#said + 1] = WORDS
+  has_texts(at, id, said, "a text of two lines")
   local written, why = Fs.write(at .. "/" .. id .. "/said", "three")
   if written == nil then wrong(id .. "/said", "refuses a write with `>`: " .. tostring(why)) end
-  after = texts(at, id)
-  if #after ~= #before + 2 or after[#after] ~= "three" then
-    wrong(id .. "/said", "a write with `>` is not one more line at the end")
-  end
+  events:expect(id, "said")
+  said[#said + 1] = "three"
+  has_texts(at, id, said, "a write with `>`")
   put(at, id .. "/said", " \n")
-  if #texts(at, id) ~= #after then wrong(id .. "/said", "white space alone is a text") end
+  has_texts(at, id, said, "white space alone")
 
   refused(at, id .. "/ctl", "state none-of-these\n")
+  is_all(at, id, "open")
   -- Who opens `event` now gets nothing of what was before.
-  local later = watch(at)
+  local later = watch(at, most)
   local _later_file <close> = later.file
-  put(at, id .. "/ctl", "state closed\n")
-  events:expect(id, "closed", false)
-  later:expect(id, "closed", true)
-  if indexed(at, id) ~= 0 then wrong("index", "has the closed conversation " .. id) end
-  if lists(at, id) then wrong(id, "is closed and in the listing") end
-  has_state(at, id, "closed")
-  if #texts(at, id) ~= #after then wrong(id .. "/said", "is not the same after `state closed`") end
-  put(at, id .. "/ctl", "state open\n")
-  events:expect(id, "open", false)
-  later:expect(id, "open", true)
-  if indexed(at, id) ~= 1 then
-    wrong("index", "has not one line for " .. id .. ", which was opened again")
+  for _, state in ipairs({ "closed", "open" }) do
+    put(at, id .. "/ctl", "state " .. state .. "\n")
+    events:expect(id, state)
+    later:expect(id, state)
+    is_all(at, id, state)
+    has_texts(at, id, said, "`state " .. state .. "`")
+  end
+
+  -- A program that does not want the id only writes.
+  local lines = #objects(at, "index")
+  put(at, "new", draft)
+  if #objects(at, "index") ~= lines + 1 then
+    wrong("new", "makes no conversation for a program that reads no id")
   end
 end
 
