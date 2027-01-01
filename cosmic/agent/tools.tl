@@ -448,7 +448,7 @@ local function served_github(context: Tools.Context, name: string, given: Tools.
   local forge = context.github
   if forge == nil then
     return nil, Failure.new(name .. ": no GitHub credential is set: the agent's user sets GITHUB_TOKEN, or " ..
-        "GITHUB_APP_CLIENT_ID and GITHUB_APP_KEY_FILE, or signs in with `cosmic agent key github`")
+        "GITHUB_APP_CLIENT_ID and GITHUB_APP_KEY_FILE, or signs in with `cosmic keys add github`")
   end
   local read_only = read_alone(context, name)
   if read_only ~= nil then return nil, read_only end

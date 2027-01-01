@@ -316,6 +316,9 @@ its options.
   tools, and `cosmic mcp call add '{"a":1}' -- server.tl` runs one.
   [`McpServer.Instance.main`] serves one from a program.
 - `cosmic compile file.tl` prints the Lua that a Teal file compiles to.
+- `cosmic keys add anthropic` keeps an API key for the agent and for the
+  programs of `cosmic machine`, and `cosmic keys` lists which ones are
+  set.
 - `cosmic agent ask 'what does this repository do?'` asks Claude about
   this directory, with its tools held to a sandbox.
 
