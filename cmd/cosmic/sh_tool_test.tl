@@ -291,3 +291,37 @@ local function test_a_program_has_the_names_of_its_shell()
   prints({ "sh", "--inferno", "-c", "@{pctl forkns; bind a b; cosmic sh -c 'ls b'}; bind a b | cat; cosmic sh -c 'ls b'; bind a b; cosmic sh -c 'cat b/f'" },
     "f\nin\ntext\n")
 end
+
+--- Each shell, and what it starts, has the commands, the programs and the services of the computer as files.
+local function test_a_shell_has_the_files_of_the_computer()
+  local dir = Fs.temp_dir()
+  unix_socket.skip_if_refused(dir)
+  assert(Fs.mkdirs(dir .. "/config/cosmic"))
+  assert(Fs.mkdirs(dir .. "/cosmic/srv"))
+  local function prints(words: {string}, text: string)
+    local env = { XDG_CONFIG_HOME = dir .. "/config", XDG_STATE_HOME = dir, TMPDIR = dir }
+    local program = Test.cosmic(words, { timeout_ns = 20000000000, cwd = dir, env = env, stdout = "capture", stderr = "stdout" })
+    local result = assert(Child.run(program.argv, program.options))
+    assert(result.stdout == text, result.stdout)
+  end
+  Poll.run(function()
+    local notes <close> = assert(Directory.listen(Net.unix(dir .. "/cosmic/srv/notes.sock"), function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "today" } end } end
+      if path ~= "today" then return nil end
+      return { read = function(): string return "milk\n" end }
+    end))
+    prints({ "sh", "-c", "cat /n/*/today; os echo hi; cat /prog/self/ctl | grep -c ." }, "milk\nhi\n1\n")
+    prints({ "sh", "-c", "cosmic sh -c 'cat /n/notes/today; os echo hi; ls /prog | grep -c README'" }, "milk\nhi\n1\n")
+    prints({ "sh", "--inferno", "-c", "cat /n/notes/today; os echo hi" }, "milk\nhi\n")
+    -- One that is started with fewer names keeps to those.
+    prints({ "sh", "-c", "(unmount /cmd; cosmic sh -c 'ls /cmd; ls /n')" }, "ls: /cmd: No such file or directory\nnotes\n")
+    -- The lines of the person's file come after them.
+    assert(Fs.write(dir .. "/config/cosmic/namespace", "unmount /cmd\nbind /n/notes /n/more\n"))
+    prints({ "sh", "-c", "ls /cmd; cat /n/more/today" }, "ls: /cmd: No such file or directory\nmilk\n")
+    notes:close()
+  end)
+  -- The sockets of the shells are gone with them.
+  for _, name in ipairs(assert(Fs.list(dir))) do
+    assert(name:find("^cosmic%-directory") == nil, name)
+  end
+end

@@ -1,6 +1,7 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
 local Commands = require("cosmic.child.srv")
+local ComputerFiles = require("internal.cosmic.computer_files")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Draw = require("cosmic.draw.srv")
@@ -15,7 +16,6 @@ local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
-local Programs = require("cosmic.proc.srv")
 local Service = require("cosmic.service")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -274,17 +274,9 @@ local class Offered
       if served == nil then return nil, Failure.within(why, "the keys") end
       self.served[#self.served + 1] = served
     end
-    self:put(COMMANDS, function(): (Directory.Served) | (nil, Failure)
-      return Directory.serve(COMMANDS, Commands.open())
-    end)
-    self:put("/prog", function(): (Directory.Served) | (nil, Failure)
-      return Directory.serve("/prog", Programs.open())
-    end)
     local sockets = self.sockets
-    if sockets ~= nil then
-      self:put("/n", function(): (Directory.Served) | (nil, Failure)
-        return Directory.mount_services("/n", sockets)
-      end)
+    for _, one in ipairs(ComputerFiles.all(sockets)) do
+      self:put(one.path, one.make)
     end
     if disk ~= nil then
       local shown, why = self:shows_past()

@@ -64,6 +64,30 @@ A subshell, a part of a pipeline and `sh` each have their own `/env`, as
 they have their own variables. A program does not see `/env`, but it has
 the variables: `/bin/cat /env/HOME` fails. `ls /` does not list it.
 
+## the computer as files
+
+Each shell, and each cosmic program that it starts, has these
+directories:
+
+- `/prog` has the programs that run on this computer.
+- `/cmd` runs commands. [`os`](#commands-served-as-files) uses it.
+- `/n/NAME` has the files of the service `NAME`, if its socket is in
+  `~/.local/state/cosmic/srv` ([file-service.md](file-service.md)).
+
+```text
+cat /prog/README          # what each file is, and how to use it
+grep make /prog/*/status
+ls /n                     # the services
+```
+
+They are those of `cosmic machine`. The shell has no `/mnt/factotum`, so
+only the programs of a machine can use your keys as `key:HOST`. `/prog` and `/cmd` end with the
+shell. A program that goes on after it does not have them then. Like
+`/env`, `ls /` does not list them, and `/bin/cat` does not see them. A
+directory that the computer has at one of these paths stays. Under a
+policy that lets the shell have no socket, `/prog` and `/cmd` are
+missing.
+
 ## other names for directories
 
 `bind OLD NEW` has the directory `OLD` at `NEW` too, with what is
@@ -86,7 +110,7 @@ their own names alone, so `( )` gives a program fewer:
 socket, or a URL for a program on another computer:
 
 ```text
-mount ~/.local/state/cosmic/srv/notes.sock /n/notes
+mount /tmp/notes.sock /n/notes
 mount wss://notes.example.com/files /n/far
 mount tcp://notes.example.com:564 /n/near
 cat /n/far/today
@@ -126,7 +150,7 @@ be bound.
 
 ### names for every shell
 
-The names of a shell end with it, so a `mount` in one `cosmic sh -c` is
+The names that you give a shell end with it, so a `mount` in one `cosmic sh -c` is
 gone in the next. The file `~/.config/cosmic/namespace`
 (`$XDG_CONFIG_HOME/cosmic/namespace`) has those that each `cosmic sh` and
 `cosmic sh --inferno` begins with. Its lines are `bind`, `mount` and
@@ -203,9 +227,8 @@ continuation lines go to the shell. `set -o nowords` or
 ## commands served as files
 
 `os` runs a command through the files of [`cosmic.child.srv`],
-as in Inferno. A program must serve them at `/cmd`, or at the directory
-that `-m` names. They can be those of another computer
-([`Directory.mount`]).
+as in Inferno. They are those at `/cmd`, or at the directory that `-m`
+names, which can be those of another computer ([`Directory.mount`]).
 
 ```text
 os uname -a

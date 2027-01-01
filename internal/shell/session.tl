@@ -496,6 +496,12 @@ function Session.run(request: Session.Request): integer
   local ending = 0
   local guard = if Machine.in_page() then nil else Signal.guard() end
   Poll.run(function()
+    local files = Namespace.files()
+    local _ <close> = Defer.new(function()
+      for _, one in ipairs(files or {}) do
+        one:close()
+      end
+    end)
     local shell = Session.new(request)
     local language = if request.language ~= nil then request.language(shell) else nil end
     local tasks: mut {Poll.Task} = {}
@@ -527,7 +533,9 @@ function Session.run(request: Session.Request): integer
     end
     status = shell:finish(function(): integer
       -- A line of the file can wait for a server.
-      local cut, left = attended(shell, function() Namespace.begin(shell) end)
+      local cut, left = attended(shell, function()
+        if files ~= nil then Namespace.begin(shell) end
+      end)
       local ends = if left ~= nil then left.status elseif cut then 130 else nil end
       if ends == 130 and request.interactive and not shell.session.ended then
         newline(shell)

@@ -1,12 +1,15 @@
 --- The names of directories that each `cosmic sh` begins with, from a file of `bind`, `mount` and `unmount` lines, as
---- Inferno's namespace(6) has them. So a mount is there for the next shell too, not only for the one that made it.
+--- Inferno's namespace(6) has them. So a mount is there for the next shell too, not only for the one that made it. Before them it
+--- has the files of this computer ([`internal.cosmic.computer_files`]).
 
 local configuration = require("internal.cosmic.configuration")
+local type Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
 local type Shells = require("internal.shell.shell")
+local Wasm = require("internal.cosmic.wasm")
 
 local record Namespace
 end
@@ -57,10 +60,27 @@ local function run(shell: Shells.Shell, line: string): string?
   return if shell:invoke(words, true) ~= 0 then "" else nil end
 end
 
---- Gives `shell` the names of the file. Does nothing if there is no file, or if the program that started this one gave it names
---- ([`Mounts`]): then a shell that was started with fewer names keeps to those. The shell reports each line that fails and runs the rest.
+--- Gives this program the files of this computer, in a task of [`Poll.run`]. Returns them for the caller to close. Returns nil if the
+--- program that started this one gave it names ([`Mounts`]): then a shell that was started with fewer names keeps to those.
+--- A path that the computer has already is kept. What a policy does not let the shell serve is missing, and the shell goes on.
+function Namespace.files(): {Directory.Served}?
+  if Mounts.now ~= nil then return nil end
+  local out: mut {Directory.Served} = {}
+  -- In a page or an app, `cosmic machine` has them.
+  if Wasm.here then return out end
+  -- A service can make the folder later.
+  local state, _ = Fs.state_dir("cosmic", { make = false })
+  for _, one in ipairs(require("internal.cosmic.computer_files").all(if state ~= nil then state .. "/srv" else nil end)) do
+    if Fs.stat(one.path) == nil then
+      local served, _ = one.make()
+      if served ~= nil then out[#out + 1] = served end
+    end
+  end
+  return out
+end
+
+--- Gives `shell` the names of the file, if there is one. The shell reports each line that fails and runs the rest.
 function Namespace.begin(shell: Shells.Shell)
-  if Mounts.now ~= nil then return end
   local path = configuration.path(Env.get, "namespace")
   if path == nil then return end
   local text, why = Fs.read(path)
