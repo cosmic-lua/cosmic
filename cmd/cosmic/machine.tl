@@ -5,6 +5,7 @@ local Commands = require("cosmic.service.commands")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
+local type Factotum = require("cosmic.service.factotum")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.tailscale.files")
 local Flags = require("cosmic.flags")
@@ -21,6 +22,7 @@ local Verb = require("cmd.cosmic.help.machine")
 local Volume = require("cosmic.volume")
 local Wasm = require("internal.cosmic.wasm")
 local Unix = require("cosmic.service.unix")
+local Errnos = require("internal.cosmic.errnos")
 local bare = require("internal.build.bare")
 local type machine_page = require("cmd.cosmic.machine_page")
 local verb_spec = require("cmd.cosmic.verb_spec")
@@ -81,6 +83,9 @@ local HOME <const> = "/machine"
 --- Where the commands and the Unix sockets of this computer are, as files.
 local COMMANDS <const> = "/cmd"
 local UNIX <const> = "/net/unix"
+
+--- Where the keys of the person are, as files.
+local FACTOTUM <const> = "/mnt/factotum"
 
 --- How many bytes the key of an encrypted disk has.
 local KEY <const> = 32
@@ -176,11 +181,20 @@ local function shared(given: {string}): ({string: machine_page.Given}) | (nil, F
   return services
 end
 
+--- Says that the programs do not have `path`.
+local function lacks(path: string, why: Failure)
+  bare.err("cosmic: machine: no " .. path .. ": " .. bare.escape(why.message, { strict_utf8 = true }))
+end
+
 --- What the programs of this machine have as files.
 local class Offered
   mut served: mut {Directory.Served}
   --- The folder with the sockets of the services of this computer.
   sockets?: string
+  --- The database of the person's keys.
+  keys_at?: string
+  --- The person's keys, once they are open.
+  mut keys?: Factotum.Keys
 
   --- Puts what `make` returns at `path`, or says why it cannot.
   function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure))
@@ -188,10 +202,41 @@ local class Offered
     if Fs.stat(path) ~= nil then return end
     local served, why = make()
     if served == nil then
-      bare.err("cosmic: machine: no " .. path .. ": " .. bare.escape(why.message, { strict_utf8 = true }))
+      lacks(path, why)
       return
     end
     self.served[#self.served + 1] = served
+  end
+
+  --- Opens the person's keys, and returns them as files. All programs of this machine that start from then on reach the network
+  --- through the proxy that puts the keys in.
+  function opens_keys(self): (Directory.Served) | (nil, Failure)
+    local path = self.keys_at
+    if path == nil then return nil, Failure.new("HOME is not set, and the keys are kept there") end
+    local keys, why = require("cosmic.service.factotum").open(path)
+    if keys == nil then return nil, why end
+    self.keys = keys
+    local env, unproxied = keys:proxy()
+    if env == nil then return nil, unproxied end
+    local served, unserved = Directory.serve(FACTOTUM, keys.at)
+    if served == nil then return nil, unserved end
+    for name, value in pairs(env) do
+      assert(sys.setenv(name, value))
+    end
+    self:shares(keys)
+    return served
+  end
+
+  --- Gives the files of the keys to the other programs of this computer, unless another machine does it.
+  function shares(self, keys: Factotum.Keys)
+    local sockets = self.sockets
+    if sockets == nil then return end
+    local served, why = Directory.listen(Net.unix(sockets .. "/factotum.sock"), keys.at, { stale = "replace" })
+    if served ~= nil then
+      self.served[#self.served + 1] = served
+    elseif Errnos.name(why.errno) ~= "EADDRINUSE" then
+      lacks(sockets .. "/factotum.sock", why)
+    end
   end
 
   --- Puts all files in place, in a task of [`Poll.run`]. A machine whose policy lets it have no socket goes on without them.
@@ -213,6 +258,7 @@ local class Offered
     self:put(UNIX, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(UNIX, Unix.open())
     end)
+    self:put(FACTOTUM, function(): (Directory.Served) | (nil, Failure) return self:opens_keys() end)
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
       return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect)))
     end)
@@ -222,6 +268,8 @@ local class Offered
     for _, served in ipairs(self.served) do
       served:close()
     end
+    local keys = self.keys
+    if keys ~= nil then local _, _ = keys:close() end
   end
 end
 
@@ -236,7 +284,7 @@ local function listen(path: string, offered: Offered): (true) | (nil, Failure)
       open[conn] = true
       local _ <close> = Defer.new(function() open[conn] = nil end)
       -- If the connection fails, its programs have ended, and there is no client to tell.
-      local _, _ = Machine.serve(conn, conn)
+      local _, _ = Machine.serve(conn, conn, offered.keys)
     end,
     on_start = function(): true
       offered:open()
@@ -303,7 +351,9 @@ local function run(read: verb_spec.Read): integer
     end
     sockets = folder
   end
-  local shares: Offered = { served = {}, sockets = sockets }
+  -- The machine in a page serves no keys, and does not load their module.
+  local keys_at = if Wasm.here then nil else require("cosmic.service.factotum").path(Env.get) end
+  local shares: Offered = { served = {}, sockets = sockets, keys_at = keys_at, keys = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.
     local key: string? = nil
@@ -331,6 +381,7 @@ local function run(read: verb_spec.Read): integer
         return true
       end,
       on_end = function() shares:close() end,
+      own = function(): Factotum.Keys? return shares.keys end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end
   end
@@ -342,7 +393,7 @@ local function run(read: verb_spec.Read): integer
     shares:open()
     local _ <close> = Defer.new(function() shares:close() end)
     local serving = Poll.spawn(function()
-      local ok, why = Machine.serve(requests, events)
+      local ok, why = Machine.serve(requests, events, shares.keys)
       if ok == nil then troubles[#troubles + 1] = why end
     end)
     local watching = Poll.spawn(function()

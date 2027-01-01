@@ -276,6 +276,14 @@ https hosts through its proxy on the loopback. The program sends
 request again with the key, as a sandbox's relay does for a `credential`
 grant.
 
+On a computer, the person's own keys are a service,
+[`cosmic.service.factotum`], with the database
+`~/.config/cosmic/keys.db`. `cosmic machine` runs it, and gives it a
+proxy of the same kind, which asks the database at each connection. All
+programs of the machine have the variables of that proxy. A machine that
+gets keys from its client starts another proxy, which has both kinds of
+keys and does not go through the first one.
+
 The client can also name services that the person signs in to
 ([`internal/cosmic/machine_sign_ins.tl`]). A program then makes the
 sign-in by OAuth's device flow, and the machine takes the token out of
@@ -2664,6 +2672,7 @@ with the status `proposed`.
 [`cosmic.regex`]: ../cosmic/regex.tl
 [`cosmic.sandbox.policy`]: ../cosmic/sandbox/policy.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
+[`cosmic.service.factotum`]: ../cosmic/service/factotum.tl
 [`cosmic.service`]: ../cosmic/service.tl
 [`cosmic.shape`]: ../cosmic/shape.tl
 [`cosmic.signal`]: ../cosmic/signal.tl

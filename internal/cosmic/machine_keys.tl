@@ -7,6 +7,8 @@
 --- The services that a person signs in to ([`Machine.Service`] of [`cosmic.machine`]) go the same way: their tokens become keys
 --- ([`internal.cosmic.machine_sign_ins`]).
 ---
+--- The keys come from the client of a machine, or from a store that each connection asks ([`cosmic.service.factotum`]).
+---
 --- The programs trust an authority of the machine's own, which signs for the hosts that have a key and is kept in memory
 --- alone. The proxy asks for a password, as each user of this computer reaches its port.
 ---
@@ -20,10 +22,12 @@ local type Config = require("internal.cosmic.relay_config")
 local SignIns = require("internal.cosmic.machine_sign_ins")
 local Connection = require("internal.cosmic.connection")
 local Credential = require("internal.cosmic.relay_credential")
+local Env = require("cosmic.env")
 local Environment = require("cosmic.http.proxy")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
+local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
@@ -36,15 +40,19 @@ local Wasm = require("internal.cosmic.wasm")
 local raw = require("internal.cosmic.socket")
 
 local HEAD_NS <const> = Clock.seconds(10)
+--- As long as [`cosmic.http`] waits for a connection.
+local CONNECT_NS <const> = Clock.seconds(30)
 --- As long as the proxy itself waits: a model may think for minutes before it answers.
 local IDLE_NS <const> = Clock.hours(1)
 
 --- The variables that name the proxy to a program.
 local PROXY <const>: {string} = { "https_proxy", "HTTPS_PROXY" }
 
---- Connects to `host` as a program of this process's own environment does for https: through the proxy that it names, where it names one.
-local function direct(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-  local proxy, unread = Environment.of("https", host)
+--- Connects to `host` as a program with the environment `env` does for https: through the proxy that it names, if it names one.
+local function direct(env: {string: string}, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+  local proxy, unread = Environment.of("https", host, function(name: string): string?
+    return env[name]
+  end)
   if proxy == nil then
     if unread ~= "" then return nil, Failure.new(unread) end
     return Net.dial(host, port, { timeout_ns = timeout_ns })
@@ -118,6 +126,19 @@ local record Way
   --- The directory of the certificates that the programs trust.
   dir: string
   listener: Net.Listener
+  --- The environment that says how to reach the network.
+  env: {string: string}
+  --- Connects to a host. It does not go through this proxy, whose variables this process can have by then.
+  dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+end
+
+--- Returns what answers a request that asks for the key of `name`, which no header carries because it is `unfit`.
+local function without(name: string, unfit: string): function(asked: Credential.Asked): Credential.Answer?
+  return function(asked: Credential.Asked): Credential.Answer?
+    local put = Credential.put_in(asked.headers, { { name = name, host = name, given = "key:" .. name, value = "", placeholder = "\0" } }, math.maxinteger)
+    if #put.names == 0 then return nil end
+    return { status = 502, body = assert(Json.encode({ message = "the key for " .. name .. " is " .. unfit })) }
+  end
 end
 
 local class Keys
@@ -127,6 +148,10 @@ local class Keys
   way?: Way
   --- The keys, by the host.
   values: mut {string: string}
+  --- Returns the key that the store has for a host, or false if it has none.
+  find: function(host: string): (string | false) | (nil, Failure)
+  --- What the store gave last, by the host.
+  found: mut {string: string}
   --- The services.
   sign_ins: mut {SignIns.SignIn}
   --- Tells the client what to store of a sign-in.
@@ -156,7 +181,7 @@ local class Keys
   function settle(self, name: string): (true) | (nil, Failure)
     local way = self.way
     if way == nil then return true end
-    local value = self.values[name]
+    local value = self.values[name] or self.found[name]
     local served: mut {SignIns.SignIn} = {}
     for _, one in ipairs(self.sign_ins) do
       if one:has(name) then served[#served + 1] = one end
@@ -173,12 +198,14 @@ local class Keys
       pair = signed
     end
     local held: mut {Config.Credential} = {}
-    if value ~= nil then
+    -- The store takes each key that some header can carry, and the client's are checked already.
+    local unfit = if value ~= nil then RelayStart.secret_problem(value) else "" end
+    if value ~= nil and unfit == "" then
       held[1] = { name = "key:" .. name, host = name, given = "key:" .. name, value = value, placeholder = string.rep("*", #value) }
     end
     self.hosts[name] = { host = name, held = held, trust = way.trust, pair = pair, certs = if before ~= nil then before.certs else nil end,
-      dial = nil, head_ns = HEAD_NS, idle_ns = IDLE_NS,
-      first = if #served == 0 then nil else function(asked: Credential.Asked): Credential.Answer?
+      dial = way.dial, head_ns = HEAD_NS, idle_ns = IDLE_NS,
+      first = if unfit ~= "" then without(name, unfit) elseif #served == 0 then nil else function(asked: Credential.Asked): Credential.Answer?
         for _, one in ipairs(served) do
           local answer = one:first(name, asked)
           if answer ~= nil then return answer end
@@ -265,8 +292,20 @@ local class Keys
 
   --- A connection to `host`: to this process, where the host has a key.
   function reach(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    local to = if port == 443 then self.hosts[host:lower()] else nil end
-    if to == nil then return direct(host, port, timeout_ns) end
+    local way = assert(self.way)
+    local lower = host:lower()
+    if port == 443 and nameable(lower) then
+      local value, unread = self.find(lower)
+      if value == nil then return nil, unread end
+      local now = if value ~= false then value else nil end
+      if now ~= self.found[lower] then
+        if now ~= nil then self.found[lower] = now else self.found[lower] = nil end
+        local settled, unsettled = self:settle(lower)
+        if settled == nil then return nil, unsettled end
+      end
+    end
+    local to = if port == 443 then self.hosts[lower] else nil end
+    if to == nil then return direct(way.env, host, port, timeout_ns) end
     local near, far, why = joined()
     if near == nil or far == nil then return nil, why end
     self:runs(function()
@@ -314,12 +353,23 @@ local record MachineKeys
   type Signed = Signed
 end
 
---- Starts the proxy, except in a page, with no key yet. `tell` receives what the client stores of a sign-in. In a task of [`Poll.run`].
-function MachineKeys.open(tell: function(host: string, state: string, key?: string)): (Keys) | (nil, Failure)
+--- Starts the proxy, except in a page, with no key of a client yet. `tell` receives what the client stores of a sign-in. Each
+--- connection to a host asks `find` for the key of the host, if `find` is given: it returns false if there is none. `beside` is
+--- the proxy whose variables this process has, if it has them: this one then reaches the network as that one does, past it. In
+--- a task of [`Poll.run`].
+function MachineKeys.open(tell: function(host: string, state: string, key?: string),
+                          find?: function(host: string): (string | false) | (nil, Failure), beside?: Keys): (Keys) | (nil, Failure)
+  local finds = find or function(_: string): string | false return false end
   if Pages.browser then
-    return { env = {}, way = nil, values = {}, sign_ins = {}, tell = tell, hosts = {}, tasks = {} }
+    return { env = {}, way = nil, values = {}, find = finds, found = {}, sign_ins = {}, tell = tell, hosts = {}, tasks = {} }
   end
-  local trust, untrusted = RelayStart.trust()
+  local outside = if beside ~= nil then beside.way else nil end
+  local trust, untrusted: string?, string = nil, ""
+  if outside ~= nil then
+    trust = outside.trust
+  else
+    trust, untrusted = RelayStart.trust()
+  end
   if trust == nil then return nil, Failure.new(untrusted) end
   local authority, unmade = Certificate.authority()
   if authority == nil then return nil, unmade end
@@ -333,6 +383,10 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
     local _, _ = listener:close()
     return nil, Failure.new(unwritten)
   end
+  local own = if outside ~= nil then outside.env else Env.all() end
+  local function dial(host: string, port: integer): (Net.Conn) | (nil, Failure)
+    return direct(own, host, port, CONNECT_NS)
+  end
   local env: mut {string: string} = {}
   for _, name in ipairs(PROXY) do
     env[name] = ("http://machine:%s@127.0.0.1:%d"):format(password, assert(listener.address.port))
@@ -340,7 +394,8 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
   for _, name in ipairs(Certificate.VARIABLES) do
     env[name] = dir .. "/" .. RelayStart.TRUSTED
   end
-  local keys: Keys = { env = env, way = { authority = authority, trust = trust, dir = dir, listener = listener }, values = {}, sign_ins = {}, tell = tell,
+  local keys: Keys = { env = env, way = { authority = authority, trust = trust, dir = dir, listener = listener, env = own, dial = dial }, values = {},
+    find = finds, found = {}, sign_ins = {}, tell = tell,
     hosts = {}, tasks = {} }
   local options: Proxy.Options = { password = password, timeouts = { idle_ns = IDLE_NS },
     dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)

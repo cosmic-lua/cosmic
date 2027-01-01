@@ -66,10 +66,10 @@ local function names_for(scheme: string): {string}
   return if scheme == "https" then OF_HTTPS else OF_HTTP end
 end
 
---- Returns the first non-empty environment variable in `names` and its value, or nil.
-local function first_set(names: {string}): (string, string) | (nil)
+--- Returns the first non-empty variable of `env` in `names` and its value, or nil.
+local function first_set(names: {string}, env: function(string): string?): (string, string) | (nil)
   for _, name in ipairs(names) do
-    local value = Env.get(name)
+    local value = env(name)
     if value ~= nil and value ~= "" then return name, value end
   end
   return nil
@@ -77,14 +77,14 @@ end
 
 --- Returns the environment variable that names a proxy for `scheme`, ignoring `no_proxy`, or nil if none is set.
 function Proxy.variable(scheme: string): string?
-  local name = first_set(names_for(scheme))
+  local name = first_set(names_for(scheme), Env.get)
   return name
 end
 
 --- Returns whether `no_proxy` sends `host` direct. `no_proxy` is `*` for every host, or a comma- or space-separated
 --- list of names (each matching every name under it), addresses, and networks (`10.0.0.0/8`).
-local function direct(host: string): boolean
-  local _, list = first_set({ "no_proxy", "NO_PROXY" })
+local function direct(host: string, env: function(string): string?): boolean
+  local _, list = first_set({ "no_proxy", "NO_PROXY" }, env)
   if list == nil then return false end
   if list == "*" then return true end
   local address = Ip.address(host)
@@ -112,10 +112,11 @@ end
 
 --- Returns the proxy for a request to `host` with `scheme`, or nil and "" when none applies. When the environment
 --- names an invalid proxy, returns nil and a reason. The environment value, which may hold a password, never appears
---- in an error.
-function Proxy.of(scheme: string, host: string): Proxy.Chosen?, string
-  local variable, value = first_set(names_for(scheme))
-  if variable == nil or direct(host) then return nil, "" end
+--- in an error. `env` reads a variable, [`Env.get`] if nil.
+function Proxy.of(scheme: string, host: string, env?: function(string): string?): Proxy.Chosen?, string
+  local get = env or Env.get
+  local variable, value = first_set(names_for(scheme), get)
+  if variable == nil or direct(host, get) then return nil, "" end
   local text = if value:find("://", 1, true) == nil then "http://" .. value else value end
   local parts, _ = Url.parse(text)
   -- A path, query, or fragment may be a password containing /, ?, or #, which means the part before it is not a host.
