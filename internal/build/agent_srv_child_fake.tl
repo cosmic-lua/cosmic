@@ -22,7 +22,7 @@ local function main(words: {string}): integer
     local served <close> = assert(Directory.serve(at, agents.at))
     assert(not mount.closed and not served.closed)
     if verb == "ask" then
-      local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
+      local ctl = assert(sys.open(at .. "/clone", sys.O_RDWR))
       assert(sys.write(ctl, "model echo\n"))
       local id = assert(assert(sys.read(ctl, 100)):match("^id (%w+)"))
       assert(sys.close(ctl))

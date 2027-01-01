@@ -90,7 +90,7 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
 end
 
 local function begin(at: string, settings: string): string
-  local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
+  local ctl = assert(sys.open(at .. "/clone", sys.O_RDWR))
   assert(sys.write(ctl, settings))
   local id = assert(assert(sys.read(ctl, 100)):match("^id (%w+)\n"))
   assert(sys.close(ctl))

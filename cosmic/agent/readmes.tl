@@ -71,9 +71,9 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
 %s
 # Examples
 
-Start a conversation, and ask. Open `new/ctl` once, to read the id and to write the settings:
+Start a conversation, and ask. Open `clone` once, to read the id and to write the settings:
 
-    { read _ id; echo %s >&0; } <> new/ctl
+    { read _ id; echo %s >&0; } <> clone
     echo 'What is in this folder?' > $id/cons
     cat $id/cons
 
@@ -109,7 +109,7 @@ Conversations with agents: start one, send it texts, and read what it answers an
 # Files
 
     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`
-    new/ctl      the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
+    clone        the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
                  from the first setting, file or text on, and is kept from the first text on
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
@@ -130,7 +130,7 @@ An agent that answers texts: each conversation with it is a folder.
 
 # Files
 
-    new/ctl      the `ctl` of a new conversation: each open takes an id, which the first line has. The conversation is
+    clone        the `ctl` of a new conversation: each open takes an id, which the first line has. The conversation is
                  kept from the first setting, file or text on. Without one, it is gone when the service ends
     archive/     the conversations that `archive` took out of the listing. `ID/` has their files too
     ID/ctl       the settings and the commands

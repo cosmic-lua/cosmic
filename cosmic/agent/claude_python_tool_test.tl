@@ -112,7 +112,7 @@ local function both(tmp: string, body: function(at: string, home: string))
 end
 
 local function begun(at: string): string
-  return at .. "/" .. assert(Fs.read(at .. "/new/ctl")):match("^id (%l[%l%d]+)\nmodel\neffort\ntools own\ndir\n$")!
+  return at .. "/" .. assert(Fs.read(at .. "/clone")):match("^id (%l[%l%d]+)\nmodel\neffort\ntools own\ndir\n$")!
 end
 
 local function name_of(talk: string): string
@@ -140,9 +140,9 @@ end
 local function test_a_text_a_call_and_a_question(tmp: string)
   both(tmp, function(at: string, home: string)
     assert(Fs.read(at .. "/README") == Readmes.SERVICE)
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive confirm new")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm")
     local talk = begun(at)
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive confirm new", "nothing changed it yet")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm", "nothing changed it yet")
     local event <close> = assert(Fs.open_read(talk .. "/event"))
     local confirm <close> = assert(Fs.open_read(at .. "/confirm"))
     assert(Fs.append(talk .. "/as/ann", "look \u{1f600}"))
@@ -271,7 +271,7 @@ local function test_ctl(tmp: string)
     assert(Fs.append(talk .. "/ctl", "tools\tmachine own machine\n"))
     assert(assert(Fs.read(talk .. "/ctl")):find("\ntools machine own\n", 1, true) ~= nil)
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive confirm new")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm")
     assert(Fs.read(at .. "/archive/" .. name_of(talk) .. "/log") == "")
     assert(Fs.append(talk .. "/ctl", "tools own\n"))
     assert(Fs.append(talk .. "/cons", "wait"))

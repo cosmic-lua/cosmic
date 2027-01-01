@@ -47,7 +47,7 @@ run `mount ~/.local/state/cosmic/srv/devbox.sock /n/devbox` first.
 
 ```text
 cd /n/devbox
-{ read _ id; echo dir /home/ann/project >&0; } <> new/ctl
+{ read _ id; echo dir /home/ann/project >&0; } <> clone
 echo 'Why does the build fail?' > $id/cons
 cat $id/cons                 # the answer, as it comes
 cat */status                 # what each conversation does
