@@ -353,7 +353,8 @@ end
 
 --- Opens the volume that is mounted at `directory` once more, such as one that this program has from its parent, with its key. Close
 --- it, as one of [`Volume.open`]: the mount stays. Returns nil and a Failure if no volume is mounted there, or if it is locked.
---- It also fails for a volume that another program serves, as `cosmic machine FILE` does: its snapshots are at `/n/dump`. It fails
+--- It also fails for a volume that another program serves, as `cosmic machine FILE` does: its snapshots are at `/n/dump`, or at
+--- `/dev/machine/dump` in a machine with a name. It fails
 --- too for a snapshot of a volume that belongs to this process alone.
 ---
 --- A volume that belongs to this process alone (in memory, or opened with [`OpenOptions.exclusive`]) cannot be opened twice. For
@@ -366,7 +367,7 @@ function Volume.mounted(directory: string): (Volume.Open) | (nil, Failure)
     return alone:lend(alone.files)
   end
   if files == nil or source == nil then
-    return nil, Failure.new("no volume that this program can open is mounted here (the snapshots of a machine's disk are at /n/dump)", directory)
+    return nil, Failure.new("no volume that this program can open is mounted here (the snapshots of a machine's disk are at /n/dump, or /dev/machine/dump if it has a name)", directory)
   end
   if files.locked then return nil, Failure.system(sys.EACCES, directory) end
   local now, why = Volume.open(Mounts.first(source), { key = files.key })

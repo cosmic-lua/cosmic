@@ -247,7 +247,10 @@ Known limits:
   base64. A host that shows a part of the key, or another form of it,
   gives that to the program.
 - **The keys are not encrypted on disk.** `~/.config/cosmic/keys.db` has
-  mode 0600. Any unsandboxed program of the same user can read it.
+  mode 0600. Any unsandboxed program of the same user can read it. So is
+  it with the keys of a machine with a name, in
+  `~/.local/state/cosmic/machines/NAME/keys.db`. The names of such a
+  machine keep its programs from nothing: they have the user's rights.
 - **Hidden names keep nobody out.** `bind`, `unmount` and `mount` change
   what a program finds by a path. A program that is not sandboxed can
   still connect to a socket by its path.
