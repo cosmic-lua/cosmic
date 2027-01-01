@@ -1,4 +1,4 @@
---- The programs that run as files ([`cosmic.service.programs`]).
+--- The programs that run as files ([`cosmic.proc.srv`]).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -10,7 +10,7 @@ local Packed = require("internal.cosmic.packed")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local programs = require("internal.cosmic.programs")
-local Programs = require("cosmic.service.programs")
+local Programs = require("cosmic.proc.srv")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 

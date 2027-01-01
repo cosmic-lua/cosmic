@@ -333,7 +333,7 @@ end
 
 local handed = sys.getenv(Mounts.VARIABLE)
 if handed ~= nil then
-  -- Child processes get their own value from cosmic.child. Another program can still read this one (cosmic.service.programs).
+  -- Child processes get their own value from cosmic.child. Another program can still read this one (cosmic.proc.srv).
   assert(sys.unsetenv(Mounts.VARIABLE))
   inherit(handed)
 end

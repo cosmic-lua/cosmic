@@ -1,6 +1,6 @@
 --- The person's keys, as `cosmic agent` uses them: from the database, and in a machine from its files.
 local Directory = require("cosmic.directory")
-local Factotum = require("cosmic.service.factotum")
+local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Keys = require("cosmic.agent.keys")
