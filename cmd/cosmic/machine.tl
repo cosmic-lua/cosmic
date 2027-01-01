@@ -101,7 +101,7 @@ local FACTOTUM <const> = "/mnt/factotum"
 local KEY <const> = 32
 
 --- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
---- from here on. The volume stays open as long as this program runs. Only this program opens its file, and serves it to the
+--- from here on. Returns the volume, which stays open as long as this program runs, or nil and a Failure. Only this program opens its file, and serves it to the
 --- others ([`Offered.open`]).
 --- TODO: do so in a page or an app too, once their hosts keep the log of a database that is open `exclusive`. Until then
 --- each program there opens the file by itself.
@@ -204,7 +204,8 @@ local class Offered
     self.served[#self.served + 1] = served
   end
 
-  --- Puts the snapshots of the disk at [`DUMP`], also if a machine that this one runs in has those of its own disk there.
+  --- Puts the snapshots of the disk at [`DUMP`], also if this computer has a service with the name `dump`, whose files are then
+  --- hidden: no program of the machine can have those of its disk otherwise. Returns nil and a Failure if it cannot.
   function shows_past(self): (true) | (nil, Failure)
     local dump, why = require("cosmic.volume.srv").open(HOME)
     if dump == nil then return nil, why end

@@ -56,6 +56,25 @@ local function away(volume: Volume.Open, directory: string): MountedFiles.Files
   return files
 end
 
+--- The pieces of a large file go a few at a time, and other tasks run between them.
+local function test_other_tasks_run_while_a_large_file_goes(tmp: string)
+  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+    assert(Fs.write(tmp .. "/v/large", ("x"):rep(24000000)))
+    local gone: boolean = false
+    local turns = 0
+    local task = Poll.spawn(function()
+      assert(Fs.remove(tmp .. "/v/large"))
+      gone = true
+    end)
+    while not gone do
+      assert(Clock.sleep(0))
+      turns = turns + 1
+    end
+    assert(task:join())
+    assert(turns > 5, tostring(turns))
+  end)
+end
+
 local function test_a_program_works_in_a_volume_that_only_its_parent_opens(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_child_fake"))
   served(tmp, function(_: Volume.Open, _: volume_server.Served)

@@ -28,6 +28,9 @@ local record Change
   from?: string
 end
 
+--- An errno that [`cosmic.sys`] does not name. Linux, macOS and WASI's libc agree on it.
+local EROFS <const> = 30
+
 local record History
   type Snapshot = Snapshot
   type Change = Change
@@ -185,6 +188,7 @@ local FRESH <const> = [[
 
 --- Makes every file what it was at the snapshot `id`, after a snapshot called `name` of what is there now, which it returns.
 function History.restore(files: VolumeFiles, id: integer, name: string): (Snapshot) | (nil, Failure)
+  if files.snapshot ~= nil then return nil, Failure.system(EROFS) end
   local db = files.db
   local before: Snapshot? = nil
   local done, failed = db:transact(function(): (true) | (nil, Failure)
@@ -238,7 +242,7 @@ function History.restore(files: VolumeFiles, id: integer, name: string): (Snapsh
 end
 
 --- Makes views of `db` that show the tables `file` and `piece` as they were at the snapshot `id`, with `ending` at the end of
---- their names.
+--- their names. Returns nil and a Failure if there is no such snapshot, or if the database refuses them.
 local function views_of(db: Files, id: integer, ending: string): (true) | (nil, Failure)
   local there, absent = known(db, id)
   if not there then return nil, absent end
@@ -264,8 +268,8 @@ end
 --- How many snapshots were opened by [`History.beside`].
 local besides = 0
 
---- Returns the files of the snapshot `id` of `files`, read by the same connection, for a volume that no other can open. End
---- with [`History.leave`].
+--- Returns the files of the snapshot `id` of `files`, which the connection of `files` reads: no other connection can open that
+--- volume. End with [`History.leave`]. Returns nil and a Failure if there is no such snapshot, or if the database refuses the views.
 function History.beside(files: VolumeFiles, id: integer): (VolumeFiles) | (nil, Failure)
   besides = besides + 1
   local ending = "_" .. tostring(besides)
@@ -274,7 +278,7 @@ function History.beside(files: VolumeFiles, id: integer): (VolumeFiles) | (nil, 
   return volume_files.new(files.db, files.device ~ (id << 40), nil, nil, id, nil, ending)
 end
 
---- Removes the views of `files`, which [`History.beside`] returned.
+--- Removes the views of `files`, which [`History.beside`] returned. Returns nil and a Failure if the database refuses that.
 function History.leave(files: VolumeFiles): (true) | (nil, Failure)
   return files.db:exec(("DROP VIEW file%s; DROP VIEW piece%s"):format(files.views, files.views))
 end

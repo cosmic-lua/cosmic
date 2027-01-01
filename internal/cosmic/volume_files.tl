@@ -12,6 +12,7 @@ local Mounts = require("internal.cosmic.mounts")
 local Socket = require("internal.cosmic.socket")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Waits = require("internal.cosmic.waits")
 
 --- `path` is NULL for a file that has no name any more and may still be open. A file's bytes are in pieces of
 --- [`PIECE`] bytes: piece N of file F has the id F * 2^24 + N. The last piece holds what there is, and one that is
@@ -123,6 +124,9 @@ local UNNAMED_FOR <const> = 10000000000
 --- its journal: a page's disk has room for a short one (`ROOM` in core/wasm/host.mjs).
 local SWEPT_AT_ONCE <const>: {integer} = { 256, 16, 1 }
 
+--- How many pieces at most one transaction deletes if other programs have the volume from this one, and wait meanwhile.
+local SWEPT_BETWEEN <const> = 32
+
 --- The `changed` of a file of which some pieces are deleted already: nobody can read it any more. Statements below have it as it is.
 local GOING <const> = -1
 
@@ -222,6 +226,8 @@ local class VolumeFiles is MountedFiles.Files
   --- What the names of the views end with by which `db`, the connection of today's volume, shows the snapshot
   --- ([`History.beside`]); "" for tables, or for a connection of its own.
   views: string
+  --- What [`VolumeFiles.reads`] made of each statement.
+  statements: mut {string: string}
   --- The key that its database is encrypted with, for a program or a volume that opens it again.
   mut key: string?
   --- Whether it stands for an encrypted volume whose key this program was not given: nothing in it is found, and EACCES
@@ -239,15 +245,14 @@ local class VolumeFiles is MountedFiles.Files
   --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
   claims: mut {integer: integer}
 
-  --- Returns the statement `sql`, which reads, for the tables or the views of this volume.
+  --- Returns the statement `sql` with the names of the tables or the views of this volume in place of `@file` and `@piece`.
   function reads(self, sql: string): string
-    if self.views == "" then return sql end
-    return (sql:gsub("(%u+) (%l+)( ?%l?)%f[%W]", function(word: string, name: string, other: string): string?
-      if (word ~= "FROM" and word ~= "JOIN") or (name ~= "file" and name ~= "piece") then
-        return nil
-      end
-      return word .. " " .. name .. self.views .. (if other:find("%l") ~= nil then other else " AS " .. name .. other end)
-    end))
+    local named = self.statements[sql]
+    if named == nil then
+      named = (sql:gsub("@(%l+)", "%1" .. self.views))
+      self.statements[sql] = named
+    end
+    return named
   end
 
   --- Runs `work` in one transaction. It returns nothing where it is done, and why and an errno where it is refused.
@@ -285,8 +290,8 @@ local class VolumeFiles is MountedFiles.Files
       for id, whole in pairs(ids) do
         -- Each name that comes to a directory or goes changes its own time; a write to a file there changes the file's.
         local row, row_why = self.db:one(self:reads(
-          "SELECT path, changed, (SELECT coalesce(sum(f.changed & 0xffffffff), 0) FROM file f WHERE ?2 AND f.kind <> 'dir' " ..
-            "AND f.directory = CASE d.path WHEN '/' THEN '/' ELSE d.path || '/' END) FROM file d WHERE id = ?1"), { id, if whole then 1 else 0 end })
+          "SELECT path, changed, (SELECT coalesce(sum(f.changed & 0xffffffff), 0) FROM @file f WHERE ?2 AND f.kind <> 'dir' " ..
+            "AND f.directory = CASE d.path WHEN '/' THEN '/' ELSE d.path || '/' END) FROM @file d WHERE id = ?1"), { id, if whole then 1 else 0 end })
         if row == nil and row_why ~= nil then return nil, row_why end
         local name = if row ~= nil then row:as_text(1) else nil end
         if row == nil or name == nil then
@@ -305,7 +310,7 @@ local class VolumeFiles is MountedFiles.Files
   function find(self, path: string): (Node) | (nil, string, integer, boolean?)
     local lost, errno = refused(if self.locked then sys.EACCES else sys.ENOENT end)
     if not self.locked then
-      local row, why = self.db:one(self:reads("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE path = ?1"), { path })
+      local row, why = self.db:one(self:reads("SELECT id, path, kind, mode, size, modified, changed, target FROM @file WHERE path = ?1"), { path })
       if row ~= nil then return node_of(row) end
       if why ~= nil then lost, errno = broken(why) end
     end
@@ -314,7 +319,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- The file `id`, which may have lost its name; ENOENT where it is gone for good.
   function held(self, id: integer): (Node) | (nil, string, integer)
-    local row, why = self.db:one(self:reads("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE id = ?1 AND changed <> ?2"), { id, GOING })
+    local row, why = self.db:one(self:reads("SELECT id, path, kind, mode, size, modified, changed, target FROM @file WHERE id = ?1 AND changed <> ?2"), { id, GOING })
     if row ~= nil then return node_of(row) end
     if why ~= nil then return nil, broken(why) end
     return nil, refused(sys.ENOENT)
@@ -344,7 +349,7 @@ local class VolumeFiles is MountedFiles.Files
   --- The names in the directory `path` and what each is.
   function list(self, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
     local prefix = joined(path, "")
-    local rows, why = self.db:rows(self:reads("SELECT CAST(path AS BLOB), kind FROM file WHERE directory = ?1"), { prefix })
+    local rows, why = self.db:rows(self:reads("SELECT CAST(path AS BLOB), kind FROM @file WHERE directory = ?1"), { prefix })
     if rows == nil then return nil, broken(why) end
     local names: mut {string: sys.Kind} = {}
     for _, row in ipairs(rows) do
@@ -477,7 +482,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Deletes `most` pieces at most of the files `ids` from the one at `first` on, in one transaction, and each file that has none
   --- left. Returns the place of the next to go on with. A file that did not lose its name before `before` is left alone, and so is
-  --- one that a program has told that it has open, but for one that is half gone.
+  --- one that this program has open, or that another has told that it has open, but for one that is half gone.
   function delete_some(self, ids: {integer}, before: integer, first: integer, most: integer): (integer) | (nil, Failure)
     local db = self.db
     local deleted: mut {integer} = {}
@@ -486,7 +491,7 @@ local class VolumeFiles is MountedFiles.Files
       local left = most
       while left > 0 and at <= #ids do
         local id = ids[at]!
-        if self:claimed(id) then
+        if self.opens[id] ~= nil or self:claimed(id) then
           local whole, _, _ = self:held(id)
           if whole ~= nil then
             at = at + 1
@@ -538,8 +543,15 @@ local class VolumeFiles is MountedFiles.Files
     end
     local first, try = 1, 1
     while first <= #ids do
+      -- The programs that have the volume from this one ask meanwhile. The volume can be closed after that.
+      local give_way = Waits.give_way
+      if self.served ~= nil and give_way ~= nil then
+        give_way()
+        if self.served == nil then return end
+      end
       -- A volume in memory has no journal on a disk.
       local most = if self.log == nil then math.maxinteger else SWEPT_AT_ONCE[try] end
+      if most ~= nil and self.served ~= nil then most = math.min(most, SWEPT_BETWEEN) end
       if most == nil then return end
       local next_one, why = self:delete_some(ids, before, first, most)
       if next_one ~= nil then
@@ -669,7 +681,7 @@ local class VolumeFiles is MountedFiles.Files
     local base = id << PIECE_BITS
     local final = math.min(first + (at % PIECE + count - 1) // PIECE, (1 << PIECE_BITS) - 1)
     local rows, why = self.db:rows(
-      self:reads("SELECT size, piece.id, bytes FROM file LEFT JOIN piece ON piece.id BETWEEN ?2 AND ?3 WHERE file.id = ?1 AND changed <> -1 ORDER BY piece.id"),
+      self:reads("SELECT size, piece.id, bytes FROM @file file LEFT JOIN @piece piece ON piece.id BETWEEN ?2 AND ?3 WHERE file.id = ?1 AND changed <> -1 ORDER BY piece.id"),
       { id, base + first, base + final })
     if rows == nil then return nil, broken(why) end
     local head = rows[1]
@@ -709,7 +721,7 @@ local class VolumeFiles is MountedFiles.Files
     -- One statement, so what it reads is of one moment. A zero as the last byte comes first, as SQLite runs the parts of a
     -- UNION ALL in order, and gives the file its size: the pieces go over it, and one that is missing is a hole.
     local put, why = self.db:write_rows(fd,
-      self:reads("SELECT size - 1, x'00' FROM file WHERE id = ?1 AND size > 0 AND changed <> -1 UNION ALL SELECT (id - ?2) * ?4, bytes FROM piece WHERE id BETWEEN ?2 AND ?3 AND EXISTS (SELECT 1 FROM file WHERE id = ?1 AND changed <> -1)"),
+      self:reads("SELECT size - 1, x'00' FROM @file WHERE id = ?1 AND size > 0 AND changed <> -1 UNION ALL SELECT (id - ?2) * ?4, bytes FROM @piece WHERE id BETWEEN ?2 AND ?3 AND EXISTS (SELECT 1 FROM @file WHERE id = ?1 AND changed <> -1)"),
       { id, base, base + (1 << PIECE_BITS) - 1, PIECE })
     if put then return true end
     if why.kind == "system" then return nil, refused(why.errno) end
@@ -866,7 +878,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string, views?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", locked = false, placeholder = false, whole = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

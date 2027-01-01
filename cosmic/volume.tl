@@ -66,6 +66,7 @@
 --- other programs. They are empty and can be removed once no program has the volume open. The database has two
 --- tables: `file` holds one row per file with its `path`, and `piece` holds the file bytes in 16 KiB rows.
 
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
@@ -92,8 +93,18 @@ local class Open
   files: volume_files.VolumeFiles
   --- Whether the volume is closed.
   mut closed: boolean
-  --- Whether another object has the database too, and closes it.
-  borrows: boolean
+  --- The volume whose database this one uses, and which closes it; nil for one that has its own.
+  owner?: Open
+  --- The open volumes that use the database of this one.
+  lent: mut {Open: boolean}
+
+  --- Returns a volume of `files` that uses the database of this one, and ends with it at the latest.
+  function lend(self, files: volume_files.VolumeFiles): Open
+    local owner = self.owner or self
+    local volume: Open = { files = files, closed = false, owner = owner, lent = {} }
+    owner.lent[volume] = true
+    return volume
+  end
 
   --- Mounts the volume's root at `directory`, an absolute path, for this process. The parent directory must exist.
   --- `directory` itself does not need to exist; if it does, it is hidden while the volume is mounted. A volume can be
@@ -134,7 +145,8 @@ local class Open
   end
 
   --- Restores every file to its state at snapshot `id` in one transaction. Takes and returns a snapshot first, so
-  --- restoring that snapshot undoes this restore. Open files stay open to the bytes they have at the time.
+  --- restoring that snapshot undoes this restore. Fails with EROFS on a volume that [`Open.at`] returned. Open
+  --- files stay open to the bytes they have at the time.
   function restore(self, id: integer): (Volume.Snapshot) | (nil, Failure)
     return volume_history.restore(self.files, id, "before a return to snapshot " .. tostring(id))
   end
@@ -145,15 +157,16 @@ local class Open
   end
 
   --- Returns the volume as it was at snapshot `id`, which you can mount beside the current volume to read. Any write
-  --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. That of a volume in memory, or
-  --- of one opened with [`OpenOptions.exclusive`], can be read until this volume is closed, and by this process alone.
+  --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. If this volume is in
+  --- memory, or was opened with [`OpenOptions.exclusive`], its close closes the returned volume too, and only this process can
+  --- read that.
   function at(self, id: integer): (Volume.Open) | (nil, Failure)
     local source = self.files.source
     if source == nil then
       if self.closed then return nil, Failure.new("the volume is closed") end
       local files, missing = volume_history.beside(self.files, id)
       if files == nil then return nil, missing end
-      return { files = files, closed = false, borrows = true }
+      return self:lend(files)
     end
     local key = self.files.key
     local db, why = Sqlite.open(Mounts.first(source), { writable = true, schema = volume_files.Files, key = key })
@@ -165,7 +178,7 @@ local class Open
     end
     -- Give the snapshot a distinct device number so its files are not mistaken for today's, whatever number they
     -- share.
-    return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id, key), closed = false, borrows = false }
+    return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id, key), closed = false, owner = nil, lent = {} }
   end
 
   --- Writes a copy of the whole volume, including its snapshots, to the new file `path`, as of one moment
@@ -180,11 +193,19 @@ local class Open
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
-    if self.borrows and self.files.snapshot == nil then return true end
+    local owner = self.owner
+    if owner ~= nil then
+      owner.lent[self] = nil
+      -- The mounts and the open files of today are the owner's.
+      if self.files == owner.files then return true end
+    end
+    for volume in pairs(self.lent) do
+      local _, _ = volume:close()
+    end
     volume_calls.close(self.files)
     local _ = volume_calls.unmount(self.files)
     self.files.key = nil
-    if self.borrows then return volume_history.leave(self.files) end
+    if owner ~= nil then return volume_history.leave(self.files) end
     return self.files.db:close()
   end
 
@@ -226,26 +247,18 @@ local function volume_of(db: volume_files.Files, path: string?, log: string?, de
     local _, _ = db:close()
     return nil, why
   end
-  local volume: Open = { files = files, closed = false, borrows = false }
+  local volume: Open = { files = files, closed = false, owner = nil, lent = {} }
   if path == nil then own[files] = volume end
   return volume
 end
 
---- Opens the volume in the database file `path`, creating it if it does not exist. Refuses a database used for
---- anything else. `opts.key` encrypts a new volume, and opens one that was made with that key. An encrypted volume
---- fails with [`Sqlite.NOTADB`] without its key or with another key. So does a key for a volume that is not encrypted.
-function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (nil, Failure)
-  local key = if opts ~= nil then opts.key else nil end
-  local alone = opts ~= nil and opts.exclusive == true
+--- Opens the volume at `path` once, for this process alone if `alone`. Returns nil and a Failure if it cannot, and then has nothing
+--- open.
+local function opened_once(path: string, key: string?, alone: boolean): (Open) | (nil, Failure)
   local opened, why = Sqlite.open(path, {
-    writable = true, exclusive = alone, schema = volume_files.Files, key = key, busy_timeout_ns = if alone then TAKEN else nil end,
+    writable = true, exclusive = alone, schema = volume_files.Files, key = key, busy_timeout_ns = if alone then 0 else nil end,
   })
-  if opened == nil then
-    if alone and why.code == Sqlite.BUSY then
-      return nil, Failure.coded("another program has the volume open", Sqlite.BUSY, nil, nil, path)
-    end
-    return nil, why
-  end
+  if opened == nil then return nil, why end
   local db = opened
   local function refused(trouble: Failure): (nil, Failure)
     local _, _ = db:close()
@@ -274,6 +287,27 @@ function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (
   return volume_of(db, if alone then nil else named end, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff), key)
 end
 
+--- Opens the volume in the database file `path`, creating it if it does not exist. Refuses a database used for
+--- anything else. `opts.key` encrypts a new volume, and opens one that was made with that key. An encrypted volume
+--- fails with [`Sqlite.NOTADB`] without its key or with another key. So does a key for a volume that is not encrypted.
+function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (nil, Failure)
+  local key = if opts ~= nil then opts.key else nil end
+  local alone = opts ~= nil and opts.exclusive == true
+  local last = Clock.monotonic_ns() + TAKEN
+  while true do
+    local volume, why = opened_once(path, key, alone)
+    if volume ~= nil then return volume end
+    if not alone or why.code ~= Sqlite.BUSY then return nil, why end
+    if Clock.monotonic_ns() >= last then
+      return nil, Failure.coded("another program has the volume open", Sqlite.BUSY, nil, nil, path)
+    end
+    -- Two programs that open it at once can each have a lock that the other needs. Each lets go of its lock, and the waits
+    -- differ, so that one of them gets both.
+    local slept, unslept = Clock.sleep(Clock.ms(math.random(5, 50)))
+    if slept == nil then return nil, unslept end
+  end
+end
+
 --- Returns a new in-memory volume that is discarded when closed.
 function Volume.memory(): (Volume.Open) | (nil, Failure)
   local db, why = Sqlite.memory({ schema = volume_files.Files })
@@ -284,6 +318,8 @@ end
 
 --- Opens the volume that is mounted at `directory` once more, such as one that this program has from its parent, with its key. Close
 --- it, as one of [`Volume.open`]: the mount stays. Returns nil and a Failure if no volume is mounted there, or if it is locked.
+--- It also fails for a volume that another program serves, as `cosmic machine FILE` does: its snapshots are at `/n/dump`. So it
+--- does for a snapshot of a volume that belongs to this process alone.
 ---
 --- A volume that belongs to this process alone (in memory, or opened with [`OpenOptions.exclusive`]) cannot be opened twice. For
 --- one of those, the volume returned uses the open one, and ends with it.
@@ -292,10 +328,10 @@ function Volume.mounted(directory: string): (Volume.Open) | (nil, Failure)
   local source = if files ~= nil then files.source else nil end
   local alone = if files ~= nil then own[files] else nil end
   if alone ~= nil and not alone.closed then
-    return { files = alone.files, closed = false, borrows = true }
+    return alone:lend(alone.files)
   end
   if files == nil or source == nil then
-    return nil, Failure.new("no volume with a file of its own is mounted here", directory)
+    return nil, Failure.new("no volume that this program can open is mounted here (those of a machine's disk are at /n/dump)", directory)
   end
   if files.locked then return nil, Failure.system(sys.EACCES, directory) end
   local now, why = Volume.open(Mounts.first(source), { key = files.key })
@@ -365,7 +401,7 @@ local function inherit(text: string)
       -- A volume's file can lie inside another volume that is locked.
       if opened == nil and not bare and not locked then error(why) end
       locked = locked or opened == nil
-      volume = opened or { files = volume_files.locked(path, id), closed = false, borrows = false }
+      volume = opened or { files = volume_files.locked(path, id), closed = false, owner = nil, lent = {} }
       if opened ~= nil and id ~= nil then
         local past = assert(volume:at(id))
         assert(volume:close())

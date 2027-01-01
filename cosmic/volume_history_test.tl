@@ -221,8 +221,17 @@ local function test_a_snapshot_of_a_volume_of_this_process_alone(tmp: string)
     assert(same:close())
     local none, missing = volume:at(two + 1)
     assert(none == nil and missing.message:find("no snapshot", 1, true) ~= nil, tostring(missing))
+    -- The close of the volume closes what reads its database, and the mount of that goes.
+    local left, twice = assert(volume:at(one)), assert(Volume.mounted(home))
+    local unused = assert(twice:at(two))
+    assert(left:mount(old))
+    local kept, refused = left:restore(two)
+    assert(kept == nil and refused.errno == 30, tostring(refused))
+    assert(tree(old) == first and tree(home) == third)
     assert(volume:close())
-    assert(Volume.mounted(home) == nil and volume:at(one) == nil)
+    assert(Fs.stat(old) == nil)
+    assert(left:close() and unused:close() and twice:close())
+    assert(Volume.mounted(home) == nil and volume:at(one) == nil and twice:at(one) == nil)
   end
 end
 
