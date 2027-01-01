@@ -65,7 +65,7 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
     usage {model, input, output, cache_read, cache_write, cost_usd, context}
                                      what the answer used of one model, in tokens and in dollars at the list price,
                                      and how many tokens the model can hold. What is not known is left out. An
-                                     answer that used more models has a line for each. One that was stopped can
+                                     answer that used more models has a line for each. One that ended early can
                                      have none
     end {why}                        the answer is over. `why` is there only if it failed or was stopped
 %s
@@ -94,12 +94,13 @@ local MODELS <const> = [[
 A conversation can change to another model of the same service, or from one model with an API to another.
 
 A model with an API has the tools of `machine` or none, and works in `dir`. Its answer ends if this service ends, or the
-program that has `ID/loop`. An agent service works on.
+program that has `ID/loop`. An agent service works on. With `machine`, the calls of an agent service work in the folder of
+the program that has `ID/loop`, and not in `dir`.
 
 A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands
 behind one that does. The model gets it after the call that runs, and the calls after that one are left out. The answer to
-the text before it ends there, and what the agent says from then on is the answer to the new text. A text that the model
-never got is in `log` and not in `body`.
+the text before it ends there, and what the agent says from then on is the answer to the new text, with the settings of
+the answer before it. A text that the model never got is in `log` and not in `body`.
 ]]
 
 Readmes.CONVERSATIONS = [[
