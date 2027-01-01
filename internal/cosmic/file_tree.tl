@@ -91,7 +91,9 @@ local class Bytes
 
   --- At most `count` bytes from `at` on; "" at the end.
   function read(self, at: integer, count: integer): string
-    return self:whole():sub(at + 1, at + count)
+    local text = self:whole()
+    -- `sub` would copy all of it.
+    return if at == 0 and count >= #text then text else text:sub(at + 1, at + count) end
   end
 
   --- Whether `count` bytes at `at` end within `most`.

@@ -1,6 +1,7 @@
 --- The user names that a program puts in the 9P that it passes on.
 
 local ninep = require("internal.cosmic.ninep")
+local ninep_parts = require("internal.cosmic.ninep_parts")
 local ninep_user = require("internal.cosmic.ninep_user")
 
 --- Returns what goes on of `text`, which comes in pieces of `size` bytes; nil if it is refused.
@@ -35,6 +36,17 @@ local function test_each_message_that_names_a_user_has_the_name_of_the_host()
   local wanted = version .. attach("page-1", 0xffffffff) .. write .. auth("page-1", "\xff\xff\xff\xff") .. old("page-1") .. attach("page-1", 0xffffffff) .. write
   for _, size in ipairs({ 1, 6, 50, #said }) do
     assert(passed(said, size) == wanted, tostring(size))
+  end
+end
+
+--- A client can begin with a limit of what it has, and names its user after that.
+local function test_a_limit_goes_on_and_hides_no_user()
+  local function attach(user: string, number: integer): string
+    return ninep.encode(ninep.Tattach, 2, { 1, ninep.NOFID, user, "", number })
+  end
+  local limits = ninep_parts.limit({ "/notes" }) .. ninep_parts.limit({ "/notes/a", "/notes/b" })
+  for _, size in ipairs({ 1, 9, 1000 }) do
+    assert(passed(limits .. attach("root", 0), size) == limits .. attach("page-1", 0xffffffff), tostring(size))
   end
 end
 
