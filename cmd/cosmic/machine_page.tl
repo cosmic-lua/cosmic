@@ -2,6 +2,7 @@
 --- this computer to it as WebSockets. One more socket, `computer`, is a machine of this process itself.
 --- doc/guides/host.md describes the protocol. The page also gets the services that `--service` names, in 9P2000.L.
 
+local configuration = require("internal.cosmic.configuration")
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Defer = require("cosmic.defer")
@@ -305,10 +306,7 @@ end
 
 --- Returns the file with the keys that can sign in, or nil if `env` has no home folder.
 function machine_page.keys(env: function(string): string?): string?
-  local base = env("XDG_CONFIG_HOME") or ""
-  if base:sub(1, 1) == "/" then return base .. "/cosmic/page-keys" end
-  local home = env("HOME") or ""
-  return if home:sub(1, 1) == "/" then home .. "/.config/cosmic/page-keys" else nil end
+  return configuration.path(env, "page-keys")
 end
 
 --- Serves the page of `site` and the sockets of this process at `port` until a signal arrives. `keys` is the file with
