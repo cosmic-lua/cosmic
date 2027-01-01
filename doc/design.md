@@ -299,12 +299,12 @@ calls cannot wait for a task, so they have a connection of their own. The
 program that serves must not hold its thread at a lock, as `db:exec` does:
 the other program lets go of it by a message that only a task here can
 take. `db:run` and `db:transact` let the tasks run.
-On a computer, `cosmic machine FILE` opens its disk `exclusive` and
-gives it to its programs so, and no program gets its key. It also serves
+`cosmic machine FILE` opens its disk `exclusive` and
+gives it to its programs so, in a page and in an app too, and no
+program gets its key. It also serves
 the snapshots of the disk at `/n/dump`, because no other program can open
 them: views in the same connection show each one
-([`internal/cosmic/volume_history.tl`]). In a page and in an app, each
-program still opens the disk by itself. An `ATTACH` needs a
+([`internal/cosmic/volume_history.tl`]). An `ATTACH` needs a
 whole path where tasks write meanwhile, as the current directory is asked
 for on the tasks' connection. Only
 a program that opens a database there with `exclusive` can have a
