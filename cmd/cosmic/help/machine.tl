@@ -39,8 +39,7 @@
 --- and output, until a signal arrives. A client can start any program with the rights of this user. To limit a client, run
 --- this command in `cosmic sandbox` or in a container. The socket file has mode 0600.
 ---
---- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. The page can then
---- connect to each `--socket`, and to one more, `computer`, where this command serves a machine. It prints the address
+--- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
 ---
 --- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]) at `/n/NAME`, and may be repeated.
@@ -63,14 +62,14 @@ local command: Flags.Command = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
-    { line = "--page 8100", about = "give the page of use.cosmic.as a machine of this computer" },
+    { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
     { line = "home.db --socket computer.sock", about = "let the programs connect to that socket" },
   },
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
     ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
-    ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },
+    ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },
     ["--socket"] = { value = "path", about = "a Unix socket for the programs, or a folder of them (repeatable)" },

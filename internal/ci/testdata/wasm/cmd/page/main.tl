@@ -816,26 +816,19 @@ local function linked(): integer
   return 0
 end
 
---- The Unix sockets that the page gives by core/wasm/sockets.mjs.
+--- The Unix sockets that the page offers, and a link to one.
 local function sockets(): integer
-  assert(Fs.symlink("/run/computer/home/ann/my build.sock", "/run/build.sock"))
-  local names: mut {string} = {}
-  for name, path in pairs(Machine.sockets()) do
-    names[#names + 1] = name .. " at " .. path
-  end
-  table.sort(names)
-  print("sockets " .. table.concat(names, ", "))
+  assert(Fs.symlink("/run/echo.sock", "/run/build.sock"))
   print("a file of the kind " .. assert(Fs.stat("/run/echo.sock")).kind .. ", " .. assert(Fs.stat("/run/build.sock")).kind)
   print("echo " .. asks("/run/echo.sock"))
   print("a link " .. asks("/run/build.sock") .. ", " .. asks("/run/../run/build.sock"))
   print("read as a file " .. assert(Fs.read("/run/build.sock")))
-  print("none there " .. asks("/run/computer/none") .. ", " .. asks("/run/none.sock"))
+  print("none there " .. asks("/run/none.sock"))
   assert(sys.chdir("/run"))
-  print("beneath " .. asks("echo.sock") .. ", " .. asks("computer/home/../home/ann/my build.sock") .. ", " .. asks("computer/none/../home/ann/my build.sock"))
+  print("beneath " .. asks("echo.sock"))
   local file <close> = assert(Fs.open_write("/run/echo.sock"))
   print("written as a file " .. tostring(file:write("more")!))
   print("broken off " .. asks("/run/broken.sock"))
-  print("listed " .. tostring(#assert(Fs.list("/run/computer"))))
   return 0
 end
 

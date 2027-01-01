@@ -263,7 +263,7 @@ local command: Flags.Command = {
     chat = { about = "start a conversation, one prompt per line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
-    bridge = { moved = "`cosmic machine --page 8100` gives the page of use.cosmic.as the Claude Code of this computer" },
+    bridge = { moved = "`cosmic agent serve` and `cosmic machine --page 8100 --service claude` give the page of use.cosmic.as the Claude Code of this computer" },
     serve = { about = "give the Claude Code of this computer to other programs as files, and with --port to your tailnet",
       usage = "[--port <port>]", spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 },
         about = "offer it at this port to the other machines of the tailnet too; who can connect uses your Claude account and your rights here" } } },

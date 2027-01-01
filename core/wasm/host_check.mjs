@@ -21,7 +21,6 @@ import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedF
 import {Disk} from './disk.mjs';
 import {Keys, Signer} from './keys.mjs';
 import {offerServices} from './services.mjs';
-import {offerSockets} from './sockets.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -859,46 +858,26 @@ async function offered() {
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
 }
 
-/** A program has the sockets of the page's host as files, and through the socket `computer` each other one of that computer. */
+/** A program has the Unix sockets that the page offers, also as files. */
 async function sockets() {
   const said = [], told = [], opened = [];
-  // Plays the host. What it is sent for `echo` comes back once, and the computer has one socket.
-  class Host_ {
-    static OPEN = 1;
-    // As in a browser, what was sent is gone a little later, with no event.
-    get bufferedAmount() { return performance.now() < this.gone ? 1 : 0; }
-    constructor(url) { Object.assign(this, {url, readyState: 0, gone: 0}); opened.push(url); setTimeout(() => { this.readyState = 1; this.onopen(); if (url.endsWith('echo')) this.gives('hello'), this.gives(''); if (url.endsWith('broken')) this.gives('part'), setTimeout(() => this.close(), 10); }, 5); }
-    gives(text) { setTimeout(() => this.onmessage({data: new Uint8Array(Buffer.from(text)).buffer}), 5); }
-    // In two parts, as a line may come.
-    tells(event) { const line = `${JSON.stringify({id: 'socket', ...event})}\n`; this.gives(line.slice(0, 9)); this.gives(line.slice(9)); }
-    close() { if (this.readyState === 3) return; this.readyState = 3; setTimeout(() => this.onclose({wasClean: true}), 5); }
-    send(bytes) {
-      this.gone = performance.now() + 5;
-      if (!this.url.endsWith('computer')) return;
-      const {id, connect, input, eof} = JSON.parse(Buffer.from(bytes));
-      assert.equal(id, 'socket');
-      if (connect === '/home/ann/my build.sock') { this.tells({output: Buffer.from('built').toString('base64'), fd: 1}); this.tells({eof: true}); }
-      else if (connect) { this.tells({error: `${connect}: ENOENT`}); this.tells({exit: 1}); }
-      if (input) told.push(`${Buffer.from(input, 'base64')}`);
-      if (eof) { told.push('eof'); this.tells({exit: 0}); }
-    }
-  }
-  const before = [globalThis.WebSocket, globalThis.location];
-  Object.assign(globalThis, {WebSocket: Host_, location: {href: 'http://localhost:8100/worker.js'}});
-  try {
-    const host = new Host({workers, args: ['page', 'sockets'], out: (fd, bytes) => said.push(bytes)});
-    offerSockets(host, ['computer', 'echo', 'gone']);
-    offerSockets(host, []);
-    assert.deepEqual([...host.nodes.keys()].filter(path => path.startsWith('/run/')), []);
-    // As after a resume, with other sockets.
-    offerSockets(host, ['broken', 'computer', 'echo']);
-    assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
-    assert.equal(Buffer.concat(said).toString(), 'sockets broken at /run/broken.sock, build at /run/build.sock, computer at /run/computer.sock, echo at /run/echo.sock\na file of the kind socket, socket\necho hello\n' +
-      'a link built, built\nread as a file built\nunix:/run/computer/none: /none: ENOENT\nnone there ECONNRESET, ENOENT\nbeneath hello, built, built\nwritten as a file true\nunix:/run/broken.sock: the connection failed\nbroken off part, then ECONNRESET\nlisted 0\n');
-    assert.deepEqual(opened, ['echo', 'computer', 'computer', 'computer', 'computer', 'echo', 'computer', 'computer', 'echo', 'broken'].map(name => `ws://localhost:8100/sockets/${name}`));
-    // The computer has all that a program wrote before it closed.
-    assert.deepEqual(told.slice(0, 5), ['word', 'eof', 'word', 'eof', 'eof']);
-  } finally { [globalThis.WebSocket, globalThis.location] = before; }
+  // `echo` says hello and ends, unless a program only writes, and `broken` breaks off after a part.
+  const talks = (url, stream) => {
+    opened.push(url);
+    setTimeout(() => {
+      stream.opened();
+      if (url.startsWith('talks:broken')) { stream.push(Buffer.from('part')); setTimeout(() => stream.fail('it is gone'), 10); }
+      else if (!url.endsWith('?w')) { stream.push(Buffer.from('hello')); stream.end(); }
+    }, 5);
+    return {write(bytes) { told.push(`${Buffer.from(bytes)}`); }, close() {}, unsent: () => 0};
+  };
+  const host = new Host({workers, args: ['page', 'sockets'], schemes: {talks}, out: (fd, bytes) => said.push(bytes)});
+  for (const name of ['echo', 'broken']) host.offer_socket(`/run/${name}.sock`, `talks:${name}`);
+  assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
+  assert.equal(Buffer.concat(said).toString(), 'a file of the kind socket, socket\necho hello\na link hello, hello\nread as a file hello\nnone there ENOENT\nbeneath hello\nwritten as a file true\n' +
+    'unix:/run/broken.sock: it is gone\nbroken off part, then ECONNRESET\n');
+  assert.deepEqual(opened.map(url => url.replace(/\?.*$/, '')), [...Array(6).fill('talks:echo'), 'talks:broken']);
+  assert.ok(told.includes('more'), told.join());
 }
 
 /** A program has the services of the page's host in /srv, and so at /n. Here each leads to a port of the page. */
@@ -909,7 +888,7 @@ async function services() {
     bufferedAmount = 0;
     constructor(url) {
       Object.assign(this, {url, readyState: 0}); opened.push(url);
-      const stream = {opened() {}, push: bytes => this.onmessage({data: bytes.slice().buffer}), finish() {}, end: () => this.close(), fail: () => this.close()};
+      const stream = {opened() {}, push: bytes => this.onmessage({data: bytes.slice().buffer}), end: () => this.close(), fail: () => this.close()};
       setTimeout(() => { this.readyState = 1; this.to = host.connect(564, stream); this.onopen(); }, 5);
     }
     send(bytes) { this.to.write(bytes); }
