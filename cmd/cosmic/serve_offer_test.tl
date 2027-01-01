@@ -1,6 +1,6 @@
---- [`cmd.cosmic.agent_serve`]: the offer, on a stand-in for a tailnet.
+--- [`cmd.cosmic.serve_offer`]: the offer, on a stand-in for a tailnet.
 
-local AgentServe = require("cmd.cosmic.agent_serve")
+local ServeOffer = require("cmd.cosmic.serve_offer")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
@@ -47,7 +47,7 @@ local function test_the_offer_stays(tmp: string)
         local offers <close> = Offers.new(Offers.daemon(connect), tmp)
         local said: mut {string} = {}
         local keeper = Poll.spawn(function()
-          AgentServe.keep(connect, offers, { name = "claude", port = port, every = Clock.ms(1),
+          ServeOffer.keep(connect, offers, { name = "claude", port = port, every = Clock.ms(1),
             say = function(line: string) said[#said + 1] = line end })
         end)
         local function wait_for(words: string)

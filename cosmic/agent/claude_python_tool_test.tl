@@ -67,7 +67,7 @@ local function words_of(name: string): {string}
   if name == "python" then
     return { assert(Proc.find("python3")), assert(Fs.absolute("doc/guides/claude.py")) }
   end
-  return { assert(Proc.executable()), "-e", 'assert(require("cosmic.agent.claude_code.srv").run())' }
+  return { assert(Proc.executable()), "serve", "claude" }
 end
 
 --- Runs `body` with the files of the service `name`, whose home folder is `home`. `killed` ends it by SIGKILL.

@@ -2,9 +2,9 @@
 --- Commands of this computer as files, for the programs of another one or of a machine: a program starts a command, writes
 --- to it and reads from it with the calls that it uses for any file. The names are those of `cmd` in Inferno.
 ---
----     assert(Commands.run("cmd"))
+---     cosmic serve cmd
 ---
---- serves them at [`Service.socket`] of `cmd` until a signal ends the program. [`Commands.open`] gives the same files as a
+--- serves them at [`Service.socket`] of `cmd` until a signal ends it. [`Commands.open`] gives the same files as a
 --- part for [`cosmic.directory`]. Whoever can open them can run any command, with the rights of the program that serves
 --- them.
 ---
@@ -327,12 +327,6 @@ function Commands.open(): Service.At
       close = function() command:close() end,
     }
   end)
-end
-
---- Serves the commands of this computer as the service `name` until a signal comes ([`Service.run`]). They end with it.
---- @entry a program that gives out the commands of its computer
-function Commands.run(name: string): (true) | (nil, Failure)
-  return Service.run(name, Commands.open)
 end
 
 return Commands

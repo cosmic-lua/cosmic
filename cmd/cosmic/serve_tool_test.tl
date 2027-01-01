@@ -1,4 +1,4 @@
---- The command `cosmic agent serve`.
+--- The command `cosmic serve`.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -10,18 +10,18 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
 --- What the command loads, which the store of this module's run must hold.
-local type _ = require("cmd.cosmic.agent")
+local type _ = require("cmd.cosmic.serve")
 local type _ = require("cmd.cosmic.verb_list")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 
---- The command serves the files of the agent until a signal, and a second one says that the first one is there.
-local function test_the_command(tmp: string)
+--- The command serves the files of `name` until a signal, and a second one says that the first one is there.
+local function serves(tmp: string, name: string, words: string)
   unix_socket.skip_if_refused(tmp)
   local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
   local options: Child.Options = { timeout_ns = Clock.seconds(50), cwd = tmp, env = env, stdout = "capture", stderr = "capture" }
-  local program = Test.cosmic({ "agent", "serve" }, options)
-  local socket = tmp .. "/s/cosmic/srv/claude.sock"
+  local program = Test.cosmic({ "serve", name }, options)
+  local socket = tmp .. "/s/cosmic/srv/" .. name .. ".sock"
   Poll.run(function()
     local child <close> = assert(Child.start(program.argv, program.options))
     local deadline = Clock.monotonic_ns() + Clock.seconds(15)
@@ -38,15 +38,19 @@ local function test_the_command(tmp: string)
       assert(Clock.sleep(Clock.ms(5)))
     end
     do
-      local mounted <close> = assert(Directory.mount(tmp .. "/claude", Net.unix(socket)))
+      local mounted <close> = assert(Directory.mount(tmp .. "/files", Net.unix(socket)))
       assert(not mounted.closed)
-      assert(assert(Fs.read(tmp .. "/claude/README")):find("ID/cons", 1, true) ~= nil)
+      assert(assert(Fs.read(tmp .. "/files/README")):find(words, 1, true) ~= nil)
     end
-    local other = Test.cosmic({ "agent", "serve", "--port", "5640" }, options)
+    local other = Test.cosmic(if name == "cmd" then { "serve", name } else { "serve", name, "--port", "5640" } end, options)
     local second = assert(Child.run(other.argv, other.options))
-    assert(second.code == 5 and second.stderr!:find("^cosmic: agent: serve: [^\n]*claude%.sock: Address in use[^\n]*\n$") ~= nil, second.stderr)
+    assert(second.code == 5 and second.stderr!:find("^cosmic: serve: " .. name .. ": [^\n]*" .. name .. "%.sock: Address in use[^\n]*\n$") ~= nil, second.stderr)
     assert(sys.kill(child.pid, sys.SIGTERM))
     local ended = assert(child:wait())
     assert(ended.code == 0, ended.stderr)
   end)
 end
+
+local function test_claude(tmp: string) serves(tmp, "claude", "ID/cons") end
+local function test_cmd(tmp: string) serves(tmp, "cmd", "Runs commands on the computer") end
+local function test_unix(tmp: string) serves(tmp, "unix", "clone") end

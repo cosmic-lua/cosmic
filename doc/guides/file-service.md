@@ -12,7 +12,8 @@ and its `/bin/cat` do not, and neither does a program that a sandbox
 policy holds.
 
 A service in the standard library is a module named `cosmic.X.srv`, and
-[`cosmic.service`] lists them.
+[`cosmic.service`] lists them. `cosmic serve` starts those that a
+terminal can use, such as `cosmic serve claude`.
 
 ## the files
 
