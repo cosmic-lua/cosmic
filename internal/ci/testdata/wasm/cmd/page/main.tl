@@ -810,13 +810,13 @@ end
 --- A link leads to a Unix socket that only the host knows.
 local function linked(): integer
   assert(Fs.mkdirs("/run"))
-  assert(Fs.symlink("/run/computer/home/ann/my build.sock", "/run/build.sock"))
+  assert(Fs.symlink("/run/far/my build.sock", "/run/build.sock"))
   local _ <close> = assert(Net.connect(Net.unix("/run/build.sock")))
   print("a link leads there, none " .. asks("/run/none.sock") .. ", in no folder " .. asks("/run/no/none.sock"))
   return 0
 end
 
---- The Unix sockets that the page offers, and a link to one.
+--- The Unix sockets that the page offers, a link to one, and a service.
 local function sockets(): integer
   assert(Fs.symlink("/run/echo.sock", "/run/build.sock"))
   print("a file of the kind " .. assert(Fs.stat("/run/echo.sock")).kind .. ", " .. assert(Fs.stat("/run/build.sock")).kind)
@@ -829,6 +829,9 @@ local function sockets(): integer
   local file <close> = assert(Fs.open_write("/run/echo.sock"))
   print("written as a file " .. tostring(file:write("more")!))
   print("broken off " .. asks("/run/broken.sock"))
+  -- Nothing answers there, so only that the bytes are gone ends the write.
+  local silent <close> = assert(Fs.open_write("/srv/silent"))
+  print("sent " .. tostring(silent:write("word")!))
   return 0
 end
 

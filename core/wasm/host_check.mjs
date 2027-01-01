@@ -858,7 +858,7 @@ async function offered() {
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
 }
 
-/** A program has the Unix sockets that the page offers, also as files. */
+/** A program has the Unix sockets that the page offers, also as files, and a write to a service ends when its bytes are gone. */
 async function sockets() {
   const said = [], told = [], opened = [];
   // `echo` says hello and ends, unless a program only writes, and `broken` breaks off after a part.
@@ -873,11 +873,25 @@ async function sockets() {
   };
   const host = new Host({workers, args: ['page', 'sockets'], schemes: {talks}, out: (fd, bytes) => said.push(bytes)});
   for (const name of ['echo', 'broken']) host.offer_socket(`/run/${name}.sock`, `talks:${name}`);
-  assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
+  // As in a browser, what was sent is gone a little later, with no event.
+  class Silent {
+    static OPEN = 1;
+    readyState = 1; gone = 0;
+    constructor() { setTimeout(() => this.onopen(), 5); }
+    get bufferedAmount() { return performance.now() < this.gone ? 1 : 0; }
+    send(bytes) { this.gone = performance.now() + 5; told.push(`silent ${Buffer.from(bytes)}`); }
+    close() {}
+  }
+  const before = [globalThis.WebSocket, globalThis.location];
+  Object.assign(globalThis, {WebSocket: Silent, location: {href: 'http://localhost:8100/worker.js'}});
+  try {
+    offerServices(host, ['silent']);
+    assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
+  } finally { [globalThis.WebSocket, globalThis.location] = before; }
   assert.equal(Buffer.concat(said).toString(), 'a file of the kind socket, socket\necho hello\na link hello, hello\nread as a file hello\nnone there ENOENT\nbeneath hello\nwritten as a file true\n' +
-    'unix:/run/broken.sock: it is gone\nbroken off part, then ECONNRESET\n');
+    'unix:/run/broken.sock: it is gone\nbroken off part, then ECONNRESET\nsent true\n');
   assert.deepEqual(opened.map(url => url.replace(/\?.*$/, '')), [...Array(6).fill('talks:echo'), 'talks:broken']);
-  assert.ok(told.includes('more'), told.join());
+  assert.ok(told.includes('more') && told.includes('silent word'), told.join());
 }
 
 /** A program has the services of the page's host in /srv, and so at /n. Here each leads to a port of the page. */
