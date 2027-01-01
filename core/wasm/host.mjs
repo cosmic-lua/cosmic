@@ -104,7 +104,7 @@ class Nodes extends Map {
 /** A stream of bytes between the program and the page. Its handler, `{write(bytes), close(), unsent?()}`, has what the
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
 class Stream {
-  constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, marks: 0, open: false, finished: false, ended: false, failed: 0}); }
+  constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, marks: 0, open: false, ended: false, failed: 0}); }
   opened() { this.open = true; this.host.shared.changed(); }
   push(bytes) {
     if (this.ended || bytes.length === 0) return;
@@ -114,8 +114,6 @@ class Stream {
     this.host.shared.changed();
   }
   end() { this.ended = true; this.host.shared.changed(); }
-  /** Ends what is read, while the program can still write. */
-  finish() { this.finished = true; this.host.shared.changed(); }
   /** Ends what is read once, as Ctrl-D does at a terminal; what comes after it is there to read. */
   mark() { this.chunks.push(new Uint8Array()); this.marks++; this.host.shared.changed(); }
   fail(message) {
@@ -124,7 +122,7 @@ class Stream {
     this.host.out(2, encoder.encode(`${this.url ?? 'stream'}: ${message}\n`));
     this.end();
   }
-  readable() { return this.unread > 0 || this.marks > 0 || this.finished || this.ended; }
+  readable() { return this.unread > 0 || this.marks > 0 || this.ended; }
   writable() { return this.ended || (this.open && (this.handler?.unsent?.() ?? 0) < UNSENT_MOST); }
   /** Reads into `into`, `done` bytes after what the same call has read: an end is told to the call that finds it first. */
   read(into, done = 0) {
@@ -132,7 +130,7 @@ class Stream {
       if (done === 0) { this.chunks.shift(); this.marks--; }
       return 0;
     }
-    if (this.unread === 0) return this.failed ? refuse(this.failed) : this.finished || this.ended ? 0 : refuse(E.AGAIN);
+    if (this.unread === 0) return this.failed ? refuse(this.failed) : this.ended ? 0 : refuse(E.AGAIN);
     let at = 0;
     while (at < into.length && this.chunks[0]?.length > 0) {
       const first = this.chunks[0], part = first.subarray(0, into.length - at);
@@ -1837,10 +1835,10 @@ export class Host {
   async image_of(note, mark) {
     const {shared} = this, parts = [null, mark], part = bytes => parts.push(bytes) - 1;
     const policies = new Numbered(one => ({text: one.text, connect: one.connect, program: one.program, given: shared.began.policies.indexOf(one)})), pipes = new Numbered(({chunks, unread, closed}) => ({chunks: chunks.map(part), unread, closed}));
-    const nodes = new Numbered(({kind, mode, inode, time, changed, accessed, exact, locks, leases, dropped, name, url, endless, unlisted, numbers, paths, store, bytes}) => ({
+    const nodes = new Numbered(({kind, mode, inode, time, changed, accessed, exact, locks, leases, dropped, name, url, endless, unlisted, numbers, store, bytes}) => ({
       kind, mode, inode, time, changed, accessed: String(accessed), exact: exact === undefined ? exact : String(exact),
       // A lock that is only kept between two reads is not there in the next page: its program takes it again.
-      locks: locks?.filter(({owner}) => { const [words, i] = leases?.get(owner) ?? []; return !words || Atomics.load(words, i) !== LEASE.idle; }), dropped, name, url, endless, unlisted, numbers, paths,
+      locks: locks?.filter(({owner}) => { const [words, i] = leases?.get(owner) ?? []; return !words || Atomics.load(words, i) !== LEASE.idle; }), dropped, name, url, endless, unlisted, numbers,
       // A file of the storage, or the program's own, is there in the next page.
       bytes: bytes && (dropped || (store === memoryFiles && !(bytes instanceof PartedBytes) && bytes !== shared.own)) ? part(whole(bytes)) : undefined}));
     const opens = new Numbered(open => {
@@ -1853,7 +1851,7 @@ export class Host {
       if (open instanceof Listener) return {...told, port: open.port, most: open.most, waiting: open.waiting.map(one => opens.of(one))};
       const {far} = open.handler ?? {}, within = open === this.stdin || !open.handler || far instanceof Stream;
       return {...told, stdin: open === this.stdin, chunks: (open.chunks ?? [open.chunk]).map(part), unread: open.unread ?? 0, marks: open.marks ?? 0, open: open.open, far: far instanceof Stream ? opens.of(far) : undefined,
-        ended: (open.ended ?? true) || open.finished === true, failed: open.failed || (within || open.ended !== false || open.finished ? 0 : E.CONNRESET)};
+        ended: open.ended ?? true, failed: open.failed || (within || open.ended !== false ? 0 : E.CONNRESET)};
     });
     const table = [...shared.table.values()].map(({pid, group, parent, bound, status, host}) => ({pid, group, parent, bound, status, host: host && {
       program: host.program, args: host.args, env: host.env, root: host.root, passed: [...host.passed], stamp: host.stamp, making: host.making, descriptors: [...host.descriptors].map(([fd, open]) => [fd, opens.of(open)]),
@@ -2118,13 +2116,12 @@ export class Host {
    *  followed too with `follow`, or where a slash comes after it. */
   resolve(from, path, follow = true) {
     const rest = (path.startsWith('/') ? path : from + '/' + path).split('/').reverse(), parts = [];
-    let links = 0, above = null, depth = 0;
+    let links = 0;
     while (rest.length > 0) {
       const part = rest.pop();
       if (part === '..') parts.pop(); else if (part !== '' && part !== '.') parts.push(part); else continue;
       if (part.length > NAME_MOST / 3 && encoder.encode(part).length > NAME_MOST) refuse(E.NAMETOOLONG);
       const node = part === '..' ? null : this.nodes.get('/' + parts.join('/'));
-      if (node?.paths) { above = node; depth = parts.length; } else if (parts.length < depth || (parts.length === depth && part !== '..')) { above = null; depth = 0; }
       if (node?.kind !== 'link' || (!follow && rest.length === 0)) continue;
       if (++links > LINKS_MOST) refuse(E.LOOP);
       const target = this.target(node);
@@ -2133,7 +2130,6 @@ export class Host {
     }
     const whole = '/' + parts.join('/'), numbers = this.nodes.get('/' + parts.slice(0, -1).join('/'))?.numbers, last = parts.at(-1);
     if (numbers && /^[1-9]\d{0,4}$/.test(last) && Number(last) < 65536 && !this.nodes.has(whole)) { this.offer(whole, `${numbers}/${last}`, true); this.nodes.get(whole).unlisted = true; }
-    if (above && !this.nodes.has(whole)) this.nodes.set(whole, Object.assign(this.socket(`${above.paths}/${parts.slice(depth).map(encodeURIComponent).join('/')}`), {unlisted: true}));
     return whole;
   }
   target(node) {
@@ -2409,9 +2405,6 @@ export class Host {
    *  has it. A link to it is as good. */
   offer_socket(path, url) { this.parents(path); this.nodes.set(path, this.socket(url)); }
   socket(url) { return Object.assign(this.node('stream', null, memoryFiles, 0o666), {url}); }
-  /** Puts a directory at `path` that has a Unix socket at each path beneath it, as `offer_socket` puts one, of the stream `url/PATH`, whose names
-   *  are escaped as in a URL. It lists none, as the page cannot know them. */
-  offer_sockets(path, url) { this.parents(path + '/'); this.nodes.get(path).paths = url; }
   /** Lets a program remove the directory `path` of offered files, once it is empty: the page is asked by the stream `url?x`, and
    *  answers when what it stands for is gone. */
   offer_removal(path, url) { this.nodes.get(path).url = url; }
