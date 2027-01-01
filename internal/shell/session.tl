@@ -127,14 +127,12 @@ end
 --- The directory the shell starts in: what `PWD` says where that is where the process is, so that a link keeps its name.
 local function here(): string
   local said = Env.get("PWD")
-  local now, _ = Fs.stat(".")
-  if said ~= nil and said:sub(1, 1) == "/" then
-    local there, _ = Fs.stat(said)
-    if there ~= nil and now ~= nil and there.dev == now.dev and there.ino == now.ino then
-      return Builtins.normal(said)
-    end
-  end
   local at, _ = sys.getcwd()
+  -- A directory that is bound to another name is the same one in the system, so the names are compared and not the directories.
+  if said ~= nil and said:sub(1, 1) == "/" and at ~= nil then
+    local real, _ = sys.realpath(said)
+    if real == at then return Builtins.normal(said) end
+  end
   return at or "/"
 end
 
