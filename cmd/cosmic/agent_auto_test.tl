@@ -21,7 +21,6 @@ local class Stage
   earlier: mut {Json.Value}
   mut answer: string
   mut asked: integer
-  --- How long the judge thinks before it answers.
   --- What the judge was sent last.
   mut last: string
   notes: mut {string}
