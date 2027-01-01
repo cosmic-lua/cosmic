@@ -172,7 +172,7 @@ local class Records
     if folder == nil then return nil, absent end
     local made, unmade = Fs.mkdirs(folder, 0x1c0)
     if made == nil then return nil, unmade end
-    local db, why = Sqlite.open(folder .. "/resume.db", { writable = true, mode = 0x180, wal = true, synchronous = "normal" })
+    local db, why = Sqlite.open(folder .. "/resume.db", { writable = true, mode = 0x180 })
     if db == nil then return nil, why end
     local ready, unready = db:migrate(STEPS)
     if ready == nil then
