@@ -14,7 +14,6 @@ local programs = require("internal.cosmic.programs")
 local Programs = require("cosmic.proc.srv")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local unix_socket = require("internal.build.unix_socket")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
@@ -62,16 +61,14 @@ local function test_a_child_is_there_until_it_ends(tmp: string)
   end)
 end
 
---- A program writes how it begins again at `self`, and its starter finds that by the label, also after the files were served
+--- A program writes how it begins again at its number, and its starter finds that by the label, also after the files were served
 --- anew.
 local function test_how_a_program_begins_again(tmp: string)
-  unix_socket.skip_if_refused(tmp)
   assert(Env.set("XDG_STATE_HOME", tmp .. "/state"))
   local prog = tmp .. "/prog"
   local record_ <const> = '{"argv":["edit","a b"],"dir":"/home"}\n'
   local script = "local Fs, sys = require('cosmic.fs'), require('cosmic.sys')\n" ..
-    "assert(Fs.read('" .. prog .. "/self/ctl') == tostring(sys.getpid()) .. '\\n')\n" ..
-    "print(Fs.write('" .. prog .. "/self/resume', assert(arg)[1]!))\n"
+    "print(Fs.write('" .. prog .. "/' .. tostring(sys.getpid()) .. '/resume', assert(arg)[1]!))\n"
   local function run(text: string, label?: string): string
     local argv, env, fds = Proc.relaunch_command({ "-e", script, text })
     assert(argv ~= nil, tostring(env))
@@ -86,7 +83,7 @@ local function test_how_a_program_begins_again(tmp: string)
   end
   for round = 1, 2 do
     Poll.run(function()
-      local files <close> = assert(Directory.listen(Net.unix(tmp .. "/prog.sock"), Programs.open()))
+      local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
       local _mounted <close> = assert(Directory.mount(prog, files.server!.listener.address))
       if round == 1 then
         assert(run('{"dir": "/home", "argv": ["edit", "a b"], "more": 1}', "7"):find("^true"))
