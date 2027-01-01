@@ -195,3 +195,20 @@ local function test_inferno_is_a_shell_of_sh()
   })
   assert(ended(on).code == 7)
 end
+
+--- A program has the mounts of the part of the shell that starts it, and its directory by the name there.
+local function test_a_program_has_the_names_of_its_shell()
+  local dir = Fs.temp_dir()
+  assert(Fs.mkdirs(dir .. "/a/in"))
+  assert(Fs.mkdirs(dir .. "/b"))
+  assert(Fs.write(dir .. "/a/f", "text\n"))
+  local function prints(words: {string}, text: string)
+    local program = Test.cosmic(words, { timeout_ns = 20000000000, cwd = dir, stdout = "capture", stderr = "stdout" })
+    local result = assert(Child.run(program.argv, program.options))
+    assert(result.stdout == text, result.stdout)
+  end
+  prints({ "sh", "-c", "(bind a b; cosmic sh -c 'cat b/f; unmount b; ls b'; ls b); cosmic sh -c 'ls b'; echo end" }, "text\nf\nin\nend\n")
+  prints({ "sh", "-c", "bind a r/a; bind r /; cd /a; cosmic sh -c 'pwd; ls . /; cosmic sh -c \"cat /a/f\"'" }, "/a\n.:\nf\nin\n\n/:\na\ntext\n")
+  prints({ "sh", "--inferno", "-c", "@{pctl forkns; bind a b; cosmic sh -c 'ls b'}; bind a b | cat; cosmic sh -c 'ls b'; bind a b; cosmic sh -c 'cat b/f'" },
+    "f\nin\ntext\n")
+end

@@ -23,8 +23,11 @@ local function less(command: Command): integer
     end)
     return command.status
   end
-  -- The system's own pager draws on the whole screen, which this one does not.
-  local own, _ = Proc.find(command.name, command.host:get("PATH") or "")
+  -- The system's own pager draws on the whole screen, which this one does not. It does not see what the shell has bound.
+  local own: string? = nil
+  if command.host.names == nil then
+    own = Proc.find(command.name, command.host:get("PATH") or "")
+  end
   local words: mut {string} = { own or "" }
   for _, word in ipairs(command.args) do
     words[#words + 1] = word
