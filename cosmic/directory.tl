@@ -155,12 +155,13 @@ local record Directory
 
   --- What [`Directory.serve_connections`] takes.
   record ConnectionOptions
-    --- How many connections are served at once, from 1; nil for no limit. One more is closed as it comes.
+    --- The most connections that are served at once, nil for no limit. The next one is closed as it comes.
     connections?: integer
-    --- How many are served at once for each address of a peer, from 1; nil for no limit. One more is closed as it comes.
-    --- Clients at a Unix socket have no address, and count as one.
+    --- The most that are served at once for one address of a peer, nil for no limit. The next one from there is closed as it
+    --- comes. All connections whose peer has no address, as at a Unix socket, count as from one address.
     connections_each?: integer
-    --- Called for each connection that a limit closes, and with what `at_of` raised. If nil, each is written to stderr.
+    --- Called for each connection that a limit closes, and with the error that `at_of` raised. If nil, each is written to
+    --- stderr. An error that `on_error` raises ends the run.
     on_error?: function(trouble: string)
   end
 
@@ -576,7 +577,7 @@ end
 
 --- Serves files to each connection of `listener`, as [`Directory.listen`] has it, in tasks of [`Poll.run`]. `at_of` is called
 --- once for each connection, in a task of its own, and returns what gives the files for that connection alone. So they can
---- depend on who connects, as [`Net.Conn`]'s `peer` says. If it returns nil, the connection is closed. To close what this
+--- depend on who connects, as [`Net.Conn`]'s `peer` says. If it returns nil or raises, the connection is closed. To close what this
 --- returns ends each connection and closes `listener`.
 ---
 --- `listener` is one of [`Net.listen`], or of [`cosmic.tailnet`]:
@@ -590,17 +591,13 @@ function Directory.serve_connections(listener: Net.Acceptor, at_of: function(con
   if not Poll.in_task() then
     error("directory: Directory.serve_connections outside a task of Poll.run", 2)
   end
-  local connections = if options ~= nil then options.connections else nil end
-  local connections_each = if options ~= nil then options.connections_each else nil end
-  if (connections ~= nil and connections < 1) or (connections_each ~= nil and connections_each < 1) then
-    error("directory: a limit of connections is nil or an integer >= 1", 2)
-  end
   local on_error = if options ~= nil then options.on_error else nil end
   local server = ninep_server.serve(function(conn: Net.Conn): ninep_server.TreeOf?
     local at = at_of(conn)
     return if at ~= nil then by_user(at) else nil end
   end, listener, {
-    connections = connections, connections_each = connections_each,
+    connections = if options ~= nil then options.connections else nil end,
+    connections_each = if options ~= nil then options.connections_each else nil end,
     on_error = on_error or function(trouble: string)
       local _, _ = Fs.stderr:write("directory: " .. trouble .. "\n")
     end,

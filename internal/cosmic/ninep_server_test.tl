@@ -404,41 +404,48 @@ local function test_each_connection_of_a_tunnel_has_its_files()
   end)
 end
 
---- A connection over a limit is closed, and its place is free once another ends.
+--- A connection over a limit is closed, and its place is free once another ends. One without files takes no place.
 local function test_connections_have_limits()
+  local stacks = NetstackFixture.pair()
   local limited: {Directory.ConnectionOptions} = { { connections = 1 }, { connections_each = 1 } }
-  for _, limits in ipairs(limited) do
-    Poll.run(function()
-      local said = 0
-      local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-      local _served <close> = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At?
+  Poll.run(function()
+    local a = Poll.spawn(function() stacks.a:run() end)
+    local b = Poll.spawn(function() stacks.b:run() end)
+    for port, limits in ipairs(limited) do
+      local said, calls = 0, 0
+      local files <close> = Directory.serve_connections(assert(stacks.b:listen(port)), function(_: Net.Conn): Directory.At?
+        calls = calls + 1
+        if calls == 1 then return nil end
         return function(_: string): Directory.File?
           return { read = function(): string return "" end }
         end
       end, { ...limits, on_error = function(_: string) said = said + 1 end })
-      local function dial(): Net.Conn
-        return assert(Net.connect(listener.address, { timeout_ns = LONG }))
+      local function dial(host: string): Net.Conn
+        return assert(stacks.a:dial(host, port, { timeout_ns = LONG }))
       end
-      local first = dial()
+      local none <close> = dial("100.64.0.2")
+      is_closed(none)
+      local first = dial("100.64.0.2")
       open_by(first, "a", 0)
-      local second <close> = dial()
+      local second <close> = dial("100.64.0.2")
       is_closed(second)
       assert(said == 1)
+      -- The same client has another address over IPv6.
+      local other <close> = dial("fd7a:115c:a1e0::2")
+      if limits.connections == nil then
+        open_by(other, "a", 0)
+      else
+        is_closed(other)
+      end
       assert(first:close())
       assert(Clock.sleep(Clock.ms(50)))
-      local third <close> = dial()
+      local third <close> = dial("100.64.0.2")
       open_by(third, "a", 0)
-    end)
-  end
-  local ok, why = pcall(function()
-    Poll.run(function()
-      local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-      local _ = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At?
-        return nil
-      end, { connections = 0 })
-    end)
+      files:close()
+    end
+    a:cancel()
+    b:cancel()
   end)
-  assert(not ok and tostring(why):find("integer >= 1", 1, true) ~= nil, tostring(why))
 end
 
 --- A client that closes a file and is gone at once, with no wait for the reply, still has written it.

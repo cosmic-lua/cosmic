@@ -661,8 +661,8 @@ local class Served
 end
 
 local record ninep_server
-  --- How many connections are served at once, in all and for each address of a peer; nil for no limit. [`on_error`] is told
-  --- of each connection that is refused or whose function raised.
+  --- The most connections that are served at once, in all and for one address of a peer, nil for no limit. [`on_error`] is
+  --- called for each connection that a limit closes, and with the error that `trees_of` raised.
   record Options
     connections?: integer
     connections_each?: integer
@@ -678,7 +678,7 @@ end
 ninep_server.answer = converse
 
 --- Serves to each connection of `listener` the files that `trees_of` gives for it, in tasks of [`Poll.run`], until it is
---- closed. A connection for which that is nil is closed.
+--- closed. If `trees_of` returns nil, the connection is closed.
 function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options): Served
   local served: Served = { listener = listener, tasks = {}, closed = false }
   local most, most_each = options.connections or math.maxinteger, options.connections_each or math.maxinteger
@@ -709,7 +709,8 @@ function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listene
           local ran, raised = pcall(function() tree_of = trees_of(conn) end)
           local its_files = tree_of
           if not ran then
-            options.on_error(tostring(raised))
+            -- A close cancels the waits of `trees_of`, which is no trouble.
+            if not served.closed then options.on_error(tostring(raised)) end
           elseif its_files ~= nil then
             converse(its_files, conn)
           end
