@@ -6,60 +6,12 @@
 ---       return turn:reply("You said: " .. turn.text)
 ---     end }))
 ---
---- The files, in the folder where the service is mounted:
----
---- - `new/ctl` is the `ctl` of a new conversation: each open of it takes a new id. Its first line is `id ID`. The
----   conversation is kept from the first setting, file or text on. One that has none is gone when the service ends.
---- - `ID/ctl` has a `name value` on each line: `model`, `effort`, `tools` and `dir`, for the next text. It takes the same
----   lines, and the commands `stop`, `clear`, `archive` and `delete`.
----   `stop` ends the answer, and the texts that wait get none. `clear` does this too, and the agent forgets the
----   conversation. The log keeps it. `delete` does this too, and removes the conversation with its log, which cannot be
----   undone. What the agent itself keeps elsewhere stays. None of the four takes words.
---- - `ID/status` is a JSON object {state, turn, waiting} on one line: `state` is `idle`, `busy`, or `asking` while a call
----   waits for a yes, `turn` is the number of the last text in the log, and `waiting` is how many texts wait for their turn.
---- - `archive/` has the conversations that `archive` took out of the listing. `ID/` still has their files, and the next text
----   brings one back.
---- - `ID/cons` takes a text for the agent, which is whole when the writer closes the file or reads from it. A read gives
----   the answer to it as it comes, then the end. The read fails if the answer did. A program that only reads has the
----   answer to the last text since the service started.
---- - `ID/as/NAME` is a `cons` for the one called NAME, which is any name. The log says who asked, and a read that comes
----   later has the answer to the last text of that name. Writers that share a conversation do not get each other's
----   answers so. The name is a label: nothing checks it.
---- - `ID/log` has all that happened, and only grows. It ends as any file does.
---- - `ID/event` waits: a read gives {"file":"log","size":N} on a line once the log has grown to N bytes. So open it, read `log`
----   to its end, and read on from there after each line of `event`. It ends if the conversation is deleted.
---- - `ID/mcp` is for the program that gives the agent the tools of a machine, once the setting `tools` has `machine`.
----   That program opens it to read and to write, before it writes the text, and is an MCP server: a JSON object on
----   each line, the agent's requests in what it reads, and its answers in what it writes. A second program that opens it
----   takes its place. A read waits, and finds the end once another program has the file. Without such a program, a call
----   fails, and says why. [`cosmic.agent.files`] is one.
---- - `ID/files/` has the images of the conversation, and takes a file with any name. A text that has the Markdown image
----   link `![](files/shot.png)` gives the agent that image at that place, so write the file first. The agent gets what the
----   file has when its turn comes to the text, so give each image a new name. An image that a tool gives the agent is put here, and the log has such a link to it.
---- - `confirm` has the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on a line for
----   each, where `talk` is the conversation. A program that opens it reads those that wait now, and then each new one as it
----   comes. After a write it reads those that still wait again. It takes `allow ID CALL` and `deny ID CALL WORDS`. The first answer counts.
----
---- A read of `event` or `confirm` waits, so a `grep -r` over them does not end.
+--- `README`, in the folder where the service is mounted, says what each file is, what `ctl` takes and what the log has
+--- ([`Service.readme`]). [`cosmic.agent.files`] is a program that gives the tools of its machine by `ID/mcp`.
 ---
 --- Who has `confirm` can say yes to its own calls. Give a program that must not a mount of its conversation alone
 --- ([`Directory.MountOptions`]). This limits what it sees. A program that can connect to the socket
 --- can still have the rest.
----
---- A line of the log is a JSON object with `line` (from 1), `turn` (the number of the text that it is about, from 1), `at` (the
---- time) and `kind`:
----
---- - `ask` {text, from}: a text for the agent. `from` is there if it came by `as/`. The line is here once its turn comes. A text that `stop` took away is here too, with an
----   `end` right after it.
---- - `reply` {text}: a piece of the answer.
---- - `call` {id, name, input}: the agent uses a tool.
---- - `question` {id, name, input}: the call `id` waits for `allow` or `deny`.
---- - `decision` {id, allowed}: the call `id` waits no more, because someone wrote `allow` or `deny` for it.
---- - `result` {id, text, is_error}: what the tool gave.
---- - `usage` {model, input, output, cache_read, cache_write, cost_usd, context}: what the answer used of one model, in tokens
----   and in dollars at the list price, and how many tokens the model can hold. A field that the agent does not know is
----   left out. An answer that used more models has a line for each. One that was stopped can have none.
---- - `end` {why}: the answer is over. `why` is there only if it failed or was stopped.
 ---
 --- A conversation has one answer at a time, and more texts wait for their turn. It goes on when nobody reads. All are
 --- kept in the database `agent/NAME.db` of the folder `cosmic` of [`Fs.state_dir`], so they are there when the service
@@ -76,6 +28,7 @@ local Json = require("cosmic.json")
 local Linked = require("cosmic.agent.linked")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
+local Readmes = require("cosmic.agent.readmes")
 local Service = require("cosmic.service")
 local String = require("cosmic.string")
 local Time = require("cosmic.time")
@@ -783,7 +736,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
 
   local kept, why = Collection.open(path, { "ctl" }, function(entry: Collection.Entry): {string: Service.At}
     return files_of(talk_of(entry))
-  end, { confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+  end, { README = Service.readme(Readmes.SERVICE), confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
     local ctl, why = assert(Service.control(function(): string return "" end, decides)("", "")).open!(how)
     if ctl == nil then return nil, why end
     return confirms:open(assert(ctl.write))

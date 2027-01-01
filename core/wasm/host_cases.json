@@ -97,7 +97,7 @@
     "stopped 130"
   ],
   "programs": [
-    "listed 2",
+    "listed 3",
     "child true running /data idle",
     "ns {\"from\":\"127.0.0.1:PORT\",\"path\":\"/prog\"}",
     "ended by 15",
