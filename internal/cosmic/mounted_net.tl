@@ -216,6 +216,10 @@ local class FileStream is Connection.Carrier
     return nil, Failure.new(self.where .. " has no user here")
   end
 
+  function peer_process(self): (integer) | (nil, Failure)
+    return nil, Failure.new(self.where .. " has no process here")
+  end
+
   function gone(self): boolean
     if not self.open then return true end
     local status = word(self.folder, "status")

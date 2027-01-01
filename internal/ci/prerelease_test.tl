@@ -132,10 +132,11 @@ end
 local function test_release_text_is_the_shell_scripts()
   local digest = string.rep("ab", 32)
   local run_url = run_prefix .. "123"
-  local hosts = { ["cosmic-linux-aarch64"] = string.rep("1", 64), ["cosmic-linux-x86_64"] = string.rep("2", 64),
-    ["cosmic-macos-arm64"] = string.rep("3", 64) }
-  assert(Prerelease.sums(digest, hosts) == digest .. "  cosmic\n" .. string.rep("1", 64) .. "  cosmic-linux-aarch64\n" ..
-      string.rep("2", 64) .. "  cosmic-linux-x86_64\n" .. string.rep("3", 64) .. "  cosmic-macos-arm64\n")
+  local others = { ["cosmic-linux-aarch64"] = string.rep("1", 64), ["cosmic-linux-x86_64"] = string.rep("2", 64),
+    ["cosmic-macos-arm64"] = string.rep("3", 64), ["native-host.tar.gz"] = string.rep("4", 64) }
+  assert(Prerelease.sums(digest, others) == digest .. "  cosmic\n" .. string.rep("1", 64) .. "  cosmic-linux-aarch64\n" ..
+      string.rep("2", 64) .. "  cosmic-linux-x86_64\n" .. string.rep("3", 64) .. "  cosmic-macos-arm64\n" ..
+      string.rep("4", 64) .. "  native-host.tar.gz\n")
   assert(Prerelease.source_json(commit, digest, run_url) ==
       '{\n  "commit": "' .. commit .. '",\n  "digest": "' .. digest ..
       '",\n  "run_url": "' .. run_url .. '"\n}\n')
@@ -151,7 +152,10 @@ local function test_release_text_is_the_shell_scripts()
       "`cosmic` starts on every system through its shell launcher. Each `cosmic-<system>` is the same tool with " ..
       "the launcher taken out (`cosmic pack --without launcher --arch <system>`): the kernel runs that system's core " ..
       "directly, and the other cores stay inside. The worker of that system wrote and ran it, without the row " ..
-      "that names the release, and SHA256SUMS lists each.\n")
+      "that names the release, and SHA256SUMS lists each.\n" ..
+      "\n" ..
+      "`native-host.tar.gz` has the library that runs this tool in the process of an app for macOS or iOS. " ..
+      "The same run built it, and ran none of it.\n")
 end
 
 --- Whether `said` holds the Shape failure at JSON Pointer `at` that wants `expected`
@@ -203,6 +207,7 @@ local function test_asset_set()
     for _, host in ipairs(hosts) do
       names[#names + 1] = host
     end
+    names[#names + 1] = "native-host.tar.gz"
     return names
   end
   assert(Prerelease.complete_assets(with("SHA256SUMS", "cosmic", "source.json")))
@@ -210,7 +215,8 @@ local function test_asset_set()
   local incomplete: {{string}} = { {}, { "cosmic", "SHA256SUMS" }, { "cosmic", "SHA256SUMS", "source.json" },
     with("cosmic", "SHA256SUMS", "source.json", "notes.md"),
     with("cosmic", "cosmic", "source.json"), with("cosmic", "SHA256SUMS", "notes.md"),
-    { "cosmic", "SHA256SUMS", "source.json", "cosmic-linux-x86_64", "cosmic-linux-x86_64", "cosmic-macos-arm64" } }
+    { "cosmic", "SHA256SUMS", "source.json", "cosmic-linux-x86_64", "cosmic-linux-x86_64", "cosmic-macos-arm64", "native-host.tar.gz" },
+    { "cosmic", "SHA256SUMS", "source.json", "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64" } }
   for _, bad in ipairs(incomplete) do
     assert(not Prerelease.complete_assets(bad), table.concat(bad, ","))
   end
@@ -305,7 +311,7 @@ local function write_host(product: string, lane: string, bytes: string)
 end
 
 --- Four lanes' products under `products`, each holding `bytes` as built in the checkout of its own runner, and
---- attesting the bytes without that row, and its system's host program.
+--- attesting the bytes without that row, and its system's host program. The library of the apps is beside them.
 local function products(dir: string, bytes: string): string
   local released = without_row(dir, bytes)
   for _, lane in ipairs(Prerelease.lanes()) do
@@ -316,6 +322,8 @@ local function products(dir: string, bytes: string): string
     write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(released) .. "  cosmic\n")
     write_host(product, lane, host_bytes(assert(lane_systems[lane]), released))
   end
+  assert(Fs.mkdirs(dir .. "/native-library"))
+  write(dir .. "/native-library/native-host.tar.gz", "the library")
   return dir
 end
 
@@ -338,7 +346,8 @@ local function test_stage_writes_the_release(tmp: string)
   Prerelease.stage(s)
   local released = read(s.release .. "/cosmic")
   local digest = Hash.hex_sha256(released)
-  local hosts: mut {string:string} = {}
+  assert(read(s.release .. "/native-host.tar.gz") == "the library")
+  local hosts: mut {string:string} = { ["native-host.tar.gz"] = Hash.hex_sha256("the library") }
   for _, system in ipairs({ "linux-aarch64", "linux-x86_64", "macos-arm64" }) do
     assert(read(s.release .. "/cosmic-" .. system) == host_bytes(system, released), system)
     hosts["cosmic-" .. system] = Hash.hex_sha256(host_bytes(system, released))
@@ -347,7 +356,7 @@ local function test_stage_writes_the_release(tmp: string)
   assert(read(s.release .. "/SHA256SUMS"):sub(1, 73) == digest .. "  cosmic\n")
   assert(read(s.release .. "/source.json") == Prerelease.source_json(commit, digest, s.run_url))
   assert(read(s.release .. "/notes.md") == Prerelease.notes(commit, digest, s.run_url))
-  assert(#assert(Fs.list(s.release)) == 7)
+  assert(#assert(Fs.list(s.release)) == 8)
 end
 
 --- A release is built from no checkout: a project in a checkout of the path CI built in, a runner's, must not be
@@ -386,6 +395,9 @@ local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
   local cases: {string: function(string)} = {
     ["found 3"] = function(p: string)
       assert(Fs.remove_tree(p .. "/portable-product-macos-aarch64"))
+    end,
+    ["native-library/native-host.tar.gz"] = function(p: string)
+      assert(Fs.remove_tree(p .. "/native-library"))
     end,
     ["found 5"] = function(p: string) assert(Fs.mkdirs(p .. "/portable-product-windows-x86_64")) end,
     ["expected portable-product-linux-x86_64"] = function(p: string)
@@ -577,7 +589,7 @@ local function serve_upload(r: Repo, method: string, url: string, opts: Http.Req
   local expected: {string:string} = { ["source.json"] = "application/json",
     SHA256SUMS = "text/plain", cosmic = "application/octet-stream",
     ["cosmic-linux-aarch64"] = "application/octet-stream", ["cosmic-linux-x86_64"] = "application/octet-stream",
-    ["cosmic-macos-arm64"] = "application/octet-stream" }
+    ["cosmic-macos-arm64"] = "application/octet-stream", ["native-host.tar.gz"] = "application/octet-stream" }
   local content_type = (opts.headers or {})["Content-Type"]
   assert(content_type == expected[name], name .. " is uploaded as " .. tostring(content_type))
   if content_type ~= nil then r.uploaded[name] = content_type end
@@ -892,7 +904,7 @@ local function test_publish_creates_tag_and_release(tmp: string)
   assert(rel.notes == read(r.release .. "/notes.md"))
   assert(rel.title == tag)
   local log = logged(r)
-  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 6, log)
+  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 7, log)
   assert(count(r, "POST repos/owner/repo/git/refs") == 1, log)
   assert(r.uploaded["source.json"] == "application/json" and
       r.uploaded["SHA256SUMS"] == "text/plain" and
@@ -961,7 +973,7 @@ local function test_publish_resumes_a_draft_uploading_only_what_is_missing(tmp: 
   local earlier = Prerelease.source_json(commit, digest, run_prefix .. "3")
   local rel = seed(r, true, { cosmic = released, ["source.json"] = earlier })
   assert(publish(r) == "prerelease published and verified: " .. tag)
-  assert(count(r, "UPLOAD ") == 4 and count(r, "UPLOAD cosmic-") == 3, logged(r))
+  assert(count(r, "UPLOAD ") == 5 and count(r, "UPLOAD cosmic-") == 3, logged(r))
   assert(logged(r):find("UPLOAD SHA256SUMS", 1, true))
   assert(count(r, "POST") == 0)
   assert(not rel.draft)
@@ -988,7 +1000,7 @@ local function test_publish_deletes_and_uploads_again_a_half_uploaded_asset(tmp:
   assert(count(r, "DELETE repos/owner/repo/releases/assets/") == 2, logged(r))
   assert(count(r, "DELETE repos/owner/repo/releases/assets/" .. tostring(half.id)) == 1, logged(r))
   assert(count(r, "UPLOAD SHA256SUMS") == 1 and count(r, "UPLOAD source.json") == 1 and
-      count(r, "UPLOAD ") == 5 and count(r, "UPLOAD cosmic-") == 3, logged(r))
+      count(r, "UPLOAD ") == 6 and count(r, "UPLOAD cosmic-") == 3, logged(r))
   assert(not rel.draft and #rel.assets == #Prerelease.assets(), logged(r))
 end
 
@@ -1023,7 +1035,7 @@ local function test_publish_refuses_a_published_release_that_differs(tmp: string
   local r2 = repo(tmp .. "/second")
   local short = Maps.without(staged(r2), { "source.json" })
   seed(r2, false, short)
-  refused("holds 5 assets", function() publish(r2) end)
+  refused("holds 6 assets", function() publish(r2) end)
 end
 
 local function test_publish_refuses_a_tag_naming_another_commit(tmp: string)
@@ -1222,9 +1234,9 @@ local function test_publish_fails_an_upload_the_release_refuses(tmp: string)
   local rel = seed(r, true, {})
   local request = assert(r.client.request)
   r.client.request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-    -- Another run uploads SHA256SUMS just before this one does, after the executables.
+    -- Another run uploads SHA256SUMS just before this one does, after the executables and the library.
     if url:find("name=SHA256SUMS", 1, true) ~= nil and
-        #rel.assets == #Prerelease.hosts() + 1 then
+        #rel.assets == #Prerelease.hosts() + 2 then
       rel.assets[#rel.assets + 1] = { name = "SHA256SUMS", id = 999, data = "x" }
     end
     return request(method, url, opts)
@@ -1250,7 +1262,7 @@ local function test_the_publish_command_succeeds_through_a_fake_api(tmp: string)
   assert(run(1, {}) == 0)
   assert(#r.releases == 1 and not assert(r.releases[1]).draft)
   assert(run(2, {}) == 0)
-  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 6, logged(r))
+  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 7, logged(r))
   r.temp = tmp .. "/run-3"
   assert(publish(r) == "prerelease already published and verified: " .. tag)
   assert(run(4, { "word" }) == 1)

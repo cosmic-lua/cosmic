@@ -73,6 +73,10 @@ local class Scripted is Connection.Carrier
     return nil, Failure.new("a script has no peer")
   end
 
+  function peer_process(self): (integer) | (nil, Failure)
+    return nil, Failure.new("a script has no peer")
+  end
+
   function gone(self): boolean
     return not self.open
   end
