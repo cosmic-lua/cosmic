@@ -690,7 +690,9 @@ local class Shell is Environment.Variables
       for _, before in ipairs(found) do
         local names: {string}
         if wild then
-          local listed, _ = Fs.list(self:place(if before == "" then "." else before end))
+          -- With no slash at its end, files that a program serves are listed at the first question.
+          local bare = before:match("^(.+)/$") or before
+          local listed, _ = Fs.list(self:place(if bare == "" then "." else bare end))
           names = listed or {}
         else
           names = { (step:gsub("\\(.)", "%1")) }
@@ -698,13 +700,11 @@ local class Shell is Environment.Variables
         for _, name in ipairs(names) do
           if not wild or ((name:sub(1, 1) ~= "." or step:sub(1, 1) == "." or step:sub(1, 2) == "\\.") and Pattern.matches(step, name)) then
             local path = before .. name
-            local kind = if last and wild then nil else Fs.stat(self:place(path)) end
-            if last then
-              if wild or kind ~= nil or Fs.lstat(self:place(path)) ~= nil then
-                next_found[#next_found + 1] = path
-              end
-            elseif kind ~= nil and kind.kind == "dir" then
+            -- One that is no directory has nothing in it, which the next step finds.
+            if not last then
               next_found[#next_found + 1] = path .. "/"
+            elseif wild or Fs.lstat(self:place(path)) ~= nil then
+              next_found[#next_found + 1] = path
             end
           end
         end
@@ -726,6 +726,9 @@ local class Shell is Environment.Variables
   --- The absolute path of `name`, which starts from the shell's directory if it is relative.
   function whole(self, name: string): string
     if name:sub(1, 1) == "/" then return name end
+    -- Files that a program serves are asked for with one question where the path has no `.` in it.
+    local rest = name:match("^%./+([^/].*)$")
+    if rest ~= nil then return self:whole(rest) end
     return (if self.cwd == "/" then "" else self.cwd end) .. "/" .. name
   end
 

@@ -53,6 +53,46 @@ local function test_the_files_of_a_directory_are_asked_for_together(tmp: string)
     most = 0
     assert(sh(tmp, "grep -r in w") == "w/a:in a\nw/b:in b\nw/c:in c\nw/d:in d\n0")
     assert(most == 4, tostring(most))
+    most = 0
+    assert(sh(tmp, "find w -type f") == "w/a\nw/b\nw/c\nw/d\n0")
+    assert(most == 4, tostring(most))
+    most = 0
+    local used = sh(tmp, "du -a w")
+    assert(used == "0\tw/a\n0\tw/b\n0\tw/c\n0\tw/d\n4\tw\n0", used)
+    assert(most == 4, tostring(most))
+  end)
+end
+
+--- Each walk to a file is a wait where its program is far away: to open a file is one, with no look before it.
+local function test_a_file_is_opened_with_no_look_before_it(tmp: string)
+  Poll.run(function()
+    local asked: mut {string: integer} = {}
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      asked[path] = (asked[path] or 0) + 1
+      if path == "" or path == "d" then
+        return { names = function(): {string}
+          return if path == "" then { "d" } else { "a", "b" } end
+        end }
+      end
+      if path ~= "d/a" and path ~= "d/b" then return nil end
+      return { read = function(): string return "in " .. path .. "\n" end, write = function(_: string): true
+        return true
+      end }
+    end))
+    local function asks(line: string, path: string): integer
+      asked = {}
+      local said = sh(tmp, line)
+      assert(said:sub(-1) == "0", said)
+      return asked[path] or 0
+    end
+    local once = asks("cat < w/d/a", "d/a")
+    assert(asks("cat w/d/a", "d/a") == once)
+    assert(asks("cd w; cat ./d/a", "d/a") == once)
+    assert(asks("echo x > w/d/a", "d/a") == once)
+    -- What goes to a file of the system cannot be one that is served.
+    assert(asks("echo x > own; cat w/d/a >> own", "d/a") == once)
+    -- A pattern lists the directory, and does not look at it first.
+    assert(asks("echo w/d/*", "d") == once, tostring(once))
   end)
 end
 

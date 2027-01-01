@@ -356,7 +356,8 @@ local MARKS <const> = ".marks.svg"
 --- Returns the file with the marks of `from`, to go along to `to`. Returns nil if there is none, or if it is `to`.
 local function marks_of(command: Command, from: string, to: string): string?
   local marks = bare(from) .. MARKS
-  local at, leads_to = command:stat(marks, true), command:stat(marks)
+  local at = command:stat(marks, true)
+  local leads_to = command:behind(marks, at)
   if at == nil or leads_to == nil or leads_to.kind == "dir" then return nil end
   local target = command:stat(to, true)
   return if target ~= nil and same(target, at) then nil else marks end
@@ -441,13 +442,13 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
     command:fail(from .. ": No such file or directory")
     return false
   end
-  local there = command:stat(to)
+  local entry = command:stat(to, true)
+  local there = command:behind(to, entry)
   if there ~= nil and same(at, there) and how.instead == "" and at.kind ~= "link" then
     command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
     return false
   end
-  local entry = command:stat(to, true)
-  local source = if at.kind == "link" then command:stat(from) else at end
+  local source = command:behind(from, at)
   if entry ~= nil and source ~= nil and same(source, entry) and (how.instead ~= "" or at.kind == "link") then
     -- To put a link there would be to lose the only file.
     command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
@@ -521,7 +522,7 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
   end
   local path = command:path(to)
   if how.instead ~= "" or at.kind == "link" then
-    if there ~= nil or command:stat(to, true) ~= nil then
+    if entry ~= nil then
       if not how.force and how.instead ~= "" then
         command:fail(to .. ": File exists")
         return false
@@ -589,10 +590,12 @@ local function cp(command: Command): integer
     local target = if into then command:join(to, command:base(from)) else to end
     local marks = if how.instead == "" then marks_of(command, from, target) else nil end
     if marks ~= nil and named(command, marks, froms) ~= nil then marks = nil end
-    local there = command:stat(target)
-    -- A device has no marks.
-    if (there ~= nil and there.kind ~= "file" and there.kind ~= "dir") or Fs.in_place(command:path(target)) == true then
-      marks = nil
+    if marks ~= nil then
+      local there = command:stat(target)
+      -- A device has no marks.
+      if (there ~= nil and there.kind ~= "file" and there.kind ~= "dir") or Fs.in_place(command:path(target)) == true then
+        marks = nil
+      end
     end
     local done = copy(command, from, target, how, {})
     if not done or marks == nil then continue end
@@ -1244,8 +1247,8 @@ local function du(command: Command): integer
     local unit = if options:has("m") then 1048576 else 1024 end
     return tostring((size + unit - 1) // unit)
   end
-  local function measure(name: string, depth: integer): integer
-    local at = command:stat(name, true)
+  local function measure(name: string, depth: integer, known?: sys.Stat): integer
+    local at = known or command:stat(name, true)
     if at == nil then
       command:fail(name .. ": No such file or directory")
       return 0
@@ -1258,8 +1261,8 @@ local function du(command: Command): integer
     Flow.breathe()
     local size = if options:has("b") then at.size elseif at.kind == "file" then ((at.size + 4095) // 4096) * 4096 elseif at.kind == "dir" then 4096 else 0 end
     if at.kind == "dir" then
-      for _, one in ipairs(command:names(name) or {}) do
-        size = size + measure(command:join(name, one), depth + 1)
+      for inner in command:looks(name, command:names(name) or {}, true) do
+        size = size + measure(inner.path, depth + 1, inner.at)
       end
     end
     if depth <= most and (at.kind == "dir" or depth == 0 or options:has("a")) then
@@ -1288,12 +1291,12 @@ local function tree(command: Command): integer
         names[#names + 1] = one
       end
     end
-    for i, one in ipairs(names) do
-      local last = i == #names
-      local at = command:stat(command:join(name, one), true)
+    for entry in command:looks(name, names, true) do
+      local one, path, at = entry.name, entry.path, entry.at
+      local last = one == names[#names]
       local more = ""
       if at ~= nil and at.kind == "link" then
-        local to, _ = Fs.readlink(command:path(command:join(name, one)))
+        local to, _ = Fs.readlink(command:path(path))
         more = " -> " .. (to or "?")
       end
       command.out:write(before .. (if last then "└── " else "├── " end) .. one .. more .. "\n")
@@ -1301,7 +1304,7 @@ local function tree(command: Command): integer
       if at ~= nil and at.kind == "dir" then
         dirs = dirs + 1
         if depth < most then
-          walk(command:join(name, one), before .. (if last then "    " else "│   " end), depth + 1)
+          walk(path, before .. (if last then "    " else "│   " end), depth + 1)
         end
       else
         files = files + 1

@@ -433,10 +433,13 @@ local function find(command: Command): integer
       command:stop("`" .. Array.at(words, reader.at) .. "` is not expected here")
     end
   end
-  local function visit(path: string, name: string, start: string, depth: integer, above: {sys.Stat})
+  local function visit(path: string, name: string, start: string, depth: integer, above: {sys.Stat}, known?: sys.Stat)
     if reader.done then return end
     Flow.breathe()
-    local at = if reader.follow or (follow_starts and depth == 0) then command:stat(path) else nil end
+    local at = known
+    if at == nil and (reader.follow or (follow_starts and depth == 0)) then
+      at = command:stat(path)
+    end
     if at == nil then at = command:stat(path, true) end
     if at == nil then
       command:fail(path .. ": No such file or directory")
@@ -461,8 +464,8 @@ local function find(command: Command): integer
           inner[#inner + 1] = one
         end
         inner[#inner + 1] = at
-        for _, one in ipairs(command:names(path) or {}) do
-          visit(command:join(path, one), one, start, depth + 1, inner)
+        for inside in command:looks(path, command:names(path) or {}, not reader.follow) do
+          visit(inside.path, inside.name, start, depth + 1, inner, inside.at)
         end
       end
     end

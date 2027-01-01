@@ -2117,6 +2117,11 @@ function VolumeCalls.begin_anew()
   present.bound = true
 end
 
+--- Checks that a program serves what is at `path`, so that each question about it can be a wait.
+function VolumeCalls.serves(path: string): boolean
+  return #present.mounts > 0 and straight_to(path) ~= nil
+end
+
 --- Makes the clean path `directory` the current directory as this program starts; "" for the root, if it is a mount.
 function VolumeCalls.begin_in(directory: string): (true) | (false, string, integer)
   local whole = if directory == "" then "/" else directory end

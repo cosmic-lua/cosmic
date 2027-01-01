@@ -7,11 +7,13 @@ local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Machine = require("internal.shell.machine")
+local Mounts = require("internal.cosmic.mounts")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local volume_calls = require("internal.cosmic.volume_calls")
 
 --- What a command asks of the shell that runs it.
 local interface Host
@@ -171,8 +173,13 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
   elseif op == "<>" then
     flags = sys.O_RDWR | sys.O_CREAT
   end
-  local there, _ = sys.stat(path)
-  if there ~= nil and there.kind == "fifo" and op ~= "<>" then
+  -- No program serves a named pipe, and to ask it what is there can be a wait.
+  local there: sys.Stat? = nil
+  if op ~= "<>" and not volume_calls.serves(path) then
+    local found, _ = sys.stat(path)
+    there = found
+  end
+  if there ~= nil and there.kind == "fifo" then
     return open_fifo(path, if op == "<" then sys.O_RDONLY else sys.O_WRONLY end, there)
   end
   local fd, why, errno = sys.open(path, flags, 0x1b6)
@@ -221,6 +228,14 @@ local class Options
   function has(self, letter: string): boolean
     return (self.counts[letter] or 0) > 0
   end
+end
+
+--- A name in a directory.
+local record Entry
+  name: string
+  path: string
+  --- What is there, or nil where nothing is.
+  at?: sys.Stat
 end
 
 local class Command
@@ -472,6 +487,30 @@ local class Command
     return found
   end
 
+  --- Goes through the `names` in the directory `dir`, with what is at each as [`Command.stats`] has it. It asks
+  --- for a few at a time, as the first can be enough.
+  function looks(self, dir: string, names: {string}, link: boolean): function(): Entry?
+    local i = 0
+    local found: {string: sys.Stat} = {}
+    -- The system answers at once, and a task for each question would only cost time.
+    local waits = #names > 0 and volume_calls.serves(self:path(self:join(dir, names[1]!)))
+    return function(): Entry?
+      i = i + 1
+      local name = names[i]
+      if name == nil then return nil end
+      local path = self:join(dir, name)
+      if not waits then return { name = name, path = path, at = self:stat(path, link) } end
+      if i % TOGETHER == 1 then
+        local paths: mut {string} = {}
+        for next_one = i, math.min(i + TOGETHER - 1, #names) do
+          paths[#paths + 1] = self:join(dir, names[next_one]!)
+        end
+        found = self:stats(paths, link)
+      end
+      return { name = name, path = path, at = found[path] }
+    end
+  end
+
   --- What `body` returns, or nil where it was ended after `ns`.
   function limited(self, ns: integer, body: function(): integer): integer?
     local status: integer? = nil
@@ -563,6 +602,11 @@ local class Command
     return found
   end
 
+  --- What `at`, which is at `name`, leads to: itself where it is no link, and nil where it leads to nothing.
+  function behind(self, name: string, at: sys.Stat?): sys.Stat?
+    return if at ~= nil and at.kind == "link" then self:stat(name) else at end
+  end
+
   --- The files `names`, open together, or its own input where there are none; one that cannot be opened is left out.
   function inputs(self, names: {string}): {Flow.Input}
     if #names == 0 then return { self.input } end
@@ -579,6 +623,11 @@ local class Command
     local open = self.host:descriptor(1)
     local fd = if open ~= nil and open.output == self.out then open.fd else nil end
     if fd == nil then return false end
+    local mounted = Mounts.now
+    -- A file that a program serves is never one of the system's, and to ask for it can be a wait.
+    if name ~= "-" and (mounted == nil or not mounted.holds(fd)) and volume_calls.serves(self:path(name)) then
+      return false
+    end
     local to, _ = sys.fstat(fd)
     if to == nil or to.kind ~= "file" or to.size == 0 then return false end
     local from: sys.Stat? = nil
