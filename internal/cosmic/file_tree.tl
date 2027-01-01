@@ -58,6 +58,20 @@ local record Mark
   state: string
 end
 
+--- How far a change goes: to the bytes and the attributes of a file, to a name with all that is below it, or to the names in a
+--- folder and the files there.
+local enum Extent
+  "file"
+  "name"
+  "folder"
+end
+
+--- What changed on a disk.
+local record Change
+  path: string
+  what: Extent
+end
+
 --- What another program tells of a disk's changes.
 local interface News
   --- The descriptor to wait on.
@@ -125,6 +139,14 @@ local enum Removal
   "tree"
 end
 
+--- What [`Disk.fetch`] got.
+local record Fetched
+  look: Look
+  --- All of the bytes; nil if the file is given open.
+  data?: string
+  open?: Open
+end
+
 --- The files of a disk. A link is given as it is: no call here follows one, and nothing is at a path through one.
 local interface Disk is Tree
   --- Opens the file at `path` as `how` says. If nothing is there, makes it with the permission bits `mode`. If `new`,
@@ -143,12 +165,20 @@ local interface Disk is Tree
   --- The mark of each file in `ids`, by its number in [`Look`], all of one moment, and of what a directory holds where it is
   --- true there.
   marks: function(Disk, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
-  --- Waits until the disk has had another count of changes than `seen`, and returns that; nil if the calling task is
-  --- cancelled. nil in a program that asks another one.
-  counted?: function(Disk, seen: integer): integer?
+  --- Waits until the disk has had another count of changes than `seen`, and returns that and what changed since; nil if the
+  --- calling task is cancelled. Without a last value, all can have changed. Each change is told after the last answer that did
+  --- not have it. nil in a program that asks another one, and for a disk that does not tell.
+  counted?: function(Disk, seen: integer): (integer, {Change}?) | (nil)
   --- Returns all bytes of the file at `path`, or the first `most`, as an open, reads to the end and a close do, but with fewer
   --- waits. The field is nil in the program that serves the disk.
   whole?: function(Disk, path: string, most: integer): (string) | (nil, string, integer)
+  --- Calls `told` in the calling task for each change, until the connection to the server ends, and returns the errno of that.
+  --- The first call comes once the server tells of changes from then on. nil instead of a list says that all can have changed.
+  --- EOPNOTSUPP is for a server that tells of none. The field is nil in the program that serves the disk.
+  hear?: function(Disk, told: function(what: {Change}?)): integer
+  --- Opens what is at `path` to be read, and reads all of it if it is a file of a disk with at most `most` bytes, in as few waits as
+  --- possible. Any other file is given open, and nothing of it is read. The field is nil in the program that serves the disk.
+  fetch?: function(Disk, path: string, most: integer): (Fetched) | (nil, string, integer)
   --- As [`FileTree.News`] says; nil in the program that serves the disk.
   listen?: function(Disk): (News) | (nil, string, integer)
 end
@@ -250,6 +280,9 @@ local record FileTree
   type Kind = Kind
   type Look = Look
   type Mark = Mark
+  type Fetched = Fetched
+  type Extent = Extent
+  type Change = Change
   type News = News
   type How = How
   type Open = Open

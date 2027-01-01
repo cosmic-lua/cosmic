@@ -381,10 +381,11 @@ end
 local record disk_files
 end
 
---- Returns the files of `disk`, which the text `served` names for another process.
-function disk_files.new(disk: FileTree.Disk, served: string): MountedFiles.Files
+--- Returns the files of `disk`, which the text `served` names for another process. `here` says that functions of this process
+--- answer for them.
+function disk_files.new(disk: FileTree.Disk, served: string, here: boolean): MountedFiles.Files
   local made: DiskFiles = {
-    disk = disk, served = served, here = false, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
+    disk = disk, served = served, here = here, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
     log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = {},
     handles = {}, last = 0,
   }

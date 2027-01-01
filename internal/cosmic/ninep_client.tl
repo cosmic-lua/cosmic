@@ -533,6 +533,7 @@ local function look_of(attr: Message): FileTree.Look
     changed = FileTree.time(attr:int(17), attr:int(18)),
     id = attr:int(4),
     nameless = attr:int(8) == 0,
+    on_disk = attr:int(21) == ninep.ON_DISK,
   }
 end
 
@@ -1318,6 +1319,55 @@ local class Client is FileTree.Disk
     return news
   end
 
+  function hear(self, told: function(what: {FileTree.Change}?)): integer
+    local session, _, session_errno = self:connection()
+    if session == nil then return session_errno end
+    -- Another server may say nothing at all to a question that it does not know.
+    if not session.worded then return sys.EOPNOTSUPP end
+    while true do
+      local news, _, errno = session:all(session:send(asks_news))
+      if news == nil then return errno end
+      told(if news:int(1) == 1 then ninep.changed(news:str(2)) else nil end)
+    end
+  end
+
+  function fetch(self, path: string, most: integer): (FileTree.Fetched) | (nil, string, integer)
+    local replies, session, fid = self:walked_again(path, true, true, function(tag: integer, fid: integer): string
+      return ninep.encode(ninep.Tlopen, tag, { fid, 0 })
+    end, asks)
+    if replies == nil then return nil, session, fid end
+    local open = self:opened(session, fid, { reads = true, writes = false, appends = false, empties = false }, replies[1]!, replies[2]!, replies[3])
+    local look = look_of(replies[2]!)
+    if look.on_disk ~= true or look.kind ~= "file" or look.size > most then return { look = look, data = nil, open = open } end
+    local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
+    local beginning = replies[3]
+    local first = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else "" end
+    -- Less than was asked for is all that there was at that moment.
+    if first ~= "" and #first < ahead_of(session) then return { look = look, data = first, open = nil } end
+    local data, why, errno = self:rest(open, first, look.size, ahead_of(session), math.maxinteger)
+    if data == nil then return nil, why, errno end
+    return { look = look, data = data, open = nil }
+  end
+
+  --- Returns `first`, the beginning of a file with about `size` bytes, and what comes after it in `open`, to the end or to `most`
+  --- bytes. It asks for `least` bytes at least.
+  function rest(self, open: FileTree.Open, first: string, size: integer, least: integer, most: integer): (string) | (nil, string, integer)
+    local parts: mut {string} = { first }
+    local at = #first
+    while at < most do
+      -- One byte more than there should be, so that the same answer tells of the end.
+      local count = math.min(math.max(size - at + 1, least), most - at)
+      local more, why, errno = open:read(at, count)
+      if more == nil then return nil, why, errno end
+      parts[#parts + 1] = more
+      at = at + #more
+      -- A read that gives less than that did not always find the end: the connection can be lost, or the task cancelled. The
+      -- next read says so.
+      if more == "" or (at == size and #more < count) then break end
+    end
+    return table.concat(parts)
+  end
+
   --- Gives what is at `from` the path `to`, by a request of the type `kind`.
   function move(self, kind: integer, from: string, to: string): (true) | (false, string, integer)
     local parent, name = FileTree.parent_of(to), FileTree.name_of(to)
@@ -1364,34 +1414,22 @@ local class Client is FileTree.Disk
     end
     local open = self:opened(session, fid, { reads = true, writes = false, appends = false, empties = false }, replies[1]!, replies[2]!)
     local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
-    local parts: mut {string} = { data }
-    local at, size = #data, replies[2]!:int(10)
-    while at < most do
-      -- One byte more than there should be, so that the same answer tells of the end.
-      local count = math.min(math.max(size - at + 1, asked), most - at)
-      local more, why, errno = open:read(at, count)
-      if more == nil then return nil, why, errno end
-      parts[#parts + 1] = more
-      at = at + #more
-      -- A read that gives less than that did not always find the end: the connection can be lost, or the task cancelled. The
-      -- next read says so.
-      if more == "" or (at == size and #more < count) then break end
-    end
-    return table.concat(parts)
+    return self:rest(open, data, replies[2]!:int(10), asked, most)
   end
 
   --- Returns what the server opened, by its reply to the open and to a Tgetattr after that.
   function opened(self, session: Session, fid: integer, how: FileTree.How, opened: Message, attr: Message, beginning?: Message): FileTree.Open
     local steady = opened:int(2) ~= 0
+    local on_disk = self.on_disk or attr:int(21) == ninep.ON_DISK
     local open: Remote = {
-      steady = steady, on_disk = self.on_disk,
+      steady = steady, on_disk = on_disk,
       is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),
-      ahead = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
+      ahead = if not on_disk and beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,
       lost = nil, changes = 0,
       gathers = session.worded and steady and not how.appends and is_steady(attr), kept = {}, kept_at = 0, kept_size = 0,
     }
-    if self.on_disk then open.locks = open end
+    if on_disk then open.locks = open end
     return open
   end
 
@@ -1465,8 +1503,8 @@ function ninep_client.new(address: Net.Address | string, server: integer, part?:
 end
 
 --- As [`ninep_client.new`], for a disk, which one of cosmic's programs serves.
-function ninep_client.disk(address: Net.Address | string, server: integer): FileTree.Disk
-  return client(address, server, "", true)
+function ninep_client.disk(address: Net.Address | string, server: integer, part?: string): FileTree.Disk
+  return client(address, server, part or "", true)
 end
 
 --- Returns what is served at the other end of `conn`, in a task of [`Poll.run`].
