@@ -202,6 +202,11 @@ local class DiskFiles is MountedFiles.Files
     return self.disk:whole(path, most)
   end
 
+  function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
+    if path == "/" then return false, refused(sys.EISDIR) end
+    return self.disk:store(path, mode, data, kept)
+  end
+
   function begin_in(self, path: string): integer
     return self:hold(path, nil, false)
   end

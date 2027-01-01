@@ -92,16 +92,6 @@ local class Link
     return true
   end
 
-  --- Takes one line of `ctl`.
-  function take(self, name: string, value: string): (true) | (nil, Failure)
-    if name == "connect" then return self:connect(value) end
-    if name == "hangup" then
-      self:close()
-      return true
-    end
-    return nil, Failure.new("ctl takes connect and hangup, not " .. name)
-  end
-
   --- Opens `data`.
   function open(self, writes: boolean): (Directory.Open) | (nil, Failure)
     local conn, said = self.conn, self.said
@@ -158,10 +148,13 @@ function Unix.open(): Service.At
     local link: Link = {
       id = id, conn = nil, said = nil, path = nil, turn = Poll.lock("unix: outside a task"), writers = 0, told = false, over = false,
     }
-    local control = Service.control(function(): string return id .. "\n" end,
-      function(name: string, value: string): (true) | (nil, Failure)
-        return link:take(name, value)
-      end)
+    local control = Service.control(function(): string return id .. "\n" end, {
+      connect = function(path: string): (true) | (nil, Failure) return link:connect(path) end,
+      hangup = Service.bare(function(_: string): true
+        link:close()
+        return true
+      end),
+    })
     return {
       files = {
         ctl = keeps(assert(control("", ""))),

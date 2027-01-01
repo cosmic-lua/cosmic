@@ -62,8 +62,8 @@ local function service(fault: Fault): Service.At
       end),
       ctl = Service.control(function(): string
         return "more yes\n" .. (if fault == "ctl says nothing" then "" else "state " .. talk.state .. "\n" end)
-      end, function(name: string, value: string): (true) | (nil, Failure)
-        if name ~= "state" or (value ~= "open" and value ~= "closed") then
+      end, { state = function(value: string): (true) | (nil, Failure)
+        if value ~= "open" and value ~= "closed" then
           if fault == "ctl refuses and closes" then talk.state = "closed" end
           if fault == "ctl takes all" then return true end
           return nil, Failure.new("use: state open or state closed")
@@ -71,7 +71,7 @@ local function service(fault: Fault): Service.At
         if fault ~= "ctl stays closed" or value == "closed" then talk.state = value end
         tell(talk, value)
         return true
-      end),
+      end }),
     })
   end
 
