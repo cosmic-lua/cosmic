@@ -26,6 +26,21 @@
 #define NEXT_MS 250
 #define TRIED_MOST 8
 
+/* What a held program is led to. */
+struct way {
+  char url[PATH_MOST + 32], name[256];
+  int port;
+  /* The listener that it may reach as the same policy holds it, whatever
+   * listens at the port by then; 0 if it is led there by what is mounted. */
+  uint64_t listener;
+  /* Limits what it has there (internal/cosmic/ninep_parts.tl), and is sent
+   * before all else. */
+  struct bytes first;
+  /* Whether a policy that is for no new root holds it, and whether each of
+   * those gives the host by its name. */
+  bool other, named;
+};
+
 /* A connection that is made still. */
 struct connecting {
   /* By `connections`: the stream, NULL once the program closed it. */
@@ -33,12 +48,17 @@ struct connecting {
   /* The other end of the stream's `ear`, which tells each of the other's
    * end. */
   int bell;
-  char host[256];
+  char name[256];
   int port;
   /* Whether an address of a private network is refused. */
   bool public_only;
   /* What goes before all that the program writes. */
   struct bytes first;
+  /* What the app is asked before, if it has `open_url`, which counts in `asks`
+   * of the host until it has answered. */
+  cosmic_host *host;
+  char *url;
+  bool held, named;
 };
 static pthread_mutex_t connections = PTHREAD_MUTEX_INITIALIZER;
 
@@ -135,6 +155,20 @@ static bool sends_first (int fd, const struct bytes *first) {
   return false;
 }
 
+/* Asks the app for the connection, which can take it long. Returns what
+ * `open_url` does. */
+static int asked_app (struct connecting *one) {
+  cosmic_host *host = one->host;
+  if (one->url == NULL) return -ENOENT;
+  int fd = host->open_url(host->data, one->url, one->held, one->named);
+  free(one->url);
+  pthread_mutex_lock(&host->lock);
+  host->asks--;
+  pthread_cond_broadcast(&host->less);
+  pthread_mutex_unlock(&host->lock);
+  return fd;
+}
+
 static void *connects (void *given) {
   struct connecting *one = given;
   struct addrinfo hints = { .ai_socktype = SOCK_STREAM }, *found = NULL, *list[TRIED_MOST];
@@ -143,14 +177,18 @@ static void *connects (void *given) {
   sigaddset(&none, SIGPIPE);
   pthread_sigmask(SIG_BLOCK, &none, NULL);
   char port[8], host[256];
-  int number = EHOSTUNREACH, fd = -1;
-  size_t count = 0, length = strlen(one->host);
+  int number = EHOSTUNREACH, fd = asked_app(one);
+  size_t count = 0, length = strlen(one->name);
+  bool own = fd == -ENOENT;
+  if (own) fd = -1;
+  else if (fd < 0) number = -fd;
+  else fd = host_owns(fd);
   snprintf(port, sizeof port, "%d", one->port);
-  if (one->host[0] == '[') {
-    memcpy(host, one->host + 1, length - 1);
+  if (one->name[0] == '[') {
+    memcpy(host, one->name + 1, length - 1);
     host[length - 2] = '\0';
-  } else strcpy(host, one->host);
-  if (getaddrinfo(host, port, &hints, &found) == 0) {
+  } else strcpy(host, one->name);
+  if (own && getaddrinfo(host, port, &hints, &found) == 0) {
     /* The system's order, but with the two families in turn. */
     for (struct addrinfo *first = found; count < TRIED_MOST && first != NULL;) {
       int family = count == 0 ? found->ai_family : list[count - 1]->ai_family;
@@ -188,8 +226,9 @@ static void *connects (void *given) {
   return NULL;
 }
 
-/* Takes `first`. */
-static uint32_t dials (const char *host, int port, bool public_only, struct bytes *first, struct open **out) {
+/* Connects to where `to` leads, whose `first` it takes. The app is asked for
+ * `url` first. Where the policies hold the program, `held` is true. */
+static uint32_t dials (cosmic_host *host, const char *url, struct way *to, bool held, struct open **out) {
   int ends[2];
   pthread_t thread;
   if (host_pipe(ends) != 0) return host_errno(errno);
@@ -199,18 +238,38 @@ static uint32_t dials (const char *host, int port, bool public_only, struct byte
   (*out)->connecting = one;
   one->open = *out;
   one->bell = ends[1];
-  one->port = port;
-  one->public_only = public_only;
-  one->first = *first;
-  *first = (struct bytes){0};
-  strcpy(one->host, host);
-  int number = pthread_create(&thread, NULL, connects, one);
+  one->port = to->port;
+  one->public_only = held && !to->named;
+  one->first = to->first;
+  to->first = (struct bytes){0};
+  strcpy(one->name, to->name);
+  if (host->open_url != NULL) {
+    one->host = host;
+    one->url = host_copied(url);
+    one->held = held;
+    one->named = to->named;
+    pthread_mutex_lock(&host->lock);
+    host->asks++;
+    pthread_mutex_unlock(&host->lock);
+  }
+  /* The app's part can need more than the 512 KB that macOS gives. */
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, 2u << 20);
+  int number = pthread_create(&thread, &attributes, connects, one);
+  pthread_attr_destroy(&attributes);
   if (number == 0) {
     pthread_detach(thread);
     return 0;
   }
   close(ends[0]);
   close(ends[1]);
+  if (one->url != NULL) {
+    pthread_mutex_lock(&host->lock);
+    host->asks--;
+    pthread_mutex_unlock(&host->lock);
+  }
+  free(one->url);
   free(one->first.data);
   free(one);
   free(*out);
@@ -384,21 +443,6 @@ static int port_of (const struct place *place) {
   return strcmp(end, "\n") == 0 && port > 0 && port <= INT_MAX ? (int)port : 0;
 }
 
-/* What a held program is led to. */
-struct way {
-  char url[PATH_MOST + 32], name[256];
-  int port;
-  /* The listener that it may reach as the same policy holds it, whatever
-   * listens at the port by then; 0 if it is led there by what is mounted. */
-  uint64_t listener;
-  /* Limits what it has there (internal/cosmic/ninep_parts.tl), and is sent
-   * before all else. */
-  struct bytes first;
-  /* Whether a policy that is for no new root holds it, and whether each of
-   * those gives the host by its name. */
-  bool other, named;
-};
-
 /* Returns true if `policy` holds the listener at `port` too, the same one as
  * for the policies before. */
 static bool shares (cosmic_host *host, int port, const struct policy *policy, struct way *to) {
@@ -506,8 +550,9 @@ static uint32_t opens_url (program *p, const char *url, struct way *to, struct o
   } else {
     /* The port of a socket file, which no system has. */
     if (tcp && to->port > 65535) return host_errno(ECONNREFUSED);
+    if (tcp) return dials(host, url, to, !near, out);
     fd = host->open_url == NULL ? -ENOENT : host->open_url(host->data, url, !near, to->named);
-    if (fd == -ENOENT) return tcp ? dials(to->name, to->port, !near && !to->named, &to->first, out) : W_NOENT;
+    if (fd == -ENOENT) return W_NOENT;
     if (fd < 0) return host_errno(-fd);
     *out = host_opened(IS_SOCKET, host_owns(fd), true);
   }
