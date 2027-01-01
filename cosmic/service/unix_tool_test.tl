@@ -41,6 +41,10 @@ local function test_carries_both_directions_and_their_ends(tmp: string)
   served(tmp, function(unix: string, listener: Net.Listener, at: string)
     local ctl, one = clone(unix)
     assert(assert(Json.decode_object(assert(Fs.read(one .. "/status"))))["state"] == "open")
+    local readme = assert(Fs.read(unix .. "/README"))
+    for _, name in ipairs({ "clone", "ID/ctl", "ID/data", "ID/status" }) do
+      assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
+    end
     local early, _ = sys.open(one .. "/data", sys.O_RDONLY)
     assert(early == nil, "data opens before connect")
     assert(sys.write(ctl, "connect " .. at .. "\n"))

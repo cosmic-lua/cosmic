@@ -120,7 +120,9 @@
 ---   With `--sandbox off`, a snippet can still run a program.
 --- - `--modules` sets where snippets can load code from. `cosmic` is the standard library. A directory lets snippets
 ---   require modules under it as a file at its root does (`.` is the working directory; any other directory needs a
----   `--grant`). `--modules none` loads only Host, Fs, Shell (a snippet's file calls) and the MCP servers' modules.
+---   `--grant`). `NAME=MODULE`, as in `cosmic,.,Window=lib.window`, gives every snippet that module of the other items as
+---   `Window` without a require. `--modules none` loads only Host, Fs, Shell (a snippet's file calls) and the MCP
+---   servers' modules.
 ---   Snippets never have `load`, `loadfile` or `dofile`. The default is `cosmic,.`. This applies only to snippets; a
 ---   program run with `--commands` (including `cosmic -e`) loads whatever the sandbox allows.
 --- - `--sandbox read` lets snippets and their programs change nothing.
@@ -196,7 +198,8 @@ local commands: Flags.Option = { about = "let snippets run programs (Host.bash),
     "by default none runs" }
 local modules: Flags.Option = { value = "list",
   about = "what snippets may load code from, by commas: cosmic (the standard library), a directory (its tree's " ..
-    "modules, . the working directory's; --grant another), or none (default cosmic,.)" }
+    "modules, . the working directory's; --grant another), NAME=MODULE (one of these modules, which then needs no " ..
+    "require), or none (default cosmic,.)" }
 local budget: Flags.Option = { value = "limits",
   about = "the most each turn may spend, such as tokens=200000,cost=0.50,turns=20,time=10m; the first reached ends it" }
 local mcp: Flags.Option = { value = "file",
