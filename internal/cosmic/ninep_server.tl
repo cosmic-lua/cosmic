@@ -30,6 +30,10 @@ local ENOENT <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const
 --- its next directory of programs at them alone.
 local NOT_THERE <const> = "file does not exist"
 
+--- From this many bytes on, the data of a read is written by itself. Shorter data is joined with what is sent beside it: one
+--- more write costs more than the copy.
+local LONG <const> = 1 << 16
+
 --- A request with no reply yet.
 local record Request
   message: Message
@@ -619,8 +623,11 @@ local class Session
     local got, why, errno = open:read(at, math.min(message:int(3), self.msize - ninep.HEAD))
     if got == nil then
       self:failed(message.tag, why, errno)
-    else
+    elseif #got < LONG then
       self:reply(ninep.Rread, message.tag, { got })
+    else
+      self:say(ninep.read_head(message.tag, #got))
+      self:say(got)
     end
   end
 
@@ -864,7 +871,15 @@ local function sends(session: Session, conn: Stream.Writer)
     else
       local out = session.out
       session.out = {}
-      if conn:write(table.concat(out)) == nil then return end
+      local from = 1
+      for i, part in ipairs(out) do
+        if #part >= LONG then
+          if from < i and conn:write(table.concat(out, "", from, i - 1)) == nil then return end
+          if conn:write(part) == nil then return end
+          from = i + 1
+        end
+      end
+      if from <= #out and conn:write(table.concat(out, "", from)) == nil then return end
     end
   end
 end

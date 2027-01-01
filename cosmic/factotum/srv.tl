@@ -347,8 +347,10 @@ local class Keys
   mut later: integer
   --- The tasks that wait for the person to enter a code. Leave them to the functions here.
   signing: mut {Poll.Task: boolean}
-  --- Whether the database is closed.
+  --- Whether [`close`] was called.
   mut closed: boolean
+  --- Whether the database is closed, which comes after all that [`close`] waits for. Leave it to the functions here.
+  mut ended: boolean
 
   --- Runs `work` in a transaction. No other task or process changes a key meanwhile, also if `work` waits for the network.
   --- `late` is for what [`close`] waits for. Leave it to the functions here.
@@ -356,7 +358,7 @@ local class Keys
     local ours, cancelled = self.turn:acquire()
     if ours == nil then return nil, cancelled end
     local _ <close> = Defer.new(function() self.turn:release() end)
-    if self.closed and late ~= true then return nil, Failure.new(CLOSED) end
+    if self.ended or (self.closed and late ~= true) then return nil, Failure.new(CLOSED) end
     return self.db:transact(work)
   end
 
@@ -801,6 +803,7 @@ local class Keys
   --- for a renewal or the last step of a sign-in that is under way, because what gives the token works once. A second close does nothing.
   function close(self): (true) | (nil, Failure)
     self.closed = true
+    refuse(self.missing, self.changed)
     local signing: mut {Poll.Task} = {}
     for task in pairs(self.signing) do
       task:cancel()
@@ -816,7 +819,7 @@ local class Keys
     local puts = self.puts
     self.puts = nil
     if puts ~= nil then puts:drop() end
-    refuse(self.missing, self.changed)
+    self.ended = true
     return self.db:close()
   end
 end
@@ -963,7 +966,7 @@ function Factotum.open(path: string, options?: Factotum.Options): (Factotum.Keys
       signin = Service.exchange(signs_in, function(): Service.Log? return last end),
     }),
     db = db, missing = missing, readers = readers, changed = changed, env = env, puts = nil,
-    request = how.request, turn = Poll.lock("factotum: outside a task"), later = 0, signing = signing, closed = false,
+    request = how.request, turn = Poll.lock("factotum: outside a task"), later = 0, signing = signing, closed = false, ended = false,
   }
   made_keys[1] = keys
   return keys
