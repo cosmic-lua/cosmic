@@ -50,7 +50,6 @@ end
 
 local command: Flags.Command = {
   about = "ask an MCP server, or run its tools",
-  usage = "<call|discover|prompt|prompts|read|resources|templates|tools> ...",
   subcommands = {
     discover = action("show the server's name, version, instructions and what it offers", "",
       { { line = "-- server.tl", about = "ask a server started from server.tl" } }),
