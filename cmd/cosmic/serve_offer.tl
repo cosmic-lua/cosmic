@@ -166,7 +166,9 @@ function ServeOffer.run(name: string, place: ServeOffer.Place, serves: function(
     local state = data .. "/tailnet/" .. hostname
     local held, unheld = Nodes.lock(state)
     if held == nil then
-      if Nodes.taken(unheld) then return nil, Failure.new("another process runs the node " .. hostname) end
+      if Nodes.taken(unheld) then
+        return nil, Failure.new("another process runs the node " .. hostname)
+      end
       return nil, unheld
     end
     lock = held
