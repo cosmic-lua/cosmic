@@ -71,6 +71,21 @@ local function test_a_socket_is_mounted_for_a_part_of_the_shell(tmp: string)
   end)
 end
 
+--- Each walk to a file can be a wait, also where only the shell has the mount.
+local function test_a_file_of_a_mount_is_opened_with_no_look_before_it(tmp: string)
+  Poll.run(function()
+    local asked = 0
+    local at = tree()
+    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), function(path: string, version: string): Directory.File?
+      if path == "notes/car" then asked = asked + 1 end
+      return at(path, version)
+    end))
+    same(sh(tmp, "mount s n; cat n/notes/car"), "first\n0")
+    -- The server asks for it at the walk and at the open.
+    assert(asked == 2, tostring(asked))
+  end)
+end
+
 local function test_served_files_in_a_union(tmp: string)
   Poll.run(function()
     local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))

@@ -680,6 +680,11 @@ local class Shell is Environment.Variables
     return out
   end
 
+  function is_directory(self, path: string): boolean
+    local at, _ = Fs.stat(self:place(path))
+    return at ~= nil and at.kind == "dir"
+  end
+
   --- The files that the pattern `glob` names, in order.
   function files(self, glob: string): {string}
     local found: mut {string} = { if glob:sub(1, 1) == "/" then "/" else "" end }
@@ -695,7 +700,9 @@ local class Shell is Environment.Variables
       for _, before in ipairs(found) do
         local names: {string}
         if wild then
-          local listed, _ = Fs.list(self:place(if before == "" then "." else before end))
+          -- With no slash at its end, files that a program serves are listed at the first question.
+          local bare = before:match("^(.+)/$") or before
+          local listed, _ = Fs.list(self:place(if bare == "" then "." else bare end))
           names = listed or {}
         else
           names = { (step:gsub("\\(.)", "%1")) }
@@ -703,13 +710,14 @@ local class Shell is Environment.Variables
         for _, name in ipairs(names) do
           if not wild or ((name:sub(1, 1) ~= "." or step:sub(1, 1) == "." or step:sub(1, 2) == "\\.") and Pattern.matches(step, name)) then
             local path = before .. name
-            local kind = if last and wild then nil else Fs.stat(self:place(path)) end
-            if last then
-              if wild or kind ~= nil or Fs.lstat(self:place(path)) ~= nil then
-                next_found[#next_found + 1] = path
+            if not last then
+              -- A list of what is no directory is empty, so a look before it says no more. A plain name is not listed.
+              local listed_next = Array.at(steps, i + 1):find("[*?%[]") ~= nil
+              if not wild or listed_next or self:is_directory(path) then
+                next_found[#next_found + 1] = path .. "/"
               end
-            elseif kind ~= nil and kind.kind == "dir" then
-              next_found[#next_found + 1] = path .. "/"
+            elseif wild or Fs.lstat(self:place(path)) ~= nil then
+              next_found[#next_found + 1] = path
             end
           end
         end
@@ -720,8 +728,7 @@ local class Shell is Environment.Variables
     if glob:sub(-1) == "/" then
       local dirs: mut {string} = {}
       for _, path in ipairs(found) do
-        local at, _ = Fs.stat(self:place(path))
-        if at ~= nil and at.kind == "dir" then dirs[#dirs + 1] = path .. "/" end
+        if self:is_directory(path) then dirs[#dirs + 1] = path .. "/" end
       end
       return dirs
     end
@@ -731,6 +738,9 @@ local class Shell is Environment.Variables
   --- The absolute path of `name`, which starts from the shell's directory if it is relative.
   function whole(self, name: string): string
     if name:sub(1, 1) == "/" then return name end
+    -- Files that a program serves are asked for with one question where the path has no `.` in it.
+    local rest = name:match("^%./+([^/].*)$")
+    if rest ~= nil then return self:whole(rest) end
     return (if self.cwd == "/" then "" else self.cwd end) .. "/" .. name
   end
 
