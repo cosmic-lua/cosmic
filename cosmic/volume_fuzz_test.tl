@@ -2,10 +2,8 @@
 --- numbers included, that it gets in a directory of the system. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- (cosmic/fuzz.tl).
 
-local type FileTree = require("internal.cosmic.file_tree")
 local Fuzz = require("cosmic.fuzz")
 local Net = require("cosmic.net")
-local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
 local served_files = require("internal.cosmic.served_files")
 local String = require("cosmic.string")
@@ -13,7 +11,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local volume_calls = require("internal.cosmic.volume_calls")
-local volume_tree = require("internal.cosmic.volume_tree")
+local volume_server = require("internal.cosmic.volume_server")
 
 Test.policy{ loopback = { "127.0.0.1" }, timeout = 60 }
 
@@ -347,27 +345,17 @@ local function fuzz_a_served_volume_answers_as_a_disk_does(tmp: string): Fuzz.Ta
       Poll.run(function()
         same, why = compare(base, input, function(mounted: string): (function())
           local volume = assert(Volume.memory())
-          -- The sandbox of a test that draws inputs has no socket with a path, which volume_server.tl listens at.
+          -- The sandbox of a test that draws inputs has no socket with a path, which is what volume_server.tl listens at by itself.
           local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-          local tree = volume_tree.new(volume.files)
-          local function tree_of(_: string): FileTree.Tree return tree end
-          local served = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf
-            return tree_of
-          end, listener, { on_error = error })
+          local served = assert(volume_server.serve(volume.files, listener))
           -- As a program that this one starts has it.
-          local away = served_files.at(served_files.of_disk(listener.address, 0))
+          local away = served_files.at(volume.files.served!)
           assert(volume_calls.mount(away, mounted))
           return function()
-            local tasks: mut {Poll.Task} = {}
             volume_calls.close(away)
             assert(volume_calls.unmount(away))
-            for task in pairs(served.tasks) do
-              tasks[#tasks + 1] = task
-            end
             served:close()
-            for _, task in ipairs(tasks) do
-              local _, _ = task:join()
-            end
+            assert(listener:close())
             assert(volume:close())
           end
         end)

@@ -7,12 +7,14 @@
 ---
 --- A descriptor of a volume's file is a number that the system gave for its root directory, so no other file takes it.
 
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local FileTree = require("internal.cosmic.file_tree")
 local layout = require("internal.cosmic.artifact_layout")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
+local ninep_client = require("internal.cosmic.ninep_client")
 local Packed = require("internal.cosmic.packed")
 local process = require("internal.cosmic.process")
 local Raw = require("internal.cosmic.sqlite")
@@ -20,6 +22,7 @@ local Poll = require("cosmic.poll")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
+local watch_also = require("internal.cosmic.watch_also")
 local Fs = require("cosmic.fs")
 
 local type Node = MountedFiles.Node
@@ -54,6 +57,9 @@ local record Space
   mut bound: boolean
 end
 
+--- The longest time between two tries to get a lock that another program has.
+local LONGEST_PAUSE <const> = Clock.ms(20)
+
 --- How often a volume was mounted.
 local turns = 0
 
@@ -74,6 +80,8 @@ local record Queue
   mut last: integer
   --- The volumes whose last commits are in a file that the queue tells of, by its number there.
   mut logs: mut {integer: mut {Files: boolean}}
+  --- The disks that other programs serve, each with the connection that tells of its changes.
+  news: mut {Files: FileTree.News}
   --- The volumes that are heard, and of them those that changed since they were looked at.
   heard: mut {Files: boolean}
   woken: mut {Files: boolean}
@@ -647,7 +655,7 @@ local function release(open: Open): (true) | (false, string, integer)
   if open.users > 0 then return true end
   if open.holder.lock >= 0 then local _, _ = real.close(open.holder.lock) end
   open.holder.lock = -1
-  local _ = open.files:lock(open.id, open.holder, "unlock")
+  local _, _, _ = open.files:lock(open.id, open.holder, "unlock")
   return open.files:count(open.id, -1)
 end
 
@@ -892,6 +900,10 @@ local function calls_close(fd: integer): (true) | (false, string, integer)
       local _, _ = sys.watch_remove(fd, id)
     end
     queues[fd] = nil
+    watch_also.fds[fd] = nil
+    for _, news in pairs(queue.news) do
+      news:close()
+    end
   end
   if open == nil then return real.close(fd) end
   opened[fd] = nil
@@ -1437,15 +1449,32 @@ local function calls_ftruncate(fd: integer, length: integer): (true) | (false, s
   return open.files:resize(open.id, length)
 end
 
+--- Takes the lock `how` of `open`, or lets go of it, where no file beside a database stands for the lock. Waits
+--- `timeout_ms` for it, -1 for as long as it takes.
+local function locked_there(open: Open, how: string, timeout_ms: integer): (true) | (false, string, integer)
+  local ends = Clock.monotonic_ns() + Clock.ms(timeout_ms)
+  local pause = Clock.ms(1)
+  while true do
+    local got, why, errno = open.files:lock(open.id, open.holder, how)
+    if got == nil then return false, why, errno end
+    if got then return true end
+    local left = if timeout_ms < 0 then pause else ends - Clock.monotonic_ns() end
+    -- A program that has the only hold of a volume cannot let go of a lock while it waits for one. One that serves the volume
+    -- must let its tasks run for that.
+    local alone = open.files.here and (open.files.served == nil or not ninep_client.parks())
+    if left <= 0 or alone then return false, refused(sys.ETIMEDOUT) end
+    if Clock.sleep(math.min(pause, left)) == nil then return false, refused(sys.EINTR) end
+    pause = math.min(pause * 2, LONGEST_PAUSE)
+  end
+end
+
 local function calls_flock(fd: integer, how: string, timeout_ms?: integer): (true) | (false, string, integer)
   local open = opened[fd]
   if open == nil then return real.flock(fd, how, timeout_ms) end
   if not open.files.takes_locks then return false, refused(sys.EOPNOTSUPP) end
   local locks = open.files.locks
   if locks == nil then
-    -- Nobody but this process has the volume, and it cannot let go of a lock while it waits for one.
-    if open.files:lock(open.id, open.holder, how) then return true end
-    return false, refused(sys.ETIMEDOUT)
+    return locked_there(open, how, timeout_ms or 0)
   end
   if open.holder.lock < 0 then
     if how == "unlock" then return true end
@@ -1510,6 +1539,9 @@ local function calls_dup2(fd: integer, to: integer): (true) | (false, string, in
   return true
 end
 
+--- The volumes that nobody but this process has, and that wake the queues here.
+local hearing: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
+
 --- Has `queue`, at `fd`, wake as `files` change.
 local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, string, integer)
   -- What a snapshot holds never changes.
@@ -1525,8 +1557,16 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
     local those = queue.logs[id] or {}
     those[files] = true
     queue.logs[id] = those
-  elseif files.told == nil then
-    files.told = function()
+  elseif files.listen ~= nil then
+    local news, why, errno = files:listen()
+    if news == nil then return nil, why, errno end
+    queue.news[files] = news
+    local also = watch_also.fds[fd] or {}
+    also[#also + 1] = news.fd
+    watch_also.fds[fd] = also
+  elseif hearing[files] == nil then
+    hearing[files] = true
+    files.told[#files.told + 1] = function()
       for one, other in pairs(queues) do
         if other.heard[files] == true then
           other.woken[files] = true
@@ -1539,13 +1579,39 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
   return true
 end
 
+--- Has `queue`, at `fd`, wake no more as `files` change, and the next read tell that what it watches there is gone.
+--- Returns whether it did.
+local function unhear(fd: integer, queue: Queue, files: Files): boolean
+  local heard = queue.heard[files] == true
+  queue.heard[files], queue.woken[files] = nil, nil
+  local gone: mut {integer} = {}
+  for number, one in pairs(queue.watched) do
+    if one.files == files then gone[#gone + 1] = number end
+  end
+  for _, number in ipairs(gone) do
+    queue.watched[number] = nil
+    queue.came[#queue.came + 1] = -number
+  end
+  local news = queue.news[files]
+  if news == nil then return heard or #gone > 0 end
+  queue.news[files] = nil
+  for i, also in ipairs(watch_also.fds[fd] or {}) do
+    if also == news.fd then
+      table.remove(watch_also.fds[fd]!, i)
+      break
+    end
+  end
+  news:close()
+  return true
+end
+
 local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.watch_add(fd, at.path, whole) end
   if node == nil then return nil, refused(sys.ENOENT) end
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {}, asked = nil, came = {} }
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
   queues[fd] = queue
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
@@ -1614,6 +1680,15 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
   for _, id in ipairs(got) do
     ids[#ids + 1] = id
   end
+  for files, news in pairs(queue.news) do
+    local changed, _, _ = news:take()
+    if changed == nil then
+      -- Who serves them has ended. The next look at a path there says so, and the rest is told of as before.
+      local _ = unhear(fd, queue, files)
+    elseif changed then
+      queue.woken[files] = true
+    end
+  end
   local asked = queue.asked
   if asked ~= nil and queue.heard[asked] == true then queue.woken[asked] = true end
   local at = 1
@@ -1649,7 +1724,7 @@ local ELSEWHERE <const> = -1
 --- And for one that is to be made in a volume of then.
 local NOWHERE <const> = -2
 
---- The file that SQLite closed last, where nothing was opened since. It closes a journal or a log and then deletes it by name,
+--- The file that SQLite closed last, by its number in [`Node`], where nothing was opened since. It closes a journal or a log and then deletes it by name,
 --- which may by then be the name of another file.
 local closed: {files: Files, id: integer, path: string}? = nil
 --- The path by which SQLite opened each descriptor that it has.
@@ -1671,11 +1746,12 @@ end
 --- what `path` answered.
 local databases: Raw.FileCalls = {
   open = function(_: integer, flags: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local at, _, _ = place(shown(first, path), "follow")
     if at == nil then return nil end
     local files = at.files
     if files == nil then return ELSEWHERE end
-    -- A database is written in place, and a served file whole.
+    -- A database is written in place, and a file of a service whole.
     if not files.takes_locks then return nil end
     local still = files.snapshot ~= nil
     if at.node == nil and (flags & SQLITE_MAKES) ~= 0 and still then
@@ -1699,9 +1775,9 @@ local databases: Raw.FileCalls = {
   end,
   close = function(fd: integer): boolean
     local open = opened[fd]
-    if open ~= nil then local _ = open.files:lock_database(open.id, fd, 0) end
+    if open ~= nil then local _, _, _ = open.files:lock_database(open.id, fd, 0) end
     local name = names[fd]
-    closed = if open ~= nil and name ~= nil then { files = open.files, id = open.id, path = name } else nil end
+    closed = if open ~= nil and name ~= nil then { files = open.files, id = open.files:number_of(open.id), path = name } else nil end
     names[fd] = nil
     local done, _, _ = calls_close(fd)
     return done
@@ -1732,24 +1808,26 @@ local databases: Raw.FileCalls = {
     local open = opened[fd]
     if open == nil then return nil end
     -- What a snapshot holds changes for nobody.
-    return if open.files.snapshot ~= nil or open.files:lock_database(open.id, fd, level) then 1 else 0 end
+    if open.files.snapshot ~= nil then return 1 end
+    local got, _, _ = open.files:lock_database(open.id, fd, level)
+    return if got == nil then nil elseif got then 1 else 0 end
   end,
   reserved = function(fd: integer): integer?
     local open = opened[fd]
     if open == nil then return nil end
-    for _, level in pairs(open.files.database_locks[open.id] or {}) do
-      if level > 1 then return 1 end
-    end
-    return 0
+    local reserved, _, _ = open.files:reserved(open.id)
+    return if reserved == nil then nil elseif reserved then 1 else 0 end
   end,
   moved = function(fd: integer, _: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local open = opened[fd]
     if open == nil then return nil end
     local at, _, _ = place(shown(first, path), "follow")
     local node = if at ~= nil then at.node else nil end
-    return if at ~= nil and at.files == open.files and node ~= nil and node.id == open.id then 0 else 1 end
+    return if at ~= nil and at.files == open.files and node ~= nil and node.id == open.files:number_of(open.id) then 0 else 1 end
   end,
   delete = function(_: integer, _: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local at, _, _ = place(shown(first, path), "follow")
     if at == nil then return nil end
     local files = at.files
@@ -1764,6 +1842,7 @@ local databases: Raw.FileCalls = {
     return if errno == sys.ENOENT then 0 else nil end
   end,
   access = function(_: integer, _: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local at, _, errno = place(shown(first, path), "follow")
     if at == nil then return if errno == sys.ENOENT then 0 else nil end end
     if at.files == nil then return ELSEWHERE end
@@ -1772,6 +1851,7 @@ local databases: Raw.FileCalls = {
     return if node ~= nil and (node.kind ~= "file" or node.size > 0) then 1 else 0 end
   end,
   path = function(_: integer, _: integer, _: integer, path: string): string?
+    local _ <close> = ninep_client.apart()
     local at, _, _ = place(path, "follow")
     if at == nil then return nil end
     return if at.files == nil then "s" .. at.path else "v" .. first_name(at) end
@@ -2772,16 +2852,8 @@ function VolumeCalls.close(files: Files)
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do
+    if not unhear(fd, queue, files) then continue end
     local ended: mut {integer} = {}
-    for number, one in pairs(queue.watched) do
-      if one.files == files then ended[#ended + 1] = number end
-    end
-    if #ended == 0 and queue.heard[files] ~= true then continue end
-    queue.heard[files], queue.woken[files] = nil, nil
-    for _, number in ipairs(ended) do
-      queue.watched[number] = nil
-      queue.came[#queue.came + 1] = -number
-    end
     for id, those in pairs(queue.logs) do
       those[files] = nil
       if next(those) == nil then ended[#ended + 1] = id end

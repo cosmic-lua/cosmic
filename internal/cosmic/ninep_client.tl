@@ -17,6 +17,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
 local Poll = require("cosmic.poll")
+local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
@@ -296,6 +297,19 @@ local class Session
     return slots
   end
 
+  --- Takes what has come, and waits for nothing.
+  function drain(self)
+    while not self.gone do
+      local data = self.wire:take()
+      if data == "" then return end
+      if data == false then
+        self:drop()
+      else
+        self:deliver(data)
+      end
+    end
+  end
+
   --- Gives each message in `data` to who waits for it.
   function deliver(self, data: string)
     self.frames:feed(data)
@@ -485,7 +499,7 @@ local function sets(tag: integer, fid: integer, mode: integer?, modified: intege
 end
 
 --- An open file of a session.
-local class Remote is FileTree.Open
+local class Remote is FileTree.Lockable
   is_dir: boolean
   --- Whether it changes only by who has it open ([`FileTree.Look`]).
   steady: boolean
@@ -494,6 +508,9 @@ local class Remote is FileTree.Open
   on_disk: boolean
   session: Session
   fid: integer
+  number: integer
+  --- This file itself, on a disk.
+  mut locks?: FileTree.Lockable
   mut known?: FileTree.Look
   --- Bytes of the file that came before they were asked for, and where they begin; nil once they may have changed.
   mut ahead?: string
@@ -710,6 +727,36 @@ local class Remote is FileTree.Open
     return reply:str(1)
   end
 
+  --- Asks for the lock `range`, which a cancel does not end: nobody would know then who has it.
+  function lock_range(self, range: ninep.Range): (boolean) | (nil, string, integer)
+    local reply, why, errno: Message?, string?, integer? = nil, nil, nil
+    wholly(function()
+      reply, why, errno = self:ask(function(tag: integer): string
+        return ninep.encode(ninep.Tlock, tag, { self.fid, range.kind, 0, range.start, range.length, self.session.pid, "" })
+      end, true)
+    end)
+    if reply == nil then return nil, why!, errno! end
+    return reply!:int(1) == ninep.LOCK_DONE
+  end
+
+  function lock(self, how: string): (boolean) | (nil, string, integer)
+    local kind = if how == "shared" then ninep.LOCK_SHARED elseif how == "exclusive" then ninep.LOCK_EXCLUSIVE else ninep.LOCK_NONE end
+    return self:lock_range({ kind = kind, start = 0, length = 0 })
+  end
+
+  function lock_database(self, level: integer): (boolean) | (nil, string, integer)
+    return self:lock_range(ninep.DATABASE[level]!)
+  end
+
+  function reserved(self): (boolean) | (nil, string, integer)
+    local range = ninep.DATABASE[2]!
+    local reply, why, errno = self:ask(function(tag: integer): string
+      return ninep.encode(ninep.Tgetlock, tag, { self.fid, range.kind, range.start, range.length, self.session.pid, "" })
+    end)
+    if reply == nil then return nil, why, errno end
+    return reply:int(1) ~= ninep.LOCK_NONE
+  end
+
   function sync(self): (true) | (false, string, integer)
     local handed, hand_why, hand_errno = self:hand_over()
     if not handed then return false, hand_why, hand_errno end
@@ -779,6 +826,38 @@ local function ahead_of(session: Session): integer
   return math.min(AHEAD, session.msize - ninep.HEAD)
 end
 
+local function asks_news(tag: integer): string
+  return ninep.encode(ninep.Tnews, tag, { 0 })
+end
+
+--- A connection on which one question waits for the next change.
+local class News is FileTree.News
+  fd: integer
+  session: Session
+  mut slot: Slot
+
+  function take(self): (boolean) | (nil, string, integer)
+    self.session:drain()
+    if self.session.gone then return nil, LOST, sys.ECONNRESET end
+    local reply = self.slot.reply
+    if reply == nil then return false end
+    if reply.type ~= ninep.Rnews then return nil, refused(sys.EOPNOTSUPP) end
+    self.slot = self.session:send(asks_news)[1]!
+    if self.session.gone then return nil, LOST, sys.ECONNRESET end
+    return true
+  end
+
+  function close(self)
+    self.session:drop()
+  end
+end
+
+--- The maximum number of files in one Tmarks.
+local MARKS <const> = 1000
+
+--- Whether the caller is one of SQLite's calls ([`ninep_client.apart`]).
+local apart = false
+
 local class Client is FileTree.Disk
   --- A `tcp://`, `ws://` or `wss://` URL, if it is a string.
   address: Net.Address | string
@@ -789,6 +868,8 @@ local class Client is FileTree.Disk
   --- Whether the server is one of cosmic's that serves a disk.
   on_disk: boolean
   mut session?: Session
+  --- The connection for SQLite's calls ([`ninep_client.apart`]).
+  mut aside?: Session
   --- One task makes the connection that others then use too.
   making: Poll.Flight
 
@@ -844,12 +925,22 @@ local class Client is FileTree.Disk
     return session
   end
 
+  --- The connection that the caller has to use, if it was made.
+  function its_session(self): Session?
+    return if apart then self.aside else self.session end
+  end
+
   --- The connection of this process.
   function connection(self): (Session) | (nil, string, integer)
     while true do
-      local session = self.session
+      local session = self:its_session()
       if session ~= nil and not session.gone and session.pid == sys.getpid() then return session end
-      if parks() and self.making:under_way() then
+      if apart then
+        local begun, why, errno = self:begun()
+        if begun == nil then return nil, why, errno end
+        self.aside = begun
+        return begun
+      elseif parks() and self.making:under_way() then
         if self.making:wait_out() == nil then return nil, refused(sys.EINTR) end
       else
         local _ <close> = self.making:begin()
@@ -982,7 +1073,7 @@ local class Client is FileTree.Disk
   --- unused one can stay.
   function walked_again(self, path: string, again: boolean, ahead: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer) |
       (nil, string, integer, boolean?)
-    local had = self.session
+    local had = self:its_session()
     local lived = had ~= nil and not had.gone
     local replies, session, fid, in_dir = self:walked(path, ahead, ...)
     if replies ~= nil then return replies, session, fid end
@@ -1013,7 +1104,7 @@ local class Client is FileTree.Disk
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
     local offset, asked = 0, 0
     local function entries_at(tag: integer, fid: integer): string
-      local session = self.session
+      local session = self:its_session()
       asked = (if session ~= nil then session.msize else ninep.LEAST end) - ninep.HEAD
       return ninep.encode(ninep.Treaddir, tag, { fid, offset, asked })
     end
@@ -1111,6 +1202,63 @@ local class Client is FileTree.Disk
   end
 
   function rename(self, from: string, to: string): (true) | (false, string, integer)
+    return self:move(ninep.Trenameat, from, to)
+  end
+
+  function rename_new(self, from: string, to: string): (true) | (false, string, integer)
+    return self:move(ninep.Trenamenew, from, to)
+  end
+
+  function marks(self, ids: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
+    local order: mut {integer} = {}
+    for id in pairs(ids) do
+      order[#order + 1] = id
+    end
+    local marks: mut {integer: FileTree.Mark} = {}
+    local first, most = 1, MARKS
+    while first <= #order do
+      local session, no_session, session_errno = self:connection()
+      if session == nil then return nil, no_session, session_errno end
+      local last = math.min(first + most - 1, #order)
+      local parts: mut {string} = {}
+      for i = first, last do
+        parts[#parts + 1] = string.pack("<i8B", order[i]!, if ids[order[i]!] == true then 1 else 0 end)
+      end
+      local reply, why, errno = session:all(session:send(function(tag: integer): string
+        return ninep.encode(ninep.Tmarks, tag, { 0, table.concat(parts) })
+      end))
+      if reply == nil then
+        if errno ~= Socket.ENAMETOOLONG or last == first then return nil, why, errno end
+        -- Their paths are too long for one reply.
+        most = (last - first + 1) // 2
+        continue
+      end
+      local text, at = reply:str(1), 1
+      for i = first, last do
+        local name, state, after = string.unpack("<s4s4", text, at)
+        marks[order[i]!], at = { name = name, state = state }, after
+      end
+      first = last + 1
+    end
+    return marks
+  end
+
+  function listen(self): (FileTree.News) | (nil, string, integer)
+    local session, no_session, session_errno = self:begun()
+    if session == nil then return nil, no_session, session_errno end
+    local heard = false
+    local _ <close> = Defer.new(function()
+      if not heard then session:drop() end
+    end)
+    local first, why, errno = session:all(session:send(asks_news))
+    if first == nil then return nil, why, errno end
+    local news: News = { fd = session.wire.fd, session = session, slot = session:send(asks_news)[1]! }
+    heard = true
+    return news
+  end
+
+  --- Gives what is at `from` the path `to`, by a request of the type `kind`.
+  function move(self, kind: integer, from: string, to: string): (true) | (false, string, integer)
     local parent, name = FileTree.parent_of(to), FileTree.name_of(to)
     local done, why, errno = false, "", 0
     wholly(function()
@@ -1121,8 +1269,8 @@ local class Client is FileTree.Disk
       end
       local moved, move_why, move_errno = self:change(from, function(tag: integer, from_fid: integer, old: string): string
         -- After a lost connection the fid would be another file there, or none: no file has this one.
-        local its = if self.session == session then fid else ninep.NOFID end
-        return ninep.encode(ninep.Trenameat, tag, { from_fid, old, its, name })
+        local its = if self:its_session() == session then fid else ninep.NOFID end
+        return ninep.encode(kind, tag, { from_fid, old, its, name })
       end)
       session:clunk_later(fid, true)
       if moved then
@@ -1140,12 +1288,13 @@ local class Client is FileTree.Disk
     local steady = opened:int(2) ~= 0
     local open: Remote = {
       steady = steady, on_disk = self.on_disk,
-      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, known = look_of(attr),
+      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),
       ahead = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,
       lost = nil, changes = 0,
       gathers = session.worded and steady and not how.appends and is_steady(attr), kept = {}, kept_at = 0, kept_size = 0,
     }
+    if self.on_disk then open.locks = open end
     return open
   end
 
@@ -1183,18 +1332,27 @@ end
 
 local function client(address: Net.Address | string, server: integer, part: string, on_disk: boolean): Client
   return {
-    address = address, server = server, part = part, on_disk = on_disk, session = nil,
-    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil, path_of = nil,
+    address = address, server = server, part = part, on_disk = on_disk, session = nil, aside = nil,
+    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil, path_of = nil, counted = nil,
   }
 end
 
 local record ninep_client
   parks: function(): boolean
   wholly: function(does: function())
+  apart: function(): Defer
 end
 
 ninep_client.parks = parks
 ninep_client.wholly = wholly
+
+--- Has all that this process asks until the closer that it returns is closed go by another connection. It is for what SQLite
+--- calls, which can wait for no task: on the connection of the tasks, one of them can be part way through a message.
+function ninep_client.apart(): Defer
+  local before = apart
+  apart = true
+  return Defer.new(function() apart = before end)
+end
 
 --- Returns the tree that the process `server` serves at `address`, 0 for one that is not known. `part` is the path there
 --- that is the root here, "" for the whole. Nothing is asked before the first call.

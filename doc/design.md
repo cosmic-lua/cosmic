@@ -278,8 +278,27 @@ A program can serve a whole volume in the same way
 open no database and need no key: they make, link and change files by
 asking ([`internal/cosmic/disk_files.tl`]). Nothing of a file is kept in
 them, as others change it too. The server gives a link as it is, and the
-client follows it by its own names. Locks and databases in such a volume
-are for the program that serves it alone.
+client follows it by its own names.
+
+The server also keeps the locks of files and those that SQLite takes of a
+database, by a Tlock. So all programs that have the volume, and the one
+that serves it, can share a database there. A lock belongs to an open
+file, and goes with it or with its program. While SQLite holds a lock, the
+client reads a database ahead, because nobody else can write it. SQLite's
+calls cannot wait for a task, so they have a connection of their own. The
+program that serves must not hold its thread at a lock, as `db:exec` does:
+the other program lets go of it by a message that only a task here can
+take. `db:run` and `db:transact` let the tasks run. An `ATTACH` needs a
+whole path where tasks write meanwhile, as the current directory is asked
+for on the tasks' connection. Only
+a program that opens a database there with `exclusive` can have a
+write-ahead log for it. No other program can have the volume's file open:
+the server would not see its locks.
+
+It tells of changes too, for [`cosmic.watch`]. Each watch has one more
+connection to it, with a question that the server answers
+once its volume has changed. The program then asks for the marks of the
+files that it watches, as it does with a volume of its own.
 
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
@@ -311,7 +330,9 @@ machine.
 stream that the host fills. A mounted volume adds its files to the same
 queue. The system tells of a write to the volume's log, whoever makes
 it, and [`internal/cosmic/volume_calls.tl`] then compares each watched
-file's time of change, which moves on with every change.
+file's time of change, which moves on with every change. No queue of the
+system can hold a connection, so a watcher waits for those of served
+volumes beside it ([`internal/cosmic/watch_also.tl`]).
 
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
@@ -2745,6 +2766,7 @@ with the status `proposed`.
 [`internal/cosmic/ninep_websocket.tl`]: ../internal/cosmic/ninep_websocket.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`internal/cosmic/volume_server.tl`]: ../internal/cosmic/volume_server.tl
+[`internal/cosmic/watch_also.tl`]: ../internal/cosmic/watch_also.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.computes`]: ../lang/computes.tl

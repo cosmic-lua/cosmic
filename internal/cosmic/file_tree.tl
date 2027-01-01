@@ -49,6 +49,24 @@ local record How
   empties: boolean
 end
 
+--- What a file was at one moment, for a watch to compare.
+local record Mark
+  --- Its path; "" once it has none.
+  name: string
+  --- What stands for its bytes and its mode, or for the names in a directory and the files there. Each change makes
+  --- another of it.
+  state: string
+end
+
+--- What another program tells of a disk's changes.
+local interface News
+  --- The descriptor to wait on.
+  fd: integer
+  --- Whether the disk changed since the last call. Waits for nothing.
+  take: function(News): (boolean) | (nil, string, integer)
+  close: function(News)
+end
+
 --- An open file or directory.
 local interface Open
   is_dir: boolean
@@ -67,6 +85,21 @@ local interface Open
   --- The path that the file has now, which another program can change; ENOENT once it has none. nil where a path stands
   --- for a file.
   where?: function(Open): (string) | (nil, string, integer)
+  --- The same file with its locks; nil for one that cannot be locked.
+  mut locks?: Lockable
+end
+
+--- An open file of a disk. Its locks go with its close. A call for one returns false if another open file has a lock that is in the
+--- way.
+local interface Lockable is Open
+  --- The number of the file, as [`Look`] has it.
+  number: integer
+  --- Takes the lock that a flock is: "shared" or "exclusive", or "unlock" to let go of it.
+  lock: function(Lockable, how: string): (boolean) | (nil, string, integer)
+  --- Goes to SQLite's lock level `level`, up or down.
+  lock_database: function(Lockable, level: integer): (boolean) | (nil, string, integer)
+  --- Whether the database is locked at SQLite's level RESERVED or above.
+  reserved: function(Lockable): (boolean) | (nil, string, integer)
 end
 
 local interface Tree
@@ -100,11 +133,21 @@ local interface Disk is Tree
   make_directory: function(Disk, path: string, mode: integer): (true) | (false, string, integer)
   link: function(Disk, path: string, target: string): (true) | (false, string, integer)
   take_away: function(Disk, path: string, what: Removal): (true) | (false, string, integer)
+  --- As `rename`, but EEXIST if something is at `to`.
+  rename_new: function(Disk, from: string, to: string): (true) | (false, string, integer)
   --- As [`Open.set`], for what is at `path`.
   set: function(Disk, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
   --- The path that the file with the number `id` of [`Look`] has now; ENOENT where it has none. nil in a program that asks
   --- another one.
   path_of?: function(Disk, id: integer): (string) | (nil, string, integer)
+  --- The mark of each file in `ids`, by its number in [`Look`], all of one moment, and of what a directory holds where it is
+  --- true there.
+  marks: function(Disk, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
+  --- Waits until the disk has had another count of changes than `seen`, and returns that; nil if the calling task is
+  --- cancelled. nil in a program that asks another one.
+  counted?: function(Disk, seen: integer): integer?
+  --- As [`FileTree.News`] says; nil in the program that serves the disk.
+  listen?: function(Disk): (News) | (nil, string, integer)
 end
 
 --- Its number on each system.
@@ -203,8 +246,11 @@ local record FileTree
   type Bytes = Bytes
   type Kind = Kind
   type Look = Look
+  type Mark = Mark
+  type News = News
   type How = How
   type Open = Open
+  type Lockable = Lockable
   type Tree = Tree
   type Disk = Disk
   type Removal = Removal
@@ -212,7 +258,7 @@ end
 
 --- An open directory, of which `look` is known.
 function FileTree.directory(look: Look): Open
-  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, where = nil }
+  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, where = nil, locks = nil }
   return open
 end
 

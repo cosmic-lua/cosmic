@@ -547,7 +547,7 @@ local class Functions is FileTree.Tree
         return open(asked)
       end)
       if its == nil then return nil, open_why, open_errno end
-      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false, set = nil, where = nil }
+      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false, set = nil, where = nil, locks = nil }
       if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
         local _, _ = opened:close(false)
         return nil, refused(sys.EACCES)
@@ -570,7 +570,7 @@ local class Functions is FileTree.Tree
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil, set = nil, where = nil,
+      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil, set = nil, where = nil, locks = nil,
     }
     return whole
   end
