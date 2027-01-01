@@ -31,6 +31,8 @@ local record github_fixture
     status: integer
     --- Its JSON body.
     body: string
+    --- Its headers, none if nil.
+    headers?: {string: string}
   end
 end
 
@@ -55,7 +57,7 @@ function github_fixture.fake(replies: {github_fixture.Reply}, sent: mut {github_
     sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = body, max_bytes = how.max_bytes,
       classical = how.classical }
     if reply == nil then return nil, Failure.new("no reply for " .. url) end
-    return { status = reply.status, body = reply.body, headers = {} }
+    return { status = reply.status, body = reply.body, headers = reply.headers or {} }
   end
   return { timeout_ns = Clock.seconds(30), request = request }
 end
