@@ -28,7 +28,6 @@
 local type Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
-local Net = require("cosmic.net")
 local type ByteStream = require("cosmic.stream")
 local Stream = require("cosmic.agent.stream")
 
@@ -131,19 +130,6 @@ local record Provider
   send?: Provider.Send
   --- Ends what the provider keeps between requests, such as a process. Nil for nothing.
   close?: function()
-end
-
---- Returns `provider` with the program that listens at the Unix socket `path` in place of its API, such as a proxy that
---- adds the key. The requests go over HTTP without TLS, with the host of the API in their `Host` header.
----
----     local anthropic = Provider.at(Anthropic.provider, assert(Machine.sockets()["anthropic"]))
-function Provider.at(provider: Provider, path: string): Provider
-  return { ...provider, base_url = (provider.base_url:gsub("^https:", "http:")),
-    send = function(url: string, opts: Http.OpenOptions): (Provider.Reply) | (nil, Failure)
-      local got, why = Http.open(url, { ...opts, via = Net.unix(path) })
-      if got == nil then return nil, why end
-      return { status = got.status, headers = got.headers, body = got }
-    end }
 end
 
 return Provider

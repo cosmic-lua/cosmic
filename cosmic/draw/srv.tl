@@ -50,10 +50,14 @@ Draw one message, and wait for the first answer:
 
 --- What the person does, for the program that draws.
 local class Acts is Stream.Reader
+  --- The lines that it has not read.
   mut pieces: mut {string}
+  --- Whether the screen is gone.
   mut over: boolean
+  --- Is told of each line, and of the end.
   came: Poll.Notifier
 
+  --- Waits for a line, and returns all that came.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     while #self.pieces == 0 do
       if self.over then return false end
@@ -67,6 +71,7 @@ local class Acts is Stream.Reader
     return all:sub(1, most)
   end
 
+  --- Ends the reads.
   function close(self): true
     self.over = true
     self.came:notify_all()
@@ -168,6 +173,7 @@ end
 
 local record Draw
   type Screen = Screen
+  type Acts = Acts
 end
 
 --- Returns a screen. Set its `draws`, and `gone` if you need it, before a program draws.
