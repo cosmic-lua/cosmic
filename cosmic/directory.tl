@@ -172,7 +172,7 @@ local record Directory
   --- What [`Directory.mount`] takes.
   record MountOptions
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
-    --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil. An empty one is an error.
+    --- seen, not what is allowed: a program that can connect to the address can have the rest. A program under a new root in a web page or its app cannot ([`Directory.bind`]). The whole if nil. An empty one is an error.
     part?: string
   end
 
@@ -684,6 +684,28 @@ function Directory.accept(request: Server.Request, at: Directory.At, options?: W
   end, options)
 end
 
+--- Returns the system's path of what this program finds at `path`, with no link in it, in a page or an app. Its host holds the
+--- programs under a new root to such a path. What is at its end need not be there.
+local function system_path(path: string): string
+  local real, _ = sys.realpath(path)
+  if real ~= nil then return Mounts.first_name(real) end
+  local names: mut {string} = {}
+  for name in path:gmatch("[^/]+") do
+    if name == ".." then
+      names[#names] = nil
+    elseif name ~= "." then
+      names[#names + 1] = name
+    end
+  end
+  real, _ = sys.realpath("/" .. table.concat(names, "/"))
+  if real ~= nil then return Mounts.first_name(real) end
+  local last = table.remove(names) or ""
+  local above = "/" .. table.concat(names, "/")
+  local folder, _ = sys.realpath(above)
+  local whole = ((folder or above) .. "/" .. last):gsub("//+", "/")
+  return Mounts.first_name(whole)
+end
+
 --- Mounts `files`, which other programs serve, at `directory`.
 local function mounted(files: served_files.ServedFiles, directory: string): (Directory.Served) | (nil, Failure)
   local done, why, errno = volume_calls.mount(files, directory, true)
@@ -724,8 +746,9 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
   else
     local path = address.path
     -- A program that this one starts can have another directory.
-    if path ~= nil and path:sub(1, 1) ~= "/" then
-      named = { ...address, path = assert(sys.getcwd()) .. "/" .. path }
+    if path ~= nil and (Wasm.here or path:sub(1, 1) ~= "/") then
+      local whole = if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end
+      named = { ...address, path = if Wasm.here then system_path(whole) else whole end }
     end
   end
   return mounted(served_files.away(named, 0, part), directory)
@@ -740,7 +763,7 @@ end
 ---     print(assert(Fs.read("/n/agent/status")))
 function Directory.mount_services(directory: string, folder: string): (Directory.Served) | (nil, Failure)
   local whole = if folder:sub(1, 1) == "/" then folder else assert(sys.getcwd()) .. "/" .. folder end
-  return mounted(served_files.services(Mounts.first_name(whole)), directory)
+  return mounted(served_files.services(if Wasm.here then system_path(whole) else Mounts.first_name(whole) end), directory)
 end
 
 --- Has the directory `old` at `new` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
@@ -773,10 +796,28 @@ end
 --- The current directory is then the one that has its name, or `/` if there is none. A link leads to what the new names have.
 --- A program can still start itself, and what is open stays open.
 ---
---- This says what a program finds by its paths, not what it may do: it can still connect to the socket of a service, whose
---- name is the system's, and a program that is not cosmic's, or that a policy holds, finds all that the system has. To
---- start one under a policy, `old` must have the directories of the system that it needs, such as `/usr` and `/lib`,
---- by their own names, and the one it starts in.
+--- In a web page and its app, a new root is a boundary. What this program starts, or becomes by [`Proc.exec`], and all that they start, can
+--- reach only what was mounted then:
+---
+--- - It opens the directories of the system that are bound, and no other file. What is mounted over a directory in one of them hides that one. In a
+---   union, each directory is open whole.
+--- - It connects to the servers that are mounted. One of which only a directory is bound, or a part is mounted, gives it only that. A server that is
+---   not cosmic's refuses such a connection. What is mounted over a directory of a server's files does not keep it away. The socket of a server must not be in a
+---   directory that the program can write: the host refuses it, as the program could put another there. It must not be in a volume.
+--- - It has no network of its own. It can listen, and only it and programs under no new root can connect there. What it starts finds its files where it
+---   mounts them ([`Directory.serve`]).
+--- - Of a [`cosmic.volume`] it can open the database, so it can reach all of the volume, also where a directory of it is bound. So it is for
+---   a volume in which the database of another lies.
+---   It cannot start a program that is stored there.
+--- - In an app, it cannot use a mount at a `ws://` or `wss://` URL.
+---
+--- This program itself is not held: it can give what it starts other names.
+---
+--- On a computer, a new root says what a program finds by its paths, and not what it may do. The program can still connect to the socket of a
+--- service, whose name is the system's, and a program that is not cosmic's finds all that the system has.
+---
+--- A program that a policy holds ([`Child.Options`]) finds all that the system has, as far as the policy gives it. `old` must have the
+--- directories of the system that such a program needs, such as `/usr` and `/lib`, by their own names, and the one it starts in.
 ---
 --- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
 ---
@@ -791,7 +832,8 @@ end
 
 --- Takes away what is mounted at `path`, and in it, for this program and those that it starts: by [`Directory.bind`],
 --- [`Directory.mount`] or another function that mounts, here or in the program that started this one. What it hid is there
---- again. Fails if nothing is mounted at `path`. The root cannot be taken away.
+--- again. Fails if nothing is mounted at `path`. The root cannot be taken away. Under a new root, what this program starts from then on cannot reach it where
+--- the root is a boundary ([`Directory.bind`]). Programs that run keep what they have.
 ---
 ---     assert(Directory.unmount("/n/laptop"))
 function Directory.unmount(path: string): (true) | (nil, Failure)

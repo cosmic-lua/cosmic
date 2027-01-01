@@ -649,6 +649,12 @@ static void *life (void *given) {
       free_words(p->env);
       p->args = next->args;
       p->env = next->env;
+      if (p->confined != NULL) {
+        p->confined->program = host_copied(p->program);
+        p->policies = host_checked(realloc(p->policies, (p->policy_count + 2) * sizeof *p->policies));
+        p->policies[p->policy_count++] = p->confined;
+        p->confined = NULL;
+      }
       pthread_mutex_unlock(&host->lock);
       free(next);
       /* As every descriptor of cosmic's is closed on exec, the standard
@@ -832,8 +838,33 @@ static void in_true_names (program *p, struct granted *list, size_t count) {
 #endif
 }
 
+/* Frees `policy`, which holds no program; NULL is none. */
+static void forgets (cosmic_host *host, struct policy *policy) {
+  if (policy == NULL) return;
+  pthread_mutex_lock(&host->lock);
+  struct policy **at = &host->policies;
+  while (*at != policy) at = &(*at)->next;
+  *at = policy->next;
+  pthread_mutex_unlock(&host->lock);
+  host_policy_free(policy);
+}
+
+/* Reads a policy for a program that `p` starts or becomes. */
+static uint32_t holds (program *p, const char *text, size_t length, struct policy **out) {
+  struct policy *policy = host_policy_read(text, length);
+  if (policy == NULL) return W_INVAL;
+  pthread_mutex_lock(&p->host->lock);
+  policy->next = p->host->policies;
+  p->host->policies = policy;
+  pthread_mutex_unlock(&p->host->lock);
+  in_true_names(p, policy->paths, policy->path_count);
+  in_true_names(p, policy->caps, policy->cap_count);
+  *out = policy;
+  return 0;
+}
+
 /* Does what a file was asked for that takes a request (`spawn`, `hold`,
- * `exec`, `watch-add`), once its answer is read, and puts that in place of
+ * `exec`, `confine`, `watch-add`), once its answer is read, and puts that in place of
  * the request. It does not return for a program that becomes another. */
 uint32_t host_asked (program *p, struct open *open) {
   pthread_mutex_lock(&open->turn);
@@ -857,6 +888,11 @@ uint32_t host_asked (program *p, struct open *open) {
     bytes = host_checked(realloc(bytes, length + 1));
     bytes[length] = '\0';
     number = watcher == NULL || watcher->is != IS_WATCHER ? W_INVAL : host_watch_add(p, watcher, bytes, two == 1, answer, sizeof answer);
+  } else if (strcmp(open->asks, "confine") == 0) {
+    /* No text takes the one that was given before. */
+    forgets(p->host, p->confined);
+    p->confined = NULL;
+    if (length > 0) number = holds(p, bytes, length, &p->confined);
   } else {
     struct request *request = NULL;
     struct policy *policy = NULL;
@@ -864,15 +900,8 @@ uint32_t host_asked (program *p, struct open *open) {
     size_t left = length;
     if (strncmp(open->asks, "hold", 4) == 0) {
       const char *end = length > 0 ? memchr(bytes, '\0', length) : NULL;
-      policy = end == NULL ? NULL : host_policy_read(bytes, (size_t)(end - bytes));
-      if (policy == NULL) number = W_INVAL;
-      else {
-        pthread_mutex_lock(&p->host->lock);
-        policy->next = p->host->policies;
-        p->host->policies = policy;
-        pthread_mutex_unlock(&p->host->lock);
-        in_true_names(p, policy->paths, policy->path_count);
-        in_true_names(p, policy->caps, policy->cap_count);
+      number = end == NULL ? W_INVAL : holds(p, bytes, (size_t)(end - bytes), &policy);
+      if (number == 0) {
         from = end + 1;
         left = length - (size_t)(from - bytes);
       }
@@ -1062,7 +1091,7 @@ uint32_t host_process (program *p, const char *what, struct open **out) {
      * lock, as a close does. */
     if (strcmp(after, ":close") == 0) host_release(p, (uint32_t)first, true);
   } else if (IS("dup")) return (*out = host_named(p, (uint32_t)first)) == NULL ? W_BADF : 0;
-  else if (IS("spawn") || IS("hold") || IS("exec") || IS("watch-add")) {
+  else if (IS("spawn") || IS("hold") || IS("exec") || IS("confine") || IS("watch-add")) {
     if (strlen(what) >= sizeof (*out)->asks) return W_INVAL;
     *out = host_opened(IS_ASKS, -1, true);
     strcpy((*out)->asks, what);

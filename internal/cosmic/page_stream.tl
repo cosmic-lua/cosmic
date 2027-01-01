@@ -27,6 +27,7 @@ local Connection = require("internal.cosmic.connection")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.net.ip")
+local Mounts = require("internal.cosmic.mounts")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local type Stream = require("cosmic.stream")
@@ -146,7 +147,7 @@ end
 
 --- The stream `url` leads to, which the page may not have opened yet.
 function Pages.open(url: string): (PageStream) | (nil, Failure)
-  local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
+  local fd, why, errno = sys.open(Mounts.first("/dev/url/" .. url), sys.O_RDWR | sys.O_NONBLOCK, 0)
   local named = url:match("^[^?#{]*") or ""
   if fd == nil then return nil, Failure.of_errno(errno, named .. ": " .. why) end
   return { fd = fd, url = named, open = true, limit = nil, skip = nil }
@@ -195,7 +196,7 @@ end
 --- Listens at `port` of the page's loopback, and gives the descriptor to wait on, and the port.
 function Pages.listen(host: string, port: integer, backlog: integer): (integer, integer) | (nil, Failure)
   local where = Ip.authority(host, port)
-  local fd, why, errno = sys.open("/dev/url/listen:" .. where .. ":" .. tostring(backlog), sys.O_RDWR | sys.O_NONBLOCK, 0)
+  local fd, why, errno = sys.open(Mounts.first("/dev/url/listen:" .. where .. ":" .. tostring(backlog)), sys.O_RDWR | sys.O_NONBLOCK, 0)
   if fd == nil then return nil, Failure.of_errno(errno, where .. ": " .. why) end
   local taken, _ = sys.read(fd, 16)
   local got = if taken ~= nil then math.tointeger(tonumber(taken)) else nil end

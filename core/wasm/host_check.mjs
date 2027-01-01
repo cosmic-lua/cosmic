@@ -674,6 +674,10 @@ async function parts() {
     await passes('pipes');
     // A program serves files, which another uses.
     await passes('directories');
+    // One under a new root reaches what it has mounted, and no more.
+    await passes('rooted');
+    await passes('rooted twice');
+    await passes('names of sockets');
     if (Host.PAUSES || workers) {
       let locks = 0, reading = true;
       const watches = (host, said) => { const process = Host.prototype.process; host.process = function (what) { if (reading &&= !Buffer.concat(said).includes('read')) locks += what.startsWith('lock:'); return process.call(this, what); }; };
@@ -756,6 +760,22 @@ function policies() {
   for (const wrong of ['', 'null', '{"more":[]}', '{"calls":["jit"]}', '{"paths":[{"path":"x","letters":"r"}]}', '{"paths":[{"path":"/x","letters":"u"}]}', '{"caps":[{"path":"/x"}]}',
     ...['/x/', '/x//y', '/x/./y', '/x/../y', '/..', '//x'].map(path => JSON.stringify({caps: [{path, letters: 'r'}]}))])
     assert.throws(() => new Policy(wrong), Error, wrong);
+  // What is mounted is given, and the server is told the parts before the program says anything.
+  const mounted = (mounts, url, more = []) => {
+    const at = [], policies = [new Policy(JSON.stringify({mounts})), ...more], scheme = url.slice(0, url.indexOf(':'));
+    const host = new Host({policies, schemes: {[scheme]: (to, stream, held) => { at.push(to, held); stream.opened(); return {write: bytes => at.push(Buffer.from(bytes).toString('latin1'))}; }}});
+    try { host.openUrl(url).write(Buffer.from('said')); } catch (error) { return error.errno; }
+    return at;
+  };
+  assert.deepEqual(mounted(['tcp:Notes.example:564\n/'], 'tcp:notes.example:564'), ['tcp:notes.example:564', false, 'said']);
+  assert.deepEqual(mounted(['wss://a.example/files?key=1\n/b', 'wss://a.example/files?key=1\n/c d'], 'wss://a.example/files?key=1'), ['wss://a.example/files?key=1', false, '\xff\xff\xff\xffonly\x07\0\0\0/b\0/c d', 'said']);
+  for (const url of ['tcp:notes.example:565', 'tcp:127.0.0.1:564', 'tls:notes.example:564', 'unix:/srv/notes.sock', 'exec:1:a', 'notes.example:564', '']) assert.equal(mounted(['tcp:notes.example:564\n/'], url), 2, url);
+  assert.equal(mounted(['tcp:notes.example:564\n/'], 'tcp:notes.example:564', [new Policy('{}')]), 2, 'each policy gives it');
+  assert.equal(mounted([], 'accept:80'), 6, 'no listener');
+  const disk = new Policy('{"paths":[{"path":"/d/a.db","letters":"d"}],"mounts":[]}');
+  assert(['', '-wal', '-journal', '-shm', '-lock-7-open'].every(end => disk.gives('/d/a.db' + end, 'rwc') && disk.changes('/d/a.db' + end)) && !disk.gives('/d/a.db', 'x') && !disk.gives('/d/a.db-other', 'r') && !disk.gives('/d/a.db-lock-7/x', 'r') && !disk.gives('/d', 'r'));
+  const over = new Policy('{"paths":[{"path":"/a","letters":"rwxc"},{"path":"/a/b","letters":""},{"path":"/a/b/c","letters":"r"}]}');
+  assert(over.gives('/a/bc', 'rwxc') && !over.gives('/a/b', 'r') && !over.gives('/a/b/d', 'r') && over.gives('/a/b/c/d', 'r') && !over.gives('/a/b/c', 'w') && !over.changes('/a/b') && over.changes('/a/d', true) && !over.changes('/a/b/c', true));
   const one = new Policy('{"paths":[{"path":"/a","letters":"rwc"},{"path":"/a/b","letters":"x"}],"caps":[{"path":"/a/c/d","letters":"r"}]}');
   assert(one.gives('/a', 'rw') && one.gives('/a/b/e', 'rwxc') && !one.gives('/ab', 'r') && !one.gives('/a/c/d/e', 'w') && one.gives('/a/c/e', 'w'));
   assert(new Policy('{"paths":[{"path":"/","letters":"r"},{"path":"/.a/..b","letters":"r"}]}').gives('/x', 'r'));
@@ -992,7 +1012,7 @@ async function saves(compiled, database) {
     const {files, host, close} = await page(word, policies);
     assert.equal(await host.save(files), false, 'nothing runs yet');
     const ends = host.run(compiled);
-    await until(word ?? 'saves\n');
+    await until(word ? 'naps\n' : 'saves\n');
     policies?.[0].connect.push('granted.example:7');
     storage.room = room;
     assert.equal(await host.save(files, () => ({word: 'noted'})), room === Infinity);
@@ -1018,6 +1038,15 @@ async function saves(compiled, database) {
     assert.deepEqual(policies[0].connect, ['granted.example:7']);
     assert.equal(await host.run(compiled), 0);
     assert.equal(Buffer.concat(said).toString(), 'naps\nslept it all true\n');
+    close();
+  }
+  {
+    const rooted = () => [new Policy('{"paths":[{"path":"/","letters":"rwxc"}],"mounts":["tcp:notes.example:564\\n/drawer"]}')];
+    await start({word: 'goes on held', policies: rooted()});
+    const {files, host, close} = await page('goes on held', rooted());
+    assert.deepEqual(await host.resume(files, compiled), {note: {word: 'noted'}});
+    assert.equal(await host.run(compiled), 0);
+    assert.equal(Buffer.concat(said).toString(), 'naps\nits own listener\nconnect EACCES\n');
     close();
   }
   // What another page wrote since, there or in the other pool, a page that does not want it or grants something else, and one that was changed, or cut short.

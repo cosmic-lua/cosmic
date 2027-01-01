@@ -1283,14 +1283,19 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   local conn: Net.Conn
   if Wasm.here then
     local to = "tcp:" .. named(address)
+    local by_path: string? = nil
     if address.kind == "unix" then
       -- The host does not know this program's directory.
       local path = named(address)
       local port, _ = Pages.port_at(path)
-      to = if port ~= nil then "tcp:127.0.0.1:" .. tostring(port)
-        else "unix:" .. (if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end) end
+      by_path = "unix:" .. Mounts.first_name(if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end)
+      to = if port ~= nil then "tcp:127.0.0.1:" .. tostring(port) else by_path end
     end
     local made, why = Pages.connect(to, timeout_ns, timeout_ns)
+    if made == nil and why.errno == sys.EACCES and by_path ~= nil and by_path ~= to then
+      -- The host gives a program under a new root the socket, and not the port of any.
+      made, why = Pages.connect(by_path, timeout_ns, timeout_ns)
+    end
     if made == nil then
       return nil, if address.kind == "unix" then Failure.within(why, named(address)) else why end
     end

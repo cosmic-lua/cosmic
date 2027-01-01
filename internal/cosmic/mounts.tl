@@ -1,7 +1,17 @@
 --- Internal: what code that hands a descriptor or a directory to C, or to a program, asks about a mounted
 --- [`cosmic.volume`] without requiring that module. [`./internal/cosmic/volume_calls.tl`] sets this while one is mounted.
 
+local type page_policy = require("internal.cosmic.page_policy")
 local sys = require("cosmic.sys")
+
+--- What a program under a new root is to reach, and nothing else. The host of a page or an app holds it to this
+--- ([`./internal/cosmic/reach.tl`]).
+local record Reach
+  --- Paths of the system with no link in them, as [`cosmic.sandbox`] has them. `d` is a database that it opens.
+  paths: mut {page_policy.Path}
+  --- Servers of files: a URL, a line end and the directory of its files that is mounted.
+  mounts: mut {string}
+end
 
 --- Passed to a program at its start.
 local record Handed
@@ -14,6 +24,9 @@ local record Handed
   --- What the program is to read from a pipe ([`Mounts.told`]), or nil where no volume of these is encrypted: the keys, 32 bytes for each, in the order in which the text names their volumes. They are in no variable, which every
   --- program of the user can look at and which is passed on.
   keys?: string
+  --- Nil where the program is under no new root. It then reaches all that this one does.
+  --- `programs` are the system's paths of what is started.
+  reach?: function(programs: {string}): Reach
 end
 
 --- How a core starts a portable program without its launcher.
@@ -70,6 +83,7 @@ end
 local record Mounts
   type Mounted = Mounted
   type Handed = Handed
+  type Reach = Reach
   type Copied = Copied
   type Start = Start
   --- The variable of the environment that names the volumes a program is to mount as it starts.

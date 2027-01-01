@@ -68,6 +68,11 @@ harness_epoch.library = {
     "in a sandboxed worker found missing; it reads the file with raw bindings and requires nothing else",
   ["internal.cosmic.mounts"] = "cosmic.hash asks it whether a file it digests is on a mounted cosmic.volume, " ..
     "and cosmic.proc what a program that takes this one's place is told of those; no worker mounts one for the harness",
+  ["internal.cosmic.packed"] = "internal.cosmic.reach unpacks by it the address of a mounted server; it requires nothing",
+  ["internal.cosmic.page_policy"] = "cosmic.proc writes by it what a program that takes this one's place under a new root may reach, in a " ..
+    "page or an app; no worker is in one",
+  ["internal.cosmic.reach"] = "cosmic.proc writes by it what a program that takes this one's place under a new root may reach, in a " ..
+    "page or an app; no worker is in one",
   ["internal.cosmic.source_run"] = "cosmic.proc requires it for the file a source run runs, which " ..
     "`relaunch` names; cosmic.web.assets for the module it is (`main`), and cosmic.doc for that and the " ..
     "build it attaches (`projection`); a worker is no source run and sets only `test`, the module it loads, which " ..

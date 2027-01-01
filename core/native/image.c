@@ -210,6 +210,16 @@ static const struct listener *listener_of (const cosmic_host *host, int port) {
   return one;
 }
 
+/* Writes which of the host's policies hold something. */
+static void puts_held (const cosmic_host *host, struct bytes *out, struct policy *const *policies, size_t count) {
+  host_puts_number(out, (int64_t)count);
+  for (size_t i = 0; i < count; i++) {
+    int64_t number = 0;
+    for (const struct policy *one = host->policies; one != policies[i]; one = one->next) number++;
+    host_puts_number(out, number);
+  }
+}
+
 static void puts_open (struct saved *all, struct open *open) {
   cosmic_host *host = all->host;
   struct bytes *out = &all->out, held = {0};
@@ -250,6 +260,7 @@ static void puts_open (struct saved *all, struct open *open) {
   else if (open->is == IS_LISTENER) {
     const struct listener *one = listener_of(host, open->port);
     host_puts_number(out, (int64_t)one->most);
+    puts_held(host, out, one->policies, one->policy_count);
     host_puts_number(out, (int64_t)one->count);
     for (size_t i = 0; i < one->count; i++) {
       struct bytes sent = {0};
@@ -284,6 +295,9 @@ static void puts_policies (cosmic_host *host, struct bytes *out) {
     host_puts_text(out, one->program);
     for (size_t i = 0; i < one->connect_count; i++) host_puts_text(out, one->connect[i]);
     host_puts_text(out, NULL);
+    host_puts_number(out, one->rooted);
+    for (size_t i = 0; i < one->mount_count; i++) host_puts_text(out, one->mounts[i]);
+    host_puts_text(out, NULL);
   }
 }
 
@@ -300,12 +314,7 @@ static void puts_program (cosmic_host *host, struct bytes *out, const program *p
   host_puts_number(out, p->making);
   host_puts_number(out, atomic_load(&p->stamp));
   host_puts_number(out, p->signals < 0 ? 0 : p->signals_pair);
-  host_puts_number(out, (int64_t)p->policy_count);
-  for (size_t i = 0; i < p->policy_count; i++) {
-    int64_t number = 0;
-    for (const struct policy *one = host->policies; one != p->policies[i]; one = one->next) number++;
-    host_puts_number(out, number);
-  }
+  puts_held(host, out, p->policies, p->policy_count);
   int64_t count = 0;
   for (size_t fd = 0; fd < p->room; fd++) count += p->fds[fd] != NULL;
   host_puts_number(out, count);
@@ -572,13 +581,29 @@ static void takes_folder (struct resumed *all, struct open *open, bool there) {
   host_folder(all->host, open);
 }
 
+/* Reads what [`puts_held`] wrote: a list that the caller frees. */
+static struct policy **takes_held (struct resumed *all, size_t *count) {
+  *count = takes_count(&all->in);
+  struct policy **policies = host_checked(calloc(*count + 1, sizeof *policies));
+  for (size_t i = 0; i < *count; i++) {
+    int64_t number = host_takes_number(&all->in);
+    if (number < 0 || number >= (int64_t)all->policies) all->in.cut = true;
+    else policies[i] = all->held[number];
+  }
+  return policies;
+}
+
 /* Has the listener wait at its port again, with the connections that nobody
  * had taken. Those of the app's are gone. */
 static struct open *takes_listener (struct resumed *all, int port) {
   struct bytes *in = &all->in;
   size_t most = (size_t)host_takes_number(in);
+  size_t held;
+  struct policy **policies = takes_held(all, &held);
   struct open *open = NULL;
-  if (host_listens(all->host, port, most, &open) != 0) {
+  uint32_t trouble = in->cut ? W_INVAL : host_listens(all->host, port, most, policies, held, &open);
+  free(policies);
+  if (trouble != 0) {
     refuses(all, "the system has no room for a pipe");
     return host_opened(IS_STREAM, -1, true);
   }
@@ -590,7 +615,7 @@ static struct open *takes_listener (struct resumed *all, int port) {
     int fd = takes_end(all, pair, false, -1), other = -1;
     for (size_t i = 0; i < all->pairs; i++) if (all->ends[i].pair == pair) other = all->ends[i].both[all->ends[i].both[0] == fd];
     /* It held as much before. */
-    if (fd < 0 || other < 0 || !writes_all(other, sent, size) || !host_awaits(all->host, port, fd, pair)) refuses(all, "the system has no room for a connection");
+    if (fd < 0 || other < 0 || !writes_all(other, sent, size) || !host_awaits(all->host, port, 0, fd, pair)) refuses(all, "the system has no room for a connection");
   }
   return open;
 }
@@ -689,6 +714,11 @@ static void takes_policies (struct resumed *all) {
     const char *program = host_takes_text(in);
     if (program != NULL) one->program = host_copied(program);
     for (const char *target; (target = host_takes_text(in)) != NULL;) host_policy_grant(one, target);
+    one->rooted = host_takes_number(in) != 0;
+    for (const char *mount; (mount = host_takes_text(in)) != NULL;) {
+      one->mounts = host_checked(realloc(one->mounts, (one->mount_count + 1) * sizeof *one->mounts));
+      one->mounts[one->mount_count++] = host_copied(mount);
+    }
     all->told[all->policies] = one;
     if (given >= (int64_t)host->given_count) in->cut = true;
     all->held[all->policies++] = given < 0 || in->cut ? one : host->given[given];
@@ -738,13 +768,7 @@ static void takes_program (struct resumed *all, struct process *one) {
   atomic_store(&p->stamp, host_takes_number(in));
   p->signals_pair = (int)host_takes_number(in);
   if (p->signals_pair != 0) p->signals = takes_end(all, p->signals_pair, true, 1);
-  p->policy_count = takes_count(in);
-  p->policies = host_checked(calloc(p->policy_count + 1, sizeof *p->policies));
-  for (size_t i = 0; i < p->policy_count; i++) {
-    int64_t number = host_takes_number(in);
-    if (number < 0 || number >= (int64_t)all->policies) in->cut = true;
-    else p->policies[i] = all->held[number];
-  }
+  p->policies = takes_held(all, &p->policy_count);
   for (size_t left = takes_count(in); left > 0 && !in->cut; left--) {
     int64_t fd = host_takes_number(in), number = host_takes_number(in);
     bool passed = host_takes_number(in) != 0;

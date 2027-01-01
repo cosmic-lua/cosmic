@@ -4370,6 +4370,18 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       given[name] = value
     end
     given[Mounts.VARIABLE] = told .. ";" .. handed.text
+    local reach = handed.reach
+    if reach ~= nil and Hold.holds_by_page() then
+      local programs: mut {string} = { path! }
+      if copy ~= nil and copy.core ~= nil then programs[#programs + 1] = copy.core!.path end
+      local text, unsaid = require("internal.cosmic.reach").text(reach(programs))
+      if text == nil then
+        unwire(wiring, false)
+        if copy ~= nil and copy.remove ~= nil then local _, _ = copy.remove() end
+        return refuse("start: the mounts: " .. unsaid)
+      end
+      sandbox = { page = text }
+    end
     local core = if copy ~= nil then copy.core else nil end
     -- Another user may not reach this one's core. On a pty there is no second try: the first took the terminal.
     if core ~= nil and credentials == nil and pty == nil then

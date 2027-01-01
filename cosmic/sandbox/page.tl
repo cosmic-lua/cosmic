@@ -6,19 +6,13 @@
 
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
+local page_policy = require("internal.cosmic.page_policy")
 local PlantedLink = require("internal.cosmic.planted_link")
 local type Rules = require("cosmic.sandbox")
 local rules = require("cosmic.sandbox.policy")
 local sys = require("cosmic.sys")
 
 local record Page
-  --- What the host is told, each path real.
-  record Plan
-    paths: mut {Rules.Path}
-    caps: {Rules.Path}
-    calls: {Rules.Promise}
-    connect: {string}
-  end
 end
 
 local refuse <const> = Failure.refuser("sandbox")
@@ -95,7 +89,7 @@ end
 --- Returns the plan to send to the host for `policy` (which must pass [`Page.unsupported`]) for a program starting in
 --- `cwd` (or this process's current directory if `cwd` is nil). Returns nil and a Failure if a path does not exist or
 --- a link that a held program could have planted leads out.
-function Page.plan(policy: Rules.Policy, cwd?: string): (Page.Plan) | (nil, Failure)
+function Page.plan(policy: Rules.Policy, cwd?: string): (page_policy.Plan) | (nil, Failure)
   local here, trouble, errno = sys.realpath(cwd or ".")
   if here == nil then return nil, Failure.within(Failure.of_errno(errno, trouble), cwd or ".") end
   local named = rules.named(policy, here)
@@ -106,13 +100,13 @@ function Page.plan(policy: Rules.Policy, cwd?: string): (Page.Plan) | (nil, Fail
       roots[#roots + 1] = { real = real, writes = grant.letters:find("[wc]") ~= nil }
     end
   end
-  local paths: mut {Rules.Path} = {}
+  local paths: mut {page_policy.Path} = {}
   for _, grant in ipairs(rules.paths(named)) do
     local path, why = real_path("grant", grant.path, roots)
     if path == nil then return nil, why end
     paths[#paths + 1] = { path = path, letters = grant.letters }
   end
-  local caps: mut {Rules.Path} = {}
+  local caps: mut {page_policy.Path} = {}
   for _, cap in ipairs(rules.caps(named)) do
     local path, why = real_path("cap", cap.at_most, roots)
     if path == nil then return nil, why end
@@ -121,34 +115,10 @@ function Page.plan(policy: Rules.Policy, cwd?: string): (Page.Plan) | (nil, Fail
   return { paths = paths, caps = caps, calls = rules.calls(named), connect = rules.connects(named) }
 end
 
---- Returns `plan` encoded as the JSON the host reads. It is written here rather than with [`cosmic.json`] so edits to
---- that module do not affect everything that starts a child. Refuses non-UTF-8 text because the host would read a
---- different path.
-function Page.text(plan: Page.Plan): (string) | (nil, Failure)
-  local function quoted(text: string): string
-    return '"' .. (text:gsub('[%c"\\]', function(c: string): string
-      return ("\\u%04x"):format(c:byte()!)
-    end)) .. '"'
-  end
-  local function paths(all: {Rules.Path}): string
-    local out: mut {string} = {}
-    for _, one in ipairs(all) do
-      out[#out + 1] = '{"letters":' .. quoted(one.letters) .. ',"path":' .. quoted(one.path) .. "}"
-    end
-    return "[" .. table.concat(out, ",") .. "]"
-  end
-  local function words(all: {string}): string
-    local out: mut {string} = {}
-    for _, one in ipairs(all) do
-      out[#out + 1] = quoted(one)
-    end
-    return "[" .. table.concat(out, ",") .. "]"
-  end
-  local text = '{"calls":' .. words(plan.calls) .. ',"caps":' .. paths(plan.caps) .. ',"connect":' .. words(plan.connect) ..
-    ',"paths":' .. paths(plan.paths) .. "}"
-  if utf8.len(text) == nil then
-    return refuse("a path or host in the policy is not valid UTF-8, which a web page requires")
-  end
+--- Returns `plan` as the text that the host reads ([`./internal/cosmic/page_policy.tl`]).
+function Page.text(plan: page_policy.Plan): (string) | (nil, Failure)
+  local text, why = page_policy.text(plan)
+  if text == nil then return refuse(why) end
   return text
 end
 

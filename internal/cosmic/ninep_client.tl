@@ -15,6 +15,7 @@ local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
+local Mounts = require("internal.cosmic.mounts")
 local ninep = require("internal.cosmic.ninep")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
@@ -126,6 +127,11 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
   end
   -- Loaded at the first question: a program that starts another may never ask one.
   local Connects = require("cosmic.net")
+  local path = address.path
+  if Wasm.here and path ~= nil then
+    -- There a program finds a socket by its own names, and this is the system's.
+    address = { ...address, path = Mounts.first(path) }
+  end
   while true do
     local conn, why = Connects.connect(address)
     if conn ~= nil then return plain(conn) end

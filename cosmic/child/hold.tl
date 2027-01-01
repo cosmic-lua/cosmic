@@ -17,10 +17,10 @@ local type Seatbelt = require("cosmic.sandbox.seatbelt")
 local sys = require("cosmic.sys")
 local type Tls = require("cosmic.tls")
 local type TsStatus = require("cosmic.tailscale.node")
-local type PageSandbox = require("cosmic.sandbox.page")
 local type RelayConfig = require("internal.cosmic.relay_config")
 local type raw_process = require("internal.cosmic.process")
 local holders = require("internal.cosmic.holders")
+local type page_policy = require("internal.cosmic.page_policy")
 local raw = require("internal.cosmic.process")
 
 --- The unprivileged user and group a root caller's program runs as.
@@ -72,7 +72,7 @@ local record Held
   --- by Landlock and seccomp.
   seatbelt?: boolean
   --- The sandbox plan sent to the host when running in a web page ([`cosmic.sandbox.page`]), or nil elsewhere.
-  page?: PageSandbox.Plan
+  page?: page_policy.Plan
   --- Under Seatbelt, the profile's parameter that names `tmp`'s directory,
   --- which [`make_tmp`] sets; nil without `tmp`.
   tmp_parameter?: string
