@@ -6,7 +6,8 @@
 --- which this module turns into those of this system by name.
 ---
 --- 9P2000.L has no words for a failure, only an errno. A client that asks for the version [`ninep.WORDED`] and gets it
---- has each failure as an Rerror of 9P2000.u, which holds words and an errno. A server that does not know this version
+--- has each failure as an Rerror of 9P2000.u, which holds words and an errno, but for a walk to what is not there: that
+--- is an Rwalk with the names that are, or none. A server that does not know this version
 --- answers "unknown", and the client asks for [`ninep.VERSION`].
 ---
 --- Plain 9P2000 ([`ninep.PLAIN`]), which Inferno calls Styx, is what the clients of Plan 9, of Inferno and of most Go

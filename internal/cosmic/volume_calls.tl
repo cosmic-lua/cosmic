@@ -494,16 +494,19 @@ local function place(path: string, links: Links): (Place) | (nil, string, intege
   if mount ~= nil and files ~= nil and clean then
     -- A row for the whole path is there only where no part above it is a link.
     local inner = within(mount, whole)
-    local node, why, errno = files:find(inner)
+    local node, why, errno, in_dir = files:find(inner)
     if node ~= nil then
       if node.kind ~= "link" or links ~= "follow" then
         return { files = files, path = inner, node = node, slashed = false, whole = whole, mount = mount, space = space }
       end
-    elseif errno ~= sys.ENOENT then
+    elseif errno ~= sys.ENOENT or in_dir == false then
       return nil, why, errno
     else
-      local above, _, _ = files:find(parent(inner))
-      if above ~= nil and above.kind == "dir" then
+      if in_dir == nil then
+        local above, _, _ = files:find(parent(inner))
+        in_dir = above ~= nil and above.kind == "dir"
+      end
+      if in_dir == true then
         return { files = files, path = inner, node = nil, slashed = false, whole = whole, mount = mount, space = space }
       end
     end

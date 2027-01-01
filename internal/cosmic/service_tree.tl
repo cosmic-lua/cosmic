@@ -31,10 +31,10 @@ local class Services is FileTree.Tree
     return nil, sys.errno_message(sys.ENOENT), sys.ENOENT
   end
 
-  function look(self, path: string): (FileTree.Look) | (nil, string, integer)
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
     if path == "/" then return ROOT end
     local tree, there, errno = self:service(path)
-    if tree == nil then return nil, there, errno end
+    if tree == nil then return nil, there, errno, nil end
     -- So nobody waits for the services who only asks which there are.
     if there == "/" then return ROOT end
     return tree:look(there)
