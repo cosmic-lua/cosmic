@@ -43,12 +43,37 @@ local function known(db: Files, id: integer): (true) | (nil, Failure)
   return nil, why or Failure.new("the volume has no snapshot " .. tostring(id))
 end
 
-function History.take(db: Files, name: string): (Snapshot) | (nil, Failure)
+--- Leaves the file or directory at `path`, with all beneath it, out of the snapshot `id`, which was just taken. The triggers of
+--- [`./internal/cosmic/volume_files.tl`] then keep none of its bytes for that snapshot, as for a file that had no name.
+local function leave_out(db: Files, id: integer, path: string): (true) | (nil, Failure)
+  for _, statement in ipairs({
+      -- An earlier snapshot finds a file by the first row kept from there on, and the row below says that there is none.
+      "INSERT OR IGNORE INTO file_was SELECT f.id, s.id, f.path, f.kind, f.mode, f.size, f.modified, f.changed, f.target, f.directory " ..
+        "FROM file f, snapshot s WHERE s.id = (SELECT max(id) FROM snapshot WHERE id < ?1) AND f.id <= s.last_file AND @within",
+      "INSERT OR IGNORE INTO file_was SELECT f.id, ?1, NULL, f.kind, 0, 0, 0, 0, NULL, NULL FROM file f WHERE @within",
+  }) do
+    local done, why = db:run(statement:gsub("@within", "(f.path = ?2 OR (f.path > ?2 || '/' AND f.path < ?2 || '0'))"), { id, path })
+    if not done then return nil, why end
+  end
+  return true
+end
+
+function History.take(db: Files, name: string, without?: {string}): (Snapshot) | (nil, Failure)
   local at = assert(sys.clock_gettime(sys.CLOCK_REALTIME))
-  -- The highest id a file ever had: a return may bring back one that is gone today.
-  local done, why = db:run("INSERT INTO snapshot (name, taken, last_file) SELECT ?1, ?2, seq FROM sqlite_sequence WHERE name = 'file'", { name, at })
+  local id = 0
+  local done, why = db:transact(function(): (true) | (nil, Failure)
+    -- The highest id a file ever had: a return may bring back one that is gone today.
+    local put, unput = db:run("INSERT INTO snapshot (name, taken, last_file) SELECT ?1, ?2, seq FROM sqlite_sequence WHERE name = 'file'", { name, at })
+    if not put then return nil, unput end
+    id = db:last_insert_rowid()
+    for _, path in ipairs(without or {}) do
+      local left, unleft = leave_out(db, id, path)
+      if not left then return nil, unleft end
+    end
+    return true
+  end)
   if not done then return nil, why end
-  return { id = db:last_insert_rowid(), name = name, taken = at }
+  return { id = id, name = name, taken = at }
 end
 
 --- Every snapshot, the oldest first.

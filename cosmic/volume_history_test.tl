@@ -88,6 +88,79 @@ local function test_a_snapshot_is_mounted_beside_the_volume(tmp: string)
   assert(none == nil and tostring(missing):find("no snapshot", 1, true) ~= nil, tostring(missing))
 end
 
+--- A snapshot has nothing of the files that it leaves out, keeps nothing of them, and takes nothing from an earlier one.
+local function test_a_snapshot_leaves_files_out(tmp: string)
+  local home = tmp .. "/v"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  assert(Fs.mkdirs(home .. "/d/deep"))
+  assert(Fs.write(home .. "/d/deep/f", "first"))
+  assert(Fs.write(home .. "/d-beside", "beside"))
+  assert(Fs.write(home .. "/secret", ("one"):rep(20000)))
+  local whole = assert(volume:snapshot())
+  local before = tree(home)
+  local less = assert(volume:snapshot("less", { "/secret", "/d" }))
+  local also = assert(volume:snapshot("also", { "/secret", "/d" }))
+  assert(Fs.write(home .. "/secret", "two"))
+  assert(Fs.write(home .. "/d/deep/f", "second"))
+  assert(Fs.write(home .. "/d-beside", "changed"))
+  for _, one in ipairs({ less, also }) do
+    local past <close> = assert(volume:at(one.id))
+    assert(past:mount(tmp .. "/less"))
+    local names = assert(Fs.list(tmp .. "/less"))
+    assert(#names == 1 and names[1] == "d-beside", table.concat(names, ", "))
+    assert(Fs.read(tmp .. "/less/d-beside") == "beside")
+  end
+  do
+    local past <close> = assert(volume:at(whole.id))
+    assert(past:mount(tmp .. "/whole"))
+    assert(tree(tmp .. "/whole") == before, tree(tmp .. "/whole"))
+  end
+end
+
+local function test_nothing_is_kept_of_a_file_that_a_snapshot_leaves_out(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/kept", "kept"))
+  assert(Fs.write(tmp .. "/v/secret", "secret"))
+  assert(volume:snapshot("", { "/secret" }))
+  assert(volume:snapshot("", { "/secret" }))
+  assert(Fs.append(tmp .. "/v/kept", ", and more"))
+  assert(Fs.append(tmp .. "/v/secret", ", and more"))
+  local db <close> = assert(Sqlite.open(tmp .. "/v.db"))
+  local all = assert(db:map("SELECT CAST(bytes AS TEXT) FROM piece_was WHERE bytes IS NOT NULL", nil, function(row: Sqlite.Row): string
+    return row:text(1)
+  end))
+  assert(#all == 1 and all[1] == "kept", table.concat(all, "|"))
+end
+
+--- [`Volume.mounted`] opens the volume at a directory again, also that of a snapshot, and leaves the mount.
+local function test_a_mounted_volume_is_opened_again(tmp: string)
+  local key = ("k"):rep(32)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db", { key = key }))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  assert(Fs.write(tmp .. "/v/f", "then"))
+  local taken = assert(volume:snapshot())
+  do
+    local again <close> = assert(Volume.mounted(tmp .. "/v"))
+    assert(assert(again:snapshots())[1]!.id == taken.id)
+  end
+  assert(Fs.write(tmp .. "/v/f", "now"))
+  local past <close> = assert(volume:at(taken.id))
+  assert(past:mount(tmp .. "/past"))
+  local same <close> = assert(Volume.mounted(tmp .. "/past"))
+  assert(same:mount(tmp .. "/same"))
+  assert(Fs.read(tmp .. "/same/f") == "then" and Fs.read(tmp .. "/v/f") == "now")
+  for _, place in ipairs({ tmp, tmp .. "/v/d", tmp .. "/none" }) do
+    local none, why = Volume.mounted(place)
+    assert(none == nil and why.message:find("no volume", 1, true) ~= nil, tostring(why))
+  end
+  local alone <close> = assert(Volume.memory())
+  assert(alone:mount(tmp .. "/alone"))
+  assert(Volume.mounted(tmp .. "/alone") == nil)
+end
+
 --- A program that has a file open as the volume goes back keeps the bytes it knows, and what it writes is not in the file of
 --- that name.
 local function test_an_open_file_is_not_changed_by_a_return(tmp: string)
