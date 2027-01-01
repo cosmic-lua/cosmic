@@ -1,4 +1,4 @@
---- A fake of GitHub with one repository, `o/r`, for the tests of [`cosmic.github.srv`]. It answers each query with all the
+--- A fake of GitHub with the repository `o/r`, and two others without pull requests, for the tests of [`cosmic.github.srv`]. It answers each query with all the
 --- fields that GitHub has for it, whatever the query asks for. Test support.
 
 local Clock = require("cosmic.clock")
@@ -157,14 +157,15 @@ local class Fake
     if mutation ~= nil then
       return self:change(mutation, assert(Json.object_of(variables["input"])))
     end
-    assert(variables["owner"] == "o" and variables["name"] == "r", "the fake has only o/r")
     local errors: mut {Json.Value} = {}
     local repository: mut {string: Json.Value} = { id = "R1", nameWithOwner = "o/r", viewerDefaultMergeMethod = "SQUASH", defaultBranchRef = { name = "main" } }
     if query:find("pullRequests(", 1, true) ~= nil then
       local open: mut {Json.Value} = {}
       for _, pull in ipairs(self.pulls) do
         local node = self:node(pull, {})
-        if pull.state == "OPEN" then open[#open + 1] = node end
+        if pull.state == "OPEN" and variables["owner"] == "o" and variables["name"] == "r" then
+          open[#open + 1] = node
+        end
       end
       repository["pullRequests"] = self:page_of(open, variables["after"])
     end

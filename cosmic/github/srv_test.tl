@@ -1,6 +1,7 @@
 --- The files of GitHub's pull requests ([`cosmic.github.srv`]), against a fake of GitHub.
 
 local Clock = require("cosmic.clock")
+local Conversations = require("cosmic.service.conversations")
 local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Github = require("cosmic.github")
@@ -95,10 +96,10 @@ local function test_the_listings_have_what_the_person_gave_the_app(tmp: string)
   local _ = fake:pull("open")
   fake:pull("closed").state = "MERGED"
   served(tmp, fake, function(at: string, pulls: string)
-    same(assert(Fs.list(at)), '["README","o","p","status"]')
+    same(assert(Fs.list(at)), '["README","event","o","p","status"]')
     same(assert(Fs.list(at .. "/o")), '["r","two"]')
     same(Fs.list(at .. "/o/r"), '["pull"]')
-    same(Fs.list(pulls), '["7001","index","new"]')
+    same(Fs.list(pulls), '["7001","event","index","new"]')
     -- The closed one still has its files.
     local status = object_in(pulls .. "/7002/status")
     has(status, "state merged", '"closed" true')
@@ -182,7 +183,7 @@ local function test_the_copy_is_read_while_github_cannot_be_reached(tmp: string)
       same(object_in(pulls .. "/index")["id"], '"7001"')
       assert(Fs.read(pulls .. "/8/title") == nil)
     end
-    same(assert(Fs.list(pulls .. "/../../..")), '["README","o","p","status"]')
+    same(assert(Fs.list(pulls .. "/../../..")), '["README","event","o","p","status"]')
     -- An answer that refuses or that cannot be read is an answer.
     fake.fails = 200
     for _, name in ipairs({ "7001/title", "index" }) do
@@ -280,7 +281,7 @@ local function test_a_pull_request_is_made_and_changed(tmp: string)
     assert(pull.head == "fix" and pull.base == "main" and pull.draft and pull.body == "")
     -- The listing and the files have it at once, with no more questions.
     local asked = #fake.asked
-    same(Fs.list(pulls), '["7001","index","new"]')
+    same(Fs.list(pulls), '["7001","event","index","new"]')
     same(Fs.read(pulls .. "/7001/ctl"), [["state open\ndraft\n"]])
     assert(Fs.write(pulls .. "/7001/title", "A better fix\n"))
     same(Fs.read(pulls .. "/7001/title"), [["A better fix\n"]])
@@ -401,6 +402,36 @@ local function test_a_change_that_github_has_is_told_after_a_lost_answer(tmp: st
   end)
 end
 
+local function test_a_read_after_a_lost_answer_does_not_take_an_older_one(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local _ = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/7001/title"))
+    fake.way = Clock.ms(500)
+    local lister = Poll.spawn(function() assert(Fs.read(pulls .. "/index")) end)
+    assert(Clock.sleep(Clock.ms(50)))
+    fake.loses = true
+    refuses(pulls .. "/7001/ctl", "state closed\n", "the connection was lost")
+    same(Fs.read(pulls .. "/index"), '""')
+    assert(lister:join())
+  end)
+end
+
+local function test_a_change_under_way_is_kept_as_the_files_close(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local _ = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/7001/title"))
+    local _ = Poll.spawn(function() local _, _ = Fs.append(pulls .. "/7001/ctl", "draft\n") end)
+    assert(Clock.sleep(Clock.ms(50)))
+  end)
+  served(tmp, fake, function(_: string, pulls: string)
+    same(Fs.read(pulls .. "/7001/ctl"), [["state open\ndraft\n"]])
+  end)
+end
+
 local function test_a_program_that_ends_does_not_stop_its_change(tmp: string)
   local _time <close> = Testing.hold()
   local fake = GithubPullsFixture.new()
@@ -412,6 +443,209 @@ local function test_a_program_that_ends_does_not_stop_its_change(tmp: string)
     writer:cancel()
     assert(Clock.sleep(Clock.ms(200)))
     same(Fs.read(pulls .. "/7001/ctl"), [["state open\ndraft\n"]])
+  end)
+end
+
+--- Opens `event` in the folder `at`. The function that it returns gives the next line, or "" if none comes in `seconds`.
+local function listener(at: string): Fs.File, function(seconds: integer): string
+  local file = assert(Fs.open_read(at .. "/event"))
+  local lines: mut {string} = {}
+  local more = Poll.notifier()
+  local _ = Poll.spawn(function()
+    while true do
+      local line, why = file:read(4096)
+      if line == false or (line == nil and why.kind == "cancelled") then return end
+      local text = if line ~= nil then line else tostring(why) end
+      lines[#lines + 1] = text
+      more:notify_all()
+      if line == nil then return end
+    end
+  end)
+  return file, function(seconds: integer): string
+    if #lines == 0 then local _, _ = more:wait(Clock.seconds(seconds)) end
+    return table.remove(lines, 1) or ""
+  end
+end
+
+--- Checks that `line` of `event` has `op` and, in the fields `names`, `wanted`.
+local function tells(line: string, names: string, wanted: string)
+  has(assert(Json.decode_object(line), line), names, wanted)
+end
+
+local function test_it_is_a_service_with_conversations(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  served(tmp, fake, function(_: string, pulls: string)
+    Conversations.check(pulls, '{"head":"fix","title":"A fix","body":"Why."}')
+  end)
+end
+
+local function test_event_tells_what_others_do(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    local file, next_line = listener(pulls)
+    local _file <close> = file
+    -- Nothing of what was before.
+    assert(next_line(61) == "")
+    local function changed(change: function())
+      assert(Clock.sleep(Clock.seconds(1)))
+      change()
+      pull.changed = GithubPullsFixture.now()
+    end
+    changed(function() fake:say(pull, "one", "hello") end)
+    tells(next_line(61), "op id repo by text", '"said" "7001" "o/r" "one" "hello"')
+    -- The next read of the file has it, although the last one is not 15 seconds old.
+    has(object_in(pulls .. "/7001/said"), "text", '"hello"')
+    changed(function() fake:say(pull, "two", "good", "APPROVED") end)
+    tells(next_line(61), "op by review", '"said" "two" "approved"')
+    changed(function()
+      pull.title, pull.draft, pull.commit = "two", true, ("c"):rep(40)
+      pull.checks[#pull.checks + 1] = { id = 1, name = "test" }
+    end)
+    tells(next_line(61), "op commit", '"pushed" "' .. pull.commit .. '"')
+    tells(next_line(61), "op", '"edited"')
+    tells(next_line(61), "op", '"draft"')
+    -- The end of a check does not change `updatedAt`.
+    pull.checks[#pull.checks + 1] = { id = 2, name = "other", result = "FAILURE" }
+    tells(next_line(61), "op checks", [["checks" {"failed":1,"passed":0,"pending":1}]])
+    table.remove(pull.checks, 1)
+    tells(next_line(61), "op checks", [["checks" {"failed":1,"passed":0,"pending":0}]])
+    changed(function() pull.draft, pull.state = false, "MERGED" end)
+    tells(next_line(61), "op", '"ready"')
+    tells(next_line(61), "op merged", '"closed" true')
+    changed(function() pull.state = "OPEN" end)
+    tells(next_line(61), "op", '"open"')
+    assert(Clock.sleep(Clock.minutes(1)))
+    fake:pull("new").checks[1] = { id = 3, name = "test", result = "FAILURE" }
+    tells(next_line(61), "op id", '"new" "7002"')
+    tells(next_line(61), "op id checks", [["checks" "7002" {"failed":1,"passed":0,"pending":0}]])
+    assert(next_line(61) == "")
+  end)
+end
+
+local function test_event_of_one_pull_request_tells_of_that_alone(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull, other = fake:pull("one"), fake:pull("two")
+  pull.state = "CLOSED"
+  served(tmp, fake, function(at: string, pulls: string)
+    local file, next_line = listener(pulls .. "/7001")
+    local _file <close> = file
+    local all, next_of_all = listener(at)
+    local _all <close> = all
+    fake:say(other, "one", "not for it")
+    tells(next_of_all(61), "op id", '"said" "7002"')
+    -- It is closed, so no list has it.
+    fake:say(pull, "one", "hello")
+    tells(next_line(61), "op text", '"said" "hello"')
+    tells(next_of_all(61), "op text", '"said" "hello"')
+    assert(Fs.append(pulls .. "/7001/ctl", "state open\n"))
+    tells(next_line(1), "op", '"open"')
+    local _, why = Fs.open_read(pulls .. "/9/event")
+    assert(tostring(why):find("Could not resolve to a PullRequest", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+local function test_github_is_asked_seldom_and_only_for_an_event(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    local file, next_line = listener(pulls)
+    local other = listener(pulls)
+    same(#fake.asked, "1")
+    assert(Clock.sleep(Clock.minutes(10) + Clock.seconds(30)))
+    local often = #fake.asked
+    assert(often >= 10 and often <= 12, tostring(often))
+    assert(Clock.sleep(Clock.minutes(20)))
+    same(#fake.asked - often, "4")
+    fake:say(pull, "one", "hello")
+    tells(next_line(301), "op", '"said"')
+    local before = #fake.asked
+    assert(Clock.sleep(Clock.minutes(5) + Clock.seconds(1)))
+    assert(#fake.asked - before >= 4, tostring(#fake.asked - before))
+    assert(file:close())
+    assert(other:close())
+    before = #fake.asked
+    assert(Clock.sleep(Clock.minutes(20)))
+    same(#fake.asked - before, "0")
+  end)
+end
+
+local function test_event_goes_on_without_a_network_and_fails_without_a_sign_in(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    local file, next_line = listener(pulls)
+    local _file <close> = file
+    fake.fails = 0
+    assert(next_line(180) == "")
+    fake.fails = nil
+    fake:say(pull, "one", "hello")
+    tells(next_line(61), "op", '"said"')
+    fake.fails = 401
+    local why = next_line(61)
+    assert(why:find("write github.com to /mnt/factotum/signin", 1, true) ~= nil, why)
+  end)
+end
+
+local function test_a_change_here_brings_the_next_question_forward(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    local file, next_line = listener(pulls)
+    local _file <close> = file
+    -- The next question is 4 minutes away.
+    assert(Clock.sleep(Clock.minutes(20)))
+    assert(Fs.append(pulls .. "/7001/said", "Good?"))
+    tells(next_line(1), "op", '"said"')
+    fake:say(pull, "one", "Yes.")
+    tells(next_line(61), "op text", '"said" "Yes."')
+    pull.checks[1] = { id = 1, name = "test", result = "FAILURE" }
+    tells(next_line(61), "op", '"checks"')
+    assert(Clock.sleep(Clock.minutes(20)))
+    assert(Fs.append(pulls .. "/7001/ctl", "rerun\n"))
+    pull.checks[1] = { id = 1, name = "test", result = "SUCCESS" }
+    pull.checks[#pull.checks + 1] = { id = 2, name = "other", result = "FAILURE" }
+    pull.checks[#pull.checks + 1] = { id = 3, name = "third", result = "FAILURE" }
+    tells(next_line(61), "op", '"checks"')
+  end)
+end
+
+local function test_a_read_of_event_tells_of_a_refusal_once_and_while_it_lasts(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  Poll.run(function()
+    local files = assert(GithubFiles.open({ path = tmp .. "/github.db", request = fake:requests() }))
+    local opens = assert(assert(files.at("o/r/pull/event", "me")).open)
+    local event = assert(opens({ reads = true, writes = false, appends = false, empties = false }))
+    local read = assert(event.read)
+    fake.fails = 404
+    local nothing, why = read(0, 99)
+    assert(nothing == nil and tostring(why):find("Bad luck", 1, true) ~= nil, tostring(why))
+    -- GitHub refuses again, and then it does not.
+    assert(Clock.sleep(Clock.seconds(61)))
+    fake.fails = nil
+    fake:say(pull, "one", "hello")
+    assert(Clock.sleep(Clock.seconds(61)))
+    local first = assert(read(0, 9))
+    -- Each read whose reply was lost has it again.
+    assert(#first == 9 and read(0, 9) == first)
+    tells(first .. assert(read(9, 4096)), "op text", '"said" "hello"')
+    -- The second refusal is forgotten, so the next read waits for a change.
+    local told = ""
+    local reader = Poll.spawn(function() told = read(500, 4096)! end)
+    assert(Clock.sleep(Clock.seconds(1)))
+    fake:say(pull, "one", "again")
+    assert(reader:join())
+    tells(told, "op text", '"said" "again"')
+    assert(assert(event.close)(true))
+    assert(files.close())
   end)
 end
 
