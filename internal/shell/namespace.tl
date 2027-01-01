@@ -2,6 +2,7 @@
 --- Inferno's namespace(6) has them. So a mount is there for the next shell too, not only for the one that made it.
 
 local configuration = require("internal.cosmic.configuration")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Mounts = require("internal.cosmic.mounts")
@@ -73,6 +74,8 @@ function Namespace.begin(shell: Shells.Shell)
   end
   local number = 0
   shell.beginning = true
+  -- Ctrl-C ends this, and the shell goes on.
+  local _ <close> = Defer.new(function() shell.beginning = false end)
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     number = number + 1
     local refused = run(shell, line)
@@ -80,7 +83,6 @@ function Namespace.begin(shell: Shells.Shell)
       shell:say(path .. ":" .. tostring(number) .. ": " .. (if refused == "" then "this line failed" else refused end))
     end
   end
-  shell.beginning = false
   shell.status = 0
 end
 

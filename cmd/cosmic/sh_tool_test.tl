@@ -282,7 +282,13 @@ local function test_ctrl_c_ends_a_wait_for_the_names()
   local listener <close> = silent(dir, "bind /n/x /y")
   local on = start(dir)
   local _ <close> = assert(listener:accept(Clock.seconds(20)))
-  typed(on.master, { { after = "", keys = "\3" }, { after = "% ", keys = "exit 7\r" } })
+  typed(on.master, {
+    { after = "", keys = "\3" },
+    -- From then on a mount asks the server.
+    { after = "% ", keys = "mount " .. dir .. "/none /m\r" },
+    { after = "Connection refused", keys = "" },
+    { after = "% ", keys = "exit 7\r" },
+  })
   assert(ended(on).code == 7)
 end
 
