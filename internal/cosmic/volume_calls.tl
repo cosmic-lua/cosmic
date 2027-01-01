@@ -592,9 +592,9 @@ local function synced(open: Open, flush: function(integer): (true) | (false, str
   return true
 end
 
---- The files that have no links and hold `path`, and its place in them; nil where the path must be followed or refused by
---- [`place`].
-local function straight_to(path: string): (Files, string) | (nil)
+--- The files that have no links and hold `path`, its place in them, and the whole path; nil where the path must be
+--- followed or refused by [`place`].
+local function straight_to(path: string): (Files, string, string) | (nil)
   local whole = path
   if path:byte(1) ~= 47 then
     local current, _, _ = here()
@@ -604,7 +604,7 @@ local function straight_to(path: string): (Files, string) | (nil)
   local mount = mount_of(whole)
   if mount == nil or mount.files.open_path == nil then return nil end
   if not is_tidy(whole) or too_long(path) or path:find("\0", 1, true) ~= nil then return nil end
-  return mount.files, within(mount, whole)
+  return mount.files, within(mount, whole), whole
 end
 
 --- Opens `path` in `files` with the one call that asks the least of the program that serves them.
@@ -632,7 +632,7 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
   local exclusive = (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0
   local makes_directory = (flags & sys.O_CREAT) ~= 0 and path:sub(-1) == "/"
   if not exclusive then
-    local direct, inner = straight_to(path)
+    local direct, inner, _ = straight_to(path)
     if direct ~= nil then return open_straight(direct, inner, flags) end
   end
   local at, why, errno = place(path, if exclusive or makes_directory then "name" elseif (flags & sys.O_NOFOLLOW) ~= 0 then "keep" else "follow" end)
@@ -989,11 +989,27 @@ local function calls_linked_names(path: string, skip?: {string: boolean}): (sys.
   return { dirs = dirs, files = {}, untold = 0 }
 end
 
+--- Adds the volumes in the directory `whole` to its `names`, whether the system has a directory of that name or not.
+local function with_mounts(names: mut {string: sys.Kind}, whole: string): {string: sys.Kind}
+  for _, mount in ipairs(mounts) do
+    if parent(mount.directory) == whole then
+      names[mount.directory:match("[^/]+$") or ""] = "dir"
+    end
+  end
+  return names
+end
+
 local function calls_readdir(path: string): ({string: sys.Kind}) | (nil, string, integer)
+  local names: mut {string: sys.Kind} = {}
+  local direct, inner, whole = straight_to(path)
+  if direct ~= nil then
+    local listed, list_why, list_errno = direct:list(inner)
+    if listed == nil then return nil, list_why, list_errno end
+    return with_mounts(listed, whole)
+  end
   local at, why, errno = place(path, "follow")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
-  local names: mut {string: sys.Kind} = {}
   if files == nil then
     local listed, list_why, list_errno = real.readdir(at.path)
     if listed == nil then return nil, list_why, list_errno end
@@ -1007,13 +1023,7 @@ local function calls_readdir(path: string): ({string: sys.Kind}) | (nil, string,
     if listed == nil then return nil, list_why, list_errno end
     names = listed
   end
-  -- A volume shows in the directory above it, whether the system has a directory of that name or not.
-  for _, mount in ipairs(mounts) do
-    if parent(mount.directory) == at.whole then
-      names[mount.directory:match("[^/]+$") or ""] = "dir"
-    end
-  end
-  return names
+  return with_mounts(names, at.whole)
 end
 
 local function calls_getcwd(): (string) | (nil, string, integer)

@@ -157,8 +157,8 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
       assert(read_whole(tree, "/body") == "hello\n")
     end
     local first = sent(read)
-    -- A version, an attach, and then a walk, an open, the attributes and a read.
-    assert(first == "100 104 110 12 24 116 in 4", first)
+    -- A version and an attach together, then a walk, an open and the attributes, and a read.
+    assert(first == "100 104 110 12 24 116 in 3", first)
     -- The close of the one before, a walk, an open and a read.
     local again = sent(read)
     assert(again == "120 110 12 116 in 1", again)
@@ -169,8 +169,16 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
       assert(open:write(0, "new"))
       assert(open:close(true))
     end)
-    assert(write == "120 110 12 118 120 in 3", write)
+    assert(write == "120 110 12 24 118 120 in 3", write)
     assert(held.written[1] == "new")
+    local names = sent(function() assert(assert(tree:list("/"))["event"] == "file") end)
+    assert(names == "110 12 40 in 1", names)
+    count.passes!:cancel()
+    -- What a look said is enough for the open to ask for the bytes.
+    local looks = ninep_client.new(counted(address, count), sys.getpid())
+    assert(looks:look("/body"))
+    local after_look = sent(function() assert(read_whole(looks, "/body") == "new") end)
+    assert(after_look == "120 110 12 116 in 1", after_look)
     count.passes!:cancel()
   end)
 end
@@ -314,6 +322,9 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 1, -1, 100 })), 22)
     is_refused(ask(ninep.encode(ninep.Twrite, 1, { 1, 0, "x" })), 9)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 7, 0, 100 })), 9)
+    -- A file is not opened by who asks for a directory. This is how Linux does.
+    assert(#ask(ninep.walk(1, 1, 6, {})).qids == 0)
+    is_refused(ask(ninep.encode(ninep.Tlopen, 1, { 6, ninep.O_DIRECTORY })), 20)
     -- A name is made in a directory, and only by a server that lets it. One that would lead out of it is none.
     is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "d", 0, 0 })), 20)
     is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "..", 0, 0 })), 22)

@@ -36,6 +36,10 @@ local BUSY <const> = "a file that another program serves cannot be used here whi
 --- The most of a file that is asked for with its open.
 local AHEAD <const> = 64 * 1024
 
+--- One of cosmic's servers puts as many entries in each Rreaddir as fit. So one with this much room left has the last:
+--- an entry has at most 279 bytes.
+local ROOM <const> = 4096
+
 --- The most that one read takes from the connection.
 local CHUNK <const> = 256 * 1024
 
@@ -160,6 +164,8 @@ local class Session
   pid: integer
   frames: ninep.Frames
   mut msize: integer
+  --- Whether the server is one of cosmic's ([`ninep.WORDED`]).
+  mut worded: boolean
   slots: mut {integer: Slot}
   --- The tags and fids that were given back, and the last new ones.
   free_tags: mut {integer}
@@ -603,16 +609,23 @@ local class Client is FileTree.Tree
     local wire, why, errno = connected(self.address, self.server)
     if wire == nil then return nil, why, errno end
     local session: Session = {
-      wire = wire, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, slots = {}, free_tags = {}, last_tag = 0,
+      wire = wire, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, worded = false, slots = {}, free_tags = {}, last_tag = 0,
       free_fids = {}, last_fid = 0, late = {}, reading = false, gone = false,
       turn = Poll.lock(BUSY), sending = 0, overdue = false,
     }
+    local function attach(tag: integer): string
+      return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", self.part, sys.geteuid() })
+    end
     local agreed = false
+    local last: {Slot} = {}
     for _, version in ipairs({ ninep.WORDED, ninep.VERSION }) do
       if agreed then break end
-      local reply, ask_why, ask_errno = session:all(session:send(function(tag: integer): string
+      -- The root is asked for with the version, which saves a wait. A server that does not know the version refuses both.
+      local slots = session:send(function(tag: integer): string
         return ninep.encode(ninep.Tversion, tag, { ninep.MSIZE, version })
-      end))
+      end, attach)
+      last = { slots[2]! }
+      local reply, ask_why, ask_errno = session:all({ slots[1]! })
       if reply == nil then
         local lost = session.gone
         session:drop()
@@ -621,15 +634,16 @@ local class Client is FileTree.Tree
         return nil, ask_why, ask_errno
       end
       agreed = reply:str(2) == version or reply:str(2) == ninep.VERSION
+      session.worded = reply:str(2) == ninep.WORDED
       session.msize = math.min(math.max(reply:int(1), ninep.LEAST), ninep.MSIZE)
+      -- This takes the reply to the attach that was refused, before its tag is used again.
+      if not agreed then local _, _ = session:all(last) end
     end
     if not agreed then
       session:drop()
       return nil, "the program that serves these files does not speak " .. ninep.VERSION, 0
     end
-    local attached, attach_why, attach_errno = session:all(session:send(function(tag: integer): string
-      return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", self.part, sys.geteuid() })
-    end))
+    local attached, attach_why, attach_errno = session:all(last)
     if attached == nil then
       local lost = session.gone
       session:drop()
@@ -739,23 +753,37 @@ local class Client is FileTree.Tree
     end)
     if replies == nil then return nil, session, fid end
     session:clunk_later(fid, true)
-    return look_of(replies[1]!)
+    local attr = replies[1]!
+    local look = look_of(attr)
+    self:learn(path, session.worded and attr:int(21) == ninep.STEADY, look)
+    return look
+  end
+
+  --- Keeps whether the file at `path` is a steady one that can be read.
+  function learn(self, path: string, steady: boolean, look: FileTree.Look)
+    if steady and look.kind == "file" and (look.mode & 0x124) ~= 0 then
+      self.steady[path] = look.mode
+    else
+      self.steady[path] = nil
+    end
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
-    local offset = 0
+    local offset, asked = 0, 0
     local function entries_at(tag: integer, fid: integer): string
       local session = self.session
-      return ninep.encode(ninep.Treaddir, tag, { fid, offset, (if session ~= nil then session.msize else ninep.LEAST end) - ninep.HEAD })
+      asked = (if session ~= nil then session.msize else ninep.LEAST end) - ninep.HEAD
+      return ninep.encode(ninep.Treaddir, tag, { fid, offset, asked })
     end
     local replies, session, fid = self:walked_again(path, true, false, function(tag: integer, fid: integer): string
-      return ninep.encode(ninep.Tlopen, tag, { fid, 0 })
+      return ninep.encode(ninep.Tlopen, tag, { fid, ninep.O_DIRECTORY })
     end, entries_at)
     if replies == nil then return nil, session, fid end
     local reply = replies[2]!
     local names: mut {string: FileTree.Kind} = {}
     while true do
-      local entries = ninep.entries(reply:str(1))
+      local data = reply:str(1)
+      local entries = ninep.entries(data)
       if entries == nil or #entries == 0 then break end
       for _, entry in ipairs(entries) do
         if entry.name ~= "." and entry.name ~= ".." then
@@ -763,6 +791,7 @@ local class Client is FileTree.Tree
         end
         offset = entry.offset
       end
+      if session.worded and #data + ROOM <= asked then break end
       local more, why, errno = session:all(session:send(function(tag: integer): string
         return entries_at(tag, fid)
       end))
@@ -772,7 +801,7 @@ local class Client is FileTree.Tree
       end
       reply = more
     end
-    session:clunk(fid, true)
+    session:clunk_later(fid, true)
     return names
   end
 
@@ -846,7 +875,7 @@ local class Client is FileTree.Tree
       return ninep.encode(ninep.Tread, tag, { fid, 0, ahead_of(self.session!) })
     end
     local makes: mut {function(tag: integer, fid: integer): string} = { opens }
-    if how.reads then makes[#makes + 1] = reads end
+    makes[#makes + 1] = reads
     -- A guess that fails is followed by a whole open below. An open to write may have been done.
     local harmless = mode == nil and not how.writes
     local replies, session, fid, later = self:walked_again(path, harmless, mode ~= nil, table.unpack(makes))
@@ -870,7 +899,7 @@ local class Client is FileTree.Tree
     if second ~= nil and mode == nil then
       local look = look_of(second)
       open.known = look
-      if steady and look.kind == "file" then self.steady[path] = look.mode end
+      self:learn(path, steady, look)
     elseif second ~= nil and mode ~= nil then
       local ahead = second:str(1)
       open.ahead = ahead
