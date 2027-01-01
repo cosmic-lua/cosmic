@@ -67,8 +67,8 @@ local record Loop
     --- its own.
     modules?: {string}
     --- Returns what an agent that answers elsewhere is told when it starts, as the `instructions` of MCP
-    --- ([`ToolsServer.Options`]). Give it the same text as the `system` that `api` returns. Keep it below 3,500
-    --- characters, because Claude Code cuts a longer one.
+    --- ([`ToolsServer.Options`]). Give it the same text as the `system` that `api` returns. Claude Code cuts
+    --- it, with what the server says before it, after 4,096 characters.
     instructions?: function(): string
   end
 
