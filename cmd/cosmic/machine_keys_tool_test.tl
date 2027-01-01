@@ -5,6 +5,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Factotum = require("cosmic.service.factotum")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
@@ -17,6 +18,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local TlsFixture = require("internal.build.tls_fixture")
+local unix_socket = require("internal.build.unix_socket")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/tls", letters = "r" } } }
 
@@ -64,7 +66,7 @@ local function with_machine(tmp: string, body: function(ask: function(...: Machi
       assert(Fs.write(tmp .. "/get.tl", PROGRAM))
       assert(Fs.write(tmp .. "/ca.pem", TlsFixture.read("ca.pem")))
       local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60),
-        env = { https_proxy = "http://127.0.0.1:" .. tostring(port), SSL_CERT_FILE = tmp .. "/ca.pem", XDG_CACHE_HOME = tmp .. "/cache" } })
+        env = { https_proxy = "http://127.0.0.1:" .. tostring(port), SSL_CERT_FILE = tmp .. "/ca.pem", XDG_CACHE_HOME = tmp .. "/cache", HOME = tmp .. "/home", no_proxy = "other.test", XDG_CONFIG_HOME = "", XDG_STATE_HOME = "" } })
       local child <close> = assert(Child.start(started.argv, started.options))
       local lines = Stream.lines(assert(child.stdout_stream), 1 << 24)
       body(function(...: Machine.Request): string
@@ -125,6 +127,44 @@ local function test_a_key_is_put_in_and_not_told(tmp: string)
     assert(gone == "200 api.a.test Bearer " .. name .. "\n", gone)
   end)
   assert(Fs.stat(trusted) == nil, "the certificates outlived the machine")
+end
+
+--- A program adds a key to the person's own, and spends it at once. The next machine has it, and a key that is gone is not spent.
+local function test_the_keys_of_the_person_are_spent(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local name = "Bearer key:api.a.test"
+  local get_it = "cosmic get.tl https://api.a.test/ Authorization '" .. name .. "'"
+  local function sh(words: string): Machine.Request
+    return { id = "sh", start = { words = { "sh", "-c", words } } }
+  end
+  local function add(host: string, secret: string): string
+    return ([[echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(host, secret)
+  end
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
+    local said = ask(sh(get_it .. "; " .. add("api.a.test", KEY) .. get_it .. "; cat /mnt/factotum/ctl"))
+    assert(said == "200 api.a.test " .. name .. "\n200 api.a.test Bearer " .. ("*"):rep(#KEY) ..
+        '\nkey {"proto":"header","host":"api.a.test","!key":null}\n', said)
+    assert(seen[#seen] == "Bearer " .. KEY)
+    -- Another program of this computer has the same files at the socket, and the variables in them.
+    local other = ask(sh("cmp /mnt/factotum/env /n/factotum/env; env -i PATH=\"$PATH\" XDG_CACHE_HOME=\"$XDG_CACHE_HOME\" cosmic sh -c 'set -a; . /n/factotum/env; cosmic get.tl https://api.a.test/ Authorization \"" .. name .. "\"'; echo \"[$no_proxy]\""))
+    assert(other == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n[]\n", other)
+    -- A key of the client comes first.
+    local own = "sk-of-the-client-0123456789"
+    local first = ask({ id = "", key = { host = "api.a.test", value = own } }, get("api.a.test", "Authorization", name))
+    assert(seen[#seen] == "Bearer " .. own, first)
+    -- No reply can hide a short key.
+    local short = ask(sh(add("b.a.test", "short") .. "cosmic get.tl https://b.a.test/ Authorization 'Bearer key:b.a.test'; cosmic get.tl https://b.a.test/ Authorization mine"))
+    assert(short:find('^502 {"message":"the key for b.a.test is not 16 to') ~= nil and short:find("\n200 b.a.test mine\n", 1, true) ~= nil, short)
+  end)
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
+    ask(sh(get_it))
+    assert(seen[#seen] == "Bearer " .. KEY, seen[#seen])
+    local keys = assert(Factotum.open(tmp .. "/home/.config/cosmic/keys.db"))
+    assert(keys:delete("api.a.test") == true)
+    assert(keys:close())
+    ask(sh(get_it))
+    assert(seen[#seen] == name, seen[#seen])
+  end)
 end
 
 --- A program cannot open the input of the machine, where the client's keys come.
@@ -245,6 +285,25 @@ local function test_a_token_is_renewed(tmp: string)
     local said = ask(use)
     assert(said == "200 api.a.test none\n" and stored[#stored]!.key == nil, said)
   end, server)
+end
+
+--- A service that the client names takes nothing from the person's own key for its host, and a key that cannot be used there
+--- does not let a program have the tokens.
+local function test_a_service_leaves_the_key_of_the_person(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local forms: mut {string} = {}
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
+    local function add(host: string, secret: string): Machine.Request
+      return { id = "sh", start = { words = { "sh", "-c",
+        ([[echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl]]):format(host, secret) } } }
+    end
+    assert(ask(add("api.a.test", KEY)) == "" and ask(add("id.a.test", "short")) == "")
+    local sent = ask({ id = "", service = SERVICE }, { id = "post", start = { words = { "get.tl", "https://api.a.test/", "Authorization", SIGNED, "x" } } })
+    assert(seen[#seen] == "Bearer " .. KEY, sent)
+    local code = ask(post("/code", "client_id=me"))
+    assert(code:find('"device_code":"code:AB-1"', 1, true) ~= nil and code:find("secret", 1, true) == nil, code)
+    assert(#stored == 1 and stored[1]!.key == nil, "the client is told the person's key")
+  end, service(forms, function(): integer? return nil end))
 end
 
 --- An address that is not one of https is refused, and a state that no machine gave too, without telling it.

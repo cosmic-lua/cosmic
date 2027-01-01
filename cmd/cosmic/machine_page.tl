@@ -7,6 +7,7 @@ local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
+local type Factotum = require("cosmic.service.factotum")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -174,6 +175,8 @@ local class Page
   sessions: mut {string: boolean}
   --- The services that the page can have, by name.
   services: {string: Given}
+  --- Returns the keys of the person for the programs of the computer.
+  own: function(): Factotum.Keys?
 
   --- Signs a page or an app in with `key`, which comes from a passkey or from the app. The first time, a key needs
   --- `code`.
@@ -228,7 +231,9 @@ local class Page
       local bytes: Bytes = { socket = socket, ended = false, skip = nil }
       if path ~= nil then return carry(bytes, path) end
       -- If the connection fails, its programs have ended, and there is no client to tell.
-      if Machine.serve(bytes, bytes) ~= nil then local _, _ = socket:send("", "binary") end
+      if Machine.serve(bytes, bytes, self.own()) ~= nil then
+        local _, _ = socket:send("", "binary")
+      end
     end, { max_message_bytes = MOST, timeout_ns = PATIENCE })
   end
 
@@ -301,6 +306,8 @@ local record machine_page
   record Hooks
     on_start: function(): true
     on_end: function()
+    --- Returns the keys of the person that the programs of the computer can use, as [`Machine.serve`] takes them.
+    own: function(): Factotum.Keys?
   end
 end
 
@@ -310,13 +317,13 @@ function machine_page.keys(env: function(string): string?): string?
 end
 
 --- Serves the page of `site` and the sockets of this process at `port` until a signal arrives. `keys` is the file with
---- the keys that can sign in. `services` are the services for the page by name. `hooks` are called as the server starts and ends. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
+--- the keys that can sign in. `services` are the services for the page by name. `hooks` are called as the server starts and ends, and for each connection to the computer. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
 function machine_page.serve(port: integer, site: string, keys: string, services: {string: machine_page.Given}, hooks: machine_page.Hooks): (true) | (nil, Failure)
   -- A browser leaves out port 80.
   local origin <const> = "http://localhost" .. (if port == 80 then "" else ":" .. tostring(port) end)
   local page: Page = {
     site = (site:gsub("/+$", "")), origin = origin, cookie = "page-" .. tostring(port), key = keys,
-    code = assert(Oauth.random(16)), sessions = {}, services = services,
+    code = assert(Oauth.random(16)), sessions = {}, services = services, own = hooks.own,
   }
   local served, why = Server.serve({
     listeners = { Net.tcp("127.0.0.1", port) },
