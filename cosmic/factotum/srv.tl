@@ -39,7 +39,8 @@
 ---
 --- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. Its
 --- programs have the files at `/mnt/factotum`, and other programs of the person at the socket `factotum` of
---- [`Service.sockets`].
+--- [`Service.sockets`]. An app gives `cosmic machine` a database of its own with `--keys`, and its programs have the same files and
+--- proxy.
 ---
 --- In a web page, [`cosmic.factotum.page`] runs it for the page, which puts the keys into the requests itself ([`Keys.signed`]).
 ---
@@ -85,8 +86,8 @@ To join a tailnet without a sign-in, add a reusable auth key for its control ser
 
   echo 'key {"proto":"tailnet","host":"controlplane.tailscale.com","!key":"tskey-auth-..."}' > ctl
 
-The line up in /net/tailnet/ctl then uses it if the computer needs to sign in. So does cosmic tailscale,
-but not in a machine with a disk of its own.
+The line up in /net/tailnet/ctl then uses it if the computer or the web page needs to sign in.
+So does cosmic tailscale on a computer, but not in a machine with a disk of its own.
 Any program that can write up can then join, and no person approves it. key:HOST does not use this key.
 
 To use a key, send key:HOST in place of it, over https, to that host alone:
@@ -96,7 +97,7 @@ To use a key, send key:HOST in place of it, over https, to that host alone:
 It can also be in the headers X-Api-Key and X-Goog-Api-Key, or the user or password of a Basic header.
 The host is one at port 443, and the key has 16 or more visible ASCII characters and no space.
 In a web page, the host can have another port, and the key can be shorter.
-On a computer, a program that cosmic machine started has the variables of env. Start another one with them:
+On a computer or in an app, a program that cosmic machine started has the variables of env. Start another one with them:
 
   (set -a; . ./env; curl ...)
 
@@ -106,7 +107,7 @@ that of GitHub, at both hosts. It is renewed when it is used. GITHUB_TOKEN is in
 In a web page, a program needs no variables, and env is empty. A request that needs a missing key waits
 while a program has needkey open. It goes on when the key is added, and fails when the last program
 closes needkey. Without a sign-in to GitHub, a GET or HEAD request goes there without the name of the key.
-On a computer, a request that needs a missing key goes to the host as it is, and nothing waits.
+On a computer or in an app, a request that needs a missing key goes to the host as it is, and nothing waits.
 ]]
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]).
@@ -573,18 +574,20 @@ local class Keys
     end)
   end
 
-  --- Adds `secret` as the key for `host`, as a line of `ctl` does. `proto` is `header` if nil, or `tailnet`. Returns nil and a Failure if the host has a key, if no key
-  --- can be for it, or if the database fails.
+  --- Adds `secret` as the key for `host`, as a line of `ctl` does. `proto` is `header` or `tailnet`. If nil, it is
+  --- `tailnet` for Tailscale's control server and `header` for any other host. Returns nil and a Failure if the host has a
+  --- key, if no key can be for it, or if the database fails.
   function add(self, host: string, secret: string, proto?: string): (true) | (nil, Failure)
     local name, unfit = checked(host, secret)
     if name == nil then return nil, unfit end
     if secret == "" then return nil, Failure.new("the secret is empty") end
-    if proto == "tailnet" and name == TAILSCALE_TOO then name = TAILSCALE end
+    local used = proto or (if name == TAILSCALE or name == TAILSCALE_TOO then "tailnet" else "header" end)
+    if used == "tailnet" and name == TAILSCALE_TOO then name = TAILSCALE end
     local done, undone = self:changes(function(): (true) | (nil, Failure)
       local taken, unread = self:taken(name)
       if taken == nil then return nil, unread end
       if taken ~= false then return nil, Failure.new(there_already(taken)) end
-      local added, unadded = self.db:run("INSERT INTO keys (host, proto, secret) VALUES (?1, ?2, ?3)", { name, proto or "header", secret })
+      local added, unadded = self.db:run("INSERT INTO keys (host, proto, secret) VALUES (?1, ?2, ?3)", { name, used, secret })
       if added == nil then return nil, unadded end
       return true
     end)

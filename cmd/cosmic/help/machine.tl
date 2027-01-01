@@ -29,6 +29,16 @@
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
 ---
+--- With `--keys <file>` and a disk, `/mnt/factotum` has the keys in the database `file`, and not your own keys of this computer:
+--- `cosmic machine --keys keys.db home.db windows.tl`. An app uses this. Other programs of this computer do not get these keys.
+---
+--- The database is always encrypted then, because the programs may be able to read the file. Its key is 32 random bytes that the client
+--- writes to standard input, after the key of the disk if the disk is encrypted. The machine does not start if the key does not open
+--- the file.
+---
+--- No file in `/mnt/factotum` deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
+--- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
+---
 --- The programs have these files, unless this computer has something at the path itself:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
@@ -54,7 +64,7 @@
 --- can connect to. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
 --- cannot choose another.
 ---
---- `--keys <file>` runs no programs. It gives a web page the keys in the database `file` by messages ([`cosmic.factotum.page`]).
+--- `--keys <file>` without a disk runs no programs. It gives a web page the keys in the database `file` by messages ([`cosmic.factotum.page`]).
 --- `keys.mjs` starts it, in a part of the page that no program of the page can read. With `--encrypted`, the key of the file is the first
 --- 32 bytes of standard input.
 --- @public
@@ -81,13 +91,14 @@ local command: Flags.Command = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
+    { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
   rest = own_words,
   spec = {
-    ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
-    ["--keys"] = { value = "file", about = "serve the keys in this database to a web page, and run no programs" },
+    ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
+    ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },

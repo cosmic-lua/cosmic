@@ -1315,6 +1315,16 @@ async function keysOfPage() {
   assert.deepEqual(await keys.hosts(), [HOST, 'typed.example']);
   assert.deepEqual((await sent(keys, {authorization: 'Bearer key:github.com'}, 'https://api.github.com/user'))[0], {}, 'a read of what is public goes with no key');
 
+  // The auth key of a tailnet is for the page's node, and goes into no request.
+  const CONTROL = 'controlplane.tailscale.com';
+  assert.equal(await keys.authKey(`https://${CONTROL}`), null);
+  await keys.add(CONTROL, 'tskey-secret');
+  assert.deepEqual([keys.list.find(({host}) => host === CONTROL)?.proto, await keys.authKey(`https://${CONTROL}`), await keys.authKey('https://other.example')], ['tailnet', 'tskey-secret', null]);
+  reached.length = 0;
+  assert.equal((await keys.signed(reach)(`https://${CONTROL}/`, {headers: new Headers({authorization: `key:${CONTROL}`})})).status, 401);
+  assert.equal(reached.length, 0);
+  await keys.delete(CONTROL);
+
   // It ends, and the next use starts another one.
   await keys.keep('node', '{"a":1}');
   keys.host.stdin.end();

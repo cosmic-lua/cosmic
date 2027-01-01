@@ -64,6 +64,23 @@ local function test_a_page_adds_uses_and_deletes_a_key(tmp: string)
   end)
 end
 
+local function test_the_node_of_a_page_gets_the_auth_key(tmp: string)
+  with_page(tmp, function(_: Factotum.Keys, ask: function(Page.Request), hear: function(): Page.Event)
+    assert(#(hear().hosts!) == 0)
+    ask({ id = "1", auth_key = "https://controlplane.tailscale.com" })
+    local none = hear()
+    assert(none.done == true and none.value == nil)
+    ask({ id = "2", add = { host = "login.tailscale.com", key = "tskey-auth-1" } })
+    local held = hear().hosts![1]!
+    assert(held.host == "controlplane.tailscale.com" and held.proto == "tailnet")
+    assert(hear().done == true)
+    ask({ id = "3", auth_key = "https://controlplane.tailscale.com" })
+    assert(hear().value == "tskey-auth-1")
+    ask({ id = "4", auth_key = "http://controlplane.tailscale.com" })
+    assert(hear().value == nil)
+  end)
+end
+
 local function test_a_page_keeps_a_state_and_copies_all(tmp: string)
   with_page(tmp, function(_: Factotum.Keys, ask: function(Page.Request), hear: function(): Page.Event)
     local _ = hear()

@@ -75,6 +75,8 @@ local record Page
     delete?: string
     --- Reads the state with this name ([`Factotum.Keys.state`]).
     state?: string
+    --- Reads the auth key for the control server with this URL ([`Factotum.Keys.auth_key`]).
+    auth_key?: string
     --- Keeps a state ([`Factotum.Keys.keep`]).
     keep?: Page.State
     --- Copies all to a new database ([`Factotum.Keys.copy`]).
@@ -89,7 +91,7 @@ local record Page
     id: string
     --- The headers to send, for `sign`.
     headers?: {string: string}
-    --- The state, for `state`, if there is one.
+    --- The state or the auth key, for `state` and `auth_key`, if there is one.
     value?: string
     --- Whether the request is done, for the others.
     done?: boolean
@@ -124,21 +126,30 @@ local function does(keys: Factotum.Keys, request: Page.Request): (true) | (nil, 
     if key == nil then return nil, garbled end
     return keys:copy(copy.path, key)
   end
-  return nil, Failure.new("a request has one of sign, add, delete, state, keep, copy and cancel")
+  return nil, Failure.new("a request has one of sign, add, delete, state, auth_key, keep, copy and cancel")
 end
 
 --- Does what `request` asks with `keys`, and returns the event that answers it.
 local function answer(keys: Factotum.Keys, request: Page.Request): (Page.Event) | (nil, Failure)
-  local id, sign, state = request.id, request.sign, request.state
+  local id, sign, state, server = request.id, request.sign, request.state, request.auth_key
   if sign ~= nil then
     local headers, unsigned = keys:signed(sign.host, sign.method, sign.headers)
     if headers == nil then return nil, unsigned end
     return { id = id, headers = headers }
   end
+  --- Gives `value`, which is false if there is none.
+  local function gives(value: string | false): Page.Event
+    return { id = id, done = true, value = if value == false then nil else value end }
+  end
   if state ~= nil then
     local value, unread = keys:state(state)
     if value == nil then return nil, unread end
-    return { id = id, done = true, value = if value == false then nil else value end }
+    return gives(value)
+  end
+  if server ~= nil then
+    local key, unread = keys:auth_key(server)
+    if key == nil then return nil, unread end
+    return gives(key)
   end
   local done, why = does(keys, request)
   if done == nil then return nil, why end
