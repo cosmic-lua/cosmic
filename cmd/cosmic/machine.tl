@@ -1,5 +1,6 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
+local Child = require("cosmic.child")
 local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
@@ -11,6 +12,7 @@ local Failure = require("cosmic.failure")
 local Files = require("cosmic.tailscale.srv")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local type FsSrv = require("cosmic.fs.srv")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Offers = require("cosmic.tailscale.offers")
@@ -134,6 +136,15 @@ local function name_of(path: string): string
   return file:match("^(.+)%.sock$") or file
 end
 
+--- Returns the path of the socket that `given` names: a path if it has a `/`, or else the name of a service.
+local function socket_of(given: string): (string) | (nil, Failure)
+  if given:find("/", 1, true) ~= nil then return from_root(given) end
+  if given == "" or given == "." or given == ".." then
+    return nil, Failure.new("--serve needs a name for the service, or the path of its socket, not " .. bare.shown(given))
+  end
+  return Service.socket(given)
+end
+
 --- Returns the services `given` for a page by name, from the sockets of this computer, or from
 --- what this process has at `/cmd` and `/net/unix`. Returns nil and a Failure for one that a page cannot have.
 local function shared(given: {string}): ({string: machine_page.Given}) | (nil, Failure)
@@ -190,6 +201,9 @@ local class Offered
   mut keys?: Factotum.Keys
   --- The services that this computer offers on its tailnet.
   mut offers?: Offers
+  --- The path of the socket where other programs have all files of this machine; nil if none was asked for.
+  all_at?: string
+  mut all?: FsSrv.Served
 
   --- Puts what `make` returns at `path`, or says why it cannot.
   function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure))
@@ -281,7 +295,10 @@ local class Offered
     local sockets = self.sockets
     if sockets ~= nil then
       self:put("/n", function(): (Directory.Served) | (nil, Failure)
-        return Directory.mount_services("/n", sockets)
+        -- Not the machine itself: a walk through `/n` would not end.
+        local all_at = self.all_at
+        local own = if all_at ~= nil and Fs.dirname(all_at) == sockets then name_of(all_at) else nil end
+        return Directory.mount_services("/n", sockets, { without = own })
       end)
     end
     if disk ~= nil then
@@ -310,7 +327,22 @@ local class Offered
     return true
   end
 
+  --- Puts all files in place as `open` does, and then gives them to who connects at `all_at`. Returns nil and a Failure if `open` does,
+  --- or if this program cannot listen there.
+  function start(self): (true) | (nil, Failure)
+    local opened, why = self:open()
+    if opened == nil then return nil, why end
+    local path = self.all_at
+    if path == nil then return true end
+    -- The machine in a page loads each module over the network, and seldom needs this one.
+    local all, unserved = require("cosmic.fs.srv").listen(Net.unix(path), { stale = "replace" })
+    if all == nil then return nil, unserved end
+    self.all = all
+    return true
+  end
+
   function close(self)
+    if self.all ~= nil then self.all!:close() end
     for _, served in ipairs(self.served) do
       served:close()
     end
@@ -358,6 +390,13 @@ local function run(read: verb_spec.Read): integer
   if #program > 0 and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
   end
+  local server = read.line.set["--no-client"] == true
+  if server and read.line.integers["--page"] ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page already runs until a signal arrives: give it no --no-client")
+  end
+  if server and #program == 0 then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--no-client needs the first program, after the file of the disk: cosmic machine --no-client home.db serve.tl")
+  end
   if encrypted and file == nil and keys_file == nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
   end
@@ -373,6 +412,10 @@ local function run(read: verb_spec.Read): integer
     local bytes, unread = Stream.read_exact(requests, KEY)
     if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
     return bytes
+  end
+  local serve = read.line.values["--serve"]
+  if serve ~= nil and keys_file ~= nil and file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys without a disk runs no machine: give it no --serve")
   end
   if keys_file ~= nil and file == nil then
     local key: string? = nil
@@ -403,6 +446,13 @@ local function run(read: verb_spec.Read): integer
     end
     sockets = folder
   end
+  local all_at: string? = nil
+  if serve ~= nil then
+    -- Before the home changes, as above.
+    local socket, nowhere = socket_of(serve)
+    if socket == nil then return undone(nowhere) end
+    all_at = socket
+  end
   local disk_key, keys_key, keys_at: string?, string?, string?
   if encrypted then
     local key, unread = given_key("the disk")
@@ -420,7 +470,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
+  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
   if file ~= nil then
     local home, homeless = live_in(file, disk_key)
     if home == nil then return undone(homeless) end
@@ -431,21 +481,44 @@ local function run(read: verb_spec.Read): integer
       return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
     end
     local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, services, {
-      on_start = function(): (true) | (nil, Failure) return shares:open() end,
+      on_start = function(): (true) | (nil, Failure)
+        local started, why = shares:start()
+        if started == nil then
+          -- `on_end` is not called then, and the tasks of what is there already would go on.
+          shares:close()
+          return nil, why
+        end
+        return true
+      end,
       on_end = function() shares:close() end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
-  local guard <close> = assert(Signal.guard())
+  -- That of a server passes each one on, and serves its programs as before until the first has ended.
+  local guard <close> = assert(Signal.guard({ ends_waits = not server }))
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
+  -- How the first program of a server ended.
+  local ended: Child.Result? = nil
   Poll.run(function()
     local _ <close> = Defer.new(function() shares:close() end)
-    local opened, unopened = shares:open()
+    local opened, unopened = shares:start()
     if opened == nil then
       troubles[1] = unopened
+      return
+    end
+    if server then
+      -- A signal that came before the program ends the machine alone.
+      if guard:count() > 0 then return end
+      local result, why = Machine.unattended(program, guard)
+      if result == nil then
+        troubles[1] = why
+        return
+      end
+      status = Child.shell_status(result)
+      ended = result
       return
     end
     -- Also if there is one already: a machine in a machine has a client of its own.
@@ -482,6 +555,15 @@ local function run(read: verb_spec.Read): integer
       Poll.closing(1)
     end
   end)
+  local result = ended
+  if result ~= nil then
+    -- What the guard caught went to the program, and the machine ends as that did: by its status, or by the same signal.
+    local _, _ = guard:release()
+    local signal = result.signal
+    if signal == sys.SIGHUP or signal == sys.SIGINT or signal == sys.SIGTERM then
+      local _, _ = sys.kill(sys.getpid(), signal!)
+    end
+  end
   local why = troubles[1]
   if why == nil then return status end
   if guard:count() > 0 then return bare.undone end
@@ -492,8 +574,8 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
-  passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, with `--no-client` by the signal that it passed on if its first program did, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  passthrough = "it serves until its client's stream ends, or its first program does, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },
 }

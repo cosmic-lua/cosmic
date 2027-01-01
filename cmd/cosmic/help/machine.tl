@@ -13,6 +13,15 @@
 --- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
 --- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
+--- If the first of these words has a `/`, does not end in `.tl` and names an executable file, it is the first program itself, such as one that `cosmic build` made:
+--- `cosmic machine home.db /opt/notes serve`. A path that does not start with `/` begins in `/machine`.
+---
+--- With `--no-client`, the machine has no client, as a service of systemd has none: `cosmic machine --no-client home.db serve.tl`. It
+--- reads nothing from standard input after the keys, and the first program writes to the machine's standard output and standard error. There is no `/dev/draw`.
+--- The machine runs until the first program ends, and has its status. It passes SIGTERM, SIGINT and SIGHUP to the first program and its process group, and then
+--- waits for the first program, however long that takes. Then the commands of `/cmd` and what is left in that process group end. A program
+--- in a process group of its own goes on, unless the program that started it ends it.
+---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
@@ -54,6 +63,12 @@
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
 ---
+--- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
+--- that is listed above, by the paths that its programs have ([`cosmic.fs.srv`]). The other machines of this computer have them at
+--- `/n/NAME`. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
+--- can connect to the socket can run programs as you, by the files in `/cmd`.
+--- [The guide](../../../doc/guides/file-service.md#serve-the-files-you-have) says how another computer has the files over ssh.
+---
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
 ---
@@ -76,7 +91,7 @@ local function own_words(argv: {string}, from: integer): integer?
   local slot = from
   while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" and argv[slot] ~= "--" do
     local word = argv[slot]!
-    slot = slot + (if word == "--encrypted" or word:find("=", 1, true) ~= nil then 1 else 2 end)
+    slot = slot + (if word == "--encrypted" or word == "--no-client" or word:find("=", 1, true) ~= nil then 1 else 2 end)
   end
   if argv[slot] == "--" then return if argv[slot + 2] ~= nil then slot + 2 else nil end end
   local first = argv[slot + 1]
@@ -86,21 +101,25 @@ end
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file> [<word>...]]",
+  usage = "[--encrypted] [--no-client] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file> [<word>...]]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
+    { line = "--no-client home.db serve.tl", about = "run serve.tl there as a service, until it ends or a signal arrives" },
     { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
+    { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine at /n/laptop" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
   rest = own_words,
   spec = {
     ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
+    ["--no-client"] = { about = "there is no client: run the first program until it ends, and pass it the signals" },
     ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
+    ["--serve"] = { value = "name", about = "give all files of the machine to your other programs, as the service with this name or at the path of a socket" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },
   },
 }

@@ -653,7 +653,7 @@ end
 function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
   local mounted = Mounts.now
   if mounted ~= nil then
-    local whole, whole_why, whole_errno = mounted.whole(path, max_bytes or math.maxinteger)
+    local whole, whole_why, whole_errno = mounted.whole(path, max_bytes or math.maxinteger, true)
     if whole ~= nil then return whole end
     if whole_why ~= "" then return nil, Failure.of_errno(whole_errno, whole_why, path) end
   end
@@ -904,9 +904,11 @@ end
 --- Writes `data` to `path` through a temporary file and a rename, in place of io.open/io.write: [`Fs.create`], one
 --- write, and a close. A reader sees the old contents or the new, never a mix, and a failure before the rename leaves
 --- the old file. The file is always new, so it gets `mode` (default 0644, less the umask) and never keeps an existing
---- file's mode. Nothing is synced, so a power loss can leave the old contents, the new, or a cut, zeroed or empty
---- file. For a file that must not be lost, use [`Fs.save`]. A device, FIFO or socket at `path` is refused, as
---- [`Fs.create`] says. Returns true, or nil and a [`Failure`] that names `path` and the errno.
+--- file's mode. Nothing is synced, so a power loss can leave the old contents, the new, or a cut, zeroed or empty file.
+--- For a file that must not be lost, use [`Fs.save`]. For a file that takes what is written as a command, such as a
+--- `ctl` of the system, use [`Fs.append`]: it writes in place, where this would replace the file. A device, FIFO or
+--- socket at `path` is refused, as [`Fs.create`] says. Returns true, or nil and a [`Failure`] that names `path` and the
+--- errno.
 function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local done, refused = stored(path, data, mode, false)
   if done == nil then return nil, refused end
@@ -1131,9 +1133,11 @@ end
 --- Appends `data` in place, creating `path` if missing, with `mode`
 --- (default 0644, less the umask). An existing file keeps its inode and
 --- mode, and a symlink is followed. Empty data still creates a missing
---- file. Each write starts at the file's current end, but short writes
---- can interleave with another appender, and a failure can leave a
---- prefix appended. Nothing is synced; use [`Fs.write`] to replace a
+--- file, so check a path that must exist. To send a command to a `ctl`
+--- of a service or of the system, use this: `Fs.append(dir .. "/ctl",
+--- "stop\n")`. Each write starts at the file's current end, but short
+--- writes can interleave with another appender, and a failure can leave
+--- a prefix appended. Nothing is synced; use [`Fs.write`] to replace a
 --- file atomically instead. Returns true, or nil and a [`Failure`]
 --- naming `path`; a write failure wins over a close failure.
 function Fs.append(path: string, data: string, mode?: integer): (true) | (nil, Failure)

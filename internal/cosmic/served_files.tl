@@ -307,6 +307,12 @@ end
 
 local record Module
   type ServedFiles = ServedFiles
+
+  --- What [`Module.mounting`] returns.
+  record Mounting
+    files: MountedFiles.Files
+    tree: FileTree.Tree
+  end
 end
 
 --- The files of `tree`, which the text `served` names for another process. `here` says that this process serves them.
@@ -367,9 +373,10 @@ function Module.own(tree: FileTree.Tree): ServedFiles
   return made(tree, nil, true)
 end
 
---- The files of all services whose sockets are in `folder`, each in a directory with the name of its service.
-function Module.services(folder: string): ServedFiles
-  return made(service_tree.new(folder), Packed.pack({ "services", folder }), false)
+--- The files of all services whose sockets are in `folder`, each in a directory with the name of its service, but for the
+--- service `without`.
+function Module.services(folder: string, without?: string): ServedFiles
+  return made(service_tree.new(folder, without), Packed.pack({ "services", folder, without or "" }), false)
 end
 
 --- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the
@@ -378,10 +385,20 @@ function Module.away(address: Net.Address | string, server: integer, part?: stri
   return made(ninep_client.new(address, server, part), named(address, server, part), false)
 end
 
+--- As [`Module.away`], or the files of a disk there if `disk`, with the tree that asks for them.
+function Module.mounting(address: Net.Address | string, part: string, disk: boolean): Module.Mounting
+  if disk then
+    local tree = ninep_client.disk(address, 0, part)
+    return { files = disk_files.new(tree, Module.of_disk(address, 0, part), false), tree = tree }
+  end
+  local files = Module.away(address, 0, part)
+  return { files = files, tree = files.tree }
+end
+
 --- The files that `served` of another process's names.
 function Module.at(served: string): MountedFiles.Files
   local fields = Packed.unpack(served)
-  if fields[1] == "services" then return Module.services(fields[2]!) end
+  if fields[1] == "services" then return Module.services(fields[2]!, fields[3]) end
   if fields[1] == "disk" then
     local named_disk = Packed.unpack(fields[2]!)
     local address, server = address_of(named_disk)

@@ -66,8 +66,8 @@ local record Mounted
   --- Whether what is at `path` is a file that another program serves.
   elsewhere: function(path: string): boolean
   --- Returns all bytes of the file at `path`, or the first `most`. Returns nil and "" if the caller must open and read the file
-  --- itself, and nil, why and an errno if the file cannot be read.
-  whole: function(path: string, most: integer): (string) | (nil, string, integer)
+  --- itself, and nil, why and an errno if the file cannot be read. With `opens`, the caller that must open it does so at once.
+  whole: function(path: string, most: integer, opens?: boolean): (string) | (nil, string, integer)
   --- Makes a file with the bytes `data` and the permission bits `mode`, less the umask, at `path`, in the place of the file
   --- that is there: what a write of a temporary file and a rename do. Returns only once the disk keeps it if `kept`. Returns
   --- false and "" if the caller must do it by single calls, and false, why and an errno if it cannot be done.
@@ -97,14 +97,25 @@ local record Mounts
   VARIABLE: string
   --- Nil while nothing is mounted.
   mut now?: Mounted
+  --- What is called after each change of what is mounted or bound in this program.
+  watchers: mut {function()}
   --- Whether this program makes the files of a `/net` itself ([`cosmic.net.srv`]). Its own connections, which can carry the
   --- networks of those files, then go through no `/net`, which can be its own.
   mut makes_net: boolean
 end
 
+Mounts.watchers = {}
+
 Mounts.makes_net = false
 
 Mounts.VARIABLE = "COSMIC_VOLUMES"
+
+--- Says that other files are at some paths of this program.
+function Mounts.tell()
+  for _, told in ipairs(table.move(Mounts.watchers, 1, #Mounts.watchers, 1, {})) do
+    told()
+  end
+end
 
 --- Returns the path by which a function of [`cosmic.sys`] finds the system's own `path`, or another one of [`Mounts.first_name`].
 function Mounts.first(path: string): string

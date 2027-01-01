@@ -56,6 +56,8 @@ local record Space
   before: string
   --- Whether a directory had a second name here, so that a link of the system can lead to a mount.
   mut bound: boolean
+  --- What [`whole_of`] asked the unions for the path that is opened next.
+  mut asked?: {path: string, known: mut {string: Mount}}
 end
 
 --- The longest time between two tries to get a lock that another program has.
@@ -83,7 +85,7 @@ local record Queue
   mut logs: mut {integer: mut {Files: boolean}}
   --- The disks that other programs serve, each with the connection that tells of its changes.
   news: mut {Files: FileTree.News}
-  --- The volumes that are heard, and of them those that changed since they were looked at.
+  --- The volumes that are heard, and of them those that changed since they were looked at. One that cannot say what changed is false.
   heard: mut {Files: boolean}
   woken: mut {Files: boolean}
   --- The volume that is looked at, which a task that is ended meanwhile leaves for the next.
@@ -269,34 +271,41 @@ end
 
 --- Of the union that begins at `from` in the mounts of `space`, returns the mount that has the name that `path` begins with
 --- there, or for the directory itself the first that is there. If none has it, returns the one where it is made. One that cannot be asked does not have it.
-local function one_of(space: Space, from: integer, path: string): Mount
+--- `known` has the answers so far, by the path of the name.
+local function one_of(space: Space, from: integer, path: string, known: mut {string: Mount}): Mount
   local head = space.mounts[from]!
   local name = rest_of(head.directory, path):match("^/[^/]+") or "/"
-  local makes: Mount? = nil
+  local whole = joined(head.directory, name)
+  local found, makes: Mount?, Mount? = known[whole], nil
   local at = from
-  while true do
+  while found == nil do
     local mount = space.mounts[at]
-    if mount == nil or mount.directory ~= head.directory then return makes or head end
-    local inner = joined(mount.base, name)
-    if mount.files ~= nil then
-      local node, _, _ = mount.files!:find(inner)
-      if node ~= nil then return mount end
+    if mount == nil or mount.directory ~= head.directory then
+      found = makes or head
     else
-      local st, _, _ = real.lstat(inner)
-      if st ~= nil then return mount end
+      local inner = joined(mount.base, name)
+      if mount.files ~= nil then
+        local node, _, _ = mount.files!:find(inner)
+        if node ~= nil then found = mount end
+      else
+        local st, _, _ = real.lstat(inner)
+        if st ~= nil then found = mount end
+      end
+      if makes == nil and mount.creates then makes = mount end
+      at = at + 1
     end
-    if makes == nil and mount.creates then makes = mount end
-    at = at + 1
   end
+  known[whole] = found
+  return found
 end
 
---- The mount that the clean absolute path `path` is in.
-local function mount_of(space: Space, path: string): Mount?
+--- The mount that the clean absolute path `path` is in. `known` has what one walk knows of the unions on its way.
+local function mount_of(space: Space, path: string, known?: mut {string: Mount}): Mount?
   for i, mount in ipairs(space.mounts) do
     if is_in(path, mount.directory) then
       local other = space.mounts[i + 1]
       if other == nil or other.directory ~= mount.directory then return mount end
-      return one_of(space, i, path)
+      return one_of(space, i, path, known or {})
     end
   end
   return nil
@@ -349,13 +358,17 @@ local function is_above_mount(space: Space, path: string): boolean
   return false
 end
 
---- Follows the absolute `path` a part at a time, in volumes and in what the system has. Where `straight`, a link is refused.
-local function walk(space: Space, path: string, follow: boolean, slashed: boolean, straight: boolean): (Place) | (nil, string, integer)
+--- Follows the absolute `path` a part at a time, in volumes and in what the system has. Where `straight`, a link is refused. `known` is that of [`one_of`].
+local function walk(space: Space, path: string, follow: boolean, slashed: boolean, straight: boolean, known: mut {string: Mount}): (Place) | (nil, string, integer)
   local parts = parts_of(path)
   local at = 1
   local links = 0
   local whole = "/"
   local passed = false
+  -- Each question to a served disk is a trip, so the file where `whole` ends is not asked for twice.
+  local last_of: Files? = nil
+  local last_at = ""
+  local last_node: Node? = nil
   while at <= #parts do
     local part = parts[at]!
     if part == ".." then
@@ -364,13 +377,25 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
       whole = (if whole == "/" then "" else whole end) .. "/" .. part
     end
     local last = at == #parts
-    local mount = mount_of(space, whole)
+    -- One of the directories of a union has the next name, and no link is at its place.
+    local several = 0
+    for _, one in ipairs(space.mounts) do
+      if not last and one.directory == whole then several = several + 1 end
+    end
+    if several > 1 then
+      passed = true
+      at = at + 1
+      continue
+    end
+    local mount = mount_of(space, whole, known)
     local files = if mount ~= nil then mount.files else nil end
     local kind: sys.Kind = "dir"
     local target = ""
     passed = passed or mount ~= nil
     if mount ~= nil and files ~= nil then
-      local found, why, errno = files:find(within(mount, whole))
+      local inner = within(mount, whole)
+      local found, why, errno = files:find(inner)
+      last_of, last_at, last_node = files, inner, found
       if found ~= nil then
         kind, target = found.kind, found.target
       elseif errno ~= sys.ENOENT or not last then
@@ -412,7 +437,7 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
       at = at + 1
     end
   end
-  local mount = mount_of(space, whole)
+  local mount = mount_of(space, whole, known)
   local inner = if mount ~= nil then within(mount, whole) else whole end
   local files = if mount ~= nil then mount.files else nil end
   if files == nil then
@@ -420,8 +445,12 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
     local ended = if slashed and inner ~= "/" then inner .. "/" else inner end
     return { files = nil, path = ended, node = nil, slashed = slashed, whole = whole, mount = mount, space = space, passed = passed }
   end
-  local node, why, errno = files:find(inner)
-  if node == nil and errno ~= sys.ENOENT then return nil, why, errno end
+  local node = last_node
+  if last_of ~= files or last_at ~= inner then
+    local found, why, errno = files:find(inner)
+    if found == nil and errno ~= sys.ENOENT then return nil, why, errno end
+    node = found
+  end
   return { files = files, path = inner, node = node, slashed = slashed, whole = whole, mount = mount, space = space, passed = passed }
 end
 
@@ -510,7 +539,8 @@ local function arrived(at: Place, whole: string, links: Links): (Place) | (nil, 
 end
 
 --- Where `path` leads.
-local function place(path: string, links: Links): (Place) | (nil, string, integer)
+local function place(path: string, links: Links, asked?: mut {string: Mount}): (Place) | (nil, string, integer)
+  local known: mut {string: Mount} = asked or {}
   local whole = path
   local space = present
   local moves = false
@@ -527,11 +557,11 @@ local function place(path: string, links: Links): (Place) | (nil, string, intege
   end
   local clean = is_tidy(whole)
   local direct = if clean then whole else tidy(whole) end
-  local mount = mount_of(space, direct)
-  if mount == nil and (clean or mount_of(space, whole) == nil) then
+  local mount = mount_of(space, direct, known)
+  if mount == nil and (clean or mount_of(space, whole, known) == nil) then
     if space.bound and links ~= "straight" then
       local follows = links == "follow" or (links == "keep" and whole:sub(-1) == "/")
-      local led, _, _ = walk(space, whole, follows, whole:sub(-1) == "/", false)
+      local led, _, _ = walk(space, whole, follows, whole:sub(-1) == "/", false, known)
       if led ~= nil and led.passed == true then return arrived(led, whole, links) end
     end
     -- The system reads its own path, but for one that starts in a volume.
@@ -561,7 +591,7 @@ local function place(path: string, links: Links): (Place) | (nil, string, intege
       end
     end
   end
-  local at, why, errno = walk(space, whole, links == "follow" or (links == "keep" and slashed), slashed, links == "straight")
+  local at, why, errno = walk(space, whole, links == "follow" or (links == "keep" and slashed), slashed, links == "straight", known)
   if at == nil then return nil, why, errno end
   return arrived(at, whole, links)
 end
@@ -791,7 +821,7 @@ end
 
 --- The files that have no links and hold `path`, its place in them, the whole path and the space that has it; nil where the
 --- path must be followed or refused by [`place`].
-local function straight_to(path: string): (Files, string, string, Space) | (nil)
+local function straight_to(path: string, known?: mut {string: Mount}): (Files, string, string, Space) | (nil)
   local whole = path
   if path:byte(1) ~= 47 then
     local current, _, _ = here()
@@ -801,7 +831,7 @@ local function straight_to(path: string): (Files, string, string, Space) | (nil)
   local inner, space = space_of(whole)
   if space == nil then return nil end
   whole = inner
-  local mount = mount_of(space, whole)
+  local mount = mount_of(space, whole, known)
   local files = if mount ~= nil then mount.files else nil end
   if mount == nil or files == nil or files.open_path == nil then return nil end
   -- The directory of a union has the names of each of them.
@@ -834,8 +864,12 @@ end
 local function calls_open(path: string, flags: integer, mode?: integer): (integer) | (nil, string, integer)
   local exclusive = (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0
   local makes_directory = (flags & sys.O_CREAT) ~= 0 and path:sub(-1) == "/"
+  -- [`whole_of`] has just asked for the same file.
+  local before = present.asked
+  present.asked = nil
+  local known: mut {string: Mount} = if before ~= nil and before.path == path and (flags & sys.O_CREAT) == 0 then before.known else {} end
   if not exclusive then
-    local direct, inner, _ = straight_to(path)
+    local direct, inner, _ = straight_to(path, known)
     if direct ~= nil then
       local fd, straight_why, straight_errno = open_straight(direct, inner, flags, mode)
       if fd ~= nil then return fd end
@@ -843,7 +877,7 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
       if straight_errno ~= sys.ELOOP then return nil, straight_why, straight_errno end
     end
   end
-  local at, why, errno = place(path, if exclusive or makes_directory then "name" elseif (flags & sys.O_NOFOLLOW) ~= 0 then "keep" else "follow" end)
+  local at, why, errno = place(path, if exclusive or makes_directory then "name" elseif (flags & sys.O_NOFOLLOW) ~= 0 then "keep" else "follow" end, known)
   if at == nil then return nil, why, errno end
   local files = at.files
   if files == nil then return real.open(at.path, flags, mode) end
@@ -854,10 +888,14 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
 end
 
 --- Returns what [`Mounts.Mounted`] says of `whole`: nil and "" for a file that no other program serves as a disk, or that a link
---- leads to.
-local function whole_of(path: string, most: integer): (string) | (nil, string, integer)
-  local files, inner, _ = straight_to(path)
-  if files == nil or files.whole == nil then return nil, "", 0 end
+--- leads to. With `opens`, the caller then opens `path` at once to read it, which takes the answers of the unions from here.
+local function whole_of(path: string, most: integer, opens?: boolean): (string) | (nil, string, integer)
+  local known: mut {string: Mount} = {}
+  local files, inner, _ = straight_to(path, known)
+  if files == nil or files.whole == nil then
+    present.asked = if opens == true then { path = path, known = known } else nil end
+    return nil, "", 0
+  end
   local data, why, errno = files:whole(inner, most)
   if data ~= nil then return data end
   -- A link is on the way, or at the end.
@@ -1552,6 +1590,7 @@ local hearing: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
 local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, string, integer)
   -- What a snapshot holds never changes.
   if queue.heard[files] == true or files.snapshot ~= nil then return true end
+  if queue.heard[files] == false then return nil, refused(sys.EOPNOTSUPP) end
   local log = files.log
   if log ~= nil then
     local id, why, errno = sys.watch_add(fd, shown(first, log), true)
@@ -1566,10 +1605,19 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
   elseif files.listen ~= nil then
     local news, why, errno = files:listen()
     if news == nil then return nil, why, errno end
+    -- Another task can have done this meanwhile, or closed the queue.
+    if queue.heard[files] ~= nil or queues[fd] ~= queue then
+      news:close()
+      if queue.heard[files] == true then return true end
+      if queue.heard[files] == false then return nil, refused(sys.EOPNOTSUPP) end
+      return nil, refused(sys.EBADF)
+    end
     queue.news[files] = news
     local also = watch_also.fds[fd] or {}
     also[#also + 1] = news.fd
     watch_also.fds[fd] = also
+    -- Who waits for the queue now waits for the connection too.
+    Poll.answer(fd, sys.POLLIN)
   elseif hearing[files] == nil then
     hearing[files] = true
     files.told[#files.told + 1] = function()
@@ -1622,19 +1670,35 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
   if not heard then return nil, hear_why, hear_errno end
-  local number: integer? = nil
-  for id, one in pairs(queue.watched) do
-    if one.files == files and one.id == node.id then number = id end
+  local function number_of(): integer?
+    for number, one in pairs(queue.watched) do
+      if one.files == files and one.id == node.id then return number end
+    end
+    return nil
   end
-  local before = if number ~= nil then queue.watched[number] else nil end
-  if number ~= nil and (before!.whole or not whole) then return number end
+  local first_number = number_of()
+  if first_number ~= nil and (queue.watched[first_number]!.whole or not whole) then
+    return first_number
+  end
   local marks, mark_why, mark_errno = files:marks({ [node.id] = whole })
-  if marks == nil then return nil, mark_why, mark_errno end
+  if marks == nil then
+    if mark_errno == sys.EOPNOTSUPP then
+      -- Each change would wake the queue for nothing. This can be a disk of this program itself, whose changes the queue then makes.
+      local _ = unhear(fd, queue, files)
+      queue.heard[files] = false
+    end
+    return nil, mark_why, mark_errno
+  end
   local mark = marks[node.id]!
   if mark.name == "" then return nil, refused(sys.ENOENT) end
+  -- Another task can have added it meanwhile.
+  local number = number_of()
   if number ~= nil then
+    local before = queue.watched[number]!
     -- Its name stays the one that was told of.
-    before!.whole, before!.mark = true, { name = before!.mark.name, state = mark.state }
+    if whole and not before.whole then
+      before.whole, before.mark = true, { name = before.mark.name, state = mark.state }
+    end
     return number
   end
   queue.last = queue.last + 1
@@ -1702,7 +1766,7 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
     while at <= #ids do
       local id = math.abs(ids[at]!)
       for files in pairs(if id == 0 then queue.heard else queue.logs[id] or {} end) do
-        queue.woken[files] = true
+        if queue.heard[files] == true then queue.woken[files] = true end
       end
       at = at + 1
     end
@@ -2412,12 +2476,36 @@ end
 
 local function put(space: Space, mount: Mount)
   space.mounts[#space.mounts + 1] = mount
+  if space == present then Mounts.tell() end
   if mount.files == nil or mount.base ~= "/" then space.bound = true end
   table.sort(space.mounts, function(a: Mount, b: Mount): boolean
     if #a.directory ~= #b.directory then return #a.directory > #b.directory end
     if a.directory ~= b.directory then return a.directory < b.directory end
     return a.turn < b.turn
   end)
+end
+
+--- Returns what [`cosmic.sys.readdir`] does for the absolute `path`, and a directory for each name there that leads to a mount, so that
+--- each name that `look` has on the way to one is listed. Fails as readdir does, if no mount is beneath `path`.
+function VolumeCalls.list(path: string): ({string: sys.Kind}) | (nil, string, integer)
+  local listed, why, errno = calls_readdir(path)
+  local at, _, _ = place(path, "follow")
+  if at == nil or (listed == nil and (errno ~= sys.ENOENT or not is_above_mount(at.space, at.whole))) then
+    if listed == nil then return nil, why, errno end
+    return listed
+  end
+  local found: mut {string: sys.Kind} = {}
+  for name, kind in pairs(listed or {}) do
+    found[name] = kind
+  end
+  local above = if at.whole == "/" then "/" else at.whole .. "/" end
+  for _, mount in ipairs(at.space.mounts) do
+    if mount.directory:sub(1, #above) == above then
+      local name = mount.directory:sub(#above + 1):match("^[^/]+")
+      if name ~= nil and found[name] == nil then found[name] = "dir" end
+    end
+  end
+  return found
 end
 
 --- Returns what [`cosmic.sys.lstat`] says of `path`, what a link there leads to ("" if it is no link), and if it is a disk's: false
@@ -2633,6 +2721,7 @@ local function take(space: Space, goes: function(Mount): boolean): boolean
     kept[#kept + 1] = { ...root, files = volume_files.placeholder(), base = "/" }
   end
   space.mounts = kept
+  if found and space == present then Mounts.tell() end
   return found
 end
 

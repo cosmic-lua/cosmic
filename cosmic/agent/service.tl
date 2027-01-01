@@ -704,7 +704,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     return {
       ctl = Service.control(function(): string return says(talk) end, takes(talk)),
       status = Service.file({ read = function(): string
-        local state = if talk.worker == nil then "idle" elseif next(talk.questions) ~= nil then "asking" else "busy" end
+        local state = if talk.worker == nil then "idle" elseif next(talk.questions) ~= nil then "waits" else "works" end
         local status: Object = { state = state, turn = talk.turn, waiting = #talk.waiting }
         return assert(Json.encode(status)) .. "\n"
       end }),

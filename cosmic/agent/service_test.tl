@@ -294,7 +294,7 @@ local function test_confirm_has_the_questions_of_all_and_decides(tmp: string)
     assert(Fs.append(two .. "/cons", "tool"))
     assert(reader:join())
     assert(got == line(first) .. line(second), got)
-    assert(status_of(one) == "asking 1 0", status_of(one))
+    assert(status_of(one) == "waits 1 0", status_of(one))
     -- One that opens later has what waits still.
     local function now(): string
       local late <close> = assert(Fs.open_read(at .. "/confirm"))
@@ -319,7 +319,7 @@ local function test_confirm_has_the_questions_of_all_and_decides(tmp: string)
     assert(again == nil and tostring(why):find("no call waits", 1, true) ~= nil)
     -- A stop takes its question back.
     assert(Fs.append(one .. "/cons", "tool"))
-    while status_of(one):find("asking", 1, true) == nil do
+    while status_of(one):find("waits", 1, true) == nil do
       assert(Clock.sleep(Clock.ms(1)))
     end
     assert(Fs.append(one .. "/ctl", "stop\n"))
@@ -367,7 +367,7 @@ local function test_status_says_what_goes_on(tmp: string)
     assert(Fs.append(talk .. "/cons", "wait"))
     has(tmp, talk, "so far")
     assert(Fs.append(talk .. "/cons", "second"))
-    assert(status_of(talk) == "busy 1 1")
+    assert(status_of(talk) == "works 1 1")
     assert(Fs.append(talk .. "/ctl", "stop\n"))
     assert(Fs.read(talk .. "/cons") == nil)
     assert(Clock.sleep(Clock.ms(5)))

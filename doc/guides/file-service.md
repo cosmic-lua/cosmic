@@ -154,7 +154,9 @@ files there in these ways:
 - In `cosmic sh`, `mount ~/.local/state/cosmic/srv/notes.sock /n/notes`
   has them. [The shell's guide](shell.md#names-for-every-shell) says how
   to keep a mount.
-- A Teal program calls [`Directory.mount`].
+- A Teal program calls [`Directory.mount`]. With `connect_ns`, a dead
+  address fails at the mount. A program that has a connection already,
+  such as one through a proxy, calls [`Directory.mount_connection`].
 - `cosmic machine --page 8100 --service notes` gives them to
   [the page](page.md), at `/n/notes`.
 
@@ -223,6 +225,18 @@ buy bread
 
 ```
 
+`cosmic machine --serve laptop home.db` serves all files of a machine in
+this way, as the service `laptop`: its disk, `/cmd`, `/prog`, `/n`,
+`/mnt/factotum` and the rest. Who can connect can run programs as you.
+Two machines that are both served in this way find each other in `/n`, so
+a walk through all of it does not end.
+
+9front has them by ssh as above, and `-c` lets it make files:
+
+```text
+srv -nc -e 'ssh ann@mack nc -U .local/state/cosmic/srv/laptop.sock' laptop /n/laptop
+```
+
 Who connects can do all that the program can do with files, so choose the
 socket with care.
 
@@ -257,6 +271,7 @@ These parts make such a service:
 [`cosmic.tailnet`]: ../../cosmic/tailnet/init.tl
 [`Directory.accept`]: ../../cosmic/directory.tl
 [`Directory.File`]: ../../cosmic/directory.tl
+[`Directory.mount_connection`]: ../../cosmic/directory.tl
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Directory.serve_connections`]: ../../cosmic/directory.tl
 [`Directory.serve`]: ../../cosmic/directory.tl

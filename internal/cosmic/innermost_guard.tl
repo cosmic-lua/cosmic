@@ -16,6 +16,8 @@ local record State
   mut fresh: integer
   --- Whether the guard has closed.
   mut closed: boolean
+  --- Whether its holder only passes the signals on, so that they end no wait.
+  passes: boolean
 end
 
 local record innermost_guard
@@ -30,8 +32,8 @@ local record innermost_guard
 end
 
 --- A state of a guard not yet open: nothing read, no signal delivered.
-function innermost_guard.fresh_state(): State
-  return { read = 0, fresh = 0, closed = false }
+function innermost_guard.fresh_state(passes: boolean): State
+  return { read = 0, fresh = 0, closed = false, passes = passes }
 end
 
 --- Takes `stamp` as what the guard has read, and `signal` as the signal
@@ -65,14 +67,14 @@ end
 
 local open: Open = {}
 
---- The innermost open guard, or nil when none is open.
+--- The innermost open guard, or nil when none is open or that one only passes the signals on.
 function innermost_guard.active(): Held?
   return open.innermost
 end
 
 --- Makes `guard` the innermost open guard, or none with nil.
 function innermost_guard.set(guard: Held?)
-  open.innermost = guard
+  open.innermost = if guard ~= nil and not guard.state.passes then guard else nil end
 end
 
 --- Empties the wake pipe `fd`, which a signal a guard catches writes to

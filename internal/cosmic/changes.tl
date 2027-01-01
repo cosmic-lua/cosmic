@@ -3,6 +3,7 @@
 
 local type FileTree = require("internal.cosmic.file_tree")
 local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
 
 --- How many of the last changes are kept. Who asks for more is told that all can have changed.
 local KEPT <const> = 4096
@@ -23,11 +24,11 @@ local class Count
     self.news:notify_all()
   end
 
-  --- Waits until the count is another than `seen`. Returns it and what changed since, nil if that is not known; nil alone if the
+  --- Waits until the count is another than `seen`. Returns it and what changed since, nil if that is not known; nil and EINTR if the
   --- calling task is cancelled.
-  function since(self, seen: integer): (integer, {FileTree.Change}?) | (nil)
+  function since(self, seen: integer): (integer, {FileTree.Change}?) | (nil, integer)
     while self.count == seen do
-      if self.news:wait() == nil then return nil end
+      if self.news:wait() == nil then return nil, sys.EINTR end
     end
     if seen < 0 or seen > self.count or self.count - seen > KEPT then return self.count, nil end
     local all: mut {FileTree.Change} = {}

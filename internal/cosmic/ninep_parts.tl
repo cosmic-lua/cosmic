@@ -207,11 +207,11 @@ local class Limited is FileTree.Disk
 
   --- Counts the changes of the whole disk: a watch then looks at the marks, and finds if one of its files changed. What is in no
   --- part is not named.
-  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil)
+  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil, integer)
     local disk = self.whole_disk!
-    if disk.counted == nil then return nil end
+    if disk.counted == nil then return nil, sys.EOPNOTSUPP end
     local count, changes = disk:counted(seen)
-    if count == nil then return nil end
+    if count == nil then return nil, changes end
     if changes == nil then return count, nil end
     local named: mut {FileTree.Change} = {}
     for _, change in ipairs(changes) do

@@ -18,7 +18,8 @@ local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.fs_srv_fake")
 
-Test.policy{ loopback = { "127.0.0.1" } }
+-- A worker's filter refuses to watch files unless it can hold a root of its own.
+Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" } }
 
 --- Serves the files of this program to itself, and calls `does` with the directory that has them, and the address: first for a plain
 --- mount, then for one with a cache. Each has a folder of its own.
@@ -274,8 +275,13 @@ local function test_a_mount_with_no_directory_above_it(tmp: string)
     end))
     assert(Fs.read(far .. "/none/svc/text") == "text")
     assert(assert(sys.lstat(far .. "/none")).ino == assert(sys.lstat(far .. "/none")).ino)
+    assert(assert(sys.readdir(far))["none"] == "dir" and assert(sys.readdir(far .. "/none"))["svc"] == "dir")
+    local _, written = Fs.write(far .. "/none", "text")
+    assert(written ~= nil and written.errno == sys.EISDIR and sys.lstat(tmp .. "/none") == nil, tostring(written))
     assert(Fs.mkdirs(far .. "/none/other"))
     assert(assert(sys.lstat(tmp .. "/none/other")).kind == "dir")
+    -- The next mount finds no directory there either.
+    assert(Fs.remove_tree(tmp .. "/none"))
   end)
 end
 
