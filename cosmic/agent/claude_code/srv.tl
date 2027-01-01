@@ -2,7 +2,7 @@
 --- Serves Claude Code as files, with its own sign-in ([`cosmic.agent.service`]). Run it on the computer that has Claude
 --- Code:
 ---
----     cosmic agent serve
+---     cosmic serve claude
 ---
 --- With `--port 5640`, the other machines of the tailnet have it too.
 ---

@@ -54,7 +54,7 @@ The agent of the page uses Claude Code of your computer, with its own
 sign-in, as the service `claude`:
 
 ```text
-cosmic agent serve
+cosmic serve claude
 cosmic machine --page 8100 --service claude
 ```
 

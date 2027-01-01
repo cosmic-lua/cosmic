@@ -85,6 +85,7 @@ verb_list.loads = {
   sh = function(): verb_spec.Spec return require("cmd.cosmic.sh").spec end,
   sandbox = function(): verb_spec.Spec return require("cmd.cosmic.sandbox").spec end,
   agent = function(): verb_spec.Spec return require("cmd.cosmic.agent").spec end,
+  serve = function(): verb_spec.Spec return require("cmd.cosmic.serve").spec end,
   keys = function(): verb_spec.Spec return require("cmd.cosmic.keys").spec end,
   test = function(): verb_spec.Spec return require("cmd.cosmic.test").spec end,
   check = function(): verb_spec.Spec return require("cmd.cosmic.check").spec end,

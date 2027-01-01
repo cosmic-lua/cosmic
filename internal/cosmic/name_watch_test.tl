@@ -7,6 +7,7 @@ local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local FsSrv = require("cosmic.fs.srv")
 local Fuzz = require("cosmic.fuzz")
+local name_tree = require("internal.cosmic.name_tree")
 local name_watch = require("internal.cosmic.name_watch")
 local Net = require("cosmic.net")
 local ninep_client = require("internal.cosmic.ninep_client")
@@ -230,6 +231,41 @@ local function test_tasks_that_watch_a_served_disk_at_once_share_what_tells(give
       return told
     end)
     assert(sys.close(fd))
+    mount:close()
+  end)
+end
+
+--- A question for changes that begins only after the close opens nothing, or the run would not end.
+local function test_nothing_is_watched_after_the_close(_: string)
+  Poll.run(function()
+    local names = name_tree.new()
+    names:close()
+    local count, errno = names:counted(-1)
+    assert(count == nil and errno == sys.EINTR and names.watch == nil)
+  end)
+end
+
+--- What watches looks at some folders of the system as it begins. A program can serve one of them, and the look then waits.
+local function test_a_close_while_the_watch_begins_leaves_nothing(tmp: string)
+  Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    assert(volume:mount(tmp .. "/v"))
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ <close> = assert(volume_server.serve(volume.files, listener))
+    local mount <close> = assert(Directory.mount("/sys", listener.address, { disk = true }))
+    for _, closes in ipairs({ true, false }) do
+      local names = name_tree.new()
+      local tasks: mut {Poll.Task} = {}
+      for _ = 1, 2 do
+        tasks[#tasks + 1] = Poll.spawn(function() local _, _ = names:counted(0) end)
+      end
+      assert(Clock.sleep(if closes then 0 else Clock.ms(100) end))
+      names:close()
+      for _, task in ipairs(tasks) do
+        assert(task:join())
+      end
+      assert(names.watch == nil)
+    end
     mount:close()
   end)
 end

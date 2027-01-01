@@ -3,9 +3,9 @@
 --- and reads and writes with the calls that it uses for any file. The names are those of a protocol in `/net` of Plan 9. A
 --- program that speaks 9P at its socket needs none of this ([`Directory.mount`]).
 ---
----     assert(Unix.run("unix"))
+---     cosmic serve unix
 ---
---- serves them at [`Service.socket`] of `unix` until a signal ends the program. [`Unix.open`] gives the same files as a part
+--- serves them at [`Service.socket`] of `unix` until a signal ends it. [`Unix.open`] gives the same files as a part
 --- for [`cosmic.directory`]. Whoever can open them can connect to any socket that the program which serves them can.
 ---
 --- `README` there says what each file is, and how to ask a server ([`Service.readme`]).
@@ -166,13 +166,6 @@ function Unix.open(): Service.At
       close = function() link:close() end,
     }
   end)
-end
-
---- Serves the Unix sockets of this computer as the service `name` until a signal comes ([`Service.run`]). The connections
---- end with it.
---- @entry a program that gives out the sockets of its computer
-function Unix.run(name: string): (true) | (nil, Failure)
-  return Service.run(name, Unix.open)
 end
 
 --- Carries the connection `near` to the socket `path` over the files in `folder`, until both directions have ended. As with any

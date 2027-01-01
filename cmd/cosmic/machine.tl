@@ -2,6 +2,7 @@
 
 local Child = require("cosmic.child")
 local Commands = require("cosmic.child.srv")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Draw = require("cosmic.draw.srv")
@@ -28,6 +29,7 @@ local Volume = require("cosmic.volume")
 local Wasm = require("internal.cosmic.wasm")
 local Unix = require("cosmic.net.unix.srv")
 local bare = require("internal.build.bare")
+local ninep_address = require("internal.cosmic.ninep_address")
 local type machine_page = require("cmd.cosmic.machine_page")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local type volume_server = require("internal.cosmic.volume_server")
@@ -98,15 +100,13 @@ local HOST <const> = "/machine-host"
 --- How many bytes the key of an encrypted file has.
 local KEY <const> = 32
 
---- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
---- from here on. Returns the volume, which stays open as long as this program runs, or nil and a Failure. Only this program
---- opens its file, and serves it to the others ([`Offered.open`]). With `own`, the settings of the person are not those of the programs.
-local function live_in(file: string, key: string?, own: boolean): (Volume.Open) | (nil, Failure)
-  local volume, unopened = Volume.open(file, { key = key, exclusive = true })
-  if volume == nil then return nil, unopened end
-  local mounted, why = volume:mount(HOME)
-  if not mounted then return nil, why end
-  -- What can be made again stays out of the volume, as the start of a program for every platform keeps a file there that
+--- How long the program that serves a disk has to answer as the machine starts.
+local ANSWER_NS <const> = Clock.seconds(30)
+
+--- Goes to the root of the disk, which is mounted at [`HOME`] and is the home of the programs from here on. With `own`, the
+--- settings of the person are not those of the programs.
+local function live_at_home(own: boolean): (true) | (nil, Failure)
+  -- What can be made again stays out of the disk, as the start of a program for every platform keeps a file there that
   -- the system runs.
   local cache, _ = Fs.program_cache_dir("cosmic", { make = false })
   if cache ~= nil then assert(sys.setenv("XDG_CACHE_HOME", Fs.dirname(cache))) end
@@ -121,7 +121,52 @@ local function live_in(file: string, key: string?, own: boolean): (Volume.Open) 
   assert(sys.setenv("PWD", HOME))
   local there, chdir_why, errno = sys.chdir(HOME)
   if not there then return nil, Failure.of_errno(errno, chdir_why, HOME) end
+  return true
+end
+
+--- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root ([`live_at_home`]). Returns the volume, which
+--- stays open as long as this program runs, or nil and a Failure. Only this program opens its file, and serves it to the others
+--- ([`Offered.open`]).
+local function live_in(file: string, key: string?, own: boolean): (Volume.Open) | (nil, Failure)
+  local volume, unopened = Volume.open(file, { key = key, exclusive = true })
+  if volume == nil then return nil, unopened end
+  local mounted, why = volume:mount(HOME)
+  if not mounted then return nil, why end
+  local home, homeless = live_at_home(own)
+  if home == nil then return nil, homeless end
   return volume
+end
+
+--- Mounts the disk that another program serves at `address`, and goes to its root ([`live_at_home`]), in a task of [`Poll.run`].
+local function live_far(address: Net.Address | string): (Directory.Served) | (nil, Failure)
+  local function mounted(part: string?): (Directory.Served) | (nil, Failure)
+    return Directory.mount(HOME, address, { part = part, cache = true, connect_ns = ANSWER_NS })
+  end
+  local disk, why = mounted(nil)
+  if disk == nil then return nil, why end
+  if Fs.stat(HOME .. MACHINE) ~= nil and Fs.stat(HOME .. HOME) ~= nil then
+    -- These are all files of a machine, as `--serve` gives them. Its disk is among them.
+    disk:close()
+    local its, unmounted = mounted(HOME:sub(2))
+    if its == nil then return nil, unmounted end
+    disk = its
+  end
+  local home, homeless = live_at_home(false)
+  if home == nil then
+    disk:close()
+    return nil, homeless
+  end
+  return disk
+end
+
+--- Returns the address that `word` is, a URL or `unix:PATH`, or false for the path of a file. Returns nil and the reason if no disk can be there.
+local function address_of(word: string): (Net.Address | string | false) | (nil, string)
+  local path = word:match("^unix:(.+)")
+  if path ~= nil then return Net.unix(path) end
+  if word:match("^%a[%w+.-]*://") == nil then return false end
+  local trouble = ninep_address.trouble(word)
+  if trouble ~= nil then return nil, trouble end
+  return word
 end
 
 --- Returns `path` from the root. No file needs to be there yet, unlike for [`Fs.absolute`].
@@ -213,6 +258,9 @@ local class Offered
   mut served: mut {Directory.Served}
   --- The disk of the machine, if this program alone can open its file.
   mut disk?: Volume.Open
+  --- Where the disk is if another program serves it, and that disk once it is mounted.
+  far_at?: Net.Address | string
+  mut far?: Directory.Served
   --- What gives the disk to the programs, and its snapshots.
   mut disk_served?: volume_server.Served
   mut dump?: Dump.Open
@@ -233,6 +281,8 @@ local class Offered
   --- The path of the socket where other programs have all files of this machine; nil if none was asked for.
   all_at?: string
   mut all?: FsSrv.Served
+  --- What gives the disk alone to other programs, as a service of the machine.
+  mut disk_alone?: FsSrv.Served
 
   --- Gives the files `at` as the service `name`, at [`MACHINE`].
   function offers_as(self, name: string, at: Service.At): (true) | (nil, Failure)
@@ -264,6 +314,12 @@ local class Offered
       end), offers)
     end
     if self.disk ~= nil then
+      -- No other computer connects to a page, which would load the module over the network.
+      if not Wasm.here then
+        local alone, unserved = require("cosmic.fs.srv").listen(Net.unix(sockets .. "/disk"), { stale = "replace" }, HOME)
+        if alone == nil then return nil, unserved end
+        self.disk_alone = alone
+      end
       local dump, undone = require("cosmic.volume.srv").open(HOME, { without = { "/.cache" } })
       if dump == nil then
         lacks(MACHINE .. "/dump", undone)
@@ -330,6 +386,12 @@ local class Offered
   --- Puts all files in place, in a task of [`Poll.run`]. A machine whose policy lets it have no socket goes on without them, but for
   --- its disk. Returns nil and a Failure if the programs cannot have that, or if the keys that the client gave cannot be opened.
   function open(self): (true) | (nil, Failure)
+    local far_at = self.far_at
+    if far_at ~= nil then
+      local far, why = live_far(far_at)
+      if far == nil then return nil, Failure.within(why, "the disk") end
+      self.far = far
+    end
     local disk = self.disk
     if disk ~= nil then
       -- A machine with no disk does not load the module, which a page loads over the network.
@@ -373,6 +435,7 @@ local class Offered
 
   function close(self)
     if self.all ~= nil then self.all!:close() end
+    if self.disk_alone ~= nil then self.disk_alone!:close() end
     for _, served in ipairs(self.served) do
       served:close()
     end
@@ -382,6 +445,7 @@ local class Offered
     if offers ~= nil then offers:close() end
     if self.dump ~= nil then self.dump!.close() end
     if self.disk_served ~= nil then self.disk_served!:close() end
+    if self.far ~= nil then self.far!:close() end
     local sockets = self.sockets
     if self.temporary and sockets ~= nil then local _, _ = Fs.remove_tree(sockets) end
   end
@@ -446,6 +510,17 @@ local function run(read: verb_spec.Read): integer
   local function undone(why: Failure): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
+  end
+  local far_at: (Net.Address | string | false)? = nil
+  if file ~= nil then
+    local address, no_disk = address_of(file)
+    if address == nil then
+      return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))(bare.shown(file) .. ": " .. no_disk)
+    end
+    if address ~= false and encrypted then
+      return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the machine that serves a disk has its key: give no --encrypted with " .. bare.shown(file))
+    end
+    far_at = address
   end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   --- Reads the next key from standard input. It is not in a variable or an argument, which the programs of the machine can read.
@@ -516,14 +591,14 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
+  local shares: Offered = { served = {}, sockets = sockets, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, far_at = if far_at ~= nil and far_at ~= false then far_at else nil end, far = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil, disk_alone = nil }
   if not Wasm.here and (temporary or name ~= nil) then
     -- Before the disk is there. In a machine they are not the files of that machine.
     local outer = MACHINE .. "/host"
     local hosted, unhosted = Directory.bind(if Fs.stat(outer) ~= nil then outer else "/" end, HOST)
     if hosted == nil then return undone(unhosted) end
   end
-  if file ~= nil then
+  if file ~= nil and shares.far_at == nil then
     local home, homeless = live_in(file, disk_key, name ~= nil)
     if home == nil then return undone(homeless) end
     shares.disk = home
