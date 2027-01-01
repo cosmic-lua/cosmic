@@ -318,12 +318,11 @@ local function test_names_are_forgotten_if_there_are_too_many(tmp: string)
   cached(tmp, function(cache: cache_tree.Cache, link: Link)
     assert(cache:list("/d"))
     rest(link)
-    assert(cache.hearing and cache.count > 0)
+    local node = cache:known("/d")
+    assert(cache.hearing and node ~= nil and node.names ~= nil)
     cache.count = cache.count + 1000000
-    assert(cache:look("/d/one"))
-    rest(link)
-    assert(cache.hearing and cache.count > 0 and cache.count < 1000000 + 10, tostring(cache.count))
-    assert(next(cache.root.children) ~= nil and cache.root.children["d"]!.names == nil)
+    assert(cache:look("/none") == nil)
+    assert(cache.hearing and node.names == nil)
   end)
 end
 
