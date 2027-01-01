@@ -8,7 +8,6 @@
 local bare_fixture = require("internal.build.bare_fixture")
 local Agent = require("cosmic.agent")
 local Models = require("cosmic.agent.models")
-local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
@@ -94,7 +93,7 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
     full[#full + 1] = word
     if word == "--sandbox" then named = true end
   end
-  local runs = { ask = true, chat = true, resume = true, rpc = true }
+  local runs = { ask = true, chat = true, resume = true }
   if not named and runs[argv[1] or ""] == true then full[#full + 1] = "--sandbox=off" end
   local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
     return agent.run(full, {
@@ -165,10 +164,6 @@ local function test_chat_keeps_the_cache_warm_while_it_waits()
     { answers = { false }, now = Clock.now_ns(), asked = 0 })
   assert(r.code == 0 and #a.sent == 1, r.err)
   assert(cli({ "chat", "--keep-warm", "1.5" }, KEYED, {}).code == Flags.REFUSED)
-  -- rpc tells each warm request as a request event.
-  r, a = cli({ "rpc" }, KEYED, { text_reply("one"), warm }, { '{"type":"prompt","text":"first"}' }, nil,
-    { answers = { false, true }, now = Clock.now_ns(), asked = 0 })
-  assert(r.code == 0 and #a.sent == 2 and r.out:find('"warm":true', 1, true) ~= nil, r.out .. r.err)
   -- A warm request the API refuses is said, and no more are sent.
   r, a = cli({ "chat" }, KEYED, { text_reply("one"), "400 bad" }, { "first" }, nil,
     { answers = { false, false }, now = Clock.now_ns(), asked = 0 })
@@ -258,7 +253,7 @@ local function test_ask_and_chat()
   assert(cli({ "chat" }, {}, {}).code == Flags.UNDONE)
 end
 
-local function test_json_rpc_and_resume_on_the_command_line()
+local function test_json_and_resume_on_the_command_line()
   home = scratch()
   local r = cli({ "ask", "--json", "hi" }, KEYED, { { content = { run_call("t", "print(1)") }, stop_reason = "tool_use" },
     text_reply("there") })
@@ -285,60 +280,6 @@ local function test_json_rpc_and_resume_on_the_command_line()
   assert(cli({ "ask", "fails again" }, KEYED, { "down" }).code == Flags.UNDONE)
   r, a = cli({ "ask", "--continue", "next" }, KEYED, { text_reply("one"), text_reply("two") })
   assert(r.code == 0 and r.out == "one\ntwo" and #a.sent == 2, r.out .. r.err)
-  -- rpc: commands on stdin, events on stdout.
-  r, a = cli({ "rpc" }, KEYED, { { content = { run_call("t1", "print(\"a\")"), run_call("t2", "print(\"b\")") },
-    stop_reason = "tool_use" }, text_reply("steered"), text_reply("followed") },
-    { '{"type":"prompt","text":"go"}', "", "nonsense", '{"type":"nothing"}' },
-    { '{"type":"steer","text":"stop that"}', '{"type":"follow_up","text":"then this"}' })
-  assert(r.code == 0 and #a.sent == 3, r.out .. r.err)
-  assert(said(a, 2):find('"stop that"', 1, true) ~= nil and said(a, 3):find('"then this"', 1, true) ~= nil)
-  assert(r.out:find('"unfinished":false', 1, true) ~= nil and r.out:find("not a JSON object", 1, true) ~= nil)
-  assert(r.out:find("not a command", 1, true) ~= nil, r.out)
-  r, a = cli({ "rpc" }, KEYED, {}, { '{"type":"prompt","text":" "}' })
-  assert(#a.sent == 0 and r.out:find("not a command", 1, true) ~= nil, r.out)
-  r, a = cli({ "rpc" }, KEYED, { { content = { run_call("t1", "print(\"a\")"), run_call("t2", "print(\"b\")") },
-    stop_reason = "tool_use" } }, { '{"type":"prompt","text":"go"}' }, { '{"type":"abort"}' })
-  assert(r.code == 0 and #a.sent == 0 and r.out:find('"error":"stopped by the user","ok":false', 1, true) ~= nil,
-    r.out)
-  -- A stop keeps what waits, and a steer that came too late goes first.
-  r, a = cli({ "rpc" }, KEYED, { text_reply("one"), text_reply("two") }, { '{"type":"prompt","text":"go"}' },
-    { '{"type":"follow_up","text":"then"}', '{"type":"steer","text":"late"}', '{"type":"abort"}' })
-  assert(#a.sent == 2 and said(a, 1):find('"late"', 1, true) ~= nil and said(a, 1):find('"then"', 1, true) == nil and
-      said(a, 2):find('"then"', 1, true) ~= nil, r.out)
-  r = cli({ "rpc", "--continue" }, KEYED, { text_reply("x") }, { '{"type":"resume"}' })
-  assert(r.out:find('"error":"no unfinished turn"', 1, true) ~= nil, r.out)
-  -- What was said so far, for a program that shows it: before a turn of this run, and after one.
-  r = cli({ "rpc", "--continue" }, KEYED, { text_reply("more") },
-    { '{"type":"history"}', '{"type":"prompt","text":"then"}', '{"type":"history"}' })
-  local before, after = r.out:match('"messages":(%d+),"type":"history".*"messages":(%d+),"type":"history"')
-  assert(before ~= nil and tonumber(after) == tonumber(before)! + 2, r.out)
-  assert(select(2, r.out:gsub('"past":true', "")) == tonumber(before)! + tonumber(after)!, r.out)
-  assert(cli({ "rpc", "x" }, KEYED, {}).code == Flags.REFUSED)
-  -- A prompt and a follow_up carry files as base64; one that cannot be read is an error event, and no turn.
-  local png, wav = Codec.base64("\137PNG\r\n\26\nrest"), Codec.base64("RIFF\0\0\0\0WAVEfmt ")
-  r, a = cli({ "rpc" }, KEYED, { text_reply("one"), text_reply("two"), text_reply("three") },
-    { '{"type":"prompt","text":"look","attachments":["' .. png .. '"]}',
-      '{"type":"follow_up","text":"and this","attachments":["' .. png .. '"]}',
-      '{"type":"prompt","text":"words","attachments":[]}',
-      '{"type":"prompt","text":"hear","attachments":["' .. wav .. '"]}',
-      '{"type":"prompt","text":"x","attachments":["bm90IGFuIGltYWdl"]}',
-      '{"type":"prompt","text":"x","attachments":["*"]}',
-      '{"type":"prompt","text":"x","attachments":[1]}',
-      '{"type":"prompt","text":"x","attachments":"' .. png .. '"}',
-      '{"type":"steer","text":"x","attachments":["' .. png .. '"]}' })
-  assert(r.code == 0 and #a.sent == 3, r.out .. r.err)
-  local _, images = assert(Json.encode(sent(a, 2))):gsub(png, "")
-  assert(images == 2, tostring(images))
-  for _, why in ipairs({ "does not support audio", "attachment 1: neither an image", "attachment 1 is not base64",
-      "attachment 1 is not a base64 string", "attachments must be a list", "steer takes no attachments" }) do
-    assert(r.out:find(why, 1, true) ~= nil, why .. " in " .. r.out)
-  end
-  -- A steer with files is refused during a turn too, not taken without them.
-  r, a = cli({ "rpc" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
-    text_reply("done") }, { '{"type":"prompt","text":"go"}' },
-    { '{"type":"steer","text":"see this","attachments":["' .. png .. '"]}' })
-  assert(#a.sent == 2 and said(a, 2):find("see this", 1, true) == nil, r.out)
-  assert(r.out:find("steer takes no attachments", 1, true) ~= nil, r.out)
   -- chat at a terminal: a line typed meanwhile steers; /later waits for the turn.
   r, a = cli({ "chat" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
     text_reply("one"), text_reply("two") }, { "first" }, { "steer it", "/later after", "/exit" })
@@ -401,7 +342,7 @@ local function test_sessions_are_kept_and_go_on()
   local kept_apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(kept_apart ~= nil and #kept_apart == 9, "the fork's turn stays out of the session it copied")
   -- The refusal of --new says what a run does without it.
-  for _, sub in ipairs({ "ask", "chat", "rpc" }) do
+  for _, sub in ipairs({ "ask", "chat" }) do
     local gone = cli({ sub, "--new" }, KEYED, {})
     assert(gone.code == Flags.REFUSED and gone.err:find("no such option: --new; a run starts a fresh session by itself, " ..
         "and --continue goes on with the newest", 1, true) ~= nil, gone.err)
@@ -409,16 +350,13 @@ local function test_sessions_are_kept_and_go_on()
   local resumed = cli({ "resume", "--new" }, KEYED, {})
   assert(resumed.code == Flags.REFUSED and resumed.err:find("resume goes on with a session", 1, true) ~= nil,
     resumed.err)
-  -- chat and rpc start a session too, and go on with the newest under --continue.
-  for _, sub in ipairs({ "chat", "rpc" }) do
-    local line = if sub == "rpc" then '{"type":"prompt","text":"eighth"}' else "eighth" end
-    r, a = cli({ sub }, KEYED, { text_reply("eight") }, { line })
-    local alone, _ = Json.to_array(sent(a, 1)["messages"])
-    assert(r.code == 0 and alone ~= nil and #alone == 1 and r.err:find("continuing", 1, true) == nil, r.err)
-    r, a = cli({ sub, "--continue" }, KEYED, { text_reply("eight") }, { line })
-    local went, _ = Json.to_array(sent(a, 1)["messages"])
-    assert(r.code == 0 and went ~= nil and #went == 3 and r.err:find("continuing session", 1, true) ~= nil, r.err)
-  end
+  -- chat starts a session too, and goes on with the newest under --continue.
+  r, a = cli({ "chat" }, KEYED, { text_reply("eight") }, { "eighth" })
+  local alone, _ = Json.to_array(sent(a, 1)["messages"])
+  assert(r.code == 0 and alone ~= nil and #alone == 1 and r.err:find("continuing", 1, true) == nil, r.err)
+  r, a = cli({ "chat", "--continue" }, KEYED, { text_reply("eight") }, { "eighth" })
+  local went, _ = Json.to_array(sent(a, 1)["messages"])
+  assert(r.code == 0 and went ~= nil and #went == 3 and r.err:find("continuing session", 1, true) ~= nil, r.err)
   -- A session another run holds is left alone by a fresh run, and refused when asked for.
   local newest = assert(cli({ "sessions" }, KEYED, {}).out:match("\n(%w+)"))
   local lock = assert(sys.open(home .. "/.local/share/cosmic/agent/held-" .. newest .. ".lock",
@@ -639,21 +577,6 @@ local function test_a_choice_that_does_not_fit_is_said()
   assert(cli({ "model", "haiku" }, both, {}).out:find("COSMIC_AGENT_PROVIDER sets another", 1, true) ~= nil)
 end
 
---- A prompt over rpc has the model that it names answer from then on, and one whose model cannot be had goes to no other.
-local function test_a_prompt_over_rpc_names_its_model()
-  home = scratch()
-  local r, a = cli({ "rpc" }, KEYED, { text_reply("ok"), text_reply("ok") }, { '{"type":"prompt","text":"a","model":"mythos"}',
-    '{"type":"prompt","text":"b","model":"sol"}', '{"type":"steer","text":"c","model":"haiku"}', '{"type":"prompt","text":"d","model":1}',
-    '{"type":"prompt","text":"e","model":"haiku"}', '{"type":"prompt","text":"f"}' })
-  assert(#a.sent == 2 and a.sent[1]!["model"] == "claude-haiku-5-5" and a.sent[2]!["model"] == "claude-haiku-5-5", r.out)
-  for _, part in ipairs({ "no provider has the model mythos", "no credential: set OPENAI_API_KEY", "no attachments and no model", "model must be a string naming a model",
-      '{"model":"claude-haiku-5-5","type":"model"}' }) do
-    assert(r.out:find(part, 1, true) ~= nil, part .. " is not in " .. r.out)
-  end
-  local _, ends = r.out:gsub('"ok":false', "")
-  assert(ends == 2, r.out)
-end
-
 --- OpenRouter's models are read from its list, with no key, and a name that is not there is refused.
 local function test_model_reads_the_list_of_openrouter()
   home = scratch()
@@ -689,25 +612,23 @@ local function test_a_chat_changes_its_model()
   assert(a.sent[1]!["model"] == "claude-sonnet-5-6" and a.sent[2]!["model"] == "claude-haiku-5-5", r.err)
   assert(r.err:find("claude-sonnet-5-6 answers, by anthropic", 1, true) ~= nil and
       r.err:find("now uses claude-haiku-5-5", 1, true) ~= nil and r.err:find("/model: no provider has the model mythos", 1, true) ~= nil, r.err)
-  r = cli({ "rpc", "--continue" }, KEYED, {})
-  assert(r.out:find('"model":"claude-haiku-5-5","type":"session"', 1, true) ~= nil, r.out)
+  r = cli({ "chat", "--continue" }, KEYED, {})
+  assert(r.err:find("messages, claude-haiku-5-5)", 1, true) ~= nil, r.err)
 end
 
---- `/clear` in a chat, and clear by rpc, begin anew in the same session, which still tells all.
+--- `/clear` in a chat begins anew in the same session, which still tells all.
 local function test_a_chat_begins_anew()
   home = scratch()
   local r, a = cli({ "chat" }, KEYED, { text_reply("one"), text_reply("two") }, { "first", "/clear", "second", "/exit" })
   assert(r.code == 0 and #a.sent == 2 and r.err:find("begins anew", 1, true) ~= nil, r.err)
   assert(said(a, 2):find("first", 1, true) == nil and said(a, 2):find("second", 1, true) ~= nil, said(a, 2))
-  r, a = cli({ "rpc", "--continue" }, KEYED, { text_reply("three") },
-    { '{"type":"clear"}', '{"type":"prompt","text":"third"}', '{"type":"history"}' })
+  r, a = cli({ "chat", "--continue" }, KEYED, { text_reply("three") }, { "/clear", "third" })
   assert(#a.sent == 1 and said(a, 1):find("second", 1, true) == nil, said(a, 1))
-  assert(select(2, r.out:gsub('"type":"clear"', "")) == 3 and r.out:find('"past":true,"type":"clear"', 1, true) ~= nil, r.out)
-  -- What is typed after a clear while a turn runs waits for it, and an abort leaves the clear.
+  r = cli({ "show", "--json" }, KEYED, {})
+  assert(select(2, r.out:gsub('"type":"clear"', "")) == 2, r.out)
+  -- What is typed after a clear while a turn runs waits for it.
   r, a = cli({ "chat" }, KEYED, { text_reply("one"), text_reply("two") }, { "old", "/exit" }, { "/clear", "new" })
   assert(#a.sent == 2 and said(a, 2):find("old", 1, true) == nil and said(a, 2):find("new", 1, true) ~= nil, r.err)
-  r = cli({ "rpc" }, KEYED, {}, { '{"type":"prompt","text":"go"}' }, { '{"type":"clear"}', '{"type":"abort"}' })
-  assert(r.out:find('"type":"clear"', 1, true) ~= nil, r.out)
   local ids: mut {string} = {}
   for id in cli({ "sessions", "--json" }, KEYED, {}).out:gmatch('"id":"(%w+)"') do
     ids[#ids + 1] = id

@@ -1,4 +1,4 @@
---- `cosmic agent ask [prompt...] | <chat|key|model|policy|prompt|resume|rpc|sessions|show> ...`: a small coding
+--- `cosmic agent ask [prompt...] | <chat|key|model|policy|prompt|resume|sessions|show> ...`: a small coding
 --- agent, after pi. It pairs Claude or another model with one tool, run. The run tool checks and runs snippets in the
 --- cosmic environment in a worker kept for the session. Those snippets read, edit and write files, run programs
 --- allowed by `--commands`, and query what the agent has kept. Every snippet runs in a sandbox.
@@ -28,12 +28,9 @@
 ---   or WebP file attaches the image and waits for the turn to end. Drop a file on the terminal to insert its path
 ---   (`what is wrong in shot.png?`).
 --- - `resume` finishes the turn that a run left unfinished.
---- - `rpc` runs one session for another program. It reads commands as JSON lines on standard input and writes events
----   on standard output. A failed turn does not end the session.
---- - While `chat` or `rpc` waits for a line, it sends the last request again every 4.5 minutes, asking for no reply,
+--- - While `chat` waits for a line, it sends the last request again every 4.5 minutes, asking for no reply,
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs
----   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc reports
----   each as a request event with `"warm": true`.
+---   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x.
 --- - `model [name]` sets the default model for new sessions, using any name `--model` takes. With no name, it lists
 ---   the models for providers with a key set, marking the default with `*`. `--clear` clears the choice in
 ---   `~/.config/cosmic/settings`.
@@ -65,43 +62,24 @@
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each turn may spend, using any of the four limits.
 ---   Turns counts requests. The model reads the limits with the prompt. The first limit reached ends the turn for
 ---   good, and the agent says which one.
---- - `ask`, `chat` and `rpc` start a fresh session. `--continue` continues the newest session in the
+--- - `ask` and `chat` start a fresh session. `--continue` continues the newest session in the
 ---   directory, and `--session <id>` continues any session. `--fork` copies the newest session (or `--session`'s) and
 ---   continues in the copy. Each says so on standard error. `resume` takes the newest session, or `--session`'s.
 --- - Under `cosmic machine`, a `chat` whose starter set `COSMIC_RESUME` writes how it goes on with its session to
 ---   `/prog/self/resume`, so that the starter can begin it again (`cosmic docs cosmic.proc.srv`).
 --- - The model's one tool is run. Its snippets run no program unless `--commands` lets them (Host.bash).
 ---
---- Events and rpc commands:
+--- Events:
 ---
---- `rpc` and `ask --json` print events. Each event is one JSON object on a line, printed once its data is saved:
+--- `ask --json` prints events. Each event is one JSON object on a line, printed once its data is saved:
 ---
---- - `{"type":"session","id":"k3x9a7bq"}` names the session. rpc adds `unfinished` and `model` (the model that answers the
----   next prompt).
+--- - `{"type":"session","id":"k3x9a7bq"}` names the session.
 --- - `message`: a message joined the conversation, in the form the API takes, with `at` (when it arrived) and the
 ---   `model` of a reply.
 --- - `tool`: a call starts (`name`, `input`).
 --- - `result`: a call ended (`name`, `is_error`).
 --- - `request`: a request ended (its model, status, ms, tokens and cost).
 --- - `end`: the turn ended (`ok`, and `error` when `ok` is false).
---- - `error`: a command was refused.
----
---- The rpc commands are:
----
---- - `{"type":"prompt","text":"..."}` runs a turn. `"attachments"` is a list of files (each as base64 bytes) that
----   adds images and sounds like `ask --image` and `--audio`, with the same limits. `follow_up` also takes
----   `"attachments"`, and `steer` does not. `"model":"haiku"` switches the model from this prompt on, and emits a
----   `model` event. If that model is unavailable, the turn ends without an answer.
---- - `steer` goes to the model after the running tool, and skips the calls after it.
---- - `follow_up` runs after the turn.
---- - `abort` stops the turn, a tool or a reply where it is. The words so far are kept as a message. The commands
----   that wait run next: to stop those too, send `abort` during each.
---- - `resume` finishes an unfinished turn.
---- - `clear` starts fresh after the turn. The model reads nothing said before it, though the history stays in the
----   session. A `clear` event says so.
----
---- Between turns, `steer` and `follow_up` run as prompts. A `steer` that comes too late for its turn runs before the
---- other commands that wait, but not before a `clear` that came first.
 ---
 --- The sandbox (`cosmic docs cosmic.agent.policy`):
 ---
@@ -216,13 +194,9 @@ local function resume_spec(): {string: Flags.Option}
   return spec
 end
 
---- The options of a session that waits for its next prompt: chat's and rpc's.
-local function waiting_spec(): mut {string: Flags.Option}
-  local spec = session_spec()
-  spec["--keep-warm"] = { value = "minutes",
-    about = "keep the conversation in the API's cache this long while idle (default 60; 0 for never)" }
-  return spec
-end
+local chat_spec = session_spec()
+chat_spec["--keep-warm"] = { value = "minutes",
+  about = "keep the conversation in the API's cache this long while idle (default 60; 0 for never)" }
 
 local ask_spec = session_spec()
 ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 32 MiB; a large one is made smaller) with the prompt; " ..
@@ -234,7 +208,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "run Claude, a coding agent, in a sandbox",
-  usage = "ask [prompt...] | <chat|key|model|policy|prompt|resume|rpc|sessions|show> ...",
+  usage = "ask [prompt...] | <chat|key|model|policy|prompt|resume|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "start a conversation, one prompt per line" },
@@ -245,9 +219,9 @@ local command: Flags.Command = {
   subcommands = {
     ask = { about = "run one prompt to the end from the given words, or standard input if none or `-`",
       usage = "[options] [prompt...]", spec = ask_spec },
-    chat = { about = "start a conversation, one prompt per line, until /exit", spec = waiting_spec() },
+    chat = { about = "start a conversation, one prompt per line, until /exit", spec = chat_spec },
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
-    rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
+    rpc = { moved = "`cosmic serve agent` gives other programs conversations with `cosmic agent` as files, and `cosmic agent ask --json` prints the events of one turn" },
     bridge = { moved = "`cosmic serve claude` and `cosmic machine --page 8100 --service claude` give the page of use.cosmic.as the Claude Code of this computer" },
     serve = { moved = "`cosmic serve claude` gives other programs the Claude Code of this computer, and `cosmic serve agent` conversations with `cosmic agent`" },
     sessions = { about = "list the newest sessions in this directory",

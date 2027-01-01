@@ -6,9 +6,9 @@
 ---
 --- `cosmic agent ask [prompt...]` runs one prompt to completion, using the given words or all of standard input.
 --- `chat` reads one prompt per line in a single conversation until `/exit` or end of standard input. `resume`
---- finishes an unfinished turn. `rpc` runs one session for another program.
+--- finishes an unfinished turn.
 ---
---- ask, chat and rpc start a new session by default. `--continue` resumes the newest session in the working
+--- ask and chat start a new session by default. `--continue` resumes the newest session in the working
 --- directory, `--session` resumes a chosen session, and `--fork` starts from a copy of a session. `sessions` lists
 --- the newest sessions in the working directory. `prompt` prints what the model receives before a prompt: the system
 --- prompt, the working directory and MCP servers (after the cache mark), and the run tool's description. `policy`
@@ -20,7 +20,7 @@
 --- starts on its first call, and stops when the session ends. Tools cannot reach that config directory, so no tool
 --- can choose what a later session starts.
 ---
---- On Linux, ask, chat, resume and rpc run the session itself in a sandbox. The agent restarts itself inside a session
+--- On Linux, ask, chat and resume run the session itself in a sandbox. The agent restarts itself inside a session
 --- sandbox (`cosmic docs cosmic.agent.policy`'s Policy.session). It is granted what its tools and MCP servers are
 --- granted, its sessions and cache, the instructions files, configs, credentials and attached files it reads, and the
 --- hosts of the model APIs it uses, of GitHub when a GitHub credential is set, and of MCP servers reached at a URL. A
@@ -31,12 +31,10 @@
 --- session.
 ---
 --- The turn's answer goes to standard output. Tool calls and intermediate model output go to standard error.
---- `ask --json` and `rpc` print events instead, one JSON object per line, each emitted after its state is saved
---- (except deltas):
+--- `ask --json` prints events instead, one JSON object per line, each emitted after its state is saved (except
+--- deltas):
 ---
----     {"type":"session","id":"k3x9a7bq"}      the session (rpc adds
----                                          "unfinished", true or false,
----                                          and "model", which answers)
+---     {"type":"session","id":"k3x9a7bq"}      the session
 ---     {"type":"message","message":{...},"at":"...","model":"..."}
 ---                                          a message joined the
 ---                                          conversation, as the API
@@ -45,6 +43,7 @@
 ---                                          and the model of a reply
 ---     {"type":"clear","at":"..."}          the agent began anew: it
 ---                                          reads nothing from before
+---                                          (only `show --json` says it)
 ---     {"type":"delta","text":"...","index":0}   a piece of the model's
 ---                                          words as they arrive, before
 ---                                          the message that holds them;
@@ -55,49 +54,15 @@
 ---     {"type":"result","name":"run","is_error":false}   it ended
 ---     {"type":"request","request":{...}}   a request ended: its model,
 ---                                          status, ms, tokens and cost;
----                                          "warm":true kept the cache,
 ---                                          "summary":true summed up the
----                                          conversation: neither a turn
+---                                          conversation: not a turn
 ---     {"type":"end","ok":true}             the turn ended; when ok is
 ---                                          false, "error" says why
----     {"type":"error","error":"..."}       a command was refused
----
---- rpc reads commands, one JSON object a line, until standard input ends:
----
----     {"type":"prompt","text":"..."}       runs a turn
----     {"type":"steer","text":"..."}        during a turn: goes to the
----                                          model after the tool running,
----                                          and skips the calls after it
----     {"type":"follow_up","text":"..."}    during a turn: runs after it
----                                          (a prompt and a follow_up may
----                                          carry "attachments", a list of
----                                          images and sounds, each a
----                                          file's bytes in base64, and
----                                          "model", a name that --model
----                                          takes: it answers from then on,
----                                          as a model event says)
----     {"type":"abort"}                     stops the turn, a tool or a
----                                          reply where it is, as SIGINT
----                                          does; the words so far stay,
----                                          and the commands that wait
----                                          run next
----     {"type":"resume"}                    finishes an unfinished turn
----     {"type":"clear"}                     begins anew in this session,
----                                          after the turn, as a clear
----                                          event says; all stays kept
----     {"type":"history"}                   tells the messages so far, each
----                                          a message or a clear event
----                                          with "past":true, then how many:
----                                          {"type":"history","messages":4}
----
---- Between turns, steer and follow_up run as prompts. A steer that
---- comes too late for its turn runs before the other commands that
---- wait, but not before a clear that came first.
 ---
 --- Like `cosmic json`, it prints no summary: standard output holds only the model's output or events. Exit codes: 0
 --- on success, 1 when an ask or resume turn is stopped or exhausts its budget, 2 on invalid arguments, and 5 when a
---- turn fails, a session cannot start (no credential or no such session), or output is lost. chat and rpc continue
---- past a failed turn and report the reason on standard error or in the end event. Errors go to standard error as
+--- turn fails, a session cannot start (no credential or no such session), or output is lost. chat continues past a
+--- failed turn and reports the reason on standard error. Errors go to standard error as
 --- `cosmic: agent: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Agent = require("cosmic.agent")
@@ -121,7 +86,6 @@ local Factotum = require("cosmic.factotum.srv")
 local Keys = require("cosmic.agent.keys")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Child = require("cosmic.child")
-local Codec = require("cosmic.codec")
 local Verb = require("cmd.cosmic.help.agent")
 local Choice = require("cosmic.agent.choice")
 local Clock = require("cosmic.clock")
@@ -200,8 +164,8 @@ local record verb
 end
 
 -- Unread bytes from standard input: `pending` followed by the chunks in `unended`. While `unended` is non-empty,
--- neither `pending` nor any chunk in `unended` contains a newline. This joins multi-megabyte lines (such as an rpc
--- prompt with images) once instead of on every chunk.
+-- neither `pending` nor any chunk in `unended` contains a newline. This joins a multi-megabyte line once
+-- instead of on every chunk.
 local pending = ""
 local unended: mut {string} = {}
 
@@ -212,21 +176,11 @@ local function join_pending()
   unended = {}
 end
 
--- Total time a turn waits for the rest of a partial line. Each byte received earns back a microsecond, so an upload
--- of 1 MB a second or faster is read to its end, while a stalled or trickling client delays a turn by about half a
--- second per line. A single call also reads for at most that long, so signals and a tool asking meanwhile are
--- handled.
-local LINE_WAIT_NS <const> = Clock.ms(500)
-local BYTE_EARNS_NS <const> = 1000
--- Remaining LINE_WAIT_NS budget for the current partial line.
-local line_wait_ns = LINE_WAIT_NS
-
 --- Waits for and reads the next chunk from standard input. Returns false at end of input.
 local function take_chunk(): boolean
   local chunk, _ = Fs.stdin:read(64 * 1024)
   if chunk == nil or chunk == false then return false end
   unended[#unended + 1] = chunk
-  line_wait_ns = math.min(LINE_WAIT_NS, line_wait_ns + #chunk * BYTE_EARNS_NS)
   if chunk:find("\n", 1, true) ~= nil then join_pending() end
   return true
 end
@@ -237,7 +191,6 @@ local function take_line(): string?
   if nl == nil then return nil end
   local line = pending:sub(1, nl - 1)
   pending = pending:sub(nl + 1)
-  line_wait_ns = LINE_WAIT_NS
   return line
 end
 
@@ -271,21 +224,13 @@ local function wait(ns: integer): boolean
   return true
 end
 
---- Reads a partial line to its end while data keeps arriving (LINE_WAIT_NS). A pipe holds 64 KiB, so a multi-megabyte
---- line would otherwise need one turn step per chunk, leaving an abort behind it unread. The wait blocks the thread
---- without yielding to other tasks: tool calls also poll here, and if one chunk woke two tasks, the second would
---- block in its read.
+--- Returns the next whole line that a terminal holds, or nil if there is none. It does not yield to other tasks: tool
+--- calls also call this, and if one chunk woke two tasks, the second would block in its read.
 local function typed(): string?
-  local last = Clock.monotonic_ns() + LINE_WAIT_NS
   while true do
     local line = take_line()
     if line ~= nil then return line end
-    local begun = pending ~= "" or #unended > 0
-    local before = Clock.monotonic_ns()
-    if before >= last then return nil end
-    local most = if begun then math.max(0, math.min(line_wait_ns, last - before)) else 0 end
-    local ready, _ = sys.poll({ Fs.stdin.fd }, { sys.POLLIN }, most // Clock.ms(1))
-    if begun then line_wait_ns = line_wait_ns - (Clock.monotonic_ns() - before) end
+    local ready, _ = sys.poll({ Fs.stdin.fd }, { sys.POLLIN }, 0)
     if ready == nil or (ready[1] or 0) == 0 or not take_chunk() then return nil end
   end
 end
@@ -1250,9 +1195,8 @@ local function warm_for(got: Flags.Parsed): integer?, string
 end
 
 --- Shows `prompt` and reads the next line from `r`, keeping `s`'s cache warm for at most `keep` nanoseconds while
---- waiting. Returns nil at the end of input. Reports each warm request to `on`.
-local function next_line(r: Run, s: Agent.Session, name: string, prompt: string, keep: integer,
-                         on?: function(event: Agent.Event)): string?
+--- waiting. Returns nil at the end of input.
+local function next_line(r: Run, s: Agent.Session, prompt: string, keep: integer): string?
   local waits = r.io.wait
   local sent = s.sent_ns
   if waits == nil or sent == nil or keep <= 0 then return r.io.read_line(prompt) end
@@ -1269,12 +1213,9 @@ local function next_line(r: Run, s: Agent.Session, name: string, prompt: string,
     if due > now then
       if waits(math.min(due, idle + keep) - now) then break end
     else
-      local before = s.on
-      s.on = on
       local ok, why = s:warm()
-      s.on = before
       if not ok then
-        r.complain(name .. ": keeping the cache warm: " .. tostring(why))
+        r.complain("chat: keeping the cache warm: " .. tostring(why))
         -- The complaint took the prompt's line.
         if shown then local _, _ = bare.out(prompt) end
         break
@@ -1327,8 +1268,8 @@ local type Go = function(Agent.Session): (true) | (nil, Failure)
 
 --- What arrives during a turn ([`cosmic.agent.inbox`]).
 local record Arrives
-  --- Reads what has arrived, and returns whether the turn must stop.
-  stopping: function(): boolean
+  --- Reads what has arrived.
+  poll: function()
   --- Returns the texts that go to the model now.
   steering: function(): {string}
 end
@@ -1341,8 +1282,8 @@ local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), 
   s.on = on
   s.steering = if arrives ~= nil then arrives.steering else nil end
   s.stopping = function(): boolean
-    local asked = arrives ~= nil and arrives.stopping()
-    return asked or held_signals.caught() ~= 0
+    if arrives ~= nil then arrives.poll() end
+    return held_signals.caught() ~= 0
   end
   local ok, why = go(s)
   s.on, s.steering, s.stopping = was_on, was_steering, was_stopping
@@ -1659,10 +1600,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
         end
       end
     end
-    local arrives: Arrives = { stopping = function(): boolean
-      poll()
-      return inbox:stopping()
-    end, steering = function(): {string}
+    local arrives: Arrives = { poll = poll, steering = function(): {string}
       poll()
       return inbox:steering()
     end }
@@ -1690,7 +1628,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
     while true do
       local line: string? = inbox:next()
       if line == nil then
-        line = next_line(r, s, "chat", "> ", keep)
+        line = next_line(r, s, "> ", keep)
         local asker = r.asker
         -- What a snippet left running may prompt between turns. A line typed earlier is not an answer to it.
         if asker ~= nil and line ~= nil and asker:answer(line) then continue end
@@ -1738,140 +1676,6 @@ local function resume(r: Run, got: Flags.Parsed): integer
     end
     return bare.ok
   end, true)
-end
-
---- Decodes the base64 files in rpc command `c`'s `attachments` field. Returns nil and a reason if an item is not a
---- kind [`cosmic.agent.attachment`] accepts. The session decides how many attachments a prompt can take.
-local function attachments_of(c: {string: Json.Value}): {Attachment.Item}?, string
-  local given = c["attachments"]
-  if given == nil then return {}, "" end
-  local list = Json.array_of(given)
-  if list == nil then return nil, "attachments must be a list of base64-encoded files" end
-  local items: mut {Attachment.Item} = {}
-  for i, text in ipairs(list) do
-    local at = "attachment " .. tostring(i)
-    if not text is string then return nil, at .. " is not a base64 string" end
-    local bytes, bad = Codec.unbase64(text)
-    if bytes == nil then return nil, at .. " is not base64: " .. tostring(bad) end
-    local item, why = Attachment.new(bytes)
-    if item == nil then return nil, at .. ": " .. tostring(why) end
-    items[#items + 1] = item
-  end
-  return items, ""
-end
-
-local function rpc(r: Run, got: Flags.Parsed): integer
-  if #got.words > 0 then
-    r.complain("rpc: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "rpc" }))
-    return bare.refused
-  end
-  local keep, keep_why = warm_for(got)
-  if keep == nil then
-    r.complain("rpc: " .. keep_why)
-    return bare.refused
-  end
-  local events = Show.json(liner(r.io))
-  return with_session(r, "rpc", got, function(s: Agent.Session): integer
-    local inbox: Inbox.Queue<{string: Json.Value}> = Inbox.new()
-    local function command(line: string): {string: Json.Value}?
-      if line:match("^%s*$") then return nil end
-      local c, bad = Json.decode_object(line)
-      if c == nil then
-        emit(r, { type = "error", error = "not a JSON object: " .. tostring(bad) })
-      end
-      return c
-    end
-    -- Reads the commands that arrive during a turn.
-    local function poll()
-      while true do
-        local line = r.io.typed()
-        if line == nil then return end
-        local c = command(line)
-        if c == nil then continue end
-        local kind = c["type"]
-        if kind == "abort" then
-          inbox:stop()
-        elseif kind == "clear" then
-          inbox:add(c, "clear")
-        elseif kind == "steer" and c["text"] is string and c["attachments"] == nil and c["model"] == nil then
-          inbox:add(c, "steer")
-        else
-          inbox:add(c, "later")
-        end
-      end
-    end
-    local arrives: Arrives = { stopping = function(): boolean
-      poll()
-      return inbox:stopping()
-    end, steering = function(): {string}
-      poll()
-      local texts: mut {string} = {}
-      for i, c in ipairs(inbox:steering()) do
-        texts[i] = Json.string_of(c["text"]) or ""
-      end
-      return texts
-    end }
-    emit(r, { type = "session", id = s.id or "", unfinished = s:unfinished(), model = String.as_utf8(s.model) })
-    while true do
-      local c = inbox:next()
-      if c == nil then
-        local line = next_line(r, s, "rpc", "", keep, events)
-        if line == nil then return bare.ok end
-        c = command(line)
-      end
-      if c ~= nil and c["type"] == "history" then
-        local db, id = s.db, s.id
-        local kept, why: ({Sessions.Kept})?, Failure? = nil, nil
-        if db ~= nil and id ~= nil then kept, why = Sessions.since(db, id, 0) end
-        if why ~= nil then emit(r, { type = "error", error = tostring(why) }) end
-        for _, one in ipairs(kept or {}) do
-          local past = Show.message(one.message, one.at, one.model)
-          past["past"] = true
-          emit(r, past)
-        end
-        emit(r, { type = "history", messages = #s.messages })
-      elseif c ~= nil and c["type"] == "clear" then
-        local was_on = s.on
-        s.on = events
-        local anew, why = s:clear()
-        s.on = was_on
-        if anew == nil then emit(r, { type = "error", error = tostring(why) }) end
-      elseif c ~= nil and c["type"] == "abort" then
-        -- The turn that it was for has ended.
-      elseif c ~= nil then
-        local kind, text = c["type"], c["text"]
-        local go: Go? = nil
-        local refusal = "not a command: prompt, steer, follow_up (each with text; prompt and follow_up with " ..
-          "attachments and a model, if any), abort, resume, clear or history"
-        local name = c["model"]
-        if kind == "steer" and (c["attachments"] ~= nil or name ~= nil) then
-          refusal = "steer takes no attachments and no model: send them with a prompt or a follow_up"
-        elseif name ~= nil and not name is string then
-          refusal = "model must be a string naming a model"
-        elseif (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and
-            not text:match("^%s*$") then
-          local items, why = attachments_of(c)
-          if items == nil then refusal = why else go = prompting(text, items) end
-        elseif kind == "resume" then
-          go = resuming
-        end
-        if go == nil then
-          emit(r, { type = "error", error = refusal })
-          continue
-        end
-        -- The prompt targets the model it names, so no other model handles it.
-        local unchanged = if name is string then changes_model(r, got, s, name) else "" end
-        if unchanged ~= "" then
-          emit_end(r, Failure.new(unchanged))
-        else
-          if name ~= nil then emit(r, { type = "model", model = String.as_utf8(s.model) }) end
-          inbox:begin()
-          local _, trouble = turn(r, s, events, go, arrives)
-          emit_end(r, trouble)
-        end
-      end
-    end
-  end)
 end
 
 local function sessions(r: Run, got: Flags.Parsed): integer
@@ -2114,7 +1918,7 @@ local function worker(r: Run, got: Flags.Parsed): integer
 end
 
 --- The subcommands that run a session, which run held ([`held`]).
-local SESSIONS <const>: {string: boolean} = { ask = true, chat = true, resume = true, rpc = true }
+local SESSIONS <const>: {string: boolean} = { ask = true, chat = true, resume = true }
 
 --- Returns `url`'s host and port as a connect target, or nil if `url` has no host.
 local function target_of(url: string): string?
@@ -2978,7 +2782,7 @@ local function serve(r: Run, got: Flags.Parsed): integer
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
-  ask = ask, chat = chat, resume = resume, rpc = rpc, serve = serve, sessions = sessions, show = show, prompt = prompt, policy = policy,
+  ask = ask, chat = chat, resume = resume, serve = serve, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker, outgoing = outgoing, model = model,
 }
 

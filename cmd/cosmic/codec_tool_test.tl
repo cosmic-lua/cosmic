@@ -51,7 +51,7 @@ local function test_a_failed_standard_output_write_exits_5(tmp: string)
       { "bom", "cyclonedx" }, { "docs", "cosmic.fs" }, { "docs", "--json", "cosmic.fs" },
       { "uses", "--json", "Fs.read" }, { "todos", "areas" }, { "todos", "list" }, { "pack" }, { "agent", "prompt" }, { "agent", "policy" },
       { "check", "--standalone", "b.tl" },
-      { "help" }, { "--version" }, { "agent", "rpc", "--sandbox", "off" },
+      { "help" }, { "--version" },
       { "-e", "return { 1 }" } }) do
     local full = assert(Fs.open_write("/dev/full"))
     local started = Test.cosmic(words, {
