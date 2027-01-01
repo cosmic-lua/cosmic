@@ -33,6 +33,7 @@ local deltas = require("internal.cosmic.delta")
 local PackIndex = require("internal.cosmic.git_pack_index")
 local Heap = require("internal.cosmic.heap")
 local HeldTree = require("internal.cosmic.held_tree")
+local Mounts = require("internal.cosmic.mounts")
 local RelativeName = require("internal.cosmic.relative_name")
 
 local record Git
@@ -2254,6 +2255,13 @@ end
 
 --- Reads the file at `path` beneath worktree `top` ([`open_beneath`]). With `limit`, reads at most `limit` bytes.
 local function read_beneath(top: string, path: string, limit?: integer): (string) | (nil, Failure)
+  local mounted = Mounts.now
+  if mounted ~= nil then
+    -- A program that serves a disk follows no link, so this reads the file only if the whole path is free of links. Each
+    -- refusal is left to the calls below.
+    local whole, _ = mounted.whole(top .. "/" .. path, limit or math.maxinteger)
+    if whole ~= nil then return whole end
+  end
   local dir, name = open_beneath(top, path)
   if dir == nil then return nil, name end
   local data, trouble = dir:read(name, limit)

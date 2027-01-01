@@ -5,7 +5,8 @@
 ---
 --- To start, go to your working directory and set a provider's API key: `ANTHROPIC_API_KEY` (Claude; for other
 --- credentials, see `cosmic docs cosmic.agent.auth`), `OPENAI_API_KEY` (GPT models, including Codex),
---- `GEMINI_API_KEY` (Google) or `OPENROUTER_API_KEY` (models from many makers). Or keep one with `cosmic agent key`:
+--- `GEMINI_API_KEY` (Google) or `OPENROUTER_API_KEY` (models from many makers). Or keep one with `cosmic keys add`
+--- ([`cmd.cosmic.help.keys`]):
 ---
 ---     cosmic agent ask 'what does this repository do?'
 ---     cosmic agent chat                      a conversation, a prompt a line
@@ -31,24 +32,19 @@
 ---   on standard output. A failed turn does not end the session.
 --- - `serve` gives the Claude Code of this computer, with its own sign-in, to other programs as files, until a signal
 ---   comes ([`cosmic.agent.claude_code.srv`]). The programs of a `cosmic machine` here have it at `/n/claude`.
----   `--port 5640` also offers it at that port to the other machines of the tailnet of this computer, for as long as
----   the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can connect, by the policy of the tailnet,
----   then uses your Claude account, and can let Claude Code run programs here with your rights.
+---   `serve agent` gives them conversations with `cosmic agent` instead, at `/n/agent` ([`cosmic.agent.srv`]), with your
+---   keys. They are sessions of sessions.db, so `show` and `chat --session` have them too. Those that `ask`, `chat`
+---   and `rpc` start are not there. A model such as `opus` answers, or `claude/opus` while `serve` runs too. The sandbox options hold
+---   the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of
+---   `claude/opus`. MCP servers and GitHub are not there.
+---   `--port 5640` also offers the service at that port to the other machines of the tailnet of this computer, for as
+---   long as the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can
+---   connect, by the policy of the tailnet, then uses your account or your keys, and can have an agent read and change
+---   files here. Claude Code can run programs here with your rights.
 --- - While `chat` or `rpc` waits for a line, it sends the last request again every 4.5 minutes, asking for no reply,
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs
 ---   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc reports
 ---   each as a request event with `"warm": true`.
---- - `key [name]` keeps the API key of `anthropic`, `openai`, `gemini` or `openrouter`, used when the environment
----   sets none. The name of a host, such as `api.example.com`, keeps a key that the programs of `cosmic machine` can use
----   there ([`cosmic.factotum.srv`]). For `controlplane.tailscale.com` it is an auth key, with which this computer joins
----   your tailnet without a sign-in ([`cmd.cosmic.help.tailscale`]). It prompts for the key
----   without echoing it, or reads a line from standard input. At a terminal,
----   `key openrouter` also prints a sign-in page and accepts the code from that page instead of a key. The key goes
----   to `~/.config/cosmic/keys.db`, which you alone can read and the sandboxed tools cannot. A new key does not replace
----   the one that is there: `--clear` forgets that one first. With no name, it says which keys are set. `key github` signs in to GitHub using cosmic's GitHub App: enter the shown
----   code on GitHub's page and choose the App's repositories at the address it prints. `--app ID` signs in with your
----   own App using that client id. A run keeps its starting token.
----   GitHub expires that token after 1 to 8 hours unless the App's "Expire user authorization tokens" is off.
 --- - `model [name]` sets the default model for new sessions, using any name `--model` takes. With no name, it lists
 ---   the models for providers with a key set, marking the default with `*`. `--clear` clears the choice in
 ---   `~/.config/cosmic/settings`.
@@ -153,7 +149,7 @@
 --- GitHub (`cosmic docs cosmic.agent.github`): snippets can push HEAD to a branch of the working directory's `origin`
 --- with Host.git_push and open draft pull requests with Host.github_pr. To enable this, set `GITHUB_TOKEN` (a
 --- fine-grained token with write access to Contents and Pull requests), set `GITHUB_APP_CLIENT_ID` and
---- `GITHUB_APP_KEY_FILE` (for a GitHub App), or sign in with `cosmic agent key github`. The agent's own process holds
+--- `GITHUB_APP_KEY_FILE` (for a GitHub App), or sign in with `cosmic keys add github`. The agent's own process holds
 --- the credential, so no snippet can read it unless `--sandbox off` is set or the key file is in a directory snippets
 --- can read (such as the working directory). Keep it outside. Each branch starts with `COSMIC_AGENT_BRANCH_PREFIX`
 --- (default `agent/`, ending with `/`), is never the origin's default branch, and is never force-pushed.
@@ -256,6 +252,7 @@ local command: Flags.Command = {
     { line = "model haiku", about = "ask Haiku from now on, in fresh sessions" },
     { line = "sessions", about = "list the kept sessions" },
     { line = "serve --port 5640", about = "offer the Claude Code of this computer to your other machines" },
+    { line = "serve agent --port 5641", about = "offer conversations with the agent of this computer to them" },
     { line = "show --session k3x9a7bq", about = "print a kept session as Markdown" },
   },
   subcommands = {
@@ -265,9 +262,10 @@ local command: Flags.Command = {
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
     bridge = { moved = "`cosmic agent serve` and `cosmic machine --page 8100 --service claude` give the page of use.cosmic.as the Claude Code of this computer" },
-    serve = { about = "give the Claude Code of this computer to other programs as files, and with --port to your tailnet",
-      usage = "[--port <port>]", spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 },
-        about = "offer it at this port to the other machines of the tailnet too; who can connect uses your Claude account and your rights here" } } },
+    serve = { about = "give the Claude Code of this computer, or conversations with `cosmic agent`, to other programs as files, and with --port to your tailnet",
+      usage = "[options] [claude|agent]", spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 },
+        about = "offer it at this port to the other machines of the tailnet too; who can connect uses your account or keys, and your files here" },
+        ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--commands"] = commands } },
     sessions = { about = "list the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
     show = { about = "print a kept session as Markdown: the newest in this directory, or --session",
@@ -280,9 +278,7 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--commands"] = commands } },
-    key = { about = "keep the API key of a provider (anthropic, openai, gemini, openrouter) or a host, asked for and not shown, or sign in to github; with none, say which are set",
-      usage = "[--clear] [--app id] [name]", spec = { ["--clear"] = { about = "forget the kept key" },
-        ["--app"] = { value = "id", about = "sign in with this GitHub App client id instead of cosmic's" } } },
+    key = { moved = "`cosmic keys` lists your keys, and `cosmic keys add` and `cosmic keys delete` change them" },
     model = { about = "choose the model for fresh sessions, using a name --model accepts; with none, list models that have a key",
       usage = "[--clear | --json | name]", spec = { ["--clear"] = { about = "forget the choice" },
         ["--json"] = { about = "print a JSON object per model, one a line" } } },
