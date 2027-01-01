@@ -317,8 +317,7 @@ take. `db:run` and `db:transact` let the tasks run.
 `cosmic machine FILE` opens its disk `exclusive` and
 gives it to its programs so, in a page and in an app too, and no
 program gets its key. It also serves
-the snapshots of the disk at `/n/dump`, or as the service `dump` in a
-machine with a name, because no other program can open
+the snapshots of the disk, as the service `dump` at `/dev/machine`, because no other program can open
 them: views in the same connection show each one
 ([`internal/cosmic/volume_history.tl`]). An `ATTACH` needs a
 whole path where tasks write meanwhile, as the current directory is asked
