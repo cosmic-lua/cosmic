@@ -68,6 +68,8 @@ A program that cosmic machine started has the variables of env. Start another on
 
   (set -a; . ./env; curl ...)
 
+A key with the proto "oauth" is a sign-in of cosmic agent, and key:HOST does not use it yet.
+
 In a web page, a request that needs a missing key waits while a program has needkey open. It goes on
 when the key is added, and fails when the last program closes needkey. On a computer, such a request
 goes to the host as it is, and nothing waits.
@@ -89,7 +91,7 @@ local record Missing
   mut refused: boolean
 end
 
---- Returns `host` as the database has it: in lower case, and with a port only if that is not 443.
+--- Returns `host` as [`Keys.hosts`] has it: in lower case, and with a port only if that is not 443.
 local function name_of(host: string): (string) | (nil, Failure)
   local name, port = host:lower():match("^([%w.-]+):?(%d*)$")
   if name == nil or (port == "" and host:sub(-1) == ":") then
@@ -150,6 +152,7 @@ end
 
 --- A host that has a key, and how the key is used.
 local record Held
+  --- Its name, with a port if that is not 443.
   host: string
   --- `header` or `oauth`.
   proto: string
@@ -263,6 +266,8 @@ local class Keys
   --- Returns the secret for `host`, a name with a port if that is not 443. If there is none, it waits until `ctl` takes one,
   --- while a program has `needkey` open. Returns nil and a Failure if no program has it open, if the last one closes it, if
   --- the database fails, or if the wait is cancelled. The wait does not see a key that another process adds.
+  ---
+  --- TODO: fail at once if the host has a sign-in, for which `ctl` takes no key, once the file `signin` is there.
   function need(self, host: string): (string) | (nil, Failure)
     local name, unnamed = name_of(host)
     if name == nil then return nil, unnamed end
@@ -324,6 +329,9 @@ local class Keys
 end
 
 local record Factotum
+  --- Returns `host` as [`Keys.hosts`] has it: in lower case, and with a port only if that is not 443. Returns nil and a
+  --- Failure if no key can be for it.
+  name_of: function(host: string): (string) | (nil, Failure)
   --- The keys, as [`Factotum.open`] gives them.
   type Keys = Keys
   --- A host that has a key, as [`Keys.hosts`] gives it.
@@ -331,6 +339,8 @@ local record Factotum
   --- A host whose key is missing, in [`Keys.missing`].
   type Missing = Missing
 end
+
+Factotum.name_of = name_of
 
 --- Returns the path of the person's own keys, `cosmic/keys.db` in the configuration directory that `env` names, or nil if it
 --- names no home directory.

@@ -160,6 +160,7 @@ local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
 local bare = require("internal.build.bare")
 local logger = require("internal.build.logger")
+local RelayStart = require("internal.cosmic.relay_start")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -2852,13 +2853,21 @@ local function key(r: Run, got: Flags.Parsed): integer
     return bare.written(r.complain, r.io.out(table.concat(lines)))
   end
   local host = Keys.HOSTS[provider] or (if provider:find(".", 1, true) ~= nil then provider else nil end)
+  if host ~= nil and Keys.HOSTS[provider] == nil then
+    local name, unnamed = Factotum.name_of(host)
+    if name == nil then
+      r.complain("key: " .. tostring(unnamed))
+      return bare.refused
+    end
+    host = name
+  end
   if host ~= nil and #got.words == 1 and got.set["--clear"] ~= true then
     local kept, why = Keys.listed(path)
     if kept == nil then
       r.complain("key: " .. tostring(why))
       return bare.undone
     end
-    local there = kept[host:lower()] ~= nil
+    local there = kept[host] ~= nil
     if provider == Keys.GITHUB then
       local signed, _ = Keys.sign_in(path)
       there = signed ~= "" or kept[host] == "header"
@@ -2911,7 +2920,8 @@ local function key(r: Run, got: Flags.Parsed): integer
       trimmed = traded
     end
     given = trimmed
-    local fault = if Keys.HOSTS[provider] ~= nil then Keys.fault(provider, trimmed) elseif trimmed == "" then "no key was given" else nil end
+    local unfit = if Keys.HOSTS[provider] == nil then RelayStart.secret_problem(trimmed) else "" end
+    local fault = if Keys.HOSTS[provider] ~= nil then Keys.fault(provider, trimmed) elseif unfit ~= "" then "it is " .. unfit else nil end
     if fault ~= nil then
       r.complain(KeyWords.refused(fault))
       return bare.undone

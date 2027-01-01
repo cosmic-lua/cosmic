@@ -558,11 +558,13 @@ local function test_key_keeps_a_key_and_says_which_are_set()
       "/.config/cosmic/keys.db\ngemini: none\nopenrouter: none\ngithub: none", listed.out)
   assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
   -- A key of another host is for the programs of a machine.
-  assert(cli({ "key", "Api.example.com" }, {}, {}, { "any key" }).code == 0)
+  assert(cli({ "key", "Api.example.com:443" }, {}, {}, { "a-key-of-any-form" }).code == 0)
   local hosts = cli({ "key" }, {}, {}).out
   assert(hosts:find("github: none\napi.example.com: kept in ", 1, true) ~= nil, hosts)
-  assert(cli({ "key", "Api.example.com" }, {}, {}, { "any key" }).code == Flags.UNDONE)
+  assert(cli({ "key", "Api.example.com:443" }, {}, {}, {}).err:find("has a key already", 1, true) ~= nil)
   assert(cli({ "key", "api.example.com", "--clear" }, {}, {}).code == 0)
+  local short = cli({ "key", "api.example.com" }, {}, {}, { "short" })
+  assert(short.code == Flags.UNDONE and short.err:find("it is not 16 to", 1, true) ~= nil, short.err)
   assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\ngithub: none")
   for _, bad in ipairs({ { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
       { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do

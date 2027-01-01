@@ -22,6 +22,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
+local Url = require("cosmic.url")
 
 local record Keys
   --- Environment variable name for each provider's key.
@@ -47,6 +48,14 @@ Keys.FILES = "/mnt/factotum"
 --- Returns whether this program has the keys as files.
 local function has_files(): boolean
   return Fs.stat(Keys.FILES .. "/ctl") ~= nil
+end
+
+--- Returns whether the requests to `provider` go to the host that its key is for, over https.
+local function goes_home(provider: string, env: function(string): string?): boolean
+  local root = env(provider:upper() .. "_BASE_URL") or ""
+  if root == "" then return true end
+  local url, _ = Url.parse(root)
+  return url ~= nil and url.scheme == "https" and (url.port or 443) == 443 and url.host:lower() == Keys.HOSTS[provider]
 end
 
 --- Returns where [`Keys.add`] keeps a key: [`Keys.FILES`], or the database `path`.
@@ -150,7 +159,9 @@ function Keys.delete(path: string, host: string): (true) | (nil, Failure)
   if not has_files() then return true end
   local left, unread = Keys.listed(path)
   if left == nil then return nil, unread end
-  if left[host:lower()] ~= nil then
+  local name, unnamed = Factotum.name_of(host)
+  if name == nil then return nil, unnamed end
+  if left[name] ~= nil then
     return nil, Failure.new("a program of this machine cannot delete the key for " .. host .. ": run this command outside of the machine")
   end
   return true
@@ -183,8 +194,8 @@ function Keys.change_sign_in(path: string, change: function(kept: string): (stri
 end
 
 --- Returns environment variables for the kept keys whose provider has no credential in `env`. In a program that has
---- [`Keys.FILES`], the value of a model provider's variable is `key:HOST`. For GitHub, the value is the sign-in in the database
---- `path`, which [`GithubSignIn.fresh`] turns into a token.
+--- [`Keys.FILES`], the value of a model provider's variable is `key:HOST`. There is none if the provider's `BASE_URL` variable
+--- names another host, where the machine does not put the key in. For GitHub, the value is the sign-in in the database `path`, which [`GithubSignIn.fresh`] turns into a token.
 function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
   local listed, why = Keys.listed(path)
   if listed == nil then return nil, why end
@@ -198,7 +209,9 @@ function Keys.unset(path: string, env: function(string): string?): ({string: str
   end
   if has_files() then
     for _, provider in ipairs(names) do
-      out[Keys.VARIABLES[provider]!] = "key:" .. Keys.HOSTS[provider]!
+      if goes_home(provider, env) then
+        out[Keys.VARIABLES[provider]!] = "key:" .. Keys.HOSTS[provider]!
+      end
     end
   elseif #names > 0 then
     local done, undone = with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
