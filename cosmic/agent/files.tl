@@ -243,8 +243,9 @@ local record Held
   close: function()
   --- Whether it is there only while an answer is to come.
   mut started: boolean
-  --- The requests of an agent that answers elsewhere that it has not answered, by their ids.
-  calls: mut {string: boolean}
+  --- The requests of an agent that answers elsewhere that it has not answered, by their ids, with the task that
+  --- got each one.
+  calls: mut {string: Poll.Task}
   --- Why each answer ended, or "".
   ended: Channel.Queue<string>
 end
@@ -924,7 +925,7 @@ local class Talk
       if held == nil then break end
       local message, _ = Json.decode_object(line)
       if message ~= nil and message["id"] ~= nil then
-        held.calls[tostring(message["id"])] = true
+        held.calls[tostring(message["id"])] = assert(self.server)
       elseif message ~= nil and message["method"] == "notifications/cancelled" then
         held.calls[tostring((Json.object_of(message["params"]) or {})["requestId"])] = nil
       end
@@ -1049,9 +1050,14 @@ local class Talk
       end
       held.ended:close()
       if self.held == held then self.held = nil end
-      -- The calls that it was at have no answer. The service is told so by the end of the file.
+      -- The calls that it was at have no answer. The service is told so by the end of the file. If the file was opened again
+      -- after them, the service knows it already, and the file is for other calls.
       local server = self.server
-      if next(held.calls) ~= nil and server ~= nil then
+      local waits = false
+      for _, got in pairs(held.calls) do
+        waits = waits or got == server
+      end
+      if waits and server ~= nil then
         server:cancel()
         local _, _ = server:join()
         self:reopen_tools()
