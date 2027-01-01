@@ -8,19 +8,7 @@
 --- serves them at [`Service.socket`] of `unix` until a signal ends the program. [`Unix.open`] gives the same files as a part
 --- for [`cosmic.directory`]. Whoever can open them can connect to any socket that the program which serves them can.
 ---
---- - `clone`: each open of it takes a new id, and opens the `ctl` of that id.
---- - `ID/ctl`: a read gives the id. A write of `connect PATH` connects to the socket at that path, which begins with `/`, and
----   fails if nobody listens there. An id connects once: open `clone` again for another connection. A write of `hangup` ends the connection at
----   once, also for a program that waits for the other end to take its bytes.
---- - `ID/data`: opens after `connect`. A read gives what the other end says, and a write goes to it. The other end sees that
----   no more comes when the last program that had `data` open to write closes it, and nobody can open it to write after that.
----   So a shell that writes more than once keeps it open: `exec 3> data`.
---- - `ID/status`: one JSON object on a line: `id`, `state` ("open" or "connected", also after the other end has closed), and `path`.
----
---- Once no program has a file of an id open, its connection ends and the id is gone. `status` does not count for that. This
---- asks a server from a shell:
----
----     { read id; echo connect /run/cert.sock >&0; echo hello > /net/unix/$id/data; cat /net/unix/$id/data; } <> /net/unix/clone
+--- `README` there says what each file is, and how to ask a server ([`Service.readme`]).
 ---
 --- [`Unix.relay`] is for a program that can only connect to a Unix socket: it listens at one, and carries each connection
 --- over these files.
@@ -37,6 +25,34 @@ local Fs = require("cosmic.fs")
 local clones = require("internal.cosmic.clones")
 local shared_stream = require("internal.cosmic.shared_stream")
 local sys = require("cosmic.sys")
+
+--- The file `README`.
+local README <const> = [[
+Connects to the Unix sockets of the computer that serves this.
+
+# Files
+
+    clone        each open takes a new id, and opens the `ctl` of that id
+    ID/ctl       a read gives the id. A write takes the lines below
+    ID/data      opens after `connect`. A read gives what the other end says, and a write goes to it. The other end sees
+                 that no more comes when the last program that had `data` open to write closes it, and nobody can open
+                 it to write after that. So a shell that writes more than once keeps it open: `exec 3> $id/data`
+    ID/status    a JSON object: `id`, `state` ("open", or "connected", also after the other end has closed) and `path`
+
+Once no program has a file of an id open, its connection ends and the id is gone. `status` does not count for that.
+
+# The lines of ID/ctl
+
+    connect PATH    connects to the socket at PATH, which begins with `/`. The write fails if nobody listens there. An id
+                    connects once: open `clone` again for another connection
+    hangup          ends the connection at once, also for a program that waits for the other end to take its bytes
+
+# Example
+
+Ask a server, and read its answer:
+
+    { read id; echo connect /run/cert.sock >&0; echo hello > $id/data; cat $id/data; } <> clone
+]]
 
 --- What `ID/status` gives.
 local record Status
@@ -138,7 +154,7 @@ end
 ---
 ---     local sockets <close> = assert(Directory.serve("/net/unix", Unix.open()))
 function Unix.open(): Service.At
-  return clones.folder(function(id: string, keeps: clones.Keeps): clones.One
+  return clones.folder(README, function(id: string, keeps: clones.Keeps): clones.One
     local link: Link = {
       id = id, conn = nil, said = nil, path = nil, turn = Poll.lock("unix: outside a task"), writers = 0, told = false, over = false,
     }

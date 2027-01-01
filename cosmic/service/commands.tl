@@ -8,31 +8,7 @@
 --- part for [`cosmic.directory`]. Whoever can open them can run any command, with the rights of the program that serves
 --- them.
 ---
---- - `clone`: each open of it takes a new id, and opens the `ctl` of that id.
---- - `ID/ctl`: a read gives the id. A write takes commands, one on each line:
----   - `dir PATH` and `env NAME=VALUE`, before the start, say where the command starts and add to its environment, which is
----     else that of the service.
----   - `exec WORD...` starts the command. The words are divided at blanks. A JSON list, such as `exec ["grep", "a b"]`, can
----     have any words. The word `cosmic` at the start is this program's own cosmic, and any other is looked up in the
----     `PATH` that the command gets. The write fails if the command cannot start.
----   - `signal NUMBER` sends a signal to the command and to those that it started in its process group, and `kill` ends them at
----     once. Neither does anything once the command has ended.
---- - `ID/data`: a read gives what the command writes to its standard output, and a write goes to its standard input, which ends
----   when the last program that had `data` open to write closes it. The command must be started.
---- - `ID/stderr`: a read gives what the command writes to its standard error. If nobody has it open at the start, that is
----   discarded.
---- - `ID/wait`: a read waits until the command has ended, and gives one JSON object on a line: `pid`, `ms` (how long it ran), and
----   `code`, its exit status, or `signal`, the number of the signal that ended it. What the command left running in its process
----   group is ended first.
---- - `ID/status`: one JSON object on a line: `id`, `state` ("open", "running" or "done"), `dir`, and once the command was
----   started, `pid` and `words`.
----
---- Once no program has a file of an id open, the command ends and the id is gone. `status` does not count for that. So a
---- command ends with the program that started it, also if the connection to it is lost. This runs one from a shell:
----
----     { read id; echo exec uname -a >&0; cat /cmd/$id/data; } <> /cmd/clone
----
---- A command that writes more than is read waits, as it does at a pipe.
+--- `README` there says what each file is, and how to run a command ([`Service.readme`]).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -47,6 +23,51 @@ local Service = require("cosmic.service")
 local clones = require("internal.cosmic.clones")
 local shared_stream = require("internal.cosmic.shared_stream")
 local sys = require("cosmic.sys")
+
+--- The file `README`.
+local README <const> = [[
+Runs commands on the computer that serves this: start one, write to it, and read from it.
+
+# Files
+
+    clone        each open takes a new id, and opens the `ctl` of that id
+    ID/ctl       a read gives the id. A write takes the lines below
+    ID/data      a read gives what the command writes to its standard output. A write goes to its standard input, which
+                 ends when the last program that had `data` open to write closes it. The command must be started
+    ID/stderr    a read gives what the command writes to its standard error. If nobody has it open at the start, that is
+                 discarded
+    ID/wait      a read waits until the command has ended, and gives one JSON object: `pid`, `ms` (how long it ran), and
+                 `code`, its exit status, or `signal`, the number of the signal that ended it. What the command left
+                 running in its process group is ended first
+    ID/status    a JSON object: `id`, `state` ("open", "running" or "done"), `dir`, and once the command was started,
+                 `pid` and `words`
+
+Once no program has a file of an id open, the command ends and the id is gone. `status` does not count for that. So a
+command ends with the program that started it, also if the connection to it is lost. A command that writes more than is
+read waits, as it does at a pipe.
+
+# The lines of ID/ctl
+
+    dir PATH           where the command starts. Before `exec`
+    env NAME=VALUE     adds to its environment, which is else that of the service. Before `exec`
+    exec WORD...       starts the command. The words are divided at blanks. A JSON list can have any words, as in
+                       `exec ["grep", "a b"]`. `cosmic` as the first word is the cosmic of this service, and any other
+                       is looked up in the `PATH` that the command gets. The write fails if the command cannot start
+    signal NUMBER      sends a signal to the command and to those that it started in its process group
+    kill               ends them at once
+
+`signal` and `kill` do nothing once the command has ended.
+
+# Examples
+
+Run a command, and read what it says:
+
+    { read id; echo exec uname -a >&0; cat $id/data; } <> clone
+
+Give it an input, and read how it ended:
+
+    { read id; echo exec sort >&0; printf 'b\na\n' > $id/data; cat $id/data $id/wait; } <> clone
+]]
 
 --- The most bytes of each output that wait here for a reader.
 local AHEAD <const> = 1 << 16
@@ -241,7 +262,7 @@ end
 ---
 ---     local files <close> = assert(Directory.serve("/cmd", Commands.open()))
 function Commands.open(): Service.At
-  return clones.folder(function(id: string, keeps: clones.Keeps): clones.One
+  return clones.folder(README, function(id: string, keeps: clones.Keeps): clones.One
     local command: Command = {
       id = id, dir = nil, env = {}, words = nil, child = nil, data = nil, stderr = nil, feeding = Poll.lock(OUTSIDE), ended = nil,
       trouble = nil, over = Poll.notifier(), writers = 0, listeners = 0,

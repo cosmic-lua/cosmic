@@ -74,6 +74,10 @@ local function test_a_command_reads_writes_and_ends(tmp: string)
   served(tmp, function(cmd: string)
     local ctl, at = clone(cmd)
     assert(table.concat(assert(Fs.list(at)), " ") == "ctl data status stderr wait")
+    local readme = assert(Fs.read(cmd .. "/README"))
+    for _, name in ipairs({ "clone", "ID/ctl", "ID/data", "ID/status", "ID/stderr", "ID/wait" }) do
+      assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
+    end
     assert(value_of(assert(Fs.read(at .. "/status")), "state") == "open")
     local stderr = open(at .. "/stderr", sys.O_RDONLY)
     assert(say(ctl, "dir " .. tmp .. "\nenv WORD=a b\n" .. [[exec ["cosmic", "sh", "-c", "pwd; echo $WORD >&2; cat; exit 3"] ]]))
@@ -96,7 +100,7 @@ local function test_a_command_reads_writes_and_ends(tmp: string)
     close(stderr)
     assert(table.concat(assert(Fs.list(cmd)), " "):find("clone", 1, true) ~= nil)
     drop(ctl)
-    assert(table.concat(assert(Fs.list(cmd)), " ") == "clone")
+    assert(table.concat(assert(Fs.list(cmd)), " ") == "README clone")
   end)
 end
 

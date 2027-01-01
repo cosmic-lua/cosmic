@@ -48,7 +48,7 @@ local function served(tmp: string, does: function(prints: function(line: string,
       if left == "clone" then break end
       assert(Clock.sleep(Clock.ms(5)))
     end
-    assert(left == "clone", left)
+    assert(left == "README clone", left)
     mounted:close()
     files:close()
   end)

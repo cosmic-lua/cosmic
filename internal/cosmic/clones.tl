@@ -20,9 +20,9 @@ local record clones
   type Keeps = function(file: Directory.File): Service.At
 end
 
---- Returns the folder. `make` makes the thing with the id that it is given. A file that did not go through its `keeps` does
+--- Returns the folder, with `readme` as its README. `make` makes the thing with the id that it is given. A file that did not go through its `keeps` does
 --- not keep the thing.
-function clones.folder(make: function(id: string, keeps: clones.Keeps): clones.One): Service.At
+function clones.folder(readme: string, make: function(id: string, keeps: clones.Keeps): clones.One): Service.At
   local all: mut {string: clones.One} = {}
 
   local function new(): (clones.One) | (nil, Failure)
@@ -63,7 +63,7 @@ function clones.folder(make: function(id: string, keeps: clones.Keeps): clones.O
     return assert(assert(made.files["ctl"])("", "")).open!(how)
   end }
 
-  return Service.folder({ clone = Service.file(clone) }, {
+  return Service.folder({ README = Service.readme(readme), clone = Service.file(clone) }, {
     names = function(): {string}
       local names: mut {string} = {}
       for id in pairs(all) do
