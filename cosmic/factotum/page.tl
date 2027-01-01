@@ -173,10 +173,13 @@ function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.
   local turn = Poll.lock("the keys of a page: outside a task")
   local function tell(event: Page.Event)
     local text = assert(Json.encode_any(event))
-    if turn:acquire() == nil then return end
-    local _ <close> = Defer.new(function() turn:release() end)
-    -- A page that is gone ends `input` too.
-    local _, _ = output:write(text .. "\n")
+    -- The page waits for the answer to a request that is cancelled too, and a part of a line would garble the next one.
+    Poll.shielded(function()
+      if turn:acquire() == nil then return end
+      local _ <close> = Defer.new(function() turn:release() end)
+      -- A page that is gone ends `input` too.
+      local _, _ = output:write(text .. "\n")
+    end)
   end
 
   local tasks: mut {string: Poll.Task} = {}
