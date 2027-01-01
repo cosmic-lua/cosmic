@@ -689,6 +689,8 @@ COSMIC_SYSCALL(process_memory, 1);
  * ---@field parent integer the process id of its parent
  * ---@field group integer the number of its process group
  * ---@field ended boolean whether it has ended and its parent has not asked how
+ * ---@field name string the name of its program, cut to 16 bytes
+ * ---@field uid integer the number of its user
  * ---@field dir string|nil its directory, where this user may know it
  */
 

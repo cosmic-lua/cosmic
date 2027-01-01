@@ -104,16 +104,19 @@ local function served(tmp: string, does: function(Net.Address, Held))
   end)
 end
 
---- Passes one connection on to `address`, and counts what goes there.
+--- Passes one connection on to `address`, and counts what goes there. What comes with no reply in between is one trip: a
+--- system can give what was written at once in two reads, as macOS does at times.
 local function counted(address: Net.Address, count: Count): Net.Address
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   count.passes = Poll.spawn(function()
     local near <close> = assert(listener:accept())
     assert(listener:close())
     local far <close> = assert(Net.connect(address))
+    local replied = true
     local _ = Poll.spawn(function()
       while true do
         local data = far:read()
+        replied = true
         if data == nil or data == false or near:write(data) == nil then return end
       end
     end)
@@ -121,7 +124,8 @@ local function counted(address: Net.Address, count: Count): Net.Address
     while true do
       local data = near:read()
       if data == nil or data == false then break end
-      count.trips = count.trips + 1
+      if replied then count.trips = count.trips + 1 end
+      replied = false
       frames:feed(data)
       local message = frames:next(ninep.MSIZE)
       while message ~= nil and message ~= false do

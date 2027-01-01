@@ -1,4 +1,4 @@
---- The names of users and groups, and the numbers they stand for.
+--- Internal: the names of users and groups, and the numbers they stand for.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
