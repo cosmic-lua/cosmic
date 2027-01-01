@@ -192,6 +192,8 @@ local record Check
     --- The field names a table literal with a spread copies from its source, in the order the record declares them,
     --- by the literal's node id. The code generator writes them before the fields given after the spread.
     spreads: {integer: {string}}
+    --- The table literals with a spread that copies the entries of a map, by the literal's node id.
+    map_spreads: {integer: boolean}
     --- The non-generic record whose function a method call invokes (`v:m(...)` for `function R.m(self: R, ...)`), by
     --- call node id. Because a record value holds only its fields, the code generator writes the call as
     --- `R.m(v, ...)`.
@@ -3175,7 +3177,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     load = LoadOrder.new(0, function(_decl: Decl, _name: string): boolean
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
-    literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
+    literals = {}, spreads = {}, map_spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     said_operands = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, spelled = {},
@@ -3338,7 +3340,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     return a.param < b.param
   end)
   return {
-    errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
+    errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, map_spreads = ctx.map_spreads, tags = ctx.tags, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
     types = ctx.types, callees = ctx.callees,
   }
 end

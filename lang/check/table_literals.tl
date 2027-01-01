@@ -1154,7 +1154,8 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
   --- record, or any record when none is expected. The copy has that record type. Trailing fields follow the rules of
   --- a record literal, except the literal need not repeat fields supplied by the spread. A record with an array part
   --- is rejected because the spread would drop the array. Stores the copied fields in `spreads` for the code
-  --- generator.
+  --- generator. The source may also be a map: the copy is then a new map with its entries, of the expected map type or
+  --- else the source's, and the items after it are checked as those of a map literal.
   local function spread_literal(): Type
     local items = e.items
     -- Checks the items after the first when the spread is refused.
@@ -1201,14 +1202,37 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
       return ctx.invalid
     end
     local open = Types.unfold(readable_type)
+    if open.tag == "map" then
+      local made: Types.Map = open
+      if expected ~= nil and ctx.lenient == 0 then
+        local want = ctx.store:non_nil(expected)
+        if want.tag ~= "invalid" and want.tag ~= "any" and want.tag ~= "never" then
+          local unfolded = Types.unfold(want)
+          if unfolded.tag == "map" then
+            -- The copy is a new table, so a source that is only read here may make a `mut` map.
+            if not expect(ctx, source, readable_type, ctx.store:map(unfolded.key, unfolded.value), " as the source of a spread") then
+              items_after_first()
+              return ctx.invalid
+            end
+            made = unfolded
+          elseif unfolded.tag ~= "union" then
+            report(ctx, "literal_spread", e, "this literal has a spread of a map, which makes a map, and " .. tq(ctx, want) .. " is wanted",
+              "write the fields by name, or spread a value of that type", { show(ctx, want) })
+            items_after_first()
+            return ctx.invalid
+          end
+        end
+      end
+      ctx.map_spreads[e.id] = true
+      return TableLiterals.literal_map(ctx, e, made)
+    end
     if not ((open.tag == "named") and not open.value and open.decl.kind == "record") then
       local why = if (open.tag == "array") then "a spread copies the fields of a record, not the elements of an array" elseif
-        (open.tag == "map") then "a spread copies the fields of a record, not the entries of a map" elseif
         (open.tag == "named") and open.decl.kind == "class" then "a spread copies the fields of a record, and a class value is not one" else
         "a spread copies the fields of a record"
         end
       report(ctx, "literal_spread", source, subject(ctx, source) .. " is " .. tq(ctx, readable_type) .. ", and " .. why,
-        "spread a value of a record type, or write the fields by name", { show(ctx, readable_type) })
+        "spread a value of a record or map type, or write the fields by name", { show(ctx, readable_type) })
       items_after_first()
       return ctx.invalid
     end

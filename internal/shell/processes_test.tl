@@ -12,7 +12,7 @@ local Service = require("cosmic.service")
 local Session = require("internal.shell.session")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
@@ -79,6 +79,23 @@ local function test_the_programs_of_prog(tmp: string)
   end)
 end
 
+--- Returns what the shell prints for `line` with files at `/prog` whose server ends once they are asked for.
+local function ending(tmp: string, line: string): string
+  local served: Directory.Served? = nil
+  local function ends(): ({string}) | (nil, Failure)
+    Poll.spawn(function() served!:close() end)
+    local _, _ = Clock.sleep(Clock.ms(20))
+    return nil, Failure.new("it ends")
+  end
+  local made = assert(Directory.listen(Net.tcp("127.0.0.1", 0), function(path: string): Directory.File?
+    if path ~= "" then local _, _ = ends() end
+    return { names = ends }
+  end))
+  served = made
+  local _ <close> = made
+  return sh(tmp, "mount tcp://127.0.0.1:" .. tostring(made.server!.listener.address.port) .. " /prog; " .. line)
+end
+
 --- Without `/prog` they reach the programs of the system. With one that does not answer they reach none, as the number of a program
 --- there can be that of another one here.
 local function test_the_programs_of_the_system(tmp: string)
@@ -92,14 +109,11 @@ local function test_the_programs_of_the_system(tmp: string)
     -- Another directory at `/prog` has no programs.
     assert(Fs.mkdirs(tmp .. "/own"))
     same(sh(tmp, "bind own /prog; ps | grep -c '^ *" .. pid .. " '; kill -0 " .. pid), "1\n0")
-    local closed = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-    local port = tostring(closed.address.port)
-    assert(closed:close())
-    local lost = sh(tmp, "mount tcp://127.0.0.1:" .. port .. " /prog; ps; kill " .. pid)
+    local lost = ending(tmp, "ps; kill " .. pid)
     assert(lost:find("^ps: the processes cannot be listed: .*\nkill: " .. pid .. ": .*\n1$") ~= nil, lost)
     assert(not assert(child:try_wait()).finished)
     -- This process need not lead its group, and then there is no group of its number.
-    local own = sh(tmp, "mount tcp://127.0.0.1:" .. port .. " /prog; kill -0 -- -$$")
+    local own = ending(tmp, "kill -0 -- -$$")
     assert(own == "0" or own:find(": No such process\n1$") ~= nil, own)
     same(sh(tmp, "kill " .. pid), "0")
     assert(assert(child:wait()).signal == 15)
