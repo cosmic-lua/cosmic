@@ -1061,6 +1061,16 @@ local function listening_at(path: string, backlog: integer, opts: Net.ListenOpti
   return { listener = { address = Net.unix(whole), socket = nil, fd = fd, port = port, open = true, limit = opts.timeout_ns }, fd = fd }
 end
 
+--- Returns `address` as the system has it: a program finds a socket by its own names ([`Mounts.socket_name`]).
+local function of_system(address: Net.Address): Net.Address
+  local path = address.path
+  if path == nil or Mounts.now == nil then return address end
+  local whole = if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end
+  local real = Mounts.socket_name(whole)
+  -- The path that the program gave can be much shorter.
+  return if real == whole then address else Net.unix(real) end
+end
+
 --- Opens a listener like [`Net.listen`] and returns it with its descriptor, or nil and a Failure carrying the failing
 --- syscall's errno. Raises at `level` above its caller.
 local function listening(address: Net.Address, opts: Net.ListenOptions,
@@ -1087,7 +1097,7 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
     if not held then return nil, Failure.within(why, path) end
   end
   if path ~= nil and Wasm.here then return listening_at(path, backlog, opts, replace) end
-  local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
+  local socket, trouble, errno = raw.listen(of_system(address), backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
     return nil, Failure.within(refusal(errno, said(trouble, errno, address) .. hint), named(address))
@@ -1304,7 +1314,7 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
     end
     conn = made
   else
-    local attempt = connection(address, timeout_ns, keepalive)
+    local attempt = connection(of_system(address), timeout_ns, keepalive)
     local socket = attempt.socket
     if socket == nil then
       local errno = assert(attempt.errno)

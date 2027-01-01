@@ -366,3 +366,30 @@ local function test_a_service_runs_until_a_signal(tmp: string)
   end)
   assert(not assert(Fs.status(tmp .. "/x.sock")).exists, "the socket goes with the service")
 end
+
+--- A socket is found by the names of the program: it listens in a directory that is bound at another path, and connects there by each
+--- name. What is bound over the directory later does not move a mount.
+local function test_a_socket_in_a_bound_directory(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/real"))
+  assert(Fs.mkdirs(tmp .. "/other"))
+  assert(Directory.bind(tmp .. "/real", tmp .. "/b"))
+  Poll.run(function()
+    local note = Service.folder({ note = Service.file({ read = function(): string return "hello" end }) })
+    local served <close> = assert(Directory.listen(Net.unix(tmp .. "/b/x"), note))
+    assert(Fs.stat(tmp .. "/real/x") ~= nil)
+    for _, path in ipairs({ tmp .. "/b/x", tmp .. "/real/x" }) do
+      assert(assert(Net.connect(Net.unix(path))):close())
+      local _ <close> = assert(Directory.mount(tmp .. "/n", Net.unix(path)))
+      assert(Fs.read(tmp .. "/n/note") == "hello", path)
+    end
+    local mount <close> = assert(Directory.mount(tmp .. "/m", Net.unix(tmp .. "/b/x")))
+    assert(Directory.bind(tmp .. "/other", tmp .. "/b"))
+    assert(Fs.read(tmp .. "/m/note") == "hello")
+    local none, why = Net.connect(Net.unix(tmp .. "/b/x"))
+    assert(none == nil and why.message:find(tmp .. "/b/x", 1, true) ~= nil, tostring(why))
+    mount:close()
+    served:close()
+  end)
+  assert(Fs.stat(tmp .. "/real/x") == nil, "the socket goes with the service")
+  assert(Directory.unmount(tmp .. "/b"))
+end
