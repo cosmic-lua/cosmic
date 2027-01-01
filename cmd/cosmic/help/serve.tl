@@ -22,7 +22,7 @@
 --- `--port 5640` also offers the service at that port to the other machines of the tailnet of this computer, for as long as the
 --- command runs. In `cosmic sh` there, `mount tcp://HOST:5640 /n/NAME` has the files. Everyone who can connect, by the policy of
 --- the tailnet, can then do all that the files allow. With `claude` and `agent`, they use your account or your keys, and can have
---- an agent read and change files and run programs here.
+--- programs run here. The sandbox options of `agent` hold its tools, but not those of `claude/opus`. `cmd` has no `--port`.
 ---
 --- A service of your own is a program that calls [`Service.run`]: start it with `cosmic notes.tl`.
 --- `cosmic docs file-service` shows how to write one.
@@ -43,7 +43,7 @@ for name, option in pairs(Agent.subcommands!["policy"]!.spec!) do
 end
 
 local command: Flags.Command = {
-  about = "serve an agent, or the commands or sockets of this computer, as files",
+  about = "serve an agent, commands or sockets as files",
   examples = {
     { line = "claude", about = "give the Claude Code of this computer to other programs here" },
     { line = "claude --port 5640", about = "offer it to your other machines too" },
@@ -52,8 +52,7 @@ local command: Flags.Command = {
   subcommands = {
     agent = { about = "serve conversations with `cosmic agent`, with your keys", usage = "[options]", spec = held },
     claude = { about = "serve the Claude Code of this computer, with its own sign-in", usage = "[options]", spec = only_port },
-    cmd = { about = "serve the commands of this computer: who connects can run any program as you", spec = {
-      ["--port"] = { moved = "`cosmic tailscale machine` lets the tailnet run programs on this computer" } } },
+    cmd = { about = "serve the commands of this computer: who connects can run any program as you" },
     unix = { about = "serve the Unix sockets of this computer: who connects can use each one that you can", usage = "[options]", spec = only_port },
   },
 }

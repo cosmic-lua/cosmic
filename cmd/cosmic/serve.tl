@@ -43,6 +43,8 @@ local function run_read(read: verb_spec.Read): integer
     return bare.refused
   end
   if name == "agent" then return require("cmd.cosmic.agent").serve(read) end
+  -- The programs that it starts still get the keys in the environment. Other processes cannot read them from this one.
+  require("cosmic.agent.auth").hide_secrets()
   local served, why = require("cmd.cosmic.serve_offer").run(name, read.line.integers["--port"], assert(SERVES[name]), complain)
   if served == nil then
     complain(why.message)

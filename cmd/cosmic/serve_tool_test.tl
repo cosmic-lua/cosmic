@@ -18,7 +18,7 @@ Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 --- The command serves the files of `name` until a signal, and a second one says that the first one is there.
 local function serves(tmp: string, name: string, words: string)
   unix_socket.skip_if_refused(tmp)
-  local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
+  local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s", ANTHROPIC_API_KEY = "sk-hidden" }
   local options: Child.Options = { timeout_ns = Clock.seconds(50), cwd = tmp, env = env, stdout = "capture", stderr = "capture" }
   local program = Test.cosmic({ "serve", name }, options)
   local socket = tmp .. "/s/cosmic/srv/" .. name .. ".sock"
@@ -42,6 +42,9 @@ local function serves(tmp: string, name: string, words: string)
       assert(not mounted.closed)
       assert(assert(Fs.read(tmp .. "/files/README")):find(words, 1, true) ~= nil)
     end
+    -- Another process of this user cannot read the keys there. Only Linux has the file.
+    local environment, _ = Fs.read(("/proc/%d/environ"):format(child.pid))
+    assert(environment == nil or environment:find("sk-hidden", 1, true) == nil, "the key is in the environment of the service")
     local other = Test.cosmic(if name == "cmd" then { "serve", name } else { "serve", name, "--port", "5640" } end, options)
     local second = assert(Child.run(other.argv, other.options))
     assert(second.code == 5 and second.stderr!:find("^cosmic: serve: " .. name .. ": [^\n]*" .. name .. "%.sock: Address in use[^\n]*\n$") ~= nil, second.stderr)
