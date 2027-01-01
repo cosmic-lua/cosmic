@@ -168,11 +168,12 @@ function programs.began(env: {string}): string?
   return if began ~= nil and began ~= "" then began else nil end
 end
 
---- Returns the directories that a program with the environment `env` had at its start.
+--- Returns the directories that a program with the environment `env` had at its start: for a union, each one in the order in
+--- which a name is looked for.
 function programs.mounts(env: {string}): {Mounted}
   local mounted: mut {Mounted} = {}
   local fields = handed(env)
-  for i = 2, #fields - 5, 6 do
+  for i = 2, #fields - 6, 7 do
     local path, source, snapshot, kind, base = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!, fields[i + 5]!
     if kind == "first" then
       -- The program does not find those before by a path.

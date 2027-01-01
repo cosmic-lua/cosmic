@@ -16,6 +16,8 @@
 ---
 ---       key {"proto":"header","host":"api.openai.com","!key":"sk-..."}
 ---
+--- - `env`: the variables that a program needs to send `key:HOST` in place of a key, as a shell reads them, once
+---   [`Keys.proxy`] has started the proxy that puts the keys in. It is empty before.
 --- - `needkey`: a read waits for the next key that is missing, and gives it as a JSON object on a line:
 ---   `{"proto":"header","host":"api.openai.com"}`. Each program that has the file open gets each line.
 ---
@@ -26,22 +28,27 @@
 --- The code that connects to a host asks for the key with [`Keys.need`], and puts it into the request. The `proto` says how
 --- the secret is used: `header` is for one that goes into a header of an HTTP request, such as an API key or a password.
 ---
+--- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. Its
+--- programs have the files at `/mnt/factotum`, and other programs of the person at the socket `factotum` of
+--- [`Service.sockets`].
+---
 --- The keys are in an SQLite database, which only its owner can read. It is not encrypted.
 
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local type MachineKeys = require("internal.cosmic.machine_keys")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
 local type Directory = require("cosmic.directory")
 
--- TODO: say how a program sends `key:HOST` in place of a key, once `cosmic machine` serves these files.
 local README <const> = [[
 factotum holds your API keys and passwords. A program can use a key, but no file here gives the secret back.
 
   cat ctl       list the keys, without the secrets
+  cat env       list the variables that a program needs to use a key, if it does not have them
   cat needkey   wait for keys that are missing, one JSON object on each line
 
 To add a key, write a whole line to ctl:
@@ -50,8 +57,19 @@ To add a key, write a whole line to ctl:
 
 A host has one key. ctl does not replace or delete a key.
 
-If a request needs a key that is missing, the request waits while a program has needkey open. It goes
-on when the key is added, and fails when the last program closes needkey.
+To use a key, send key:HOST in place of it, over https, to that host alone:
+
+  curl -H 'Authorization: Bearer key:api.openai.com' https://api.openai.com/v1/models
+
+It can also be in the headers X-Api-Key and X-Goog-Api-Key, or the user or password of a Basic header.
+The host is one at port 443, and the key has 16 or more visible ASCII characters and no space.
+A program that cosmic machine started has the variables of env. Start another one with them:
+
+  (set -a; . ./env; curl ...)
+
+In a web page, a request that needs a missing key waits while a program has needkey open. It goes on
+when the key is added, and fails when the last program closes needkey. On a computer, such a request
+goes to the host as it is, and nothing waits.
 ]]
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]).
@@ -136,14 +154,46 @@ local class Keys
   readers: mut {Service.Log: boolean}
   --- Wakes the requests that wait for a key.
   changed: Poll.Notifier
+  --- The variables of the proxy, once [`Keys.proxy`] has started it. Leave them to the functions here.
+  env: mut {string: string}
+  --- What puts the keys in, once [`Keys.proxy`] has started it. Leave it to the functions here.
+  mut puts?: MachineKeys.Keys
   --- Whether the database is closed.
   mut closed: boolean
 
+  --- Returns the secret for `host`, a name with a port if that is not 443, or false if there is none. Returns nil and a
+  --- Failure if the database fails.
+  function find(self, host: string): (string | false) | (nil, Failure)
+    local name, unnamed = name_of(host)
+    if name == nil then return nil, unnamed end
+    if self.closed then return nil, Failure.new(CLOSED) end
+    local row, unread = self.db:one("SELECT secret FROM keys WHERE host = ?1", { name })
+    if row ~= nil then return row:text(1) end
+    if unread ~= nil then return nil, unread end
+    return false
+  end
+
+  --- Starts a proxy on this computer's loopback that puts the keys into the requests of programs, and returns the variables
+  --- that a program needs to use it. A program sends `key:HOST` in place of the key, as [`cosmic.machine`] has it for
+  --- [`Machine.Key`]. A key that is added or deleted counts from the next connection on. The variables have a password, because
+  --- each user of this computer can connect to the proxy. [`close`] ends it. A second call returns the same variables.
+  --- Returns nil and a Failure if the proxy cannot start.
+  function proxy(self): ({string: string}) | (nil, Failure)
+    if self.puts ~= nil then return self.env end
+    if self.closed then return nil, Failure.new(CLOSED) end
+    local made, unmade = require("internal.cosmic.machine_keys").open(function(_: string, _: string, _?: string)
+    end, function(host: string): (string | false) | (nil, Failure) return self:find(host) end)
+    if made == nil then return nil, unmade end
+    self.puts = made
+    for name, value in pairs(made.env) do
+      self.env[name] = value
+    end
+    return self.env
+  end
+
   --- Returns the secret for `host`, a name with a port if that is not 443. If there is none, it waits until `ctl` takes one,
   --- while a program has `needkey` open. Returns nil and a Failure if no program has it open, if the last one closes it, if
-  --- the database fails, or if the wait is cancelled.
-  ---
-  --- TODO: end the wait also when another process adds the key, once `cosmic agent` opens the same database.
+  --- the database fails, or if the wait is cancelled. The wait does not see a key that another process adds.
   function need(self, host: string): (string) | (nil, Failure)
     local name, unnamed = name_of(host)
     if name == nil then return nil, unnamed end
@@ -155,10 +205,9 @@ local class Keys
       if mine.waits == 0 and self.missing[name] == mine then self.missing[name] = nil end
     end)
     while true do
-      if self.closed then return nil, Failure.new(CLOSED) end
-      local row, unread = self.db:one("SELECT secret FROM keys WHERE host = ?1", { name })
-      if row ~= nil then return row:text(1) end
-      if unread ~= nil then return nil, unread end
+      local secret, unread = self:find(name)
+      if secret == nil then return nil, unread end
+      if secret ~= false then return secret end
       -- The query can have waited for the lock of another connection, and the keys can have been closed meanwhile.
       if self.closed then return nil, Failure.new(CLOSED) end
       local mine = waiting
@@ -193,9 +242,13 @@ local class Keys
     return self.db:changes() > 0
   end
 
-  --- Closes the database. Each request that waits fails, and so does each later use of a key. A second close does nothing.
+  --- Ends the proxy and closes the database. Each request that waits fails, and so does each later use of a key. A second
+  --- close does nothing.
   function close(self): (true) | (nil, Failure)
     self.closed = true
+    local puts = self.puts
+    self.puts = nil
+    if puts ~= nil then puts:drop() end
     refuse(self.missing, self.changed)
     return self.db:close()
   end
@@ -206,6 +259,18 @@ local record Factotum
   type Keys = Keys
   --- A host whose key is missing, in [`Keys.missing`].
   type Missing = Missing
+end
+
+--- Returns the path of the person's own keys, `cosmic/keys.db` in the configuration directory that `env` names, or nil if it
+--- names no home directory.
+function Factotum.path(env: function(string): string?): string?
+  local base = env("XDG_CONFIG_HOME") or ""
+  if base:sub(1, 1) ~= "/" then
+    local home = env("HOME") or ""
+    if home:sub(1, 1) ~= "/" then return nil end
+    base = home .. "/.config"
+  end
+  return base .. "/cosmic/keys.db"
 end
 
 --- Opens the keys in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are missing.
@@ -276,13 +341,24 @@ function Factotum.open(path: string): (Factotum.Keys) | (nil, Failure)
     }
   end
 
+  local env: mut {string: string} = {}
+  local function variables(): string
+    local lines: mut {string} = {}
+    for name, value in pairs(env) do
+      lines[#lines + 1] = name .. "='" .. value:gsub("'", "'\\''") .. "'\n"
+    end
+    table.sort(lines)
+    return table.concat(lines)
+  end
+
   local keys: Keys = {
     at = Service.folder({
       README = Service.file({ read = function(): string return README end }),
       ctl = Service.control(listed, takes),
+      env = Service.file({ mode = 0x100, read = variables }),
       needkey = Service.file({ mode = 0x100, open = follow }),
     }),
-    db = db, missing = missing, readers = readers, changed = changed, closed = false,
+    db = db, missing = missing, readers = readers, changed = changed, env = env, puts = nil, closed = false,
   }
   return keys
 end

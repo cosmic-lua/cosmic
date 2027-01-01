@@ -182,6 +182,8 @@ local class Session
   mut msize: integer
   --- Whether the server is one of cosmic's ([`ninep.WORDED`]).
   mut worded: boolean
+  --- Whether the root was a directory when it was attached, and not a file that is mounted alone.
+  mut root_is_dir: boolean
   slots: mut {integer: Slot}
   --- The tags and fids that were given back, and the last new ones.
   free_tags: mut {integer}
@@ -755,7 +757,7 @@ local class Client is FileTree.Tree
     local wire, why, errno = connected(self.address, self.server)
     if wire == nil then return nil, why, errno end
     local session: Session = {
-      wire = wire, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, worded = false, slots = {}, free_tags = {}, last_tag = 0,
+      wire = wire, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, worded = false, root_is_dir = true, slots = {}, free_tags = {}, last_tag = 0,
       free_fids = {}, last_fid = 0, late = {}, reading = false, gone = false,
       turn = Poll.lock(BUSY), sending = 0, overdue = false,
     }
@@ -796,6 +798,7 @@ local class Client is FileTree.Tree
       if lost then return nil, GONE, sys.ECONNREFUSED end
       return nil, attach_why, attach_errno
     end
+    session.root_is_dir = (attached:int(1) & ninep.QTDIR) ~= 0
     return session
   end
 
@@ -819,11 +822,12 @@ local class Client is FileTree.Tree
   --- Walks a new fid to `path` and sends what `makes` make with it, together. Returns the replies to those, the session
   --- and the fid, which the caller must close. The fid is closed here if any of that is refused. With `ahead`, which needs
   --- an open among `makes`, one of cosmic's servers is also asked for the beginning of the file. The last reply is then
-  --- that Rread, or the refusal of it for a file that is not steady.
+  --- that Rread, or the refusal of it for a file that is not steady. Where nothing is at `path`, the last value is
+  --- as [`FileTree.Tree`] has it for `look`.
   function walked(self, path: string, ahead: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer) |
-      (nil, string, integer)
+      (nil, string, integer, boolean?)
     local session, no_session, session_errno = self:connection()
-    if session == nil then return nil, no_session, session_errno end
+    if session == nil then return nil, no_session, session_errno, nil end
     local fid = session:new_fid()
     local makes: mut {function(tag: integer): string} = {}
     local walks = walks_of(path)
@@ -858,9 +862,20 @@ local class Client is FileTree.Tree
     -- A walk that ends early is answered with the names that are there.
     local first = slots[1]!.reply
     local whole = true
+    -- Whether the last name that is there is a directory, and how many are not there. A file that was the root can be a
+    -- directory by now.
+    local in_dir: boolean? = if session.root_is_dir then true else nil end
+    local lacks = 0
     for i, names in ipairs(walks) do
       local reply = slots[i]!.reply
-      if reply ~= nil and reply.type == ninep.Rwalk and #reply.qids < #names then whole = false end
+      if not whole then
+        lacks = lacks + #names
+      elseif reply ~= nil and reply.type == ninep.Rwalk then
+        local qid = reply.qids[#reply.qids]
+        if qid ~= nil then in_dir = (qid.type & ninep.QTDIR) ~= 0 end
+        lacks = #names - #reply.qids
+        whole = lacks == 0
+      end
     end
     if last ~= nil and whole then
       local replies: mut {Message} = {}
@@ -878,8 +893,11 @@ local class Client is FileTree.Tree
       session:free_fid(fid)
     end
     settled = true
-    if not whole then return nil, refused(sys.ENOENT) end
-    return nil, why!, errno!
+    if not whole then
+      local absent, absent_errno = refused(if in_dir == false then sys.ENOTDIR else sys.ENOENT end)
+      return nil, absent, absent_errno, if in_dir == nil then nil else in_dir and lacks == 1 end
+    end
+    return nil, why!, errno!, nil
   end
 
   --- As [`Client.walked`]. With `again`, for questions that change nothing: if the connection was there before and has
@@ -887,22 +905,22 @@ local class Client is FileTree.Tree
   --- file that a service makes something new for, such as `new/ctl`: where the connection ended and not the service, an
   --- unused one can stay.
   function walked_again(self, path: string, again: boolean, ahead: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer) |
-      (nil, string, integer)
+      (nil, string, integer, boolean?)
     local had = self.session
     local lived = had ~= nil and not had.gone
-    local replies, session, fid = self:walked(path, ahead, ...)
+    local replies, session, fid, in_dir = self:walked(path, ahead, ...)
     if replies ~= nil then return replies, session, fid end
     if again and lived and had!.gone and fid ~= sys.EINTR then
       return self:walked(path, ahead, ...)
     end
-    return nil, session, fid
+    return nil, session, fid, in_dir
   end
 
-  function look(self, path: string): (FileTree.Look) | (nil, string, integer)
-    local replies, session, fid = self:walked_again(path, true, false, function(tag: integer, fid: integer): string
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
+    local replies, session, fid, in_dir = self:walked_again(path, true, false, function(tag: integer, fid: integer): string
       return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
     end)
-    if replies == nil then return nil, session, fid end
+    if replies == nil then return nil, session, fid, in_dir end
     session:clunk_later(fid, true)
     return look_of(replies[1]!)
   end

@@ -53,7 +53,8 @@ local interface Open
 end
 
 local interface Tree
-  look: function(Tree, path: string): (Look) | (nil, string, integer)
+  --- After ENOENT, a last value says if the directory that `path` would be in is there; nil where that is not known.
+  look: function(Tree, path: string): (Look) | (nil, string, integer, boolean?)
   --- The names in the directory at `path`, and what each is.
   list: function(Tree, path: string): ({string: Kind}) | (nil, string, integer)
   open: function(Tree, path: string, how: How): (Open) | (nil, string, integer)

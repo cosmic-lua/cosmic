@@ -10,6 +10,7 @@ internal/build/seed.tl
 internal/cosmic/digests.tl
 internal/cosmic/library_names.tl
 internal/cosmic/measured.tl
+internal/cosmic/mounts.tl
 internal/cosmic/waits.tl
 lang/analysis_schema.tl
 lang/ast.tl

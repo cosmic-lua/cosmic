@@ -252,3 +252,14 @@ local function test_a_refusal_names_the_networks()
   local _, both = Router.new({ Router.tailnet{ node = NODE }, Router.wireguard{ config = SOME, tunnel = tunnel(SOME) } }):dial("8.8.8.8", 80, WAIT)
   assert(both!.message:find("no address of the tailnet or the WireGuard tunnel", 1, true) ~= nil, tostring(both))
 end
+
+local function test_the_ranges_of_a_network()
+  local function ranges(network: Router.Network): string
+    return table.concat(network:ranges(), " ")
+  end
+  assert(ranges(Router.tailnet{ node = NODE }) == "100.64.0.0/10 fd7a:115c:a1e0::/48 *.example.ts.net")
+  assert(ranges(Router.tailnet{}) == "100.64.0.0/10 fd7a:115c:a1e0::/48")
+  assert(ranges(Router.wireguard{ config = SOME }) == "10.77.0.0/16 203.0.113.0/24 fd77::/64 *.home.test")
+  assert(ranges(Router.wireguard{ config = ALL }) == "*.home.test")
+  assert(ranges(Router.wireguard{}) == "")
+end

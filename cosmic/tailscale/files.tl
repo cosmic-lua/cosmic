@@ -16,6 +16,7 @@
 ---
 --- `status` has a [`Files.State`] as JSON, `peers/NAME` a [`Files.Machine`] and `services/NAME` a [`Files.Service`].
 --- [`cosmic.tailscale.offers`] does what `serve` in `ctl` asks for.
+--- The connections of a tailnet are files of [`cosmic.net.srv`].
 --- @public
 
 local Clock = require("cosmic.clock")

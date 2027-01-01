@@ -51,6 +51,9 @@ local interface Network
   lookup: function(Network, host: string): string?
   --- Returns whether this network takes every public host.
   carries_rest: function(Network): boolean
+  --- Returns the address ranges that it claims, such as "100.64.0.0/10", and then the domains, such as
+  --- "*.example.ts.net". Asks no server.
+  ranges: function(Network): {string}
   --- Connects to `host`, or returns nil and a Failure when it is down.
   dial: function(Network, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
 end
@@ -167,6 +170,13 @@ local class TailnetNetwork is Network
     return self.exit
   end
 
+  function ranges(self): {string}
+    local node = self.node
+    local suffix = if node ~= nil then node:suffix() else self.kept end
+    if suffix == "" then return { "100.64.0.0/10", "fd7a:115c:a1e0::/48" } end
+    return { "100.64.0.0/10", "fd7a:115c:a1e0::/48", "*." .. suffix }
+  end
+
   function dial(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local node = self.node
     if node == nil then return nil, self.away or Failure.new("the tailnet's node is not up") end
@@ -228,6 +238,7 @@ end
 
 --- A WireGuard tunnel, as a [`Network`].
 local class TunnelNetwork is Network
+  config?: Wireguard.Config
   prefixes: {Ip.Prefix}
   --- The domains of the config's `DNS`.
   domains: {string}
@@ -279,6 +290,23 @@ local class TunnelNetwork is Network
 
   function carries_rest(self): boolean
     return self.most
+  end
+
+  function ranges(self): {string}
+    local out: mut {string} = {}
+    local config = self.config
+    local peers: {Wireguard.Peer} = if config ~= nil then config.peers else {} end
+    for _, peer in ipairs(peers) do
+      for _, text in ipairs(peer.allowed_ips) do
+        local prefix = Ip.prefix(text)
+        -- A range that holds every address is the rest, which a more exact line can take a part of.
+        if prefix ~= nil and not (self.most and prefix.bits == 0) then out[#out + 1] = text end
+      end
+    end
+    for _, domain in ipairs(self.domains) do
+      out[#out + 1] = "*." .. domain
+    end
+    return out
   end
 
   function dial(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
@@ -407,7 +435,7 @@ end
 function Router.wireguard(opts: WireguardOptions): Network
   local config = opts.config
   local prefixes: {Ip.Prefix} = if config ~= nil then taken(config) else {} end
-  local network: TunnelNetwork = { name = "the WireGuard tunnel", asks = true, prefixes = prefixes, domains = if config ~= nil then config.search else {} end,
+  local network: TunnelNetwork = { name = "the WireGuard tunnel", asks = true, config = config, prefixes = prefixes, domains = if config ~= nil then config.search else {} end,
     most = config == nil or takes_most(prefixes), tunnel = opts.tunnel, away = opts.away, quiet_until = 0 }
   return network
 end

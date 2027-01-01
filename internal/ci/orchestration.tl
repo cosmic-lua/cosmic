@@ -173,7 +173,7 @@ end
 
 --- `env`, the portable suite's, with `portable` among the requirements its
 --- leg promises (COSMIC_TEST_PROMISES), where it promises any
---- ([`promise`]): that suite runs a portable artifact on every leg, so the
+--- ([`promise`]): that suite runs a portable artifact on every Linux leg, so the
 --- leg's run fails a module that requires one and finds it n/a, rather
 --- than count it so. No leg promises it in internal/ci/capabilities.json, which
 --- every suite of the leg is given: the tree's tool, which the native
@@ -327,7 +327,7 @@ end
 --- content-addressed (internal/build/caches.tl), so sharing it changes no verdict. It does change what the portable suite's
 --- start meets: the native tool's launcher has extracted the same cores there first, so the portable artifact verifies
 --- an entry and the portable phase's read-only run reads it; a cold extraction is the launcher fixtures'
---- (phase_fixtures).
+--- (phase_fixtures), and the portable phase's where it skips its suite (COSMIC_CI_PORTABLE_SUITE).
 function Orchestration.suite_cores(work: string): string
   return work .. "/suite-cores"
 end
@@ -2053,7 +2053,7 @@ local function phase_assemble(p: PlatformContext): integer
 end
 
 --- The portable artifact starts on a cache of cores it cannot write, the
---- one its suite filled.
+--- one its suite or its first start filled.
 local function read_only_cache_run(c: Context, executable: string, cache: string): integer
   local locked = step("portable cache read-only mode",
     function(): boolean, string return chmodded(cache, 0x140) end)
@@ -2078,15 +2078,25 @@ local function phase_portable(p: PlatformContext): integer
   -- tool does (`ProductSetup`);
   -- each leg's launcher, runtime and identity fixtures still run the
   -- portable product's launcher (phase_fixtures). ci.yml runs it on
-  -- every whole leg.
+  -- every Linux leg of a full run, and skips it on macOS
+  -- (COSMIC_CI_PORTABLE_SUITE), whose job runs the rest of this phase.
   --
   -- Where the other suites stand on verdicts (`stands`), it stands on
   -- the local suite's ([`suite_verdicts`]), given the environment that
   -- one is ([`suite_env`]): a sealed worker's key is the same under
   -- either artifact, and every other worker's holds its launcher;
   -- elsewhere it runs every test, as they do.
-  local s = suite(portable_context, "portable", executable, portable_d,
-    Orchestration.suite_env("portable", p.work, Env.all()))
+  local s: integer
+  if named("COSMIC_CI_PORTABLE_SUITE") == "skip" then
+    local _, _ = Descriptor.put(Descriptor.stderr, "portable suite: skipped on this leg " ..
+        "(COSMIC_CI_PORTABLE_SUITE=skip)\n")
+    -- The read-only run below needs the cores a first start extracts.
+    s = checked(portable_context, "portable artifact's first start", { executable, "help" }, Clock.seconds(30), fresh,
+      environment({ COSMIC_PORTABLE_CACHE = Orchestration.suite_cores(p.work) }))
+  else
+    s = suite(portable_context, "portable", executable, portable_d,
+      Orchestration.suite_env("portable", p.work, Env.all()))
+  end
   if s == 0 then
     s = read_only_cache_run(portable_context, executable, Orchestration.suite_cores(p.work))
   end

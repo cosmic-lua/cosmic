@@ -248,9 +248,11 @@ A mount is a name for the files of a volume, those that a program
 serves, or a directory of the system. [`Directory.bind`] and
 [`Directory.unmount`] ([`cosmic.directory`]) change the names of a program
 and of those that it starts, and a bind on `/` leaves only what is in
-one directory. The databases that are open keep the names from before
-the first such change: SQLite and the volumes look theirs up in that
-older list.
+one directory. Several mounts at one directory are a union: each lookup
+asks them in turn for the first part of the path beneath it, so a name
+that one of them gets later is there at once. The databases that are
+open keep the names from before the first such change: SQLite and the
+volumes look theirs up in that older list.
 
 A program can also serve the files of a directory itself
 ([`cosmic.directory`]). They are mounted as a volume's are
@@ -278,6 +280,14 @@ https hosts through its proxy on the loopback. The program sends
 `key:HOST` in an authorization header, and the machine makes that
 request again with the key, as a sandbox's relay does for a `credential`
 grant.
+
+On a computer, the person's own keys are a service,
+[`cosmic.service.factotum`], with the database
+`~/.config/cosmic/keys.db`. `cosmic machine` runs it, and gives it a
+proxy of the same kind, which asks the database at each connection. All
+programs of the machine have the variables of that proxy. A machine that
+gets keys from its client starts another proxy, which has both kinds of
+keys and does not go through the first one.
 
 The client can also name services that the person signs in to
 ([`internal/cosmic/machine_sign_ins.tl`]). A program then makes the
@@ -2667,6 +2677,7 @@ with the status `proposed`.
 [`cosmic.regex`]: ../cosmic/regex.tl
 [`cosmic.sandbox.policy`]: ../cosmic/sandbox/policy.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
+[`cosmic.service.factotum`]: ../cosmic/service/factotum.tl
 [`cosmic.service`]: ../cosmic/service.tl
 [`cosmic.shape`]: ../cosmic/shape.tl
 [`cosmic.signal`]: ../cosmic/signal.tl
