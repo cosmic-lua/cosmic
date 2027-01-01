@@ -296,8 +296,10 @@ local function index_help(width: integer): string
   local commands: mut {string: Flags.Command} = {}
   for _, verb in ipairs(order) do
     local command = assert(Cli.verbs[verb], "a grouped verb is one of Cli.verbs")
-    commands[verb] = { spec = command.spec, about = assert(command.about), usage = command.usage,
-      group = group_of[verb], typed = typed[verb] }
+    local subcommands = command.subcommands
+    -- A command that Flags.dispatch takes has one of the two.
+    commands[verb] = { spec = if subcommands == nil then command.spec else nil end, subcommands = subcommands, about = assert(command.about),
+      usage = command.usage, group = group_of[verb], typed = typed[verb] }
   end
   local index = assert(Flags.dispatch({ "--help" }, 1, commands, "cosmic", {
     groups = titles, order = order, usages = true, width = math.min(width, index_width),

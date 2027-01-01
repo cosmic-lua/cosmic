@@ -511,7 +511,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   -- Each line, and the usage its refusal ends with: the subcommand's own, or the verb's where it names none.
   local lines: {{string}} = { {}, { "status", "--kind", "disco" }, { "whois" }, { "status", "x" },
     { "cert", "a", "b" }, { "file", "get" }, { "file", "list", "x" } }
-  local usages: {string} = { "<browse|cert|connect|down|exec|file|forward|logout|machine|ping|proxy|run|serve|status|up|whois> ...",
+  local usages: {string} = { "<browse|cert|connect|exec|file|forward|machine|ping|proxy|run|status|whois> ...",
     "status [options]", "whois [--json] <address|name>", "status [options]", "cert [options] [domain]",
     "file get [options] <dir>", "file list [options]" }
   for i, words in ipairs(lines) do

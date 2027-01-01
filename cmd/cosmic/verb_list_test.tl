@@ -5,9 +5,11 @@
 --- cmd/cosmic/verbs_store_test.tl, which reads each one's help).
 
 local Cli = require("cmd.cosmic.cli")
+local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local verb_help = require("cmd.cosmic.verb_help")
 local verb_list = require("cmd.cosmic.verb_list")
+local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.flags.testing")
 
@@ -64,6 +66,35 @@ local function test_a_name_is_listed_once()
   end
   for _, name in ipairs(after) do
     assert(seen[name] ~= true, name .. " is not in the list")
+  end
+end
+
+--- Requires that a list of commands in the usage of `command`, `<a|b> ...` or `[a | b]`, names the commands that it has. Help makes the list where
+--- there is no `usage`.
+local function usage_names_its_commands(name: string, command: Flags.Command)
+  local subcommands = command.subcommands
+  if subcommands == nil then return end
+  local usage = command.usage or ""
+  local by_hand = usage:match("<(%l+|[%l|]+)> %.%.%.$") or usage:match("^%[(%l+ | [%l| ]+)%]")
+  if by_hand ~= nil then
+    local named: mut {string: boolean} = {}
+    for word in by_hand:gmatch("%l+") do
+      assert(subcommands[word] ~= nil, name .. ": its usage names " .. word .. ", which is no command")
+      named[word] = true
+    end
+    for word, sub in pairs(subcommands) do
+      local shown = sub.hidden ~= true and sub.moved == nil and sub.typed ~= ""
+      assert(not shown or named[word] == true or String.starts_with(usage, word .. " "), name .. ": its usage leaves out " .. word)
+    end
+  end
+  for word, sub in pairs(subcommands) do
+    usage_names_its_commands(name .. " " .. word, sub)
+  end
+end
+
+local function test_a_usage_names_the_commands_that_there_are()
+  for name, command in pairs(Cli.verbs) do
+    usage_names_its_commands(name, command)
   end
 end
 
