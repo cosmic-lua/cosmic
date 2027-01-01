@@ -32,17 +32,24 @@ local function test_the_home_in_a_machine(tmp: string)
   local own = assert(Fs.absolute(tmp))
   local volume <close> = assert(Volume.memory())
   assert(volume:mount("/disk"))
+  -- A shell with musl writes its first line alone, so one read does not have to bring both.
   local function tells(): string
     local program = assert(Program.here({ "sh", "-c", 'printf "%s\\n%s\\n" "$HOME" "$(pwd)"' }))
-    local said, _ = program:read()
+    local said = ""
+    for _ = 1, 9 do
+      local more, why = program:read()
+      if more == false then break end
+      said = said .. assert(more, why)
+    end
     assert(program:close())
-    return tostring(said)
+    return said
   end
   local before = assert(sys.getcwd())
   assert(Env.with("COSMIC_HOST_HOME", own, function()
     assert(Env.with("HOME", "/disk", function()
       assert(sys.chdir("/disk"))
-      assert(tells() == own .. "\n" .. own .. "\n")
+      local said = tells()
+      assert(said == own .. "\n" .. own .. "\n", said)
     end))
     assert(sys.chdir("/"))
     assert(Env.with("HOME", "/other", function() assert(tells() == "/other\n/\n") end))
