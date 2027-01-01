@@ -650,6 +650,12 @@ function Directory.serve_connections(listener: Net.Acceptor, at_of: function(con
   return { files = nil, server = server, socket = nil, closed = false }
 end
 
+--- Serves the files of `at` to the other end of `conn` until it ends, in a task of [`Poll.run`], for a program that accepts
+--- its connections itself. The caller closes `conn`.
+function Directory.answer(conn: Net.Conn, at: Directory.At)
+  ninep_server.answer(by_user(at), conn)
+end
+
 --- Accepts the WebSocket that `request` asks for, and serves the files of `at` there, as [`Directory.serve`] has it. Return
 --- the reply from the handler of [`cosmic.http.server`]. The server decides who can connect: what `at` gives, each client
 --- has. If a client takes less than 64 KiB in `timeout_ns` of `options` while more wait for it, it is cut off.
