@@ -924,6 +924,48 @@
       ],
     },
 
+    # The library of the native host (core/native) for macOS and iOS, which prerelease.yml publishes beside the
+    # products, so an app takes it from the release of its cosmic. A run that publishes nothing builds none.
+    # native-host.yml holds the host to its cases, on Linux.
+    "native-library": {
+      needs: ["jobs"],
+      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+      name: "native-library",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 45,
+      env: {COSMIC_WORKER: "linux-x86_64"},
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64"},
+        },
+        {
+          name: "build the library",
+          run: "bin/zig build native-host --prefix \"$RUNNER_TEMP/host\"",
+        },
+        # The same bytes for the same files.
+        {
+          name: "pack the library",
+          run: "tar -C \"$RUNNER_TEMP/host\" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -I 'gzip -n' -cf \"$RUNNER_TEMP/native-host.tar.gz\" native/host.h native/aarch64-macos/libcosmic-host.a native/aarch64-ios/libcosmic-host.a native/aarch64-ios-simulator/libcosmic-host.a",
+        },
+        {
+          name: "upload the library",
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "native-library",
+            path: "${{ runner.temp }}/native-host.tar.gz",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+          },
+        },
+      ],
+    },
+
     # The gate: it fails when a leg, a checked suite (`checked`, both
     # phases) or `jobs`, which checks a train's ref's caches, did not pass, or
     # when that ref holds a cache once they have run. The checked jobs read as
