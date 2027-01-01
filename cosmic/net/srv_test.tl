@@ -42,6 +42,7 @@ local class Wrapped is Connection.Carrier
   function peer(self): (Net.Address) | (nil, Failure) return self.conn:peer() end
   function address(self): (Net.Address) | (nil, Failure) return self.conn:address() end
   function peer_user(self): (integer) | (nil, Failure) return self.conn:peer_user() end
+  function peer_process(self): (integer) | (nil, Failure) return self.conn:peer_process() end
   function gone(self): boolean return self.conn:gone() end
   function wait_gone(self, limit?: integer): (true) | (nil, Failure)
     return self.conn:wait_gone(limit)

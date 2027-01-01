@@ -11,10 +11,10 @@ local Test = require("cosmic.test")
 Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Returns the data of a Twstat that changes what is given, and lets the rest stay.
-local function changing(name: string, length: integer, mode?: integer): string
+local function changing(name: string, length: integer, mode?: integer, mtime?: integer): string
   return ninep.stat({
     type = 0xffff, dev = 0xffffffff, qid = { type = 0xff, version = 0xffffffff, path = -1 }, mode = mode or 0xffffffff,
-    atime = 0xffffffff, mtime = 0xffffffff, length = length, name = name, uid = "", gid = "", muid = "",
+    atime = 0xffffffff, mtime = mtime or 0xffffffff, length = length, name = name, uid = "", gid = "", muid = "",
   })
 end
 
@@ -281,6 +281,7 @@ local function test_a_wstat_changes_a_size_or_nothing(tmp: string)
     assert(held.body == "he")
     local _ = peer:refused(ninep.Twstat, { 1, changing("other", 2) })
     local _ = peer:refused(ninep.Twstat, { 1, changing("", -1, 0x1ff) })
+    local _ = peer:refused(ninep.Twstat, { 1, changing("", -1, nil, 5) })
     local _ = peer:refused(ninep.Twstat, { 1, "short" })
     peer:open(2, 0, "body")
     local _ = peer:refused(ninep.Twstat, { 2, changing("", 2) })

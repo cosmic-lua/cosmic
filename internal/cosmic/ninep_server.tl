@@ -32,6 +32,9 @@ local EPERM <const>, ENOENT <const>, EINTR <const>, EIO <const>, EBADF <const>, 
 --- its next directory of programs at them alone.
 local NOT_THERE <const> = "file does not exist"
 
+--- What a plain client is told that wants a file to go with its close.
+local NO_ORCLOSE <const> = "a file is not removed by its close here"
+
 --- From this many bytes on, the data of a read is written by itself. Shorter data is joined with what is sent beside it: one
 --- more write costs more than the copy.
 local LONG <const> = 1 << 16
@@ -68,6 +71,8 @@ local record Lane
   --- The numbers of both files on a disk, where the fid stays with its file as that is moved; nil for any other tree.
   mut id?: integer
   mut root_id?: integer
+  --- Whether its last walk ended at a link.
+  mut is_link: boolean
   --- The files for the user that its attach named; nil before that.
   mut tree?: Tree
   --- The name of that user.
@@ -301,13 +306,18 @@ local class Session
       return
     end
     local qids: mut {ninep.Qid} = {}
-    local id = from.id
+    local id, is_link = from.id, from.is_link
     for _, name in ipairs(message.names) do
       -- A file that was moved out of the root has no directory above it here.
       local top = name == ".." and not lies_below(path, from.root)
       local step = if top then path else stepped(path, name) end
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
-      if step ~= nil then look, why, errno = tree:look(step) end
+      if step ~= nil and is_link and name ~= ".." then
+        -- The client follows a link by itself.
+        why, errno = sys.errno_message(sys.ENOENT), sys.ENOENT
+      elseif step ~= nil then
+        look, why, errno = tree:look(step)
+      end
       if look == nil then
         -- The names that are there say how far it came. A client that hears words hears why instead, but where nothing is
         -- there: then the names tell it if the directory is, also where there are none.
@@ -319,10 +329,10 @@ local class Session
         return
       end
       local qid = self:qid_of(step!, look)
-      qids[#qids + 1], path, id = qid, step!, look.id
+      qids[#qids + 1], path, id, is_link = qid, step!, look.id, look.kind == "link"
     end
     lane.path, lane.root, lane.tree, lane.user = path, from.root, tree, from.user
-    lane.id, lane.root_id = id, from.root_id
+    lane.id, lane.root_id, lane.is_link = id, from.root_id, is_link
     self:say(ninep.walked(message.tag, qids))
   end
 
@@ -350,7 +360,7 @@ local class Session
       return
     end
     lane.path, lane.root, lane.tree, lane.user = path, path, tree, user
-    lane.id, lane.root_id = look.id, look.id
+    lane.id, lane.root_id, lane.is_link = look.id, look.id, false
     local qid = self:qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
@@ -442,7 +452,7 @@ local class Session
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
       KINDS[look.kind]! | look.mode, sys.geteuid(), sys.getegid(),
       if look.nameless == true then 0 elseif look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
-      seconds, ns, seconds, ns, changed // 1000000000, changed % 1000000000, 0, 0, if look.steady then ninep.STEADY else 0 end, 0,
+      seconds, ns, seconds, ns, changed // 1000000000, changed % 1000000000, 0, 0, if look.on_disk == true then ninep.ON_DISK elseif look.steady then ninep.STEADY else 0 end, 0,
     })
   end
 
@@ -454,7 +464,7 @@ local class Session
       self:refuse(message.tag, EBADF)
       return
     elseif (mode & ninep.ORCLOSE) ~= 0 then
-      self:refuse(message.tag, EOPNOTSUPP, "a file is not removed by its close here")
+      self:refuse(message.tag, EOPNOTSUPP, NO_ORCLOSE)
       return
     end
     local writes, empties = access == 1 or access == 2, (mode & ninep.OTRUNC) ~= 0
@@ -476,25 +486,64 @@ local class Session
     }, message)
   end
 
-  --- Makes a directory in the one of `lane`, which then stands for it, open. No other file is made.
+  --- Makes a file or a directory in the directory of `lane`, which then stands for it, open. Only a disk has files made. Its
+  --- bits are masked by those of the directory as open(5) of Plan 9 says: the read and write bits of a file, all of a directory.
   function create(self, lane: Lane, tree: Tree, path: string, message: Message)
-    local name, tag = message:str(2), message.tag
+    local name, tag, disk = message:str(2), message.tag, tree.disk
+    local bits, mode = message:int(3), message:int(4)
+    local is_dir, access = (bits & ninep.DMDIR) ~= 0, mode & 3
     if lane.open ~= nil then
       self:refuse(tag, EBADF)
-    elseif not FileTree.is_name(name) or ((message:int(3) & ninep.DMDIR) ~= 0 and message:int(4) ~= 0) then
+      return
+    elseif not FileTree.is_name(name) or (is_dir and mode ~= 0) then
       self:refuse(tag, EINVAL)
-    elseif (message:int(3) & ninep.DMDIR) == 0 then
+      return
+    elseif not is_dir and disk == nil then
       self:refuse(tag, EOPNOTSUPP, "no file is made here")
-    else
-      local at = stepped(path, name)!
-      local done, why, errno = tree:make(at)
-      if not done then
+      return
+    elseif (mode & ninep.ORCLOSE) ~= 0 then
+      self:refuse(tag, EOPNOTSUPP, NO_ORCLOSE)
+      return
+    elseif (bits & ~(ninep.DMDIR | 0x1ff)) ~= 0 then
+      self:refuse(tag, EOPNOTSUPP, "a file is made with permission bits alone here")
+      return
+    end
+    local at = stepped(path, name)!
+    local permits = bits & 0x1ff
+    if disk ~= nil then
+      local look, look_why, look_errno = disk:look(path)
+      if look == nil then
+        self:failed(tag, look_why, look_errno)
+        return
+      end
+      local given = if is_dir then 0x1ff else 0x1b6 end
+      permits = permits & (~given | look.mode)
+    end
+    local how: FileTree.How = {
+      reads = is_dir or access ~= 1, writes = not is_dir and (access == 1 or access == 2), appends = false, empties = false,
+    }
+    if disk ~= nil and not is_dir then
+      -- A file that is there is refused: a client empties that one by an open.
+      local open, why, errno = disk:create(at, how, permits, true)
+      if open == nil then
         self:failed(tag, why, errno)
         return
       end
-      self:opens(lane, tree, at, { reads = true, writes = false, appends = false, empties = false }, message)
-      if lane.open ~= nil then lane.path = at end
+      self:opened(lane, at, open, how, message)
+    else
+      local done, why, errno: boolean, string?, integer? = true, nil, nil
+      if disk ~= nil then
+        done, why, errno = disk:make_directory(at, permits)
+      else
+        done, why, errno = tree:make(at)
+      end
+      if not done then
+        self:failed(tag, why!, errno!)
+        return
+      end
+      self:opens(lane, tree, at, how, message)
     end
+    if lane.open ~= nil then lane.path = at end
   end
 
   --- Removes the file of `lane`. The fid goes even if the file stays.
@@ -530,7 +579,8 @@ local class Session
     self:reply(ninep.Rstat, message.tag, { stat_of(name, qid, look, lane.user) })
   end
 
-  --- Gives the file of `lane` a new name or size. One that changes neither has the program take what was written.
+  --- Gives the file of `lane` a new name or size, or, on a disk, new permission bits and a time. One that changes none has the
+  --- program take what was written.
   function wstat(self, lane: Lane, tree: Tree, path: string, message: Message)
     local tag = message.tag
     local stats = ninep.stats(message:str(2))
@@ -543,13 +593,40 @@ local class Session
     local name, length = stat.name, stat.length
     local renames = name ~= "" and name ~= (if path == lane.root then "/" else FileTree.name_of(path) end)
     local stays = stat.type == 0xffff and stat.dev == 0xffffffff and stat.qid.type == 0xff and
-      stat.qid.version == 0xffffffff and stat.qid.path == -1 and stat.mode == 0xffffffff and stat.atime == 0xffffffff and
-      stat.mtime == 0xffffffff and stat.uid == "" and stat.gid == "" and stat.muid == ""
+      stat.qid.version == 0xffffffff and stat.qid.path == -1 and stat.atime == 0xffffffff and stat.uid == "" and
+      stat.gid == "" and stat.muid == ""
+    local disk = tree.disk
+    local mode = if stat.mode ~= 0xffffffff then stat.mode else nil end
+    local modified = if stat.mtime ~= 0xffffffff then FileTree.time(stat.mtime, 0) else nil end
+    local sets = mode ~= nil or modified ~= nil
     local done, why, errno: boolean, string?, integer? = true, nil, nil
-    if not stays or (renames and length ~= -1) then
+    if not stays or (sets and disk == nil) or (renames and length ~= -1) or (sets and (renames or length ~= -1)) then
       -- All changes of a Twstat are made, or none.
-      self:refuse(tag, EOPNOTSUPP, "only the name or the size of a file can change, one at a time")
+      self:refuse(tag, EOPNOTSUPP, if disk == nil then "only the name or the size of a file can change, one at a time"
+        else "only the name, the size, or the mode and the time of a file can change, one of these at a time" end)
       return
+    elseif sets and disk ~= nil then
+      if mode ~= nil then
+        local look, look_why, look_errno: FileTree.Look?, string?, integer? = nil, nil, nil
+        if open ~= nil then
+          look, look_why, look_errno = open:look()
+        else
+          look, look_why, look_errno = disk:look(path)
+        end
+        if look == nil then
+          self:failed(tag, look_why!, look_errno!)
+          return
+        elseif (mode & ~0x1ff) ~= (if look.kind == "dir" then ninep.DMDIR else 0 end) then
+          self:refuse(tag, EOPNOTSUPP, "only the permission bits of a mode can change")
+          return
+        end
+      end
+      local bits = if mode ~= nil then mode & 0x1ff else nil end
+      if open ~= nil and open.set ~= nil then
+        done, why, errno = open:set(bits, modified)
+      else
+        done, why, errno = disk:set(path, bits, modified)
+      end
     elseif renames then
       local located, located_why, located_errno = self:locate(lane)
       if not located then
@@ -1164,7 +1241,7 @@ local class Session
         self:refuse(message.tag, EBADF)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, seen = -1, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, is_link = false, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, seen = -1, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }

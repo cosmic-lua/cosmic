@@ -130,6 +130,7 @@ local record ninep
   STORE_KEPT: integer
   GETATTR_BASIC: integer
   STEADY: integer
+  ON_DISK: integer
   BEGINNING: integer
   LOCK_SHARED: integer
   LOCK_EXCLUSIVE: integer
@@ -341,6 +342,8 @@ ninep.STORE_KEPT = 0x1
 --- What a server of the version [`ninep.WORDED`] has as the field `gen` of an Rgetattr for a file that, once it is open,
 --- changes only by who has it open. GETATTR_BASIC does not hold `gen`, so that another client passes it over.
 ninep.STEADY = 1
+--- The same field for a file or directory of a disk ([`FileTree.Look`]).
+ninep.ON_DISK = 2
 --- The offset of a Tread that asks a server of the version [`ninep.WORDED`] for the beginning of a steady file. The server
 --- refuses this read for any other file, so it takes no event and waits for nothing. A client can therefore send it with
 --- the open, before it knows if the file is steady.
