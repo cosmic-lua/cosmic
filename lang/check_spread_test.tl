@@ -227,7 +227,7 @@ local function test_a_map_spread_takes_more_items_than_lua_has_locals()
     items[i] = "k" .. tostring(i) .. " = " .. tostring(i) .. ", [\"x\" .. tostring(" .. tostring(i) .. ")] = 0"
   end
   prints("local m: {string: integer} = { k1 = 0, z = 5 }\nlocal c: {string: integer} = { ...m, " .. table.concat(items, ", ") ..
-    " }\nprint(c[\"k1\"], c[\"k230\"], c[\"x9\"], c[\"z\"], m[\"k1\"])\n", "1\t230\t0\t5\t0", "")
+      " }\nprint(c[\"k1\"], c[\"k230\"], c[\"x9\"], c[\"z\"], m[\"k1\"])\n", "1\t230\t0\t5\t0", "")
 end
 
 local function test_the_entries_of_a_map_are_copied_and_the_items_after_them_win()
