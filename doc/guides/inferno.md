@@ -69,7 +69,8 @@ twice echo hi
 ## names of directories
 
 `bind OLD NEW` has a directory at a second name, `mount ADDRESS PATH` has
-the files that a program serves, and `unmount PATH` takes what is mounted
+the files that a program serves (`mount ADDRESS PATH PART` has one
+directory of them), and `unmount PATH` takes what is mounted
 at a path. A bind on `/` makes a new root. They are
 those of [`cosmic sh`](shell.md). After `pctl forkns`, an `@{}` changes
 names and its directory for itself alone:

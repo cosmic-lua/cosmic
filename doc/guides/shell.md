@@ -91,12 +91,13 @@ mount wss://notes.example.com/files /n/far
 cat /n/far/today
 ```
 
-A third word names a directory there, which is then all that the mount
-has. The shell connects at the first use of a file, so a wrong address
-fails there and not at the `mount`.
+`mount ADDRESS PATH PART` has only the directory `PART` of those files,
+such as `mount notes.sock /n/2027 years/2027`. The shell connects at the
+first use of a file, so a wrong address fails then and not at the
+`mount`. A `bind` of a directory in a mount is such a use.
 
-The directories above `NEW` and `PATH` need not be there, and what was
-mounted there is taken away. With a bind on `/`, a
+The directories above `NEW` and `PATH` need not be there. A bind or a
+mount takes the place of what was mounted at `NEW` or `PATH`. With a bind on `/`, a
 path finds only what is in the new root. `PATH` stays as it was, so a
 program is found only if its directory is there too. `/env` stays in the
 shell. What the shell has open stays open.

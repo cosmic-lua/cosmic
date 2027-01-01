@@ -4,7 +4,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
 local Environment = require("internal.shell.environment")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local Flow = require("internal.shell.flow")
 local Format = require("internal.shell.format")
@@ -587,11 +587,24 @@ local function cd(shell: Shell, command: Command): integer
   return 0
 end
 
---- Gives `shell` the mounts `names`. If its directory is not there any more, it is in the root.
-local function rename(shell: Shell, names: Environment.Names)
+--- Ends the command if `errno` says that it was stopped while the program that serves a directory had not answered.
+local function heed(errno: integer, why: string)
+  if errno == sys.EINTR then Flow.give_up(Failure.of_errno(errno, why)) end
+end
+
+--- Gives `shell` the mounts `names`. If its directory is not there any more, it is in the root. A directory whose server does not
+--- answer stays its directory. If `new` is given, a mount was just made there: a shell in that directory stays, and the server is
+--- not asked.
+local function rename(shell: Shell, names: Environment.Names, new?: string)
   shell.names = names
-  local there, _ = Fs.stat(shell:place(shell.cwd))
-  if there ~= nil and there.kind == "dir" then return end
+  if shell.cwd == new then return end
+  local there, why, errno = sys.stat(shell:place(shell.cwd))
+  if there == nil then
+    heed(errno, why)
+    if errno ~= sys.ENOENT and errno ~= sys.ENOTDIR then return end
+  elseif there.kind == "dir" then
+    return
+  end
   shell.cwd = "/"
   shell:export("PWD", "/")
 end
@@ -601,8 +614,11 @@ local function bind(shell: Shell, command: Command): integer
   local old, new = options.words[1], options.words[2]
   if old == nil or new == nil or #options.words > 2 then command:misused("bind OLD NEW") end
   local names = volume_calls.copy_names(shell.names)
-  local done, why = volume_calls.bind(shell:place(old), normal(shell:whole(new)), names)
-  if not done then command:stop(old .. " at " .. new .. ": " .. why) end
+  local done, why, errno = volume_calls.bind(shell:place(old), normal(shell:whole(new)), names)
+  if not done then
+    heed(errno, why)
+    command:stop(old .. " at " .. new .. ": " .. why)
+  end
   rename(shell, names)
   return 0
 end
@@ -616,7 +632,7 @@ local function mount(shell: Shell, command: Command): integer
   end
   for name in (part or ""):gmatch("[^/]+") do
     if not FileTree.is_name(name) then
-      command:stop(part! .. ": `" .. name .. "` is no name in a part")
+      command:stop(part! .. ": `" .. name .. "` cannot be a name in a part")
     end
   end
   -- A part that is empty by mistake must not be the whole.
@@ -629,9 +645,13 @@ local function mount(shell: Shell, command: Command): integer
     address = { kind = "unix", path = Mounts.first_name(shell:place(from)) }
   end
   local names = volume_calls.copy_names(shell.names)
-  local done, why = volume_calls.mount_over(served_files.away(address, 0, part), normal(shell:whole(to)), names)
-  if not done then command:stop(from .. " at " .. to .. ": " .. why) end
-  rename(shell, names)
+  local at = normal(shell:whole(to))
+  local done, why, errno = volume_calls.mount_over(served_files.away(address, 0, part), at, names)
+  if not done then
+    heed(errno, why)
+    command:stop(from .. " at " .. to .. ": " .. why)
+  end
+  rename(shell, names, at)
   return 0
 end
 

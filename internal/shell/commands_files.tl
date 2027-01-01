@@ -159,13 +159,13 @@ local function ls(command: Command): integer
   local zone = When.zone(command.host:get("TZ"))
   local now = Clock.now_ns()
 
-  local function stat(name: string, named: boolean): sys.Stat?
+  local function stat(name: string, named: boolean): (sys.Stat) | (nil, string, integer)
     local follow = options:has("L") or (named and not long and not options:has("d") and not options:has("F")) or (named and options:has("H"))
     if follow then
       local found = command:stat(name)
       if found ~= nil then return found end
     end
-    return command:stat(name, true)
+    return command:look(name, true)
   end
 
   local function ordered(list: mut {Listed})
@@ -289,20 +289,20 @@ local function ls(command: Command): integer
     local list: mut {Listed} = {}
     if options:has("a") then
       for _, one in ipairs({ ".", ".." }) do
-        local at = stat(command:join(name, one), false)
+        local at, _, _ = stat(command:join(name, one), false)
         if at ~= nil then list[#list + 1] = { name = one, at = at } end
       end
     end
     local total = 0
     for _, one in ipairs(names) do
       if hidden or one:sub(1, 1) ~= "." then
-        local at = stat(command:join(name, one), false)
+        local at, why, errno = stat(command:join(name, one), false)
         if at ~= nil then
           list[#list + 1] = { name = one, at = at }
           total = total + ((at.size + 4095) // 4096) * 4
-        else
-          -- A mount whose server does not answer, for one.
-          command:fail(command:missing(command:join(name, one), true))
+        elseif errno ~= sys.ENOENT then
+          -- A mount whose server does not answer, for one. A file can also have gone since.
+          command:fail(command:join(name, one) .. ": " .. why)
         end
       end
     end
@@ -324,9 +324,9 @@ local function ls(command: Command): integer
   local files: mut {Listed} = {}
   local dirs: mut {Listed} = {}
   for _, name in ipairs(names) do
-    local at = stat(name, true)
+    local at, why = stat(name, true)
     if at == nil then
-      command:fail(command:missing(name, true))
+      command:fail(name .. ": " .. why)
     elseif at.kind == "dir" and not options:has("d") then
       dirs[#dirs + 1] = { name = name, at = at }
     else
@@ -432,9 +432,9 @@ end
 local function copy(command: Command, from: string, to: string, how: Copying, within: {sys.Stat}): boolean
   Flow.breathe()
   how.copied = false
-  local at = command:stat(from, how.links)
+  local at, lost = command:look(from, how.links)
   if at == nil then
-    command:fail(command:missing(from, how.links))
+    command:fail(from .. ": " .. lost)
     return false
   end
   local there = command:stat(to)
@@ -623,10 +623,10 @@ end
 
 --- Returns whether `mv` moves `from` to `to`, by its options and the answer of the person.
 local function moves(command: Command, from: string, to: string, options: Options): boolean
-  local at = command:stat(from, true)
+  local at, why = command:look(from, true)
   local there = command:stat(to, true)
   if at == nil then
-    command:fail(command:missing(from, true))
+    command:fail(from .. ": " .. why)
     return false
   end
   if there == nil then return true end
@@ -754,9 +754,9 @@ local function rm(command: Command): integer
     elseif path:find("^/+$") ~= nil then
       command:fail("cannot remove `/`")
     else
-      local at = command:stat(name, true)
+      local at, why = command:look(name, true)
       if at == nil then
-        if not forced then command:fail(command:missing(name, true)) end
+        if not forced then command:fail(name .. ": " .. why) end
       elseif at.kind == "dir" and not tree and not options:has("d") then
         command:fail("`" .. name .. "` is a directory; use -r to remove directories")
       else
@@ -839,8 +839,8 @@ local function touch(command: Command): integer
   end
   local atime, mtime = at, at
   if like ~= nil then
-    local found = command:stat(like)
-    if found == nil then command:stop(command:missing(like)) end
+    local found, why = command:look(like)
+    if found == nil then command:stop(like .. ": " .. why) end
     atime, mtime = When.of(found, "a"), When.of(found, "m")
   end
   local all = options:has("a") == options:has("m")
@@ -918,9 +918,9 @@ end
 
 --- Does `each` to every file at and under `name`, a directory after what is in it.
 local function under(command: Command, name: string, each: function(string, sys.Stat))
-  local at = command:stat(name, true)
+  local at, why = command:look(name, true)
   if at == nil then
-    command:fail(command:missing(name, true))
+    command:fail(name .. ": " .. why)
     return
   end
   if at.kind == "dir" then
@@ -964,9 +964,9 @@ local function chmod(command: Command): integer
     end
   end
   for _, name in ipairs(args) do
-    local at = command:stat(name)
+    local at, why = command:look(name)
     if at == nil then
-      command:fail(command:missing(name))
+      command:fail(name .. ": " .. why)
     elseif tree then
       under(command, name, change)
     else
@@ -1006,9 +1006,9 @@ local function owner(only_group: boolean): function(Command): integer
       command:did(name, ok, why)
     end
     for _, name in ipairs(words) do
-      local at = command:stat(name, true)
+      local at, why = command:look(name, true)
       if at == nil then
-        command:fail(command:missing(name, true))
+        command:fail(name .. ": " .. why)
       elseif options:has("R") then
         under(command, name, change)
       else
@@ -1029,9 +1029,9 @@ local function stat(command: Command): integer
     return When.format(seconds * 1000000000 + ns, "%Y-%m-%d %H:%M:%S.%N %z", zone)
   end
   for _, name in ipairs(options.words) do
-    local at = command:stat(name, not options:has("L"))
+    local at, why = command:look(name, not options:has("L"))
     if at == nil then
-      command:fail(command:missing(name, not options:has("L")))
+      command:fail(name .. ": " .. why)
     else
       local shown = name
       if at.kind == "link" then
@@ -1241,9 +1241,9 @@ local function du(command: Command): integer
     return tostring((size + unit - 1) // unit)
   end
   local function measure(name: string, depth: integer): integer
-    local at = command:stat(name, true)
+    local at, why = command:look(name, true)
     if at == nil then
-      command:fail(command:missing(name, true))
+      command:fail(name .. ": " .. why)
       return 0
     end
     if at.nlink > 1 and at.kind ~= "dir" then

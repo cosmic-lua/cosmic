@@ -221,9 +221,9 @@ end
 
 --- Everything at and under `name`, itself first.
 local function under(command: Command, name: string, skip: function(string): boolean, each: function(string, sys.Stat))
-  local at = command:stat(name, true)
+  local at, why = command:look(name, true)
   if at == nil then
-    command:fail(command:missing(name, true))
+    command:fail(name .. ": " .. why)
     return
   end
   if skip(name) then return end
@@ -469,9 +469,9 @@ local function zip(command: Command): integer
     if options:has("r") then
       under(command, name, skip, one)
     else
-      local at = command:stat(name, true)
+      local at, why = command:look(name, true)
       if at == nil then
-        command:fail(command:missing(name, true))
+        command:fail(name .. ": " .. why)
       elseif not skip(name) then
         one(name, at)
       end

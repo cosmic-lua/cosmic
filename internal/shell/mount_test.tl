@@ -87,10 +87,11 @@ local function test_what_mount_refuses(tmp: string)
   Poll.run(function()
     same(sh(tmp, "mount https://example.com/files /n"),
       "mount: https://example.com/files: an address is a URL with ws:// or wss://, or the path of a service's socket\n1")
-    same(sh(tmp, "mount s n ''; mount s n a/../b"), "mount: the part is empty\nmount: a/../b: `..` is no name in a part\n1")
+    same(sh(tmp, "mount s n ''; mount s n a/../b"), "mount: the part is empty\nmount: a/../b: `..` cannot be a name in a part\n1")
     same(sh(tmp, "mount s 2> /dev/null"), "2")
     assert(Fs.write(tmp .. "/f", ""))
     same(sh(tmp, "mount s f/n"), "mount: s at f/n: Not a directory\n1")
+    same(sh(tmp, "mkdir d; cd d; mount ../s .; echo $?; pwd; bind " .. tmp .. " /t; pwd; unmount .; pwd"), "0\n" .. tmp .. "/d\n" .. tmp .. "/d\n" .. tmp .. "/d\n0")
     -- Nobody is asked until a file is used.
     same(sh(tmp, "mount s n/s; ls n"), "ls: n/s: the program that serves these files has ended\n1")
     same(sh(tmp, "mount s n && ls n; cat n/car; stat n/car"), "ls: n: the program that serves these files has ended\ncat: n/car: Connection refused\n" ..

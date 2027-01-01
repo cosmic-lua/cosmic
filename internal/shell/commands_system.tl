@@ -73,8 +73,8 @@ local function date(command: Command): integer
     if parsed == nil then command:stop(why.message) end
     ns = parsed
   elseif file ~= nil then
-    local at = command:stat(file)
-    if at == nil then command:stop(command:missing(file)) end
+    local at, why = command:look(file)
+    if at == nil then command:stop(file .. ": " .. why) end
     ns = When.of(at, "m")
   end
   local iso = options.values["I"]
