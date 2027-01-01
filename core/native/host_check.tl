@@ -278,17 +278,21 @@ local function main(words: {string}): integer
           "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" } } } }),
         after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
           prints = "by the agent\nexit 0\n", input = asked({ { id = "cat", start = { words = { "sh", "-c", "cat work/made.txt" } } } }) } },
-      -- An app's machine, whose first program adds a key and spends it. Then the app deletes the key, beside the machine.
-      { name = "keys", tool = true, closes = '"draw"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
+      -- An app's machine, whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
+      { name = "keys", tool = true, closes = '"gone"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
         words = { "machine", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
           "echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
             "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; said=$(cosmic agent ask --sandbox off hi 2>/dev/null); " ..
-            "{ read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; } < /dev/draw/new" },
-        prints = '{"id":"ID","draw":{"said":"done"}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
+            "{ read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
+            "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/new" },
+        prints = '{"id":"ID","draw":{"said":"done"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
-        after = { name = "keys deleted", tool = true, words = { "machine", "--encrypted", "--keys", "/tmp/keys.db" }, closes = '"done"',
-          prints = '{"id":"","hosts":[{"host":"api.a.test","proto":"header"}]}\n{"id":"1","done":true}\n{"id":"","hosts":[]}\n',
-          input = KEYS_KEY .. '{"id":"1","delete":"api.a.test"}\n' } },
+        beside = function(run: Running)
+          until_said(run, '"said"')
+          local deletes: Case = { name = "deletes", words = { "machine", "--encrypted", "--keys", "/tmp/keys.db" }, closes = '"done"',
+            input = KEYS_KEY .. '{"id":"1","delete":"api.a.test"}\n' }
+          local _ = runs(deletes, { root = run.root, said = "" }, { image = "", key = "", database = scratch .. "/tool.db" })
+        end },
       -- This program's own TLS, as the host has none.
       { name = "gets", words = { "gets", secure }, prints = "got /over by TLSv1.3\n", options = { "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" } },
     }

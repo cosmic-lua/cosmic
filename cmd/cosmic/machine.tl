@@ -202,13 +202,13 @@ local class Offered
     self.keys = keys
     local env, unproxied = keys:proxy()
     if env == nil then return nil, unproxied end
+    local tokens, unread = keys:tokens()
+    if tokens == nil then return nil, unread end
     local served, unserved = Directory.serve(FACTOTUM, keys.at)
     if served == nil then return nil, unserved end
     for name, value in pairs(env) do
       assert(sys.setenv(name, value))
     end
-    local tokens, unread = keys:tokens()
-    if tokens == nil then return nil, unread end
     -- A credential that the person set comes first.
     if (Env.get("GITHUB_TOKEN") or "") .. (Env.get("GH_TOKEN") or "") .. (Env.get("GITHUB_APP_CLIENT_ID") or "") == "" then
       for name, value in pairs(tokens) do
@@ -332,6 +332,8 @@ local function run(read: verb_spec.Read): integer
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   --- Reads the next key from standard input. It is not in a variable or an argument, which the programs of the machine can read.
   local function given_key(of: string): (string) | (nil, Failure)
+    -- On Linux another program of the same user could open the input by /proc, and take the key, as in [`Machine.host`].
+    local _, _ = sys.dumpable(0)
     local bytes, unread = Stream.read_exact(requests, KEY)
     if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
     return bytes

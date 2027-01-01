@@ -176,7 +176,7 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
 end
 
 --- The first program of a machine with a disk spends the keys of an encrypted file that the client names, and those of this
---- computer are not there. Another program of the client deletes a key while the machine runs. Another key of the file, a part of one and a file
+--- computer are not in /mnt/factotum. Another program of the client deletes a key while the machine runs. Another key of the file, a part of one and a file
 --- that is not encrypted are refused, before any program starts.
 local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
   unix_socket.skip_if_refused(tmp)

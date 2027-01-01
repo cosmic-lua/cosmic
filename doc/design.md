@@ -328,8 +328,8 @@ it, in a transaction, so that only one process renews.
 
 An app runs the same service for its machine with `--keys FILE`, on a
 database that is always encrypted, because the machine's programs may
-be able to read the file. The app writes its key to the machine's
-input, after that of the disk.
+be able to read the file. The app writes the key of the database to the
+machine's input, after the key of the disk.
 
 The client can also name services that the person signs in to
 ([`internal/cosmic/machine_sign_ins.tl`]). A program then makes the
