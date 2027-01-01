@@ -216,6 +216,8 @@ local class Shell is Environment.Variables
   --- Its mounts, once it has changed them. Nothing changes these: `bind` and `unmount` put a changed copy in their place, so a
   --- part of the shell keeps what it began with.
   mut names?: Environment.Names
+  --- Whether it takes its first mounts from a file ([`./internal/shell/namespace.tl`]), whose servers need not answer then.
+  mut beginning: boolean
   mut status: integer
   --- What each descriptor is open to, held once for each.
   mut fds: mut {integer: Flow.Open}
@@ -806,7 +808,7 @@ local class Shell is Environment.Variables
     end
     return {
       session = self.session, builtins = if own == true then self.commands else self.builtins end, commands = self.commands, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
-      options = options, args = self.args, name = self.name, cwd = self.cwd, names = self.names, status = self.status, fds = fds, traps = traps,
+      options = options, args = self.args, name = self.name, cwd = self.cwd, names = self.names, beginning = false, status = self.status, fds = fds, traps = traps,
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
       pid = if own == true then Jobs.shells + self.session.shells else self.pid end, parent = if own == true then self.pid else self.parent end,
@@ -1607,7 +1609,7 @@ function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
   end
   return {
     session = session, builtins = start.builtins, commands = start.commands, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
-    options = start.options, args = start.args, name = start.name, cwd = start.cwd, names = nil, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
+    options = start.options, args = start.args, name = start.name, cwd = start.cwd, names = nil, beginning = false, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
     locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, last = false, beside_terminal = false,
   }
