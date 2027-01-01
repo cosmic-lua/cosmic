@@ -366,7 +366,7 @@ end))
         -- A machine with a disk in this one has commands and services of its own.
         client.said["sh:2"] = ""
         client:ask({ id = "sh", start = { words = { "machine", "in.db", "sh", "-c",
-          "{ read id; echo 'exec cosmic sh -c \"ls /dev/machine\"' >&0; cat /cmd/$id/data; } <> /cmd/clone" } } })
+          "{ read id; echo 'exec [\"cosmic\",\"sh\",\"-c\",\"ls /dev/machine\"]' >&0; cat /cmd/$id/data; } <> /cmd/clone" } } })
         assert(client:status("sh") == 0 and client.said["sh:2"] == "dump\nkeys\n", client.said["sh:2"])
       end
       -- By the end of its input, or by a signal.
