@@ -47,7 +47,7 @@
 ---
 --- The first run prints a URL to sign the node in. Open it and sign in as the user the tailnet should see. The node
 --- keeps its keys in `--state`, so a later run needs no sign-in. `TS_AUTHKEY` signs it in with an auth key instead.
---- So does the auth key that you keep with `cosmic agent key controlplane.tailscale.com`, or for another control server in
+--- So does the auth key that you keep with `cosmic keys add controlplane.tailscale.com`, or for another control server in
 --- [`cosmic.factotum.srv`]. If control refuses that key, the URL is printed.
 ---
 --- One port takes three protocols:

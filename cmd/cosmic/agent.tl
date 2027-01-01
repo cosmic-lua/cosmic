@@ -116,11 +116,8 @@ local Attachment = require("cosmic.agent.attachment")
 local Image = require("cosmic.image")
 local Ip = require("cosmic.net.ip")
 local Judge = require("cosmic.agent.judge")
-local KeyWords = require("cmd.cosmic.agent_key_words")
 local Factotum = require("cosmic.factotum.srv")
 local Keys = require("cosmic.agent.keys")
-local Oauth = require("cosmic.oauth")
-local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
@@ -151,14 +148,12 @@ local Stream = require("cosmic.stream")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local Time = require("cosmic.time")
-local Terminal = require("cosmic.terminal")
 local TerminalText = require("cosmic.terminal_text")
 local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
 local bare = require("internal.build.bare")
 local logger = require("internal.build.logger")
-local RelayStart = require("internal.cosmic.relay_start")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -779,7 +774,7 @@ local record Stop
 end
 
 --- Returns the providers that have a credential or a Unix socket with their name, in selection order: those set in the
---- environment first, then those whose key `cosmic agent key` saved ([`with_kept`]).
+--- environment first, then those whose key `cosmic keys` keeps ([`with_kept`]).
 local function signed_in(r: Run): {string}
   local kept = " " .. (r.io.env(KEPT) or "") .. " "
   local out: mut {string} = {}
@@ -830,7 +825,7 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Choice.Backen
   -- With nothing named, the key of any provider would do.
   local free = (asked or chose or kept) == nil and (provider or r.io.env("COSMIC_AGENT_PROVIDER") or "") == ""
   return nil, { why = tostring(why) .. (if unsigned and free then "; or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY" else "" end) ..
-      (if unsigned then "; or keep a key with cosmic agent key" else "" end) ..
+      (if unsigned then "; or keep a key with cosmic keys add" else "" end) ..
       (if chose ~= nil then "; you chose " .. chose .. ", and cosmic agent model NAME chooses another" else "" end),
     code = if unsigned then bare.undone else bare.refused end }
 end
@@ -2781,152 +2776,6 @@ local function mark_run(r: Run, mode: string): boolean
   return true
 end
 
---- `cosmic agent key github`: signs in to GitHub by code, and keeps the sign-in with the person's keys. Uses the GitHub App
---- with client id `given`, or cosmic's own.
-local function github_key(r: Run, path: string, given?: string): integer
-  if given ~= nil and (#given < 8 or #given > 100 or given:find("[^%w.]") ~= nil) then
-    r.complain("key: --app takes the client id of a GitHub App, such as Iv23li... " ..
-        "(one of yours from https://github.com/settings/apps, with device flow enabled and write access to Contents and Pull requests)")
-    return bare.refused
-  end
-  local signed, refused = Keys.sign_in(path, function(code: string, url: string)
-    r.io.err(KeyWords.code(code) .. url .. KeyWords.WAITS)
-  end, given)
-  if signed == nil then
-    r.complain("key: " .. tostring(refused) .. "; nothing is kept")
-    return bare.undone
-  end
-  return bare.written(r.complain, r.io.out("Signed in, kept in " .. Keys.place(path) .. ". Agents push branches and open pull requests as you, " ..
-      "where the App is installed" .. (if given == nil then ": " .. Factotum.GITHUB.install else "." end) ..
-      "\nThe agent's sandboxed tools cannot read it.\n"))
-end
-
---- `cosmic agent key [provider | host]`: adds the key of a provider or a host ([`Keys`]), deletes it, or lists which keys are
---- set when no name is given.
-local function key(r: Run, got: Flags.Parsed): integer
-  local path = Factotum.path(r.io.env)
-  if path == nil then
-    r.complain("key: HOME is not set")
-    return bare.undone
-  end
-  local provider = got.words[1]
-  if provider == nil then
-    if got.set["--clear"] == true then
-      r.complain("key: --clear needs one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github, or a host")
-      return bare.refused
-    end
-    local kept, why = Keys.listed(path)
-    if kept == nil then
-      r.complain("key: " .. tostring(why))
-      return bare.undone
-    end
-    local place = Keys.place(path)
-    local named: mut {string: boolean} = {}
-    for name, host in pairs(Keys.HOSTS) do
-      named[host] = name ~= Keys.GITHUB or kept[host] ~= "header"
-    end
-    local others: mut {string} = {}
-    for host in pairs(kept) do
-      if named[host] ~= true then others[#others + 1] = host end
-    end
-    table.sort(others)
-    local lines: mut {string} = {}
-    for _, name in ipairs(Keys.PROVIDERS) do
-      local variable = assert(Keys.VARIABLES[name])
-      lines[#lines + 1] = KeyWords.row(name, if (r.io.env(variable) or "") ~= "" then "set by " .. variable
-        elseif kept[Keys.HOSTS[name]!] ~= nil then "kept in " .. place else "" end)
-    end
-    lines[#lines + 1] = KeyWords.row(Keys.GITHUB, if (r.io.env("GITHUB_TOKEN") or "") ~= "" and r.io.env("GITHUB_TOKEN") ~= Factotum.GITHUB.value then "set by GITHUB_TOKEN"
-      elseif (r.io.env("GITHUB_APP_CLIENT_ID") or "") ~= "" then "set by GITHUB_APP_CLIENT_ID"
-      elseif kept[Keys.HOSTS["github"]!] == "oauth" then "signed in, kept in " .. place else "" end)
-    for _, host in ipairs(others) do
-      lines[#lines + 1] = KeyWords.row(host, "kept in " .. place)
-    end
-    return bare.written(r.complain, r.io.out(table.concat(lines)))
-  end
-  local host = Keys.HOSTS[provider] or (if provider:find(".", 1, true) ~= nil then provider else nil end)
-  if host ~= nil and Keys.HOSTS[provider] == nil then
-    local name, unnamed = Factotum.name_of(host)
-    if name == nil then
-      r.complain("key: " .. tostring(unnamed))
-      return bare.refused
-    end
-    host = name
-  end
-  if host ~= nil and #got.words == 1 and got.set["--clear"] ~= true then
-    local kept, why = Keys.listed(path)
-    if kept == nil then
-      r.complain("key: " .. tostring(why))
-      return bare.undone
-    end
-    if kept[host] ~= nil then
-      r.complain(KeyWords.there(provider))
-      return bare.undone
-    end
-  end
-  if provider == Keys.GITHUB and #got.words == 1 and got.set["--clear"] ~= true then
-    return github_key(r, path, got.values["--app"])
-  end
-  if got.values["--app"] ~= nil then
-    r.complain("key: --app is only for `key github`")
-    return bare.refused
-  end
-  if host == nil or #got.words > 1 then
-    r.complain(KeyWords.WANTS)
-    return bare.refused
-  end
-  local given: string? = nil
-  if got.set["--clear"] ~= true then
-    -- Only OpenRouter exchanges a sign-in code for a key.
-    local pkce: Oauth.Pkce? = nil
-    if r.io.tty() then
-      if provider == "openrouter" then
-        local made, why = Oauth.pkce()
-        if made == nil then
-          r.complain("key: " .. tostring(why))
-          return bare.undone
-        end
-        pkce = made
-      end
-      local url = if pkce ~= nil then OpenRouterSignIn.url(pkce.challenge, "cosmic agent") else nil end
-      given = Terminal.secret(KeyWords.question(provider, url) .. " ")
-    else
-      given = r.io.read_line("")
-    end
-    if given == nil then
-      r.complain(KeyWords.NONE_GIVEN)
-      return bare.undone
-    end
-    local trimmed = String.trim(given)
-    if pkce ~= nil and trimmed ~= "" then
-      local traded, why = OpenRouterSignIn.key(trimmed, pkce.verifier, { timeout_ns = Clock.seconds(30) })
-      if traded == nil then
-        r.complain(KeyWords.refused(tostring(why)))
-        return bare.undone
-      end
-      trimmed = traded
-    end
-    given = trimmed
-    local unfit = if Keys.HOSTS[provider] == nil then RelayStart.secret_problem(trimmed) else "" end
-    local fault = if Keys.HOSTS[provider] ~= nil then Keys.fault(provider, trimmed) elseif unfit ~= "" then "it is " .. unfit else nil end
-    if fault ~= nil then
-      r.complain(KeyWords.refused(fault))
-      return bare.undone
-    end
-  end
-  local function changes(): (true) | (nil, Failure)
-    if given == nil then return Keys.delete(path, host) end
-    return Keys.add(path, host, given)
-  end
-  local kept, why = changes()
-  if kept == nil then
-    r.complain("key: " .. tostring(why))
-    return bare.undone
-  end
-  local said = if given == nil then KeyWords.FORGOTTEN else KeyWords.kept(provider, Keys.place(path)) end
-  return bare.written(r.complain, r.io.out(said))
-end
-
 --- Returns OpenRouter's models ([`OpenRouter.models`]), or nil and a reason if they cannot be read.
 local function openrouter_models(r: Run): {string}?, string
   local why = "the list could not be read"
@@ -2986,7 +2835,7 @@ local function model(r: Run, got: Flags.Parsed): integer
   end
   local signed = signed_in(r)
   if #signed == 0 and Models.PROGRAMS[Choice.provider(name or r.io.env(CHOSEN) or "") or ""] == nil then
-    r.complain("model: no provider key is set; run cosmic agent key to add one")
+    r.complain("model: no provider key is set; run cosmic keys add NAME to add one")
     return bare.undone
   end
   local on, stop: Choice.Backend?, Stop? = nil, nil
@@ -3095,10 +2944,10 @@ end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   ask = ask, chat = chat, resume = resume, rpc = rpc, serve = serve, sessions = sessions, show = show, prompt = prompt, policy = policy,
-  worker = worker, outgoing = outgoing, key = key, model = model,
+  worker = worker, outgoing = outgoing, model = model,
 }
 
---- Returns `io` with `env` supplying the keys saved by `cosmic agent key` for any provider without a credential in
+--- Returns `io` with `env` supplying the keys that `cosmic keys` keeps for any provider without a credential in
 --- `io.env`. They are not added to the process environment, so child processes do not inherit them, even under
 --- `--sandbox off`.
 local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
@@ -3141,7 +2990,7 @@ local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
     asked = true
     local got, refused = Keys.github(path)
     if got == nil or got == false then
-      complain((if got == nil then tostring(refused) else "the sign-in to GitHub has ended" end) .. "; this run goes on without GitHub (cosmic agent key github --clear, then cosmic agent key github signs in again)")
+      complain((if got == nil then tostring(refused) else "the sign-in to GitHub has ended" end) .. "; this run goes on without GitHub (cosmic keys delete github, then cosmic keys add github signs in again)")
     end
     token = if got == nil or got == false then nil else got end
     return token
