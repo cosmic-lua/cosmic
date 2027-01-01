@@ -1,13 +1,19 @@
---- `cosmic agent serve`: serves the Claude Code of this computer as files ([`cosmic.agent.claude_code.srv`]), and with `--port`
---- offers them on the tailnet for as long as it runs.
+--- `cosmic agent serve`: serves the Claude Code of this computer ([`cosmic.agent.claude_code.srv`]) or the conversations of
+--- `cosmic agent` ([`cosmic.agent.srv`]) as files, and with `--port` offers them on the tailnet for as long as it runs.
 
+local type Agent = require("cosmic.agent")
 local ClaudeService = require("cosmic.agent.claude_code.srv")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
+local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
+local Files = require("cosmic.agent.srv")
+local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
 local Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
+local type Sqlite = require("cosmic.sqlite")
 local Tailscale = require("cosmic.tailscale")
 
 --- See the module's comment.
@@ -26,10 +32,56 @@ local record AgentServe
     --- The time between two looks at the tailnet, in nanoseconds.
     every: integer
   end
+
+  --- What [`AgentServe.conversations`] takes.
+  record Conversations
+    --- The database of the sessions ([`Sessions.open`]).
+    db: Sqlite.Handle
+    --- The folder of a conversation that names none.
+    cwd: string
+    --- As [`Files.Options.api`].
+    api: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+    --- As [`Files.Options.hold`].
+    hold: function(id: string): (function()) | (nil, Failure)
+  end
 end
 
---- The name of the service, which [`ClaudeService.run`] listens at.
-local NAME <const> = "claude"
+--- The folder with the services of this computer, as the programs of `cosmic machine` have it.
+local SERVICES <const> = "/n"
+
+--- The name of the service with the conversations.
+local CONVERSATIONS <const> = "agent"
+
+--- Returns the folder with the files of the agent service `name` of this computer.
+local function service_at(name: string): (string) | (nil, Failure)
+  local folder <const> = SERVICES .. "/" .. name
+  if name == CONVERSATIONS or Fs.stat(folder) == nil then
+    return nil, Failure.new("this computer serves no agent " .. name .. " now. `cosmic agent serve` serves claude")
+  end
+  return folder
+end
+
+--- Serves the conversations of `given` at the socket of the service `agent`, until a signal comes. An agent service of this
+--- computer, such as `claude`, answers them too while it runs.
+function AgentServe.conversations(given: AgentServe.Conversations): (true) | (nil, Failure)
+  local sockets, why = Service.sockets()
+  if sockets == nil then return nil, why end
+  local mounted, unmounted = Directory.mount_services(SERVICES, sockets)
+  if mounted == nil then return nil, unmounted end
+  local _unmounts <close> = Defer.new(function() mounted:close() end)
+  local set: Files.Set? = nil
+  return Service.run(CONVERSATIONS, function(): (Service.At) | (nil, Failure)
+    local made, unmade = Files.open({ db = given.db, cwd = given.cwd,
+      service = service_at,
+      api = given.api, hold = given.hold })
+    if made == nil then return nil, unmade end
+    set = made
+    return made.at
+  end, function()
+    local made = set
+    if made ~= nil then made:close() end
+  end)
+end
 
 --- Keeps `kept` offered by `offers`, until the task is cancelled. tailscaled can start later than this program, leave the
 --- tailnet, or join another one with other addresses: this then makes the offer again. It tells each trouble once.
@@ -75,9 +127,10 @@ function AgentServe.keep(connect: AgentServe.Connect, offers: Offers, kept: Agen
   end
 end
 
---- Serves Claude Code until a signal comes, and offers it at `port` of the tailnet if that is not nil. `say` gets each news, a
---- line without its end. Returns nil and a Failure if the service cannot listen.
-function AgentServe.run(port: integer?, say: function(line: string)): (true) | (nil, Failure)
+--- Serves Claude Code until a signal comes, or `conversations` if that is not nil, and offers it at `port` of the tailnet if
+--- that is not nil. `say` gets each news, a line without its end. Returns nil and a Failure if the service cannot listen.
+function AgentServe.run(port: integer?, conversations: AgentServe.Conversations?, say: function(line: string)): (true) | (nil, Failure)
+  local name = if conversations ~= nil then CONVERSATIONS else "claude" end
   local sockets, why = Service.sockets()
   if sockets == nil then return nil, why end
   local done, undone: true?, Failure? = nil, nil
@@ -88,10 +141,14 @@ function AgentServe.run(port: integer?, say: function(line: string)): (true) | (
       keeper = Poll.spawn(function()
         -- A service that cannot listen mostly ends this before there is an offer.
         if Clock.sleep(Clock.ms(100)) == nil then return end
-        AgentServe.keep(Tailscale.connect, offers, { name = NAME, port = port, say = say, every = Clock.seconds(5) })
+        AgentServe.keep(Tailscale.connect, offers, { name = name, port = port, say = say, every = Clock.seconds(5) })
       end)
     end
-    done, undone = ClaudeService.run()
+    if conversations ~= nil then
+      done, undone = AgentServe.conversations(conversations)
+    else
+      done, undone = ClaudeService.run()
+    end
     if keeper ~= nil then keeper:cancel() end
   end)
   if done == nil then return nil, undone! end
