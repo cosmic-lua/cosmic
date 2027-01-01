@@ -1098,6 +1098,7 @@ end
 --- Ends what `side` is sent, then reads and drops what it sends until it ends or [`LINGER_NS`] passes. A connection that
 --- closes with unread bytes is reset, and then `side` loses the end of what it was sent.
 local function drain(side: Stream.Duplex)
+  side:set_timeout(LINGER_NS)
   local _, _ = side:shutdown("write")
   local deadline = Clock.monotonic_ns() + LINGER_NS
   while true do
@@ -1182,14 +1183,14 @@ end
 --- When one side ends what it sends, `splice` ends what the other side is sent (`shutdown("write")`) and still carries
 --- the answer. A side that never ends then holds the splice, and so does a connection that cannot be half closed (one
 --- of a mounted `/net`), unless `idle_ns` is given. With it, the splice ends once neither direction has moved a byte
---- for `idle_ns` nanoseconds, or once a write has waited that long. With nil, there is no limit. `splice` replaces the
---- timeouts of both connections.
+--- for `idle_ns` nanoseconds, or once a write has waited that long. With nil, there is no limit. Once one side breaks,
+--- the other side is read for at most five seconds more. `splice` replaces the timeouts of both connections.
 ---
---- Returns true if both directions ended, or nil and the first [`Failure`]: a read or write that failed, kind
---- "timeout" after `idle_ns`, or kind "cancelled" if the calling task is cancelled. A side that breaks may
---- still have answered, and the other side then has that answer. No connection or task is left however `splice` ends, also if
---- the calling task is killed, so nothing of it holds up [`Poll.run`]. Both connections are aborted after a
---- timeout, a cancel or a kill, and closed otherwise. Raises in a coroutine that a task made, where [`Poll.spawn`] raises.
+--- Returns true if both directions ended, or nil and the first [`Failure`]: a read or write that failed, kind "timeout"
+--- after `idle_ns`, or kind "cancelled" if the calling task is cancelled. A side that breaks may still have answered,
+--- and the other side then has that answer. No connection or task is left however `splice` ends, also if the calling
+--- task is killed, so nothing of it holds up [`Poll.run`]. Both connections are aborted after a timeout, a cancel or a
+--- kill, and closed otherwise. Raises in a coroutine that a task made, where [`Poll.spawn`] raises.
 function Stream.splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns?: integer): (true) | (nil, Failure)
   Poll.checked_ns(idle_ns, "stream", "idle_ns", 2)
   local both: Spliced = { moved_at = Clock.monotonic_ns(), idle_ns = idle_ns, failed = nil }
