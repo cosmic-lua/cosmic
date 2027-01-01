@@ -22,6 +22,7 @@
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.service.programs`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.service.commands`]).
+--- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.service.unix`]), but not in a page.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.files`]): `cat /net/tailnet/status` tells its state. In
 ---   a page it is the tailnet of the page.
@@ -37,7 +38,8 @@
 --- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]) at `/n/NAME`, and may be repeated.
 --- The page has no other service. It can also be the path, with a `/`, of a socket that speaks 9P2000.L, such as `./notes.sock`. That
 --- has the name of its file without `.sock`. `--service /cmd` gives the page the commands of this command, at `/n/cmd`: the page can then run any program
---- with your rights. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
+--- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, at `/n/unix`: it can then connect to each one that you
+--- can connect to. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
 --- cannot choose another.
 ---
 ---     cosmic machine --listen computer.sock
@@ -62,7 +64,7 @@ local command: Flags.Command = {
     ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
-    ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands (repeatable)" },
+    ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },
     ["--socket"] = { value = "path", about = "a Unix socket for the programs, or a folder of them (repeatable)" },
   },
 }

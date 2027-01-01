@@ -20,7 +20,9 @@ local Tailscale = require("cosmic.tailscale")
 local Verb = require("cmd.cosmic.help.machine")
 local Volume = require("cosmic.volume")
 local Wasm = require("internal.cosmic.wasm")
+local Unix = require("cosmic.service.unix")
 local bare = require("internal.build.bare")
+local type machine_page = require("cmd.cosmic.machine_page")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local sys = require("cosmic.sys")
@@ -76,8 +78,9 @@ end
 --- Where a machine's own files are, for its programs: a name that no system has.
 local HOME <const> = "/machine"
 
---- Where the commands of this machine are, as files.
+--- Where the commands and the Unix sockets of this computer are, as files.
 local COMMANDS <const> = "/cmd"
+local UNIX <const> = "/net/unix"
 
 --- How many bytes the key of an encrypted disk has.
 local KEY <const> = 32
@@ -140,14 +143,18 @@ local function offer(given: {string}): (true) | (nil, Failure)
   return true
 end
 
---- Returns the services `given` for a page by name, with the path of the socket of each, or "" for the commands of this
---- process, which are at `/cmd` for its own programs. Returns nil and a Failure for one that a page cannot have.
-local function shared(given: {string}): ({string: string}) | (nil, Failure)
-  local services: mut {string: string} = {}
+--- Returns the services `given` for a page by name, from the sockets of this computer, or from
+--- what this process has at `/cmd` and `/net/unix`. Returns nil and a Failure for one that a page cannot have.
+local function shared(given: {string}): ({string: machine_page.Given}) | (nil, Failure)
+  local services: mut {string: machine_page.Given} = {}
   for _, one in ipairs(given) do
-    local name, path = one, ""
+    local name = one
+    local path: string? = nil
+    local files: Service.At? = nil
     if one == COMMANDS then
-      name = one:sub(2)
+      name, files = "cmd", Commands.open()
+    elseif one == UNIX then
+      name, files = "unix", Unix.open()
     elseif one:find("/", 1, true) ~= nil then
       name = Machine.socket_name(one)
       local whole, why = from_root(one)
@@ -164,7 +171,7 @@ local function shared(given: {string}): ({string: string}) | (nil, Failure)
     if services[name] ~= nil then
       return nil, Failure.new("--service has two services with the name " .. bare.shown(name))
     end
-    services[name] = path
+    services[name] = { socket = path, files = files }
   end
   return services
 end
@@ -201,8 +208,11 @@ local class Offered
         return Directory.mount_services("/n", sockets)
       end)
     end
-    -- The host of a page puts the tailnet of the page there.
+    -- The programs of a page have its sockets as they are, and the host puts the tailnet of the page there.
     if Wasm.here then return end
+    self:put(UNIX, function(): (Directory.Served) | (nil, Failure)
+      return Directory.serve(UNIX, Unix.open())
+    end)
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
       return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect)))
     end)
