@@ -7,6 +7,7 @@
 ---     ls /net/tailnet/peers                       the other machines
 ---     cat /net/tailnet/peers/mack                 what is known of one
 ---     cat /net/tailnet/event                      what changes from now on
+---     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service at /srv/notes to the other machines
 ---
 --- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
 --- of this computer:
@@ -30,6 +31,12 @@
 --- - `down` leaves, and keeps the keys of the node, so the next `up` is the same machine.
 --- - `logout` leaves, and deletes the keys.
 --- - `exit NAME` sends what goes to the internet through that machine, and `exit` alone no longer does.
+--- - `serve NAME PORT` offers the service NAME of this computer ([`Service.run`]) on the tailnet at that port, and `serve NAME`
+---   alone no longer does. The service gets the login name of each caller as its user ([`cosmic.tailscale.offers`]). Another
+---   machine has the files with [`Directory.mount`]. An offer ends with `down`, with `logout`, and with the program that
+---   serves these files. tailscaled needs a port from 1024, unless this program is root's.
+---
+--- A read of **ctl** gives a line `serve NAME PORT` for each service that is offered.
 ---
 --- **event** has a JSON object in a line for each other file that changes after it was opened, with what the file has now:
 --- `{"file":"peers/mack","now":{"online":true, ...}}`. `now` is null for a file that is gone. So open it first and then read the
@@ -43,6 +50,7 @@ local Clock = require("cosmic.clock")
 local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local type Offers = require("cosmic.tailscale.offers")
 local Service = require("cosmic.service")
 local type Tailscale = require("cosmic.tailscale")
 local Types = require("cosmic.tailscale.node")
@@ -258,26 +266,56 @@ local function up_of(words: string): (Files.Up) | (nil, Failure)
   return { name = taken["name"], authkey = taken["authkey"], server = taken["server"], serverkey = taken["serverkey"] }
 end
 
+--- Runs the line `serve` of `ctl`.
+local function serve(offers: Offers?, rest: string): (true) | (nil, Failure)
+  if offers == nil then return nil, Failure.new("services cannot be offered here") end
+  local name, port = rest:match("^(%S+)%s*(%d*)$")
+  if name == nil then return nil, Failure.new("use: serve NAME PORT, or serve NAME to end it") end
+  if port == "" then
+    offers:stop(name)
+    return true
+  end
+  return offers:serve(name, math.tointeger(tonumber(port)) or 0)
+end
+
+--- Returns the text of `ctl`.
+local function offered(offers: Offers?): string
+  local lines: mut {string} = {}
+  if offers ~= nil then
+    for name, port in pairs(offers:ports()) do
+      lines[#lines + 1] = ("serve %s %d\n"):format(name, port)
+    end
+  end
+  table.sort(lines)
+  return table.concat(lines)
+end
+
 --- Runs one line of `ctl`.
-local function command(control: Files.Control, verb: string, rest: string): (true) | (nil, Failure)
+local function command(control: Files.Control, offers: Offers?, verb: string, rest: string): (true) | (nil, Failure)
   if verb == "up" then
     local how, why = up_of(rest)
     if how == nil then return nil, why end
     return control:up(how)
   elseif verb == "exit" then
     return control:exit(rest)
+  elseif verb == "serve" then
+    return serve(offers, rest)
   elseif verb ~= "down" and verb ~= "logout" then
     -- A word that is no command can be a key, which nobody else should read.
-    return nil, Failure.new("ctl takes up, down, logout and exit NAME, not " .. (verb:match("^%l+$") or "that"))
+    return nil, Failure.new("ctl takes up, down, logout, exit NAME and serve NAME PORT, not " .. (verb:match("^%l+$") or "that"))
   elseif rest ~= "" then
     return nil, Failure.new(verb .. " takes nothing after it")
   end
-  if verb == "down" then return control:down() end
-  return control:logout()
+  local done, why = nil, nil
+  if verb == "down" then done, why = control:down() else done, why = control:logout() end
+  if done == nil then return nil, why end
+  if offers ~= nil then offers:close() end
+  return true
 end
 
---- Returns the files of the node that `control` controls, for [`Directory.serve`].
-function Files.tree(control: Files.Control): Service.At
+--- Returns the files of the node that `control` controls, for [`Directory.serve`]. `offers` is what `serve` in `ctl` controls, which fails
+--- if this is nil. Close it once the files are no longer served.
+function Files.tree(control: Files.Control, offers?: Offers): Service.At
   local last: View? = nil
   local read_at = 0
   -- The number of reads and commands so far.
@@ -368,8 +406,8 @@ function Files.tree(control: Files.Control): Service.At
 
   return Service.folder({
     event = Service.file({ open = follow }),
-    ctl = Service.control(function(): string return "" end, function(verb: string, rest: string): (true) | (nil, Failure)
-      local done, why = command(control, verb, rest)
+    ctl = Service.control(function(): string return offered(offers) end, function(verb: string, rest: string): (true) | (nil, Failure)
+      local done, why = command(control, offers, verb, rest)
       last, turns = nil, turns + 1
       if done == nil then return nil, why end
       return true
