@@ -186,6 +186,18 @@ local function test_a_moved_directory_stays_open(tmp: string)
   end)
 end
 
+--- So is the current directory, before anything asks for it.
+local function test_the_current_directory_follows_its_renames(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    local before = assert(sys.getcwd())
+    assert(sys.chdir(tmp .. "/w/d"))
+    assert(Fs.rename(tmp .. "/v/d", tmp .. "/v/e"))
+    assert(assert(sys.getcwd()):match("/w/e$") ~= nil)
+    assert(sys.chdir(before))
+  end)
+end
+
 --- The directory that a program starts in is open from its first use on.
 local function test_a_start_directory_follows_its_renames(tmp: string)
   served(tmp, function(volume: Volume.Open, _: volume_server.Served)

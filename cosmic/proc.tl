@@ -420,6 +420,7 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   end
   if mounted ~= nil then
     local handed = mounted.handed()
+    if handed.refused ~= nil then return Failure.new("exec: cwd: " .. handed.refused) end
     reach = handed.reach
     local told = ""
     if handed.keys ~= nil then
