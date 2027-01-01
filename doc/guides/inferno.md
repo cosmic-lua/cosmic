@@ -68,8 +68,9 @@ twice echo hi
 
 ## names of directories
 
-`bind OLD NEW` has a directory at a second name, and `unmount PATH` takes
-what is mounted at a path. A bind on `/` makes a new root. They are
+`bind OLD NEW` has a directory at a second name, `mount ADDRESS PATH` has
+the files that a program serves, and `unmount PATH` takes what is mounted
+at a path. A bind on `/` makes a new root. They are
 those of [`cosmic sh`](shell.md). After `pctl forkns`, an `@{}` changes
 names and its directory for itself alone:
 
@@ -129,9 +130,10 @@ shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 - An empty command beside `&&`, `||` or `|`, and `$(`, are errors.
 - `*` leaves out names that begin with `.`.
 - `>{cmd}` waits for the end of its block.
-- `bind` and `unmount` take no options, and a bind takes the place of
-  what was there.
+- `bind`, `mount` and `unmount` take no options, and a bind or a mount
+  takes the place of what was there. The address of a `mount` is the path
+  of a socket or a `ws://` or `wss://` URL.
 - A part of a pipeline and a command with `&` have names of their own
   from the start, without `pctl forkns`. `pctl` has no other word.
-- `${pipe}`, `unload` and `mount` are not there.
+- `${pipe}` and `unload` are not there.
 - An exception that nothing rescues prints a message.

@@ -300,6 +300,9 @@ local function ls(command: Command): integer
         if at ~= nil then
           list[#list + 1] = { name = one, at = at }
           total = total + ((at.size + 4095) // 4096) * 4
+        else
+          -- A mount whose server does not answer, for one.
+          command:fail(command:missing(command:join(name, one), true))
         end
       end
     end
@@ -323,7 +326,7 @@ local function ls(command: Command): integer
   for _, name in ipairs(names) do
     local at = stat(name, true)
     if at == nil then
-      command:fail(name .. ": No such file or directory")
+      command:fail(command:missing(name, true))
     elseif at.kind == "dir" and not options:has("d") then
       dirs[#dirs + 1] = { name = name, at = at }
     else
@@ -431,7 +434,7 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
   how.copied = false
   local at = command:stat(from, how.links)
   if at == nil then
-    command:fail(from .. ": No such file or directory")
+    command:fail(command:missing(from, how.links))
     return false
   end
   local there = command:stat(to)
@@ -623,7 +626,7 @@ local function moves(command: Command, from: string, to: string, options: Option
   local at = command:stat(from, true)
   local there = command:stat(to, true)
   if at == nil then
-    command:fail(from .. ": No such file or directory")
+    command:fail(command:missing(from, true))
     return false
   end
   if there == nil then return true end
@@ -753,7 +756,7 @@ local function rm(command: Command): integer
     else
       local at = command:stat(name, true)
       if at == nil then
-        if not forced then command:fail(name .. ": No such file or directory") end
+        if not forced then command:fail(command:missing(name, true)) end
       elseif at.kind == "dir" and not tree and not options:has("d") then
         command:fail("`" .. name .. "` is a directory; use -r to remove directories")
       else
@@ -837,7 +840,7 @@ local function touch(command: Command): integer
   local atime, mtime = at, at
   if like ~= nil then
     local found = command:stat(like)
-    if found == nil then command:stop(like .. ": No such file or directory") end
+    if found == nil then command:stop(command:missing(like)) end
     atime, mtime = When.of(found, "a"), When.of(found, "m")
   end
   local all = options:has("a") == options:has("m")
@@ -917,7 +920,7 @@ end
 local function under(command: Command, name: string, each: function(string, sys.Stat))
   local at = command:stat(name, true)
   if at == nil then
-    command:fail(name .. ": No such file or directory")
+    command:fail(command:missing(name, true))
     return
   end
   if at.kind == "dir" then
@@ -963,7 +966,7 @@ local function chmod(command: Command): integer
   for _, name in ipairs(args) do
     local at = command:stat(name)
     if at == nil then
-      command:fail(name .. ": No such file or directory")
+      command:fail(command:missing(name))
     elseif tree then
       under(command, name, change)
     else
@@ -1005,7 +1008,7 @@ local function owner(only_group: boolean): function(Command): integer
     for _, name in ipairs(words) do
       local at = command:stat(name, true)
       if at == nil then
-        command:fail(name .. ": No such file or directory")
+        command:fail(command:missing(name, true))
       elseif options:has("R") then
         under(command, name, change)
       else
@@ -1028,7 +1031,7 @@ local function stat(command: Command): integer
   for _, name in ipairs(options.words) do
     local at = command:stat(name, not options:has("L"))
     if at == nil then
-      command:fail(name .. ": No such file or directory")
+      command:fail(command:missing(name, not options:has("L")))
     else
       local shown = name
       if at.kind == "link" then
@@ -1240,7 +1243,7 @@ local function du(command: Command): integer
   local function measure(name: string, depth: integer): integer
     local at = command:stat(name, true)
     if at == nil then
-      command:fail(name .. ": No such file or directory")
+      command:fail(command:missing(name, true))
       return 0
     end
     if at.nlink > 1 and at.kind ~= "dir" then

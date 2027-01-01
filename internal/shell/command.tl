@@ -547,6 +547,14 @@ local class Command
     return found
   end
 
+  --- Returns `name` and why [`stat`] found nothing there: a server that does not answer is not a missing file.
+  function missing(self, name: string, link?: boolean): string
+    local path = self:path(name)
+    local look = if link == true then sys.lstat else sys.stat end
+    local found, why, _ = look(path)
+    return name .. ": " .. (if found == nil then why else "No such file or directory" end)
+  end
+
   --- The files `names`, open together, or its own input where there are none; one that cannot be opened is left out.
   function inputs(self, names: {string}): {Flow.Input}
     if #names == 0 then return { self.input } end

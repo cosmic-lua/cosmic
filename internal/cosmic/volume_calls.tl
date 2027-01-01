@@ -2338,6 +2338,21 @@ local function changing(space: Space, change: function())
   if not entered then local _, _ = calls_chdir("/") end
 end
 
+--- Returns what [`named`] does for a path that may be "/", the new root, and need not be there.
+local function new_name(space: Space, directory: string): (string, string) | (nil, string, integer)
+  if tidy(directory) == "/" then return "/", "/" end
+  return named(space, directory, true)
+end
+
+--- Mounts what is at `base` of `files` as [`adopt`] does, in place of what was mounted at `whole` and in it.
+local function replace(space: Space, files: Files?, clean: string, whole: string, base: string)
+  local _ = take(space, function(mount: Mount): boolean return is_in(mount.resolved, whole) end)
+  -- The new root takes the place of the one before.
+  if whole == "/" then space.mounts = {} end
+  space.bound = true
+  adopt(space, files, clean, whole, base)
+end
+
 --- Returns a copy of `those` names, or of those of the program: a part of a shell can then change its own. A path of it begins with
 --- its `before`, for the functions of [`cosmic.sys`], and a program that is started in such a directory has the names.
 function VolumeCalls.copy_names(those?: Space): Space
@@ -2347,6 +2362,22 @@ function VolumeCalls.copy_names(those?: Space): Space
   local copy: Space = { mounts = table.move(from.mounts, 1, #from.mounts, 1, {}), before = OTHERS .. tostring(last_other), bound = from.bound }
   others[last_other] = copy
   return copy
+end
+
+--- Mounts the root of `files` at `directory`, an absolute path of `into` or of the program, no part of which need be there.
+--- What was mounted there and in it goes. If `directory` is "/", `files` are the root from then on, and nothing else is left.
+function VolumeCalls.mount_over(files: Files, directory: string, into?: Space): (true) | (nil, string, integer)
+  if directory:byte(1) ~= 47 then return nil, refused(sys.EINVAL) end
+  local space = into or present
+  begin()
+  local _ <close> = Defer.new(finish)
+  lead(space)
+  local clean, whole, errno = new_name(space, directory)
+  if clean == nil then return nil, whole, errno end
+  changing(space, function()
+    replace(space, files, clean, whole, "/")
+  end)
+  return true
 end
 
 --- Has the directory `old` at `new` too, with the mounts in it: both are absolute paths, and no part of `new` need be there.
@@ -2375,12 +2406,8 @@ function VolumeCalls.bind(old: string, new: string, into?: Space): (true) | (nil
     if at.mount == nil then from = straight end
   end
   from = resolved(at.space, from)
-  local clean, whole = "/", "/"
-  if tidy(new) ~= "/" then
-    local tidied, direct, named_errno = named(space, new, true)
-    if tidied == nil then return nil, direct, named_errno end
-    clean, whole = tidied, direct
-  end
+  local clean, whole, named_errno = new_name(space, new)
+  if clean == nil then return nil, whole, named_errno end
   local below: mut {Mount} = {}
   for _, mount in ipairs(at.space.mounts) do
     local direct = mount.directory == mount.resolved and not mount.way
@@ -2390,11 +2417,7 @@ function VolumeCalls.bind(old: string, new: string, into?: Space): (true) | (nil
   end
   table.sort(below, function(a: Mount, b: Mount): boolean return a.turn < b.turn end)
   changing(space, function()
-    local _ = take(space, function(mount: Mount): boolean return is_in(mount.resolved, whole) end)
-    -- The new root takes the place of the one before.
-    if whole == "/" then space.mounts = {} end
-    space.bound = true
-    adopt(space, files, clean, whole, base)
+    replace(space, files, clean, whole, base)
     for _, mount in ipairs(below) do
       local beyond = rest_of(from, mount.directory)
       adopt(space, mount.files, joined(clean, beyond), joined(whole, beyond), mount.base)

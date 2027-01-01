@@ -81,7 +81,22 @@ their own names alone, so `( )` gives a program fewer:
   cosmic program.tl )
 ```
 
-The directories above `NEW` need not be there. With a bind on `/`, a
+`mount ADDRESS PATH` has the files that a program serves
+([`cosmic.directory`]) at `PATH`. `ADDRESS` is the path of the program's
+socket, or a URL for a program on another computer:
+
+```text
+mount ~/.local/state/cosmic/srv/notes.sock /n/notes
+mount wss://notes.example.com/files /n/far
+cat /n/far/today
+```
+
+A third word names a directory there, which is then all that the mount
+has. The shell connects at the first use of a file, so a wrong address
+fails there and not at the `mount`.
+
+The directories above `NEW` and `PATH` need not be there, and what was
+mounted there is taken away. With a bind on `/`, a
 path finds only what is in the new root. `PATH` stays as it was, so a
 program is found only if its directory is there too. `/env` stays in the
 shell. What the shell has open stays open.
@@ -216,6 +231,7 @@ page's environment lacks a feature, the command reports it: files have
 no links or owners, there is no `umask`, and `ps` and `free` have
 nothing to read.
 
+[`cosmic.directory`]: ../../cosmic/directory.tl
 [`cosmic.service.commands`]: ../../cosmic/service/commands.tl
 [`cosmic.volume`]: ../../cosmic/volume.tl
 [`Directory.mount`]: ../../cosmic/directory.tl

@@ -56,6 +56,8 @@ Redirection
 
 Names of directories
   bind old new     has directory old at new too; bind dir / is a new root
+  mount addr path  has the files of a service there; addr is the path of
+                   its socket, or a URL with ws:// or wss://
   unmount path     takes what is mounted there
   @{pctl forkns; bind a b; cmd}          for these commands alone
 

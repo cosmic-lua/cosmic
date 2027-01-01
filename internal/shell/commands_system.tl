@@ -74,7 +74,7 @@ local function date(command: Command): integer
     ns = parsed
   elseif file ~= nil then
     local at = command:stat(file)
-    if at == nil then command:stop(file .. ": No such file or directory") end
+    if at == nil then command:stop(command:missing(file)) end
     ns = When.of(at, "m")
   end
   local iso = options.values["I"]

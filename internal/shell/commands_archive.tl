@@ -223,7 +223,7 @@ end
 local function under(command: Command, name: string, skip: function(string): boolean, each: function(string, sys.Stat))
   local at = command:stat(name, true)
   if at == nil then
-    command:fail(name .. ": No such file or directory")
+    command:fail(command:missing(name, true))
     return
   end
   if skip(name) then return end
@@ -471,7 +471,7 @@ local function zip(command: Command): integer
     else
       local at = command:stat(name, true)
       if at == nil then
-        command:fail(name .. ": No such file or directory")
+        command:fail(command:missing(name, true))
       elseif not skip(name) then
         one(name, at)
       end
