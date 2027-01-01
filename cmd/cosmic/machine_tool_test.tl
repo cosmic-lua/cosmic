@@ -124,7 +124,8 @@ local function test_a_machine_alone_opens_its_disk(tmp: string)
     local client <close> = machine(tmp, table.unpack(words, 2))
     assert(assert(client.child.stdin_stream):write(key))
     client:ask({ id = "sh", start = { words = { "sh", "-c",
-      "echo one > note; kept=$({ echo /machine/note >&0; cat; } <> /n/dump/new); echo two > note; cat /n/dump/$kept note; " ..
+      "mkdir .cache; echo made > .cache/again; echo one > note; kept=$({ echo /machine/note >&0; cat; } <> /n/dump/new); echo two > note; " ..
+        "cat /n/dump/$kept note; cat /n/dump/${kept%/note}/.cache/again 2>/dev/null || echo not kept; " ..
         "cat > db.tl; cosmic db.tl; cosmic db.tl; ls" } } })
     client:types("sh", [[
 local Sqlite = require("cosmic.sqlite")
@@ -134,7 +135,7 @@ print(tostring(assert(db:one("SELECT count(*) FROM t")):integer(1)))
 ]])
     client:ask({ id = "sh", eof = true })
     assert(client:status("sh") == 0, client.said["sh:2"])
-    assert(client.said["sh:1"] == "one\ntwo\n1\n2\ndb.tl\nnote\nown.db\n", client.said["sh:1"])
+    assert(client.said["sh:1"] == "one\ntwo\nnot kept\n1\n2\ndb.tl\nnote\nown.db\n", client.said["sh:1"])
     local second = Test.cosmic(words, { cwd = tmp, input = key, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
     local refused = assert(Child.run(second.argv, second.options))
     assert(refused.code ~= 0 and refused.stderr!:find("another program has the volume open", 1, true) ~= nil, refused.stderr)
@@ -208,7 +209,7 @@ end
 local function test_a_program_draws_on_the_screen_of_the_client(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local client <close> = machine(tmp)
-  local line = [[{ read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/new]]
+  local line = [[{ read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/clone]]
   client:ask({ id = "sh", start = { words = { "sh", "-c", line } } })
   local drawn = client:hear()
   assert(Json.encode_any(drawn.draw) == [[{"kind":"ready","text":"a\"b"}]], client.said["sh:2"])
@@ -344,9 +345,9 @@ local function test_programs_commands_and_services_as_files(tmp: string)
       client:ask({ id = "sh", start = { words = { "sh", "-c",
         "ls /prog/$$; { read id; echo exec cosmic sh -c pwd >&0; grep -c / /cmd/$id/data; } <> /cmd/clone; " ..
           "grep -c /prog /prog/$$/ns; cat /n/notes/today; cat /net/unix/clone | wc -c; cat /prog/self/ctl | grep -c \"^$$\\$\"; " ..
-          "echo '{\"dir\":\"/\",\"argv\":[\"notes\"]}' > /prog/self/resume; cat /prog/resume/7" }, env = { COSMIC_RESUME = "7" } } })
+          "echo '{\"dir\":\"/\",\"argv\":[\"notes\"]}' > /prog/self/resume; cat /prog/resume/7; cd /prog; cat [0-9]*/status | grep -c \"\\\"pid\\\":$$,\"" }, env = { COSMIC_RESUME = "7" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      assert(client.said["sh:1"] == "ctl\nns\nresume\nstatus\n1\n1\na note\n9\n1\n{\"argv\":[\"notes\"],\"dir\":\"/\"}\n", client.said["sh:1"])
+      assert(client.said["sh:1"] == "ctl\nns\nresume\nstatus\n1\n1\na note\n9\n1\n{\"argv\":[\"notes\"],\"dir\":\"/\"}\n1\n", client.said["sh:1"])
     end
   end)
 end
@@ -360,7 +361,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
     local child = assert(Child.start(started.argv, started.options))
     return child, Stream.lines(assert(child.stdout_stream))
   end
-  local draws = [[{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; echo stored; } < /dev/draw/new; ]]
+  local draws = [[{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; echo stored; } < /dev/draw/clone; ]]
   local child, lines = start("pwd; " .. draws .. "exit 3")
   local _ <close> = child
   local line = lines:next()
@@ -393,7 +394,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(assert(reads:wait()).stderr == "kept\n")
   -- A client that reads no more holds nothing once its input has ended.
   local pipe = assert(sys.pipe())
-  local flood = Test.cosmic({ "machine", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/new]] },
+  local flood = Test.cosmic({ "machine", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]] },
     { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
   local unread <close> = assert(Child.start(flood.argv, flood.options))
   assert(sys.close(pipe.writer))
@@ -403,7 +404,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(assert(unread:wait()).code == 128 + sys.SIGKILL)
   assert(sys.close(pipe.reader))
   -- One that waits for the person before it draws has the time too.
-  local waits, _ = start("{ read id; echo on >&2; cat /dev/draw/$id/data; echo stored; exit 3; } < /dev/draw/new")
+  local waits, _ = start("{ read id; echo on >&2; cat /dev/draw/$id/data; echo stored; exit 3; } < /dev/draw/clone")
   local _ <close> = waits
   assert(Clock.sleep(Clock.seconds(1)))
   assert(assert(waits.stdin_stream):close())

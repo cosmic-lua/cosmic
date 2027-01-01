@@ -5,6 +5,7 @@ local ClaudeService = require("cosmic.agent.claude_code.srv")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Image = require("cosmic.image")
@@ -108,7 +109,7 @@ local function served(tmp: string, body: function(string, {Fake}))
       return fake
     end), tmp .. "/kept.db"))
     local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
-    local id = assert(Fs.read(tmp .. "/n/clone")):match("^id (%w+)")!
+    local id = assert(Fs.read(tmp .. "/n/clone")):match("^(%w+)")!
     body(tmp .. "/n/" .. id, fakes)
     made.close()
     files:close()
@@ -244,5 +245,11 @@ local function test_images_go_both_ways(tmp: string)
     assert(Fs.append(talk .. "/cons", "![](files/no.png)"))
     local none, why = Fs.read(talk .. "/cons")
     assert(none == nil and tostring(why):find("files/no.png", 1, true) ~= nil and #fakes == 1, tostring(why))
+  end)
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  served(tmp, function(at: string, _: {Fake})
+    Entries.check(Fs.dirname(at), { text = "model m\n", closes = "archive" })
   end)
 end

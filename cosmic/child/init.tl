@@ -269,17 +269,19 @@ local record Options
   process_group?: boolean
   --- Whether the child is ended with SIGKILL when this process ends, even if this process is ended by SIGKILL (which
   --- no handler sees). Defaults to false. Use this for a child that serves only this process (a worker, a session, an
-  --- app under a supervisor) and would otherwise be left running if the parent is killed. Only the child ends:
-  --- processes it starts do not end with it, unless it runs under `isolate` "file", where all processes end with it.
-  --- If the parent ends before the start completes, the start fails.
+  --- app under a supervisor) and would otherwise be left running if the parent is killed. If the parent ends
+  --- before the start completes, the start fails.
   ---
   --- On Linux, the start sets PR_SET_PDEATHSIG. A program that gains privilege at exec (set-user-ID, set-group-ID or
   --- file capabilities) clears PR_SET_PDEATHSIG unless `credentials` holds no_new_privs.
+  --- Only the child ends: processes it starts do not end with it, unless it runs under `isolate` "file", where all
+  --- processes end with it.
   ---
   --- macOS has no PR_SET_PDEATHSIG. Instead, the start leaves a watcher process outside the child's group and session
-  --- that ends the child when this process ends. For a policy's child, which leads its own group, the watcher ends
-  --- the child's group too. On macOS, the child still outlives this process if it gained privilege this process's
-  --- user cannot signal, or if a Seatbelt profile holds this process. A macOS start with a relay always sets this.
+  --- that ends the child when this process ends. If the child leads a group of its own (`process_group`, or a
+  --- policy) and still runs, the watcher ends that group too. What a child that ended earlier left in its group runs on.
+  --- On macOS, the child still outlives this process if it gained privilege this process's user cannot signal, or if a
+  --- Seatbelt profile holds this process. A macOS start with a relay always sets this.
   ends_with_parent?: boolean
   --- How long the child may run from its start before it is ended in the same way as an expired [`Handle.wait`]:
   --- SIGTERM, a grace period, then SIGKILL, including its process group. Its Result is marked `timed_out`. Every

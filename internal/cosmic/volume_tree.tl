@@ -1,9 +1,9 @@
 --- Internal: the files of a [`cosmic.volume`] as a tree that [`./internal/cosmic/ninep_server.tl`] serves. The process that
 --- serves them is the only one that reads and writes the database: the others ask it.
 
+local changes = require("internal.cosmic.changes")
 local FileTree = require("internal.cosmic.file_tree")
 local Mounts = require("internal.cosmic.mounts")
-local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local type volume_files = require("internal.cosmic.volume_files")
 
@@ -122,11 +122,9 @@ end
 
 local class VolumeTree is FileTree.Disk
   files: VolumeFiles
-  --- How many changes there were, and where a task waits for the next.
-  mut count: integer
-  news: Poll.Notifier
+  changes: changes.Count
   --- What `files` calls after each.
-  told: function()
+  told: function(names: {string}, id: integer?)
   --- The tree itself.
   mut disk?: FileTree.Disk
 
@@ -234,11 +232,10 @@ local class VolumeTree is FileTree.Disk
     return self.files:marks(ids)
   end
 
-  function counted(self, seen: integer): integer?
-    while self.count == seen do
-      if self.news:wait() == nil then return nil end
-    end
-    return self.count
+  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil)
+    local count, changed = self.changes:since(seen)
+    if count == nil then return nil end
+    return count, changed
   end
 
   --- Has `files` tell it of changes no more.
@@ -269,12 +266,24 @@ end
 --- Returns the tree of `files`, for the tasks of a [`Poll.run`].
 function volume_tree.new(files: VolumeFiles): volume_tree.VolumeTree
   local tree: VolumeTree? = nil
-  local function told()
-    local its = tree!
-    its.count = its.count + 1
-    its.news:notify_all()
+  local function told(names: {string}, id: integer?)
+    local its = tree!.changes
+    local changed: mut {FileTree.Change} = {}
+    for _, name in ipairs(names) do
+      changed[#changed + 1] = { path = name, what = "name" }
+    end
+    if id ~= nil then
+      local path, _, errno = path_of(files, id)
+      if path ~= nil then
+        changed[#changed + 1] = { path = path, what = "file" }
+      elseif errno ~= sys.ENOENT then
+        its:add()
+        return
+      end
+    end
+    its:add(changed)
   end
-  local made: VolumeTree = { files = files, disk = nil, count = 0, news = Poll.notifier(), told = told, whole = nil, listen = nil }
+  local made: VolumeTree = { files = files, disk = nil, changes = changes.new(), told = told, whole = nil, hear = nil, fetch = nil, listen = nil }
   tree, made.disk = made, made
   files.told[#files.told + 1] = told
   return made

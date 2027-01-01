@@ -2,10 +2,13 @@
 --- numbers included, that it gets in a directory of the system. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- (cosmic/fuzz.tl).
 
+local cache_tree = require("internal.cosmic.cache_tree")
+local disk_files = require("internal.cosmic.disk_files")
 local Fuzz = require("cosmic.fuzz")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local ninep_limiter = require("internal.build.ninep_limiter")
+local ninep_client = require("internal.cosmic.ninep_client")
 local served_files = require("internal.cosmic.served_files")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -172,8 +175,8 @@ local function run(root: string, input: string): {string}
       local target, _, target_errno = sys.readlink(path)
       return if target == nil then refusal(target_errno) else if target:sub(1, #root) == root then target:sub(#root + 1) else target end end
     elseif call == "realpath" then
-      -- macOS takes a file with a slash behind it, which it refuses in every other call.
-      if not NUMBERS and path:sub(-1) == "/" and sys.stat(path) == nil then return "skipped" end
+      -- macOS takes a file with "/" or "/.." behind it, which it refuses in every other call.
+      if not NUMBERS and sys.stat(path) == nil then return "skipped" end
       local real, _, real_errno = sys.realpath(path)
       return if real == nil then refusal(real_errno) else real:sub(#root + 1) end
     elseif call == "chmod" then
@@ -371,6 +374,39 @@ local function fuzz_a_served_volume_answers_as_a_disk_does(tmp: string): Fuzz.Ta
           return function()
             volume_calls.close(away)
             assert(volume_calls.unmount(away))
+            served:close()
+            assert(listener:close())
+            assert(volume:close())
+          end
+        end)
+      end)
+      return same, why
+    end,
+    requires = { "changed something" },
+  })
+end
+
+--- The same through a cache of the program that mounts it.
+local function fuzz_a_cached_volume_answers_as_a_disk_does(tmp: string): Fuzz.Target
+  local base = assert(sys.realpath(tmp))
+  return Fuzz.target({
+    name = "cached volume as a disk",
+    cost = 4,
+    gen = gen,
+    check = function(input: string): boolean, string
+      local same, why = false, ""
+      Poll.run(function()
+        same, why = compare(base, input, function(mounted: string): (function())
+          local volume = assert(Volume.memory())
+          local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+          local served = assert(volume_server.serve(volume.files, listener))
+          local cache = cache_tree.new(ninep_client.disk(listener.address, 0))
+          local files = disk_files.new(cache, served_files.of_disk(listener.address, sys.getpid(), ""), true, "")
+          assert(volume_calls.mount(files, mounted))
+          return function()
+            volume_calls.close(files)
+            assert(volume_calls.unmount(files))
+            cache:close()
             served:close()
             assert(listener:close())
             assert(volume:close())

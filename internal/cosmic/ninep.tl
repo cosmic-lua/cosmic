@@ -15,6 +15,7 @@
 --- answers it too. cosmic's client does not ask for it.
 
 local type Failure = require("cosmic.failure")
+local type FileTree = require("internal.cosmic.file_tree")
 local sys = require("cosmic.sys")
 
 --- The bytes between a client and its server, for [`./internal/cosmic/ninep_client.tl`].
@@ -29,6 +30,8 @@ end
 
 local record ninep
   type Wire = Wire
+  changes: function(changes: {FileTree.Change}): string
+  changed: function(data: string): {FileTree.Change}?
   VERSION: string
   WORDED: string
   PLAIN: string
@@ -130,6 +133,7 @@ local record ninep
   STORE_KEPT: integer
   GETATTR_BASIC: integer
   STEADY: integer
+  ON_DISK: integer
   BEGINNING: integer
   LOCK_SHARED: integer
   LOCK_EXCLUSIVE: integer
@@ -262,7 +266,8 @@ ninep.Runlinkat = 77
 --- These four are cosmic's own, for a tree that is a disk: a Trenameat that takes the place of
 --- nothing, a wait for a change of the disk since the last Rnews on the same fid, which the first one does not wait for, and the
 --- [`FileTree.Mark`] of each file that is asked for, by a fid of the whole disk. ENAMETOOLONG says to ask for fewer at once. A Tmarks has "<i8B" for each file, its number and 1 for all that a directory
---- holds, and an Rmarks "<s4s4", its name and its state. A Tstore makes a file with
+--- holds, and an Rmarks "<s4s4", its name and its state. An Rnews has 1 and what changed ([`ninep.changes`]), or 0 if all can have
+--- changed. A Tstore makes a file with
 --- the bits and the bytes given, in the place of the file that has its name; ELOOP if that is a link. STORE_KEPT in its flags
 --- has the disk keep it first.
 ninep.Trenamenew = 78
@@ -345,9 +350,11 @@ ninep.STORE_KEPT = 0x1
 --- What a server of the version [`ninep.WORDED`] has as the field `gen` of an Rgetattr for a file that, once it is open,
 --- changes only by who has it open. GETATTR_BASIC does not hold `gen`, so that another client passes it over.
 ninep.STEADY = 1
---- The offset of a Tread that asks a server of the version [`ninep.WORDED`] for the beginning of a steady file. The server
---- refuses this read for any other file, so it takes no event and waits for nothing. A client can therefore send it with
---- the open, before it knows if the file is steady.
+--- What the same field has for a file or a folder of a disk ([`FileTree.Look.on_disk`]).
+ninep.ON_DISK = 2
+--- The offset of a Tread that asks a server of the version [`ninep.WORDED`] for the beginning of a file that is steady or of a
+--- disk. The server refuses this read for any other file, so it takes no event and waits for nothing. A client can therefore send it with
+--- the open, before it knows what the file is.
 ninep.BEGINNING = -1
 
 --- The kinds of a lock, and two of the answers to a Tlock.
@@ -383,7 +390,7 @@ local FORMATS <const>: {integer: string} = {
   [52] = "<I4BI4I8I8I4s2", [53] = "<B",
   [54] = "<I4BI8I8I4s2", [55] = "<BI8I8I4s2",
   [78] = "<I4s2I4s2", [79] = "<",
-  [80] = "<I4", [81] = "<",
+  [80] = "<I4", [81] = "<Bs4",
   [82] = "<I4s4", [83] = "<s4",
   [84] = "<I4s2I4I4s4", [85] = "<",
   [72] = "<I4s2I4I4", [73] = "<BI4I8",
@@ -546,6 +553,32 @@ end
 --- Returns `entry` as the data of an Rreaddir.
 function ninep.entry(entry: ninep.Entry): string
   return string.pack("<BI4I8I8Bs2", entry.qid.type, entry.qid.version, entry.qid.path, entry.offset, entry.type, entry.name)
+end
+
+--- How far a change goes, by the first byte of it in an Rnews.
+local EXTENTS <const>: {FileTree.Extent: string} = { file = "=", name = "*", folder = "/" }
+
+--- Returns `changes` as the last field of an Rnews.
+function ninep.changes(changes: {FileTree.Change}): string
+  local parts: mut {string} = {}
+  for _, change in ipairs(changes) do
+    parts[#parts + 1] = EXTENTS[change.what]! .. change.path
+  end
+  return table.concat(parts, "\0")
+end
+
+--- Returns the changes in `data`, or nil if it has something else.
+function ninep.changed(data: string): {FileTree.Change}?
+  local changes: mut {FileTree.Change} = {}
+  for one in data:gmatch("[^\0]+") do
+    local what: FileTree.Extent? = nil
+    for extent, first in pairs(EXTENTS) do
+      if one:sub(1, 1) == first then what = extent end
+    end
+    if what == nil or one:sub(2, 2) ~= "/" then return nil end
+    changes[#changes + 1] = { path = one:sub(2), what = what }
+  end
+  return changes
 end
 
 --- The fields of a stat after its size.

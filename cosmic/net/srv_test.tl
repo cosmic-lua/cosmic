@@ -5,6 +5,7 @@ local Clock = require("cosmic.clock")
 local Connection = require("internal.cosmic.connection")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
@@ -41,6 +42,7 @@ local class Wrapped is Connection.Carrier
   function peer(self): (Net.Address) | (nil, Failure) return self.conn:peer() end
   function address(self): (Net.Address) | (nil, Failure) return self.conn:address() end
   function peer_user(self): (integer) | (nil, Failure) return self.conn:peer_user() end
+  function peer_process(self): (integer) | (nil, Failure) return self.conn:peer_process() end
   function gone(self): boolean return self.conn:gone() end
   function wait_gone(self, limit?: integer): (true) | (nil, Failure)
     return self.conn:wait_gone(limit)
@@ -531,4 +533,10 @@ local function test_what_this_computer_owns()
   for _, host in ipairs({ "localhost.example.com", "db", "10.0.0.1", "100.64.0.1", "2001:db8::1" }) do
     assert(not MountedNet.is_own(host), host)
   end
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  served(tmp, function(at: string, _: One, _: Net.Listener)
+    Entries.check(at .. "/tcp", {})
+  end)
 end

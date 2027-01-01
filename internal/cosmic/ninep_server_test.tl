@@ -1100,8 +1100,7 @@ local function test_a_replaced_file_is_never_left_empty(tmp: string)
     for turns = 0, 12 do
       held.body = "precious"
       local _, _ = files:unlink("/draft")
-      assert(files:make_temporary("/draft", 0x1a4))
-      local id = assert(files:open_path("/draft", { reads = false, writes = true, appends = false, empties = false }))
+      local id = assert(files:open_new("/draft", { reads = false, writes = true, appends = false, empties = false }, 0x1a4, true))
       assert(files:count(id, 1))
       assert(files:write(id, 0, "new"))
       assert(files:count(id, -1))

@@ -19,6 +19,8 @@ local record Node
   modified: integer
   changed: integer
   target: string
+  --- false if it is a file of a service, and not of a disk ([`FileTree.Look`]). true if nil.
+  on_disk?: boolean
 end
 
 --- An open file, as the owner of a lock.
@@ -54,8 +56,9 @@ local interface Files
   --- Whether a file here can be locked, and can be a database: one of a volume or of a served disk.
   takes_locks: boolean
 
-  --- Each is called after a change of files that nobody but this process has, for those who watch.
-  told: mut {function()}
+  --- Each is called after a change of files that nobody but this process has, for those who watch. `names` are the paths whose
+  --- name came or went, and `id` is the number of a file whose bytes or attributes changed.
+  told: mut {function(names: {string}, id: integer?)}
   --- Makes a connection that tells of each change; nil for files that no other program serves as a disk.
   listen?: function(Files): (FileTree.News) | (nil, string, integer)
 
@@ -74,8 +77,9 @@ local interface Files
   list: function(Files, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
   --- Makes `path` a new, empty `kind`; EEXIST where something is there.
   make: function(Files, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
-  --- Makes a file that takes the place of another once it is written, by a rename.
-  make_temporary: function(Files, path: string, mode: integer): (Node) | (nil, string, integer)
+  --- Makes a new, empty file at `path` and opens it, also for what its `mode` does not permit a later open; EEXIST where something
+  --- is there. Returns its number as `open` does. A `draft` takes the place of another file once it is written, by a rename.
+  open_new: function(Files, path: string, how: FileTree.How, mode: integer, draft: boolean): (integer) | (nil, string, integer)
   --- The number that `node` has while it is open, for each call that takes an `id`.
   open: function(Files, node: Node, how: FileTree.How): (integer) | (nil, string, integer)
   --- Opens what is at `path`, a file or a directory, as `open` does what `find` found: with no question before it. Where
@@ -94,6 +98,10 @@ local interface Files
   begin_in?: function(Files, path: string): integer
   --- Counts a descriptor of the open file `id` more, or less where `by` is -1.
   count: function(Files, id: integer, by: integer): (true) | (false, string, integer)
+  --- The open file `id` as the program that serves it gives it. The field is nil for a volume.
+  given?: function(Files, id: integer): FileTree.Open?
+  --- Has the close of the open file `id` tell the program that serves it that what was written is a part. nil for a volume.
+  cut?: function(Files, id: integer)
   --- Hands on what was written to the open file `id`, where that waits for its close.
   settle: function(Files, id: integer): (true) | (false, string, integer)
   unlink: function(Files, path: string): (true) | (false, string, integer)
