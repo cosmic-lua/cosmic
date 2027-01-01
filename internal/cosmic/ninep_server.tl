@@ -16,6 +16,7 @@ local Defer = require("cosmic.defer")
 local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
+local ninep_parts = require("internal.cosmic.ninep_parts")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
@@ -29,6 +30,10 @@ local ENOENT <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const
 --- The words of ENOENT for a plain client. The programs of Plan 9 and Inferno look for these words: Inferno's shell goes on to
 --- its next directory of programs at them alone.
 local NOT_THERE <const> = "file does not exist"
+
+--- From this many bytes on, the data of a read is written by itself. Shorter data is joined with what is sent beside it: one
+--- more write costs more than the copy.
+local LONG <const> = 1 << 16
 
 --- A request with no reply yet.
 local record Request
@@ -98,6 +103,8 @@ end
 
 --- The most bytes of a user's name in a stat. A stat holds the name three times, and has to fit in a message.
 local USER_BYTES <const> = 255
+--- The most limits that one connection begins with, and their most bytes.
+local MOST_LIMITS <const>, MOST_LIMIT_BYTES <const> = 64, 1 << 20
 
 --- Returns the stat of a file with the qid `qid` that is as `look` says, by the name `name`, for a client of the user
 --- `user`.
@@ -619,8 +626,11 @@ local class Session
     local got, why, errno = open:read(at, math.min(message:int(3), self.msize - ninep.HEAD))
     if got == nil then
       self:failed(message.tag, why, errno)
-    else
+    elseif #got < LONG then
       self:reply(ninep.Rread, message.tag, { got })
+    else
+      self:say(ninep.read_head(message.tag, #got))
+      self:say(got)
     end
   end
 
@@ -864,13 +874,55 @@ local function sends(session: Session, conn: Stream.Writer)
     else
       local out = session.out
       session.out = {}
-      if conn:write(table.concat(out)) == nil then return end
+      local from = 1
+      for i, part in ipairs(out) do
+        if #part >= LONG then
+          if from < i and conn:write(table.concat(out, "", from, i - 1)) == nil then return end
+          if conn:write(part) == nil then return end
+          from = i + 1
+        end
+      end
+      if from <= #out and conn:write(table.concat(out, "", from)) == nil then return end
     end
   end
 end
 
---- Serves the files that `tree_of` gives to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
-local function converse(tree_of: TreeOf, conn: Both)
+--- Reads the limits that `conn` begins with ([`./internal/cosmic/ninep_parts.tl`]). Returns what gives the files that they
+--- leave of those of `tree_of`, and the bytes that came after them; nil if the connection ends first.
+local function limited(tree_of: TreeOf, conn: Both): (TreeOf, string) | (nil)
+  local held = ""
+  local limits: mut {string} = {}
+  local total = 0
+  while true do
+    local size = ninep_parts.size(held)
+    if size == nil then return nil end
+    if size == 0 then break end
+    if size == false then
+      local data = conn:read()
+      if data == nil or data == false then return nil end
+      held = held .. data
+    else
+      limits[#limits + 1] = held:sub(1, size)
+      -- One for each new root that the program is under: a client that sends more wants the memory.
+      total = total + size
+      if total > MOST_LIMIT_BYTES or #limits > MOST_LIMITS then return nil end
+      held = held:sub(size + 1)
+    end
+  end
+  if #limits == 0 then return tree_of, held end
+  return function(user: string): Tree
+    local tree = tree_of(user)
+    for _, limit in ipairs(limits) do
+      tree = ninep_parts.limited(tree, limit)
+    end
+    return tree
+  end, held
+end
+
+--- Serves the files that `all_of` gives to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
+local function converse(all_of: TreeOf, conn: Both)
+  local tree_of, begun = limited(all_of, conn)
+  if tree_of == nil then return end
   local session: Session = {
     tree_of = tree_of, trees = {}, msize = ninep.LEAST, agreed = false, worded = false, plain = false, lanes = {}, pending = {}, out = {},
     news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
@@ -883,6 +935,7 @@ local function converse(tree_of: TreeOf, conn: Both)
   end)
   local _ = Poll.spawn(function() sends(session, conn) end)
   local frames = ninep.frames()
+  if begun ~= "" then frames:feed(begun) end
   while true do
     local message = frames:next(session.msize, session.plain)
     if message == nil then return end

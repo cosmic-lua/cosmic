@@ -10,17 +10,21 @@
 ---
 --- To start a program and wait for its end, see [`cosmic.child.srv`].
 
+local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
+local FileTree = require("internal.cosmic.file_tree")
+local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local programs = require("internal.cosmic.programs")
 local Service = require("cosmic.service")
+local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
 
 --- The file `README`.
 local README <const> = [[
-The programs that run here: see what each one is, and end it.
+The programs that run here: see what each one is, end it, and keep how it begins again.
 
 # Files
 
@@ -32,12 +36,24 @@ The programs that run here: see what each one is, and end it.
                   service, and one with a slash at its end is a folder of sockets. A database can have `snapshot`, and
                   a service `part`. What the program has mounted since is not there
     PID/ctl       a read gives the number. A write takes the lines below
+    PID/resume    how the program begins again after all programs ended, as when a page loads anew: a JSON object with
+                  `dir` (the directory to start in) and `argv` (the words). A write replaces it, and an empty one
+                  removes it
+    resume/LABEL  the same record by its label, for the program that starts it
 
-PID is the number of the program (its process id).
+PID is the number of the program (its process id), or `self` for the one that reads or writes. A listing leaves `self` out.
 
 `dir` is missing and `words` is empty if the system does not tell them, as for another user's program. `words` and `ns`
 can also be empty just after the start of a program. For a program that began in a volume or in served files, or that runs
 in a page or app, `dir` is the directory where it began: the system knows no later one. A byte that is no UTF-8 is U+FFFD in `status` and `ns`.
+
+# How a program begins again
+
+A program that starts others can give each a label of its own, such as the id of a window, in the variable COSMIC_RESUME. The
+program, or one that it starts, writes the record once it has something to go on with. The words must go on with that, and
+not do it again. The record stays when the programs end. The starter then reads resume/LABEL and starts what it says, or
+removes it once the program has ended for good (`: > resume/LABEL`). A program without a label has no starter that would
+begin it again, so a write fails.
 
 # The lines of PID/ctl
 
@@ -50,6 +66,7 @@ in a page or app, `dir` is the directory where it began: the system knows no lat
     cat */status
     grep make */status
     echo signal 15 > 4711/ctl
+    echo '{"dir":"/home","argv":["edit","notes"]}' > self/resume
 ]]
 
 --- What `PID/status` gives.
@@ -117,12 +134,117 @@ local function command(pid: integer, name: string, value: string): (true) | (nil
 end
 
 local record Programs
+  --- The variable with the label by which its starter finds how a program begins again. A program that starts others which
+  --- are no part of its own work unsets it for them.
+  LABEL: string
+end
+
+Programs.LABEL = "COSMIC_RESUME"
+
+--- The schema of the records.
+local STEPS <const>: {Sqlite.Migration} = {
+  "CREATE TABLE records (label TEXT PRIMARY KEY, record TEXT NOT NULL) WITHOUT ROWID;",
+}
+
+--- The record in `text`, as it is kept.
+local function record_in(text: string): (string) | (nil, Failure)
+  local fields, why = Json.decode_object(text)
+  if fields == nil then return nil, why end
+  local dir, argv = Json.string_of(fields["dir"]), Json.array_of(fields["argv"])
+  if dir == nil or dir:sub(1, 1) ~= "/" or argv == nil or #argv == 0 then
+    return nil, Failure.new('use: {"dir": "/PATH", "argv": ["PROGRAM", ...]}')
+  end
+  for _, word in ipairs(argv) do
+    if Json.string_of(word) == nil then return nil, Failure.new("each of argv must be a string") end
+  end
+  return assert(Json.encode({ dir = dir, argv = argv })) .. "\n"
+end
+
+--- How programs begin again, by their labels, in a database.
+local class Records
+  mut db?: Sqlite.Handle
+
+  --- The database, which is made when it is first needed.
+  function opened(self): (Sqlite.Handle) | (nil, Failure)
+    local there = self.db
+    if there ~= nil then return there end
+    local folder, absent = Fs.state_dir("cosmic")
+    if folder == nil then return nil, absent end
+    local made, unmade = Fs.mkdirs(folder, 0x1c0)
+    if made == nil then return nil, unmade end
+    local db, why = Sqlite.open(folder .. "/resume.db", { writable = true, mode = 0x180 })
+    if db == nil then return nil, why end
+    local ready, unready = db:migrate(STEPS)
+    if ready == nil then
+      local _, _ = db:close()
+      return nil, unready
+    end
+    self.db = db
+    return db
+  end
+
+  function labels(self): ({string}) | (nil, Failure)
+    local db, why = self:opened()
+    if db == nil then return nil, why end
+    local rows, unread = db:rows("SELECT label FROM records ORDER BY label")
+    if rows == nil then return nil, unread end
+    local out: mut {string} = {}
+    for i, row in ipairs(rows) do
+      out[i] = row:text(1)
+    end
+    return out
+  end
+
+  function read(self, label: string): (string) | (nil, Failure)
+    local db, why = self:opened()
+    if db == nil then return nil, why end
+    local row, unread = db:one("SELECT record FROM records WHERE label = ?1", { label })
+    if row ~= nil then return row:text(1) end
+    return nil, unread or Failure.system(sys.ENOENT, label)
+  end
+
+  function write(self, label: string, text: string): (true) | (nil, Failure)
+    local db, why = self:opened()
+    if db == nil then return nil, why end
+    if text:find("^%s*$") ~= nil then
+      return db:run("DELETE FROM records WHERE label = ?1", { label })
+    end
+    local kept, bad = record_in(text)
+    if kept == nil then return nil, bad end
+    return db:run("INSERT OR REPLACE INTO records (label, record) VALUES (?1, ?2)", { label, kept })
+  end
+
+  --- The file with the record of `label`.
+  function file(self, label: string): Service.At
+    return Service.file({
+      read = function(): (string) | (nil, Failure) return self:read(label) end,
+      write = function(text: string): (true) | (nil, Failure) return self:write(label, text) end,
+    })
+  end
+end
+
+--- The label that the starter of the program `pid` gave it.
+local function label_of(pid: integer): (string) | (nil, Failure)
+  local about, why = programs.about(pid)
+  if about == nil then return nil, why end
+  for _, one in ipairs(about.env) do
+    local label = one:match("^" .. Programs.LABEL .. "=(.*)$")
+    if label ~= nil and FileTree.is_name(label) then return label end
+  end
+  return nil, Failure.new("its starter gave it no " .. Programs.LABEL .. ", so nothing would begin it again")
 end
 
 --- Returns what is at each path, for [`Directory.serve`], [`Directory.listen`] or [`Service.run`]. The files say what is true
 --- as they are opened.
 function Programs.open(): Service.At
-  return Service.folder({ README = Service.readme(README) }, {
+  local records: Records = { db = nil }
+  local all = Service.folder({
+    README = Service.readme(README),
+    resume = Service.folder({}, {
+      names = function(): ({string}) | (nil, Failure) return records:labels() end,
+      find = function(label: string): Service.At return records:file(label) end,
+    }),
+  }, {
     names = function(): ({string}) | (nil, Failure)
       local names: mut {string} = {}
       local pids, why = programs.list()
@@ -142,9 +264,25 @@ function Programs.open(): Service.At
           function(verb: string, value: string): (true) | (nil, Failure)
             return command(pid, verb, value)
           end),
+        resume = Service.file({
+          read = function(): (string) | (nil, Failure)
+            local label, why = label_of(pid)
+            if label == nil then return nil, why end
+            return records:read(label)
+          end,
+          write = function(text: string): (true) | (nil, Failure)
+            local label, why = label_of(pid)
+            if label == nil then return nil, why end
+            return records:write(label, text)
+          end,
+        }),
       })
     end,
   })
+  return function(path: string, user: string): Directory.File?
+    local rest = if path == "self" then "" else path:match("^self(/.*)$") end
+    return all(if rest ~= nil then user .. rest else path end, user)
+  end
 end
 
 return Programs
