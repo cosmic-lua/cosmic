@@ -2117,7 +2117,14 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     end
   end
   local defensive = not (opts ~= nil and opts.defensive == false)
-  local opened = sqlite.open_result(path, writable, immutable, create, defensive, key)
+  -- A current directory that another program serves is asked for here, where the task can wait. SQLite's call cannot, and
+  -- fails while another task sends to that program.
+  local whole = path
+  if path ~= "" and path ~= ":memory:" and path:sub(1, 1) ~= "/" then
+    local here, _, _ = sys.getcwd()
+    if here ~= nil then whole = (if here == "/" then "" else here end) .. "/" .. path end
+  end
+  local opened = sqlite.open_result(whole, writable, immutable, create, defensive, key)
   if opened.code ~= OK then
     return nil, open_refusal(opened, path, writable == true, create ~= false)
   end

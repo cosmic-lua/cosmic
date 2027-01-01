@@ -1,5 +1,6 @@
 --- Internal: the storage program's part. It serves the files of a [`cosmic.volume`] that this process has open to each
---- program that it starts, which then opens no database and needs no key. This process reads and writes them by itself.
+--- program that it starts, which then opens no database and needs no key. This process reads and writes them by itself. Where it shares a database there, it uses what lets its tasks run
+--- at a lock (`db:run`, `db:transact`): `db:exec` holds the thread, and who has the lock cannot give it up then.
 
 local Failure = require("cosmic.failure")
 local type FileTree = require("internal.cosmic.file_tree")

@@ -24,6 +24,7 @@ local volume_database_play = require("internal.build.volume_database_play")
 --- Uses the database at `path` in one task while others are part way through what they send to the server.
 local function beside(path: string)
   local long = ("x"):rep(3 << 20)
+  assert(Fs.write(path .. "0", ""))
   local db <close> = assert(Sqlite.open(path, { writable = true }))
   assert(db:exec("CREATE TABLE a (t TEXT)"))
   Poll.run(function()
@@ -42,6 +43,9 @@ local function beside(path: string)
       assert(Clock.sleep(0))
       if writing > 0 then met = met + 1 end
       assert(db:run("INSERT INTO a VALUES ('one')"))
+      -- By a name that the current directory, which the tasks use too, completes.
+      local again <close> = assert(Sqlite.open(path))
+      assert(volume_database_play.answer(again, "SELECT min(t) AS t FROM a") == "one")
     until writing == 0
     assert(met > 3)
   end)
