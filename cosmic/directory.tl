@@ -136,12 +136,13 @@ local record Directory
     write?: function(data: string): (true) | (nil, Failure)
     --- Takes more content. Without it, what is appended comes to `write`, after what `read` gave.
     append?: function(data: string): (true) | (nil, Failure)
-    --- The most bytes that a program can make the file hold, 1 GiB if nil or more. The server keeps what a program writes
-    --- in memory until the program closes the file, so each open of the file costs up to `most` bytes. A write or a resize
-    --- past `most` is refused with EFBIG at once. After a refused write, `write` is not called.
+    --- The most bytes that a program can make the file grow to, 1 GiB if nil or more. The server keeps what a program
+    --- writes in memory until the program closes the file, so each open of the file costs up to `most` bytes, or what
+    --- `read` gave if that is more. A write that ends past `most`, or a resize that makes the file longer than that, is
+    --- refused with EFBIG at once. After a refused write, `write` is not called.
     ---
-    --- `most` has no effect where the server keeps nothing: on a file with `open`, and on a program that only appends to a
-    --- file with `append`. `open` and `append` see each write, and can refuse it.
+    --- `most` has no effect where the server keeps nothing. That is so for a file with `open`, and for a program that opens a
+    --- file with `append` as `>>` does and does not read it. `open` and `append` see each write, and can refuse it.
     most?: integer
     --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
     --- the function for it.
