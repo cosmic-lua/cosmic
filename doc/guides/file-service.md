@@ -228,9 +228,22 @@ socket with care.
 
 ## when files come and go
 
-- [`cosmic.service.collection`] keeps entries with an id each, such as
-  jobs or conversations, in a database. A program makes one through the
-  file `clone`.
+Programs make and delete such files, called entries, in one way in every
+service. [`cosmic.service.entries`] has the rules:
+
+- An open of `clone` makes an entry, and a text written to `new` makes
+  one from that text. A read of both gives its id.
+- `rm -r ID` deletes it.
+- `event` beside the entries has a line of JSON for each change, with
+  the `id` and the `op`, such as `new` or `del`.
+
+These parts make such a service:
+
+- [`cosmic.service.collection`] keeps entries, such as jobs or
+  conversations, in a database, and does all of this.
+- [`Service.changes`] has the file `event` for entries that you keep
+  yourself.
+- [`Entries.check`] tests a service by these rules.
 - [`Service.exchange`] is a file that takes a question and gives its
   answer.
 - For a file that no part makes, write a [`Directory.File`] with an
@@ -239,6 +252,7 @@ socket with care.
 [`cosmic.fs.srv`]: ../../cosmic/fs/srv.tl
 [`cosmic.fs`]: ../../cosmic/fs.tl
 [`cosmic.service.collection`]: ../../cosmic/service/collection.tl
+[`cosmic.service.entries`]: ../../cosmic/service/entries.tl
 [`cosmic.service`]: ../../cosmic/service.tl
 [`cosmic.tailnet`]: ../../cosmic/tailnet/init.tl
 [`Directory.accept`]: ../../cosmic/directory.tl
@@ -246,8 +260,10 @@ socket with care.
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Directory.serve_connections`]: ../../cosmic/directory.tl
 [`Directory.serve`]: ../../cosmic/directory.tl
+[`Entries.check`]: ../../cosmic/service/entries.tl
 [`Failure`]: ../../cosmic/failure.tl
 [`Service.At`]: ../../cosmic/service.tl
+[`Service.changes`]: ../../cosmic/service.tl
 [`Service.control`]: ../../cosmic/service.tl
 [`Service.exchange`]: ../../cosmic/service.tl
 [`Service.folder`]: ../../cosmic/service.tl
