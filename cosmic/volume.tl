@@ -21,7 +21,7 @@
 --- the volume as it was at that snapshot, to mount and read. [`cosmic.volume.srv`] makes one each day and shows them all as
 --- files.
 ---
---- A volume that is not encrypted has a checksum for each page of its file, so that a read of bytes that the disk changed
+--- A volume that is not encrypted has a checksum for each page of its file. A read of bytes that the disk changed then
 --- fails with EIO ([`Sqlite.open`]). One that was made before volumes had checksums gets them in a copy (`volume:copy(path)`).
 ---
 --- A volume can be encrypted. `Volume.open(path, { key = key })` takes 32 random bytes. Without them, nothing in the
@@ -151,7 +151,11 @@ local class Open
   --- and lets other tasks of [`Poll.run`] work between them. Call it after a snapshot, which makes the data kept until then final:
   --- [`cosmic.volume.srv`] does. The file of the volume does not get smaller, but the next changes use the room.
   function pack(self): (true) | (nil, Failure)
-    return volume_history.pack(self.files.db, function(): boolean return self.closed end)
+    local done, why = volume_history.pack(self.files, function(): boolean return self.closed end)
+    -- A close while this waited for the lock could not close the database.
+    if self.closed and self.owner == nil then local _, _ = self.files.db:close() end
+    if not done then return nil, why end
+    return true
   end
 
   --- Restores every file to its state at snapshot `id` in one transaction. Takes and returns a snapshot first, so
@@ -264,13 +268,15 @@ local function volume_of(db: volume_files.Files, path: string?, log: string?, de
   return volume
 end
 
---- Adds the tables that the volume in the file `path` lacks because an older cosmic made it ([`volume_files.renew`]). Returns false if that is
---- not why it did not open.
-local function renewed(path: string, key: string?): boolean
-  local opened, _ = Sqlite.open(path, { writable = true, create = false, key = key })
-  if opened == nil then return false end
+--- Adds the tables that the volume in the file `path` lacks because an older cosmic made it ([`volume_files.renew`]). Returns false if it is
+--- no volume.
+local function renewed(path: string, key: string?, alone: boolean): (boolean) | (nil, Failure)
+  local opened, why = Sqlite.open(path, {
+    writable = true, create = false, exclusive = alone, key = key, busy_timeout_ns = if alone then 0 else nil end,
+  })
+  if opened == nil then return nil, why end
   local db <close> = opened
-  return volume_files.renew(db) == true
+  return volume_files.renew(db)
 end
 
 --- Opens the volume at `path` once, for this process alone if `alone`. Returns nil and a Failure if it cannot, and then has nothing
@@ -282,7 +288,11 @@ local function opened_once(path: string, key: string?, alone: boolean): (Open) |
     })
   end
   local opened, why = open()
-  if opened == nil and why.code == nil and renewed(path, key) then opened, why = open() end
+  if opened == nil and why.code == nil then
+    local volume, unrenewed = renewed(path, key, alone)
+    if volume == nil then return nil, unrenewed end
+    if volume then opened, why = open() end
+  end
   if opened == nil then return nil, why end
   local db = opened
   local function refused(trouble: Failure): (nil, Failure)

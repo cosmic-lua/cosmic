@@ -23,6 +23,8 @@ enum cosmic_sealed_refusal {
   COSMIC_SEALED_FINE,
   COSMIC_SEALED_OTHER_KEY,
   COSMIC_SEALED_PLAIN,
+  /* No database, or a damaged one. */
+  COSMIC_SEALED_UNKNOWN,
 };
 
 /* A sealer of `key`, of COSMIC_SEAL_KEY bytes, or of checksums where that is

@@ -2089,9 +2089,12 @@ end
 --- `opts.checksums` gives a new database that is not encrypted a checksum for each page, and for each part of its
 --- write-ahead log and its journal. A page that the disk changed, or wrote at another place, then fails to be read, with
 --- "disk I/O error". Without them SQLite gives the wrong bytes and no error. An older copy of a page is not noticed, nor
---- is a change that somebody makes on purpose. Every open finds out by itself that a database has them, and one without
---- them gets them only in a copy ([`Handle.snapshot`]). Its pages have 4096 bytes. It is a file for cosmic alone, as an
---- encrypted one is.
+--- is a change that somebody makes on purpose. After a crash, a changed part of the log is the end of it, as without
+--- checksums, because it looks like a write that the crash cut short: the later commits are lost. A changed header in the
+--- journal is the end of the journal in the same way, and then a part of the last transaction can stay. [`Sqlite.open`] finds out by
+--- itself that a database has checksums, and one without them gets them only in a copy ([`Handle.snapshot`]). `ATTACH` on
+--- such a handle opens databases with checksums alone, and one on another handle opens none of them. Its pages have
+--- 4096 bytes. It is a file for cosmic alone, as an encrypted one is.
 ---
 --- `handle:limit(name, value)` sets one of the connection's limits and
 --- returns the old one. A handle may attach 10 databases

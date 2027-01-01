@@ -1005,11 +1005,14 @@ static int open_sealed (struct handle *h, const char *name, int flags, const uin
       : "the file is not an encrypted database, and a key was given";
     return rc;
   }
+  /* SQLite must not open a database whose head is damaged: it would take the
+   * log beside it for an empty one, and remove it. */
+  if (refusal == COSMIC_SEALED_UNKNOWN) return rc;
   /* The other way, which the first look told of. */
   sqlite3_close_v2(h->db);
   h->db = NULL;
   rc = open_by(h, name, flags, NULL, !checks, &refusal);
-  if (refusal != COSMIC_SEALED_FINE) *why = "the database is encrypted, and no key was given";
+  if (refusal == COSMIC_SEALED_OTHER_KEY) *why = "the database is encrypted, and no key was given";
   return rc;
 }
 

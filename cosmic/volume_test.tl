@@ -472,7 +472,6 @@ local function test_long_names_and_far_times(tmp: string)
   assert(st.mtime == -5 and st.mtime_ns == 7)
 end
 
---- A file that a program removes while it has it open is its own until it closes it, whatever other programs do.
 --- A byte that the disk changed is a failure, and not other text. A copy of a volume with no checksums has them.
 local function test_a_byte_that_the_disk_changed_fails_the_read(tmp: string)
   for _, name in ipairs({ "new", "copied" }) do
@@ -503,6 +502,7 @@ local function test_a_byte_that_the_disk_changed_fails_the_read(tmp: string)
   end
 end
 
+--- A file that a program removes while it has it open is its own until it closes it, whatever other programs do.
 local function test_an_open_file_with_no_name_stays(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(tmp .. "/v"))

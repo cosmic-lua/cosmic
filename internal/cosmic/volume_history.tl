@@ -1,5 +1,6 @@
 --- Internal: the snapshots of a [`cosmic.volume`], over the tables that [`./internal/cosmic/volume_files.tl`] keeps for them.
 
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -162,15 +163,22 @@ end
 
 --- Moves what the snapshots keep into blocks, in short transactions, and lets other tasks run between them. It stops where `closed`
 --- returns true.
-function History.pack(db: Files, closed: function(): boolean): (true) | (nil, Failure)
+function History.pack(files: VolumeFiles, closed: function(): boolean): (true) | (nil, Failure)
   local last = 0
   while not closed() do
-    local at, why = pack_some(db, last)
+    local began = Clock.monotonic_ns()
+    local at, why = pack_some(files.db, last)
     if at == nil then return nil, why end
     if at == false then return true end
     last = at
-    local give_way = Waits.give_way
-    if give_way ~= nil then give_way() end
+    if files.locks ~= nil then
+      -- Other programs look for the lock only now and then, so it must be free for as long as it was held.
+      local slept, unslept = Clock.sleep(Clock.monotonic_ns() - began)
+      if slept == nil then return nil, unslept end
+    else
+      local give_way = Waits.give_way
+      if give_way ~= nil then give_way() end
+    end
   end
   return true
 end

@@ -6,6 +6,7 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
+local volume_files = require("internal.cosmic.volume_files")
 
 --- Every file beneath `root`, with what it is, a line for each.
 local function tree(root: string): string
@@ -194,6 +195,12 @@ local function test_an_older_volume_gets_what_it_lacks(tmp: string)
     assert(db:exec("DROP TRIGGER block_unused; DROP INDEX piece_was_block; DROP TABLE block; ALTER TABLE piece_was DROP COLUMN block"))
   end
   local volume <close> = assert(Volume.open(path))
+  -- Another program that opened the old one at the same time finds that it has them, and opens it too.
+  assert(volume_files.renew(volume.files.db) == true)
+  do
+    local other <close> = assert(Sqlite.memory())
+    assert(volume_files.renew(other) == false)
+  end
   assert(volume:pack())
   assert(blocks(volume) == "1 1 0", blocks(volume))
   local past <close> = assert(volume:at(id))

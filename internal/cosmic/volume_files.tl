@@ -939,20 +939,19 @@ function Module.begin(files: VolumeFiles): (true) | (nil, Failure)
       "WHERE NOT EXISTS (SELECT 1 FROM file WHERE path = '/')", { at })
 end
 
---- Adds [`BLOCKS`] to the volume in `db`. Returns false if it has them already, or if `db` is no volume.
+--- Adds [`BLOCKS`] to the volume in `db` if it lacks them. Returns false if `db` is no volume.
 function Module.renew(db: Sqlite.Handle): (boolean) | (nil, Failure)
-  local renewed = false
+  local volume = false
   local done, why = db:transact(function(): (true) | (nil, Failure)
-    local old, unread = db:one("SELECT 1 FROM main.sqlite_schema WHERE name = 'piece_was' AND NOT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE name = 'block')")
-    if old == nil then
-      if unread ~= nil then return nil, unread end
-      return true
-    end
-    renewed = true
+    local row, unread = db:one("SELECT count(*), count(*) FILTER (WHERE name = 'block') FROM main.sqlite_schema WHERE name IN ('piece_was', 'block')")
+    if row == nil then return nil, unread or Failure.new("the count gave no row") end
+    volume = row:integer(1) > 0
+    -- Another program can have added them just now.
+    if not volume or row:integer(2) > 0 then return true end
     return db:exec("ALTER TABLE piece_was ADD COLUMN block INTEGER; " .. BLOCKS)
   end, "immediate")
   if not done then return nil, why end
-  return renewed
+  return volume
 end
 
 --- The database of every [`Module.placeholder`], and how many there were.

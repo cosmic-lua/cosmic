@@ -220,6 +220,53 @@ local function test_a_database_is_whole_after_a_program_was_killed(tmp: string)
   end
 end
 
+--- A page of the journal that changed after a sync is not the end of the journal: half a transaction would stay.
+local function test_a_changed_journal_undoes_nothing_by_halves(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
+  for i, key in ipairs({ KEY, CHECKSUMS }) do
+    local path = ("%s/%d.db"):format(tmp, i)
+    do
+      local db <close> = open(path, key)
+      assert(db:exec("CREATE TABLE line (text TEXT); CREATE TABLE counted (n INTEGER)"))
+      assert(db:run("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 500) INSERT INTO line SELECT hex(zeroblob(200)) FROM c"))
+    end
+    local ran = assert(Child.run({ program, "stop", path, "delete" }, { stdout = "null", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+    assert(ran.signal == 9, tostring(ran.stderr))
+    local side = path .. "-journal"
+    local good = assert(Fs.read(side))
+    -- In pages: each header takes 512 bytes, and has the next one after 5,120.
+    for _, at in ipairs({ 1000, 22480, 94160 }) do
+      assert(Fs.write(side, good:sub(1, at) .. string.char(good:byte(at + 1)! ~ 1) .. good:sub(at + 2)))
+      local db <close> = open(path, key)
+      assert(answer(db, "SELECT count(*) FROM line"):find("^failed: disk I/O error") ~= nil, answer(db, "SELECT count(*) FROM line"))
+    end
+    assert(Fs.write(side, good))
+    local db <close> = open(path, key)
+    assert(answer(db, "SELECT count(*), sum(text = 'lost') FROM line") == "500|0")
+  end
+end
+
+--- A head that changed does not make SQLite take the log for an empty one.
+local function test_a_changed_head_leaves_the_log(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
+  local path = tmp .. "/x.db"
+  do
+    local db <close> = open(path, CHECKSUMS)
+    assert(db:wal())
+    assert(db:exec("CREATE TABLE line (text TEXT); CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
+  end
+  local ran = assert(Child.run({ program, "stop", path, "wal" }, { stdout = "null", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(ran.signal == 9, tostring(ran.stderr))
+  local good, log = assert(Fs.read(path)), assert(Fs.read(path .. "-wal"))
+  assert(Fs.write(path, "C" .. good:sub(2)))
+  local none, why = Sqlite.open(path, { writable = true, checksums = true })
+  assert(none == nil and why.code == Sqlite.NOTADB, tostring(why))
+  assert(Fs.read(path .. "-wal") == log)
+  assert(Fs.write(path, good))
+  local db <close> = open(path, CHECKSUMS)
+  assert(answer(db, "SELECT n FROM counted") == "7")
+end
+
 local function test_several_programs_write_one_database(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
   for number, wal in ipairs({ false, true, true }) do

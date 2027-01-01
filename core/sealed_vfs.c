@@ -18,7 +18,8 @@
  * - The rollback journal: its pages are sealed in place, and the checksum
  *   after each is masked. The rest is as it was: how many pages there are,
  *   and which.
- * - A temporary file (a sort, a statement's journal) stays in memory.
+ * - A temporary file (a sort, a statement's journal) stays in memory. Without
+ *   a key it is a file as SQLite makes it.
  *
  * What stays in sight: the sizes and names of the files, which pages change
  * and when, and, while the database is open or after a crash, the page
@@ -82,8 +83,8 @@ struct cosmic_sealer {
   char name[32];
 };
 
-/* What a file is. TEMPORARY has nothing below. */
-enum kind { DATABASE, LOG, JOURNAL, NAMES, TEMPORARY };
+/* What a file is. TEMPORARY has nothing below, and AS_IT_IS no seal. */
+enum kind { DATABASE, LOG, JOURNAL, AS_IT_IS, TEMPORARY };
 
 struct sealed_file {
   sqlite3_file base;
@@ -102,6 +103,11 @@ struct sealed_file {
   uint32_t number;
   sqlite3_int64 number_end, page_end;
   uint8_t mask[4];
+  /* Of a journal: where its magic number ended, if the last call read that,
+   * and whether its pages may be there in part, as no sync told that they are
+   * whole. */
+  sqlite3_int64 magic_end;
+  bool unsynced;
   /* The bytes of a temporary file. */
   uint8_t *bytes;
   sqlite3_int64 size, room;
@@ -340,16 +346,22 @@ static void journal_number (struct sealed_file *f, const uint8_t bytes[4], sqlit
  * of their own; nothing else in a journal is a page long, as SQLite takes the
  * sector to be 512 bytes (sealed_characteristics). */
 static int read_journal (struct sealed_file *f, uint8_t *to, int amount, sqlite3_int64 at) {
-  sqlite3_int64 number_end = f->number_end, page_end = f->page_end;
-  f->number_end = f->page_end = 0;
+  sqlite3_int64 number_end = f->number_end, page_end = f->page_end, magic_end = f->magic_end;
+  f->number_end = f->page_end = f->magic_end = 0;
   int rc = read_below(f, to, amount, at);
   if (rc != SQLITE_OK) return rc;
+  if (amount == 8) f->magic_end = at + 8;
   if (amount == PAGE) {
     if (number_end != at || !journal_page(f, at + PAGE, to)) return SQLITE_IOERR_READ;
-    /* A page that was not written to its end is the end of the journal, as
-     * one whose checksum is wrong is to SQLite. */
-    return unseal(f->sealer, FOR_JOURNAL, f->number, to, (size_t)body_of(f->sealer)) ? SQLITE_OK : SQLITE_IOERR_SHORT_READ;
+    /* The header has the number of the pages that a sync made whole, and
+     * SQLite reads no others: one that does not open has changed since. SQLite
+     * must not take that for the end of the journal, or it would undo half a
+     * transaction. Without syncs the number is all ones, and such a page is
+     * the end, as one whose checksum is wrong is to SQLite. */
+    return unseal(f->sealer, FOR_JOURNAL, f->number, to, (size_t)body_of(f->sealer)) ? SQLITE_OK
+      : f->unsynced ? SQLITE_IOERR_SHORT_READ : SQLITE_IOERR_DATA;
   }
+  if (amount == 4 && magic_end != 0 && at == magic_end) f->unsynced = memcmp(to, "\xff\xff\xff\xff", 4) == 0;
   if (amount == 4 && at == page_end) mask(f, to);
   else if (amount == 4) journal_number(f, to, at + 4);
   return SQLITE_OK;
@@ -592,7 +604,8 @@ static int fits (struct sealed_file *f) {
   int rc = read_below(f, head, HEAD, 0);
   if (rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ) return rc;
   if (memcmp(head, f->sealer->head, HEAD) == 0 || memcmp(head, none, HEAD) == 0) return SQLITE_OK;
-  f->sealer->refusal = memcmp(head, sealed_head, HEAD / 2) == 0 ? COSMIC_SEALED_OTHER_KEY : COSMIC_SEALED_PLAIN;
+  f->sealer->refusal = memcmp(head, sealed_head, HEAD / 2) == 0 ? COSMIC_SEALED_OTHER_KEY
+    : memcmp(head, plain_head, HEAD) == 0 ? COSMIC_SEALED_PLAIN : COSMIC_SEALED_UNKNOWN;
   return SQLITE_NOTADB;
 }
 
@@ -603,10 +616,11 @@ static int sealed_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
   if ((flags & SQLITE_OPEN_MAIN_DB) != 0) f->kind = DATABASE;
   else if ((flags & SQLITE_OPEN_WAL) != 0) f->kind = LOG;
   else if ((flags & SQLITE_OPEN_MAIN_JOURNAL) != 0) f->kind = JOURNAL;
-  else if ((flags & SQLITE_OPEN_SUPER_JOURNAL) != 0) f->kind = NAMES;
+  else if ((flags & SQLITE_OPEN_SUPER_JOURNAL) != 0) f->kind = AS_IT_IS;
   else f->kind = TEMPORARY;
   /* A database with no name is a temporary one. */
   if (name == NULL) f->kind = TEMPORARY;
+  if (f->kind == TEMPORARY && !s->keyed) f->kind = AS_IT_IS;
   if (f->kind == TEMPORARY) {
     if (out_flags != NULL) *out_flags = flags;
   }
