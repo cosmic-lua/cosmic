@@ -601,7 +601,9 @@ runs nothing.
   (`COSMIC_CI_PORTABLE_SUITE=skip`) and runs as two parallel jobs. Only
   the job with the native suite saves its verdicts and compiles. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
-  prerelease.yml publishes. A prerelease is tested on all four legs and
+  prerelease.yml publishes. A job of its own (`native-library`) builds the
+  library of the native host for macOS and iOS, which prerelease.yml
+  publishes beside them. A prerelease is tested on all four legs and
   is some hours behind main (`prerelease-next`).
 
   The daily run and manual runs stand on the verdicts left by main's

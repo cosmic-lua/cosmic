@@ -1955,6 +1955,24 @@ local function test_the_macos_check_is_the_macos_leg()
   end
 end
 
+--- A run that prerelease.yml publishes from builds the library of the native host, and no other run does. Its artifact is beside the products
+--- that `publish` downloads, and is not one of them.
+local function test_a_full_run_builds_the_library_of_the_native_host()
+  local job = job_of(ci_workflow().jobs, "native-library")
+  for event, runs in pairs({ schedule = true, workflow_dispatch = true, push = false, pull_request = false }) do
+    local named <const>: {string: Value} = { ["needs.jobs.result"] = if event == "pull_request" then "skipped" else "success" end }
+    assert(evaluate("${{ " .. assert(job["if"]) .. " }}", {}, event, "refs/heads/main", named) == runs, event .. " builds it otherwise")
+  end
+  local with = step_named(job.steps, "upload the library").with or {}
+  local file = "native-host.tar.gz"
+  assert(with["name"] == "native-library" and with["path"] == "${{ runner.temp }}/" .. file)
+  assert(assert(step_named(job.steps, "pack the library").run):find("$RUNNER_TEMP/" .. file, 1, true) ~= nil, "another file is packed")
+  local publish = job_of(assert(decoded_workflows()[DIR .. "/prerelease.yml"]).jobs, "publish")
+  for _, name in ipairs({ "download the tested products", "download the tested products: second try" }) do
+    assert((step_named(publish.steps, name).with or {})["pattern"] == "{portable-product-*,native-library}", name)
+  end
+end
+
 --- The check of native-host.yml is one that a train asks for, and that no other job has the name of. Its end wakes the train.
 local function test_the_check_of_the_native_host_holds_trains()
   local job = job_of(assert(decoded_workflows()[DIR .. "/native-host.yml"]).jobs, "native-host")
@@ -2807,7 +2825,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
       map_of(stage_step.env)["GH_TOKEN"] == nil, "prerelease.yml's stage does not take the release's name from next")
   for name in pairs(jobs) do
     assert(name == "jobs" or name == "platform" or name == "checked" or name == "carry" or
-        name == "carry-core" or name == "ci",
+        name == "carry-core" or name == "native-library" or name == "ci",
       "ci.yml has a job " .. name)
   end
 end

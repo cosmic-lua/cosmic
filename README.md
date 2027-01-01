@@ -53,7 +53,9 @@ commit's 40 hex digits. Each release has these assets:
   launcher`). The kernel runs that system's core directly, with no shell
   and no unpacked cache. It still carries the launcher and the other
   cores, so `cosmic pack --with launcher` gives back `cosmic`.
-- `SHA256SUMS`: the digest of each executable.
+- `native-host.tar.gz`: the library that runs `cosmic` in the process of
+  an app for macOS or iOS, with its header.
+- `SHA256SUMS`: the digest of each of these files.
 - `source.json`: the commit and the CI run that made the release.
 
 They download from
