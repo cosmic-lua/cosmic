@@ -16,7 +16,11 @@
 --- - `ID/`: the files of an entry.
 --- - `archive/`: the entries that were archived ([`Entry.archive`]). The listing of the folder leaves them out, but
 ---   `ID/` still has the files of each one, so no path to it breaks.
+--- - `event`: a read waits for the next change, and gives `{"id":"k3x9a7bq","op":"new"}` on a line. An `op` is `new`, `del`,
+---   `closed` once an entry is in the archive, and `open` once it is out again.
 --- - What the service puts beside the entries.
+---
+--- `rm -r ID` deletes an entry. [`cosmic.service.entries`] has the rules, which are those of each service.
 ---
 --- A listing reads no state and no log. A log is read from the database at the offset that the reader asks for, so the
 --- length of the logs does not count for the memory of the service. A piece is there after the service is killed. After a
@@ -30,6 +34,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]). `at` is the offset of a piece in its log, and
 --- `made` is when it came.
@@ -63,6 +68,8 @@ local class Entry
   db: Sqlite.Handle
   --- Wakes those that wait for more of the log.
   grown: Poll.Notifier
+  --- Is told what happens to the entry. Leave it to the functions here.
+  changes: Service.Changes
 
   --- Puts the entry in the database, if it is not there.
   function keep(self): (true) | (nil, Failure)
@@ -71,6 +78,7 @@ local class Entry
     local added, why = self.db:run("INSERT INTO entries (id, made, used) VALUES (?1, ?2, ?2)", { self.id, { integer = self.used } })
     if added == nil then return nil, why end
     self.kept = true
+    self.changes:tell(self.id, "new")
     return true
   end
 
@@ -213,7 +221,17 @@ local class Entry
   function archive(self): (true) | (nil, Failure)
     local there, absent = self:keep()
     if there == nil then return nil, absent end
-    return self.db:run("UPDATE entries SET archived = 1 WHERE id = ?1", { self.id })
+    return self:away(1)
+  end
+
+  --- Puts the entry in the archive if `archived` is 1, or takes it out if that is 0.
+  function away(self, archived: integer): (true) | (nil, Failure)
+    local set, why = self.db:run("UPDATE entries SET archived = ?2 WHERE id = ?1 AND archived <> ?2", { self.id, { integer = archived } })
+    if set == nil then return nil, why end
+    if self.db:changes() > 0 then
+      self.changes:tell(self.id, if archived == 1 then "closed" else "open" end)
+    end
+    return true
   end
 
   --- Says that the entry is in use now. One that was archived is in the listing again.
@@ -221,10 +239,10 @@ local class Entry
     local there, absent = self:keep()
     if there == nil then return nil, absent end
     local now = Clock.now_ns()
-    local set, why = self.db:run("UPDATE entries SET used = ?2, archived = 0 WHERE id = ?1", { self.id, { integer = now } })
+    local set, why = self.db:run("UPDATE entries SET used = ?2 WHERE id = ?1", { self.id, { integer = now } })
     if set == nil then return nil, why end
     self.used = now
-    return true
+    return self:away(0)
   end
 
   --- Deletes the entry, with its state, its log and its files. Its paths are gone, a reader of `event` finds the end, and nothing can
@@ -240,6 +258,7 @@ local class Entry
     end)
     if gone == nil then return nil, why end
     self.deleted, self.size, self.state = true, 0, ""
+    if self.kept then self.changes:tell(self.id, "del") end
     self.grown:notify_all()
     return true
   end
@@ -264,9 +283,10 @@ end
 
 --- Opens the collection in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are
 --- missing. `files` says which files an entry has. They must include `ctl`, which `clone` opens. `ctl` must have the function `open` ([`Directory.File`]), or an open of `clone` raises. `beside` are
---- parts of the service itself, by names that are no ids: with no digit, say. Returns nil and a Failure if the database cannot be opened, or if it is not one of this
+--- parts of the service itself, by names that are no ids: with no digit, say. `deletes` is what `rm -r` of an entry does:
+--- [`Entry.delete`] if nil, which it must call in the end. Returns nil and a Failure if the database cannot be opened, or if it is not one of this
 --- module.
-function Collection.open(path: string, files: Collection.Files, beside?: {string: Service.At}): (Collection.Open) | (nil, Failure)
+function Collection.open(path: string, files: Collection.Files, beside?: {string: Service.At}, deletes?: function(entry: Entry): (true) | (nil, Failure)): (Collection.Open) | (nil, Failure)
   local made, unmade = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, unmade end
   local db, why = Sqlite.open(path, { writable = true, mode = 0x180, wal = true, synchronous = "normal" })
@@ -282,6 +302,8 @@ function Collection.open(path: string, files: Collection.Files, beside?: {string
   --- cosmic.agent.service go with them.
   local used: mut {string: Entry} = {}
 
+  local changes = Service.changes()
+
   --- Returns the entry `id`, or nil if there is none. Raises if the database fails.
   local function entry_of(id: string): Entry?
     local known = used[id]
@@ -290,7 +312,7 @@ function Collection.open(path: string, files: Collection.Files, beside?: {string
       coalesce((SELECT made FROM pieces WHERE entry = id ORDER BY at DESC LIMIT 1), 0) FROM entries WHERE id = ?1]], { id })
     if row == nil and unread ~= nil then error(tostring(unread), 0) end
     if row == nil then return nil end
-    local entry: Entry = { id = id, state = row:text(1), size = row:integer(2), used = row:integer(3), changed = if row:integer(4) > 0 then row:integer(4) else row:integer(3) end, kept = true, deleted = false, db = db, grown = Poll.notifier() }
+    local entry: Entry = { id = id, state = row:text(1), size = row:integer(2), used = row:integer(3), changed = if row:integer(4) > 0 then row:integer(4) else row:integer(3) end, kept = true, deleted = false, db = db, grown = Poll.notifier(), changes = changes }
     used[id] = entry
     return entry
   end
@@ -302,7 +324,7 @@ function Collection.open(path: string, files: Collection.Files, beside?: {string
       -- Another entry can have the id already.
       if used[id] == nil and entry_of(id) == nil then
         local now = Clock.now_ns()
-        local entry: Entry = { id = id, state = "", size = 0, used = now, changed = now, kept = false, deleted = false, db = db, grown = Poll.notifier() }
+        local entry: Entry = { id = id, state = "", size = 0, used = now, changed = now, kept = false, deleted = false, db = db, grown = Poll.notifier(), changes = changes }
         used[id] = entry
         return entry
       end
@@ -324,20 +346,27 @@ function Collection.open(path: string, files: Collection.Files, beside?: {string
 
   --- Returns the entries that are archived, or those that are not. `finds` says which of them have a folder.
   local function listed(archived: integer, finds: string): Service.Others
+    local function find(id: string): Service.At?
+      local known = used[id]
+      if known ~= nil and known.deleted then return nil end
+      if known ~= nil and not known.kept then
+        return if archived == 0 then folder_of(id, known.used) else nil end
+      end
+      local row, unread = db:one(finds, { id })
+      if row == nil and unread ~= nil then error(tostring(unread), 0) end
+      return if row ~= nil then folder_of(id, row:integer(1)) else nil end
+    end
     return {
       names = function(): ({string}) | (nil, Failure)
         return db:map("SELECT id FROM entries WHERE archived = ?1 ORDER BY made", { { integer = archived } },
           function(row: Sqlite.Row): string return row:text(1) end)
       end,
-      find = function(id: string): Service.At?
-        local known = used[id]
-        if known ~= nil and known.deleted then return nil end
-        if known ~= nil and not known.kept then
-          return if archived == 0 then folder_of(id, known.used) else nil end
-        end
-        local row, unread = db:one(finds, { id })
-        if row == nil and unread ~= nil then error(tostring(unread), 0) end
-        return if row ~= nil then folder_of(id, row:integer(1)) else nil end
+      find = find,
+      remove = function(id: string): (true) | (nil, Failure)
+        local entry = if find(id) ~= nil then entry_of(id) else nil end
+        if entry == nil then return nil, Failure.system(sys.ENOENT, id) end
+        if deletes ~= nil then return deletes(entry) end
+        return entry:delete()
       end,
     }
   end
@@ -354,6 +383,7 @@ function Collection.open(path: string, files: Collection.Files, beside?: {string
   end
   local parts: mut {string: Service.At} = {
     clone = clone,
+    event = Service.file(changes:event()),
     archive = Service.folder({}, listed(1, "SELECT used FROM entries WHERE id = ?1 AND archived = 1")),
   }
   for name, part in pairs(beside or {}) do

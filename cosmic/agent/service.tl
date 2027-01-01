@@ -225,7 +225,7 @@ local class Talk
       local one = object(value)
       local from = Json.string_of(one["from"]) or ""
       local fields: mut {{Json.Value}} = { { "text", Json.string_of(one["text"]) or "" } }
-      if from ~= "" then fields[#fields + 1] = { "from", from } end
+      if from ~= "" then fields[#fields + 1] = { "by", from } end
       turn = turn + 1
       local put, unput = add("ask", fields)
       if put ~= nil then put, unput = add("end", { { "why", ENDED } }) end
@@ -242,7 +242,7 @@ local class Talk
   --- Puts the text `text` of `from` in the log.
   function put_ask(self, text: string, from: string, saves: boolean): (true) | (nil, Failure)
     local fields: mut {{Json.Value}} = { { "text", text } }
-    if from ~= "" then fields[#fields + 1] = { "from", from } end
+    if from ~= "" then fields[#fields + 1] = { "by", from } end
     return self:put("ask", fields, saves)
   end
 
@@ -658,7 +658,6 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       archive = Service.bare(function(_: string): (true) | (nil, Failure)
         return talk.entry:archive()
       end),
-      delete = Service.bare(function(_: string): (true) | (nil, Failure) return delete(talk) end),
     }
     for _, setting in ipairs(SETTINGS) do
       out[setting] = function(value: string, name: string): (true) | (nil, Failure)
@@ -669,7 +668,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   end
 
   local function says(talk: Talk): string
-    local out = "id " .. talk.entry.id .. "\n"
+    local out = talk.entry.id .. "\n"
     for _, name in ipairs(SETTINGS) do
       out = out .. String.trim(name .. " " .. (talk.settings[name] or "")) .. "\n"
     end
@@ -736,7 +735,9 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     local ctl, why = assert(Service.control(function(): string return "" end, { allow = decide, deny = decide })("", "")).open!(how)
     if ctl == nil then return nil, why end
     return confirms:open(assert(ctl.write))
-  end }) })
+  end }) }, function(entry: Collection.Entry): (true) | (nil, Failure)
+    return delete(talk_of(entry))
+  end)
   if kept == nil then return nil, why end
 
   return {

@@ -162,6 +162,24 @@ local function lies_below(path: string, root: string): boolean
   return path ~= root and (root == "/" or path:sub(1, #root + 1) == root .. "/")
 end
 
+--- Returns those of `changes` that reach what is below `root`, as who has that as the root sees them.
+local function below(changes: {FileTree.Change}, root: string): {FileTree.Change}
+  if root == "/" then return changes end
+  local seen: mut {FileTree.Change} = {}
+  for _, change in ipairs(changes) do
+    if lies_below(change.path, root) then
+      seen[#seen + 1] = { path = change.path:sub(#root + 1), what = change.what }
+    elseif change.path == root then
+      seen[#seen + 1] = { path = "/", what = change.what }
+    elseif change.what == "name" and lies_below(root, change.path) then
+      seen[#seen + 1] = { path = "/", what = "name" }
+    elseif change.what == "folder" and FileTree.parent_of(root) == change.path then
+      seen[#seen + 1] = { path = "/", what = "file" }
+    end
+  end
+  return seen
+end
+
 --- Returns the files for the user of an attach.
 local type TreeOf = function(user: string): Tree
 
@@ -1050,16 +1068,19 @@ local class Session
       local disk = tree.disk!
       request.reading = Poll.spawn(function()
         local _ <close> = Defer.new(function() self:finish(request) end)
-        local count = if disk.counted ~= nil then disk:counted(lane.seen) else nil end
+        local count, changes: integer?, {FileTree.Change}? = nil, nil
+        if disk.counted ~= nil then count, changes = disk:counted(lane.seen) end
         if count == nil then
           self:refuse(tag, EINTR)
         else
           lane.seen = count
-          self:reply(ninep.Rnews, tag, {})
+          local data = if changes ~= nil then ninep.changes(below(changes, lane.root)) else "" end
+          local known = changes ~= nil and #data <= self.msize - ninep.HEAD
+          self:reply(ninep.Rnews, tag, { if known then 1 else 0 end, if known then data else "" end })
         end
       end)
       return false
-    elseif kind == ninep.Tread and message:int(2) == ninep.BEGINNING and self.worded and open ~= nil and lane.version ~= 0 and
+    elseif kind == ninep.Tread and message:int(2) == ninep.BEGINNING and self.worded and open ~= nil and lane.prompt and not open.is_dir and
         lane.reads_it then
       self:read_now(open, message, 0)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
@@ -1112,7 +1133,8 @@ local class Session
     return true
   end
 
-  --- Has a task answer the requests on `lane`.
+  --- Has a task answer the requests on `lane`. Lanes begin in the order in which their requests came, which
+  --- [`./internal/cosmic/command_call.tl`] needs.
   function begin(self, lane: Lane)
     lane.working = true
     self.ready[#self.ready + 1] = lane

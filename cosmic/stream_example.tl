@@ -84,8 +84,8 @@ function Example.rest()
   local lines = Stream.lines(request)
   local length = 0
   for line in lines:each() do
-    if line == "\r" then break end
-    local stated = line:match("^Content%-Length: (%d+)\r$")
+    if line == "" then break end
+    local stated = line:match("^Content%-Length: (%d+)$")
     if stated ~= nil then length = assert(math.tointeger(tonumber(stated))) end
   end
   assert(lines:failure() == nil, lines:failure())

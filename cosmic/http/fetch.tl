@@ -29,7 +29,6 @@ local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
 local type wire = require("cosmic.http.wire")
 local sys = require("cosmic.sys")
-local Connection = require("internal.cosmic.connection")
 
 --- The function of [`Http.Options.dial`].
 local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
@@ -512,7 +511,7 @@ local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
     return nil, ("http: the URL's host %q is neither a name nor a full address like 127.0.0.1"):format(host)
   end
   local proxy, unread = Proxy.of(hop.parts.scheme, hop.parts.host)
-  if proxy == nil then return nil, unread end
+  if proxy == nil then return nil, if unread ~= "" then "http: " .. unread else "" end end
   if public_alone(hop, opts) then
     return nil, ("http: opts.public_only cannot hold %s to a public address through the proxy that %s names, " ..
       "which makes the connection itself: name the host in no_proxy to go to it directly, or in opts.private_hosts to let the proxy choose"):format(host, proxy.variable)
@@ -526,7 +525,8 @@ local function networked(host: string, port: integer, client: Tls.Client?, deadl
   if port == 0 then return nil, Failure.new(host .. " port 0: there is no such port") end
   -- Loopback hostnames always resolve to this machine, regardless of DNS.
   local addresses = if Url.loopback(host, { browser = true }) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
-  return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client, public_only = public })
+  -- The caller has chosen the proxy, or none.
+  return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client, public_only = public, proxy = false })
 end
 
 --- Starts TLS on `conn` using `client` for server `name`, before `deadline`.
@@ -538,41 +538,16 @@ local function secured(conn: Net.Conn, client: Tls.Client, name: string, port: i
   return nil, Failure.within(why, ("http: the connection to %s port %d failed"):format(name, port))
 end
 
---- Stores in `call` a connection through `proxy` to `host` and `port` (or to `proxy` itself when `forwarded` is
---- true), or the failure reason.
-local function proxied(call: Dialing, proxy: Proxy.Chosen, host: string, port: integer, forwarded: boolean, opts: Fetch.Options,
-                       deadline: integer?)
-  local where = ("http: the proxy at %s port %d, which %s names"):format(proxy.host, proxy.port, proxy.variable)
-  local client: Tls.Client? = nil
-  if proxy.scheme == "https" then
-    -- Uses the origin's trust settings, without a client identity.
-    local made, unmade = Tls.client({ alpn = { "http/1.1" }, roots = opts.roots, ca = opts.ca, classical = opts.classical })
-    if made == nil then
-      call.why = Failure.within(unmade, where)
-      return
-    end
-    client = made
+--- Returns a connection through `proxy` to `host` and `port`, or to `proxy` itself if `forwarded` is true. TLS to the proxy
+--- uses the origin's trust settings, without a client identity.
+local function proxied(proxy: Proxy.Chosen, host: string, port: integer, forwarded: boolean, opts: Fetch.Options,
+                       deadline: integer?): (Net.Conn) | (nil, Failure)
+  local function dial(to: string, at: integer, client?: Tls.Client, by?: integer): (Net.Conn) | (nil, Failure)
+    return networked(to, at, client, by, false)
   end
-  local conn, why = networked(proxy.host, proxy.port, client, deadline, false)
-  if conn == nil then
-    call.why = Failure.within(why, where)
-    return
-  end
-  call.conn = conn
-  local failed: Failure? = nil
-  if not forwarded then
-    local open, shut = Proxy.tunnel(conn, proxy, host, port, deadline)
-    if not open then
-      failed = shut
-    elseif conn:tls() ~= nil then
-      -- The origin's TLS goes inside the proxy's.
-      call.conn = Connection.over(conn)
-    end
-  end
-  if failed ~= nil then
-    local _, _ = conn:abort()
-    call.conn, call.why = nil, Failure.within(failed, where)
-  end
+  local trust: Tls.ClientOptions = { roots = opts.roots, ca = opts.ca, classical = opts.classical }
+  if forwarded then return Proxy.near(proxy, dial, deadline, trust) end
+  return Proxy.reach(proxy, host, port, dial, deadline, trust)
 end
 
 --- Reports whether the browser handles `hop` with its own TLS: an HTTPS request in a page when `opts` needs no TLS or
@@ -615,8 +590,8 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
     where = ("http: cannot dial %s port %d"):format(host, port)
     dialed(call, dial, host, port, deadline)
   elseif proxy ~= nil then
-    where = ""
-    proxied(call, proxy, host, port, client == nil and protocol ~= "h2" and Proxy.forwards(proxy), opts, deadline)
+    where = "http"
+    call.conn, call.why = proxied(proxy, host, port, client == nil and protocol ~= "h2" and Proxy.forwards(proxy), opts, deadline)
   else
     -- Its failure names the host and the port.
     where = "http: cannot connect"
@@ -625,7 +600,7 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   local conn = call.conn
   if conn == nil then
     local why = call.why or Failure.new("no connection")
-    return nil, if where ~= "" then Failure.within(why, where) else why end
+    return nil, Failure.within(why, where)
   end
   if client ~= nil and (proxy ~= nil or dial ~= nil or via ~= nil or script ~= nil) then
     if conn:tls() ~= nil then

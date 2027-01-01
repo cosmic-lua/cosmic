@@ -276,7 +276,7 @@ differ from the standard. A refusal carries the words of the function
 that refused. The server says which files are steady: once such a file
 is open, it changes only by who has it open. An open to read asks for
 the beginning of the file at once, by a read at the offset -1, which the
-server refuses for a file that is not steady. The server also
+server refuses for a file that is neither steady nor of a disk. The server also
 answers plain 9P2000 (Styx), for the clients of Plan 9, of Inferno and of
 most Go programs. A web server
 can give the same files to other computers, as the bytes of a WebSocket
@@ -293,6 +293,15 @@ client follows it by its own names.
 [`Fs.write`] and [`Fs.save`] send a whole file in one message, and the
 server puts it in the place of the old one. A file that is too long for
 one message takes the calls that a file of the system takes.
+
+For a server that is far away, the program that mounts can keep what it
+reads ([`Directory.mount`] with `cache`,
+[`internal/cosmic/cache_tree.tl`]). The cache is between the far disk and
+the programs here, and it serves them as a disk itself. It asks ahead for
+the folders and small files that a walk comes to. A volume tells its
+clients which files changed, in the reply to a request that waits, and
+the cache forgets those. Any other server is asked at each look and each
+open.
 
 The server also keeps the locks of files and those that SQLite takes of a
 database, by a Tlock. So all programs that have the volume, and the one
@@ -2762,6 +2771,7 @@ with the status `proposed`.
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl
 [`Directory.bind`]: ../cosmic/directory.tl
+[`Directory.mount`]: ../cosmic/directory.tl
 [`Directory.unmount`]: ../cosmic/directory.tl
 [`doc/c.md`]: c.md
 [`doc/guides/project.md`]: guides/project.md
@@ -2789,6 +2799,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/cache_tree.tl`]: ../internal/cosmic/cache_tree.tl
 [`internal/cosmic/disk_files.tl`]: ../internal/cosmic/disk_files.tl
 [`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/machine_sign_ins.tl`]: ../internal/cosmic/machine_sign_ins.tl

@@ -33,7 +33,7 @@ end
 
 --- Returns an iterator over the lines of `text`, yielding the same pieces as `split(text, "\n")`. Text ending in "\n"
 --- has an empty last line ("a\n" gives "a" and ""), and "" has one empty line. A "\r" before the "\n" stays on its
---- line.
+--- line, so joining the lines with "\n" gives `text` back. [`Stream.lines`] drops it.
 function String.lines(text: string): function(): string?
   return (text .. "\n"):gmatch("([^\n]*)\n")
 end
