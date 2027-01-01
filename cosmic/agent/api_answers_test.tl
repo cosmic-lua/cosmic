@@ -134,15 +134,17 @@ local function test_an_api_answers_with_the_tools_of_the_machine(tmp: string)
     end)
 end
 
-local function test_a_text_that_no_api_can_answer_is_refused(tmp: string)
+local function test_settings_and_keys_that_do_not_fit(tmp: string)
   machine(tmp, { text_reply("ok") }, function(m: Machine)
-    local talk = begin(m.at, "model haiku\n")
+    local talk = begin(m.at, "model opus\ntools own\n")
     local done, why = Fs.write(talk .. "/cons", "hi")
-    assert(done == nil and tostring(why):find("no key", 1, true) ~= nil, tostring(why))
-    assert(Fs.write(talk .. "/ctl", "model opus\ntools own\n"))
-    done, why = Fs.write(talk .. "/cons", "hi")
     assert(done == nil and tostring(why):find("no tools 'own'", 1, true) ~= nil, tostring(why))
-    assert(Fs.write(talk .. "/ctl", "tools none\n"))
+    -- A key can come later.
+    assert(Fs.write(talk .. "/ctl", "tools none\nmodel haiku\n"))
+    assert(Fs.write(talk .. "/cons", "hi"))
+    local none, unanswered = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(unanswered):find("no key", 1, true) ~= nil, tostring(unanswered))
+    assert(Fs.write(talk .. "/ctl", "model opus\n"))
     assert(Fs.write(talk .. "/cons", "hi"))
     same(assert(Fs.read(talk .. "/cons")), "ok")
     for line, says in pairs({ ["model claude/opus"] = "begin a new one", ["dir here"] = "absolute", ["tools own"] = "no tools" }) do

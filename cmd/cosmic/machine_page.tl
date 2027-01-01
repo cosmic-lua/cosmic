@@ -1,10 +1,11 @@
 --- `cosmic machine --page`: gives the page of use.cosmic.as at http://localhost:PORT, and carries the Unix sockets of
 --- this computer to it as WebSockets. One more socket, `computer`, is a machine of this process itself.
---- doc/guides/host.md describes the protocol.
+--- doc/guides/host.md describes the protocol. The page also gets the services that `--service` names, in 9P2000.L.
 
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Defer = require("cosmic.defer")
+local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -15,9 +16,11 @@ local Net = require("cosmic.net")
 local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
+local type Service = require("cosmic.service")
 local Stream = require("cosmic.stream")
 local Url = require("cosmic.url")
 local WebSocket = require("cosmic.http.websocket")
+local ninep_user = require("internal.cosmic.ninep_user")
 
 --- The name of the socket that is a machine of this process.
 local COMPUTER <const> = "computer"
@@ -68,8 +71,9 @@ local class Bytes is Both
   end
 end
 
---- Carries the bytes between `page` and the Unix socket `path` until both directions have ended, or the page is gone.
-local function carry(page: Bytes, path: string)
+--- Carries the bytes between `page` and the Unix socket `path` until both directions have ended, or the page is gone. What
+--- the page says goes through `named`, if that is given. This is then 9P, where no direction ends alone.
+local function carry(page: Bytes, path: string, named?: ninep_user.Named)
   local there, _ = Net.connect(Net.unix(path))
   -- The page learns it by the end of the WebSocket.
   if there == nil then return end
@@ -111,7 +115,7 @@ local function carry(page: Bytes, path: string)
       if given then local _, _ = socket:close() end
     end)
     local reading = Poll.spawn(function()
-      local all = Stream.copy(there, page) ~= nil and socket:send("", "binary") ~= nil
+      local all = Stream.copy(there, page) ~= nil and named == nil and socket:send("", "binary") ~= nil
       given = true
       if taken or not all then local _, _ = socket:close() end
     end)
@@ -131,10 +135,12 @@ local function carry(page: Bytes, path: string)
         while before ~= written and writing:join(LAST) == nil do before = written end
         break
       end
-      said = said or got.data == ""
+      said = said or (named == nil and got.data == "")
       if not said and not taken then
-        waiting[#waiting + 1] = got.data
-        size = size + #got.data
+        local bytes = if named ~= nil then named:take(got.data) else got.data end
+        if bytes == nil then break end
+        waiting[#waiting + 1] = bytes
+        size = size + #bytes
       end
       news:notify_all()
       while size > MOST and not taken do
@@ -142,6 +148,14 @@ local function carry(page: Bytes, path: string)
       end
     end
   end)
+end
+
+--- A service for the page: one of the two.
+local record Given
+  --- The path of its socket.
+  socket?: string
+  --- Its files, if this process has them.
+  files?: Service.At
 end
 
 --- The page at one port.
@@ -157,6 +171,8 @@ local class Page
   --- The code with which a new key can sign in. After that, the key needs no code.
   code: string
   sessions: mut {string: boolean}
+  --- The services that the page can have, by name.
+  services: {string: Given}
 
   --- Signs a page or an app in with `key`, which comes from a passkey or from the app. The first time, a key needs
   --- `code`.
@@ -192,7 +208,12 @@ local class Page
 
   --- Returns whether the page or an app that is signed in sent `request`.
   function known(self, request: Server.Request): boolean
-    return self.sessions[Cookies.parse(request.headers["cookie"])[self.cookie] or ""] == true
+    return self.sessions[self:session(request)] == true
+  end
+
+  --- Returns the session that `request` names, "" if it names none.
+  function session(self, request: Server.Request): string
+    return Cookies.parse(request.headers["cookie"])[self.cookie] or ""
   end
 
   --- Opens the socket `name` for `request`.
@@ -208,6 +229,26 @@ local class Page
       -- If the connection fails, its programs have ended, and there is no client to tell.
       if Machine.serve(bytes, bytes) ~= nil then local _, _ = socket:send("", "binary") end
     end, { max_message_bytes = MOST, timeout_ns = PATIENCE })
+  end
+
+  --- Opens the service `name` for `request`. The service gets the name of its caller from here: `page-` and a number of the
+  --- session.
+  function connect(self, name: string, request: Server.Request): Server.Reply
+    local service = self.services[name]
+    if service == nil then return reply(404, "there is no service " .. name) end
+    local user = "page-" .. Hash.hex_sha256(self:session(request)):sub(1, 8)
+    -- Both refuse a page of another origin, which the browser gives the cookie too.
+    local path, files = service.socket, service.files
+    if path ~= nil then
+      return WebSocket.accept(request, function(socket: WebSocket.Socket)
+        local bytes: Bytes = { socket = socket, ended = false, skip = nil }
+        carry(bytes, path, ninep_user.named(user))
+      end, { max_message_bytes = MOST, timeout_ns = PATIENCE })
+    end
+    -- All connections have the same, because one program can open `clone` and another the files of that id.
+    return Directory.accept(request, function(inner: string, _: string): Directory.File?
+      return assert(files)(inner, user)
+    end)
   end
 
   --- Answers one request.
@@ -226,26 +267,35 @@ local class Page
       return self:sign_in(key, Json.string_of(given["code"]) or "")
     end
     if method ~= "GET" then return reply(404) end
-    local name = path:match("^/sockets/([^/]+)$")
-    if path ~= "/sockets" and name == nil then return self:give(request.target) end
+    local kind, name = path:match("^/(%a+)/([^/]+)$")
+    if kind == nil then kind = path:match("^/(%a+)$") end
+    if kind ~= "sockets" and kind ~= "services" then return self:give(request.target) end
     if not self:known(request) then
       return reply(401, "Sign in at " .. self.origin .. "/sign-in")
     end
     if name ~= nil then
       local plain, why = Url.unescape(name)
       if plain == nil then return reply(400, tostring(why)) end
-      return self:open(plain, request)
+      return if kind == "services" then self:connect(plain, request) else self:open(plain, request) end
     end
-    local names: mut {string} = { COMPUTER }
-    for one in pairs(Machine.sockets()) do
-      if one ~= COMPUTER then names[#names + 1] = one end
+    local names: mut {string} = {}
+    if kind == "services" then
+      for one in pairs(self.services) do
+        names[#names + 1] = one
+      end
+    else
+      names[1] = COMPUTER
+      for one in pairs(Machine.sockets()) do
+        if one ~= COMPUTER then names[#names + 1] = one end
+      end
     end
     table.sort(names)
-    return { status = 200, body = assert(Json.encode({ sockets = Json.array(names) })), headers = { ["Content-Type"] = "application/json" } }
+    return { status = 200, body = assert(Json.encode({ [kind] = Json.array(names) })), headers = { ["Content-Type"] = "application/json" } }
   end
 end
 
 local record machine_page
+  type Given = Given
   --- What the server calls as it starts and ends ([`Server.ServeSpec`]).
   record Hooks
     on_start: function(): true
@@ -262,13 +312,13 @@ function machine_page.keys(env: function(string): string?): string?
 end
 
 --- Serves the page of `site` and the sockets of this process at `port` until a signal arrives. `keys` is the file with
---- the keys that can sign in. `hooks` are called as the server starts and ends. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
-function machine_page.serve(port: integer, site: string, keys: string, hooks: machine_page.Hooks): (true) | (nil, Failure)
+--- the keys that can sign in. `services` are the services for the page by name. `hooks` are called as the server starts and ends. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
+function machine_page.serve(port: integer, site: string, keys: string, services: {string: machine_page.Given}, hooks: machine_page.Hooks): (true) | (nil, Failure)
   -- A browser leaves out port 80.
   local origin <const> = "http://localhost" .. (if port == 80 then "" else ":" .. tostring(port) end)
   local page: Page = {
     site = (site:gsub("/+$", "")), origin = origin, cookie = "page-" .. tostring(port), key = keys,
-    code = assert(Oauth.random(16)), sessions = {},
+    code = assert(Oauth.random(16)), sessions = {}, services = services,
   }
   local served, why = Server.serve({
     listeners = { Net.tcp("127.0.0.1", port) },

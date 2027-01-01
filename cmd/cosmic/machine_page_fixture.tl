@@ -16,6 +16,8 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local WebSocket = require("cosmic.http.websocket")
 local sys = require("cosmic.sys")
+local Directory = require("cosmic.directory")
+local ninep = require("internal.cosmic.ninep")
 local unix_socket = require("internal.build.unix_socket")
 
 local record Cases
@@ -52,6 +54,7 @@ end
 local record Options
   site?: string
   socket?: string
+  services?: {string}
 end
 
 --- Starts a host in `tmp` and runs `does` with it. The `sh` of a page is `cosmic sh`, and a script uses only the
@@ -68,6 +71,10 @@ local function with(host: Cases.Start, tmp: string, options: Options, does: func
   if socket ~= nil then
     words[#words + 1] = "--socket"
     words[#words + 1] = socket
+  end
+  for _, service in ipairs(options.services or {}) do
+    words[#words + 1] = "--service"
+    words[#words + 1] = service
   end
   local process = host(words, how)
   local lines = Stream.lines(assert(process.stdout_stream))
@@ -98,10 +105,10 @@ local function names(page: Page, headers: {string: string}): string
 end
 
 --- Opens the socket `name` as the page does.
-local function open(page: Page, name: string, headers: {string: string}, origin?: string): (WebSocket.Socket) | (nil, Failure)
+local function open(page: Page, name: string, headers: {string: string}, origin?: string, kind?: string): (WebSocket.Socket) | (nil, Failure)
   local own = "localhost:" .. tostring(page.port)
   local conn = assert(Net.connect(Net.tcp("127.0.0.1", page.port)))
-  return WebSocket.client(conn, own, "/sockets/" .. name, { headers = headers, origin = origin or ("http://" .. own) })
+  return WebSocket.client(conn, own, "/" .. (kind or "sockets") .. "/" .. name, { headers = headers, origin = origin or ("http://" .. own) })
 end
 
 --- Reads messages until the empty one.
@@ -412,16 +419,17 @@ function Cases.either_end_goes_away(host: Cases.Start, tmp: string)
 end
 
 --- A page that goes away also ends the connection to a program that takes no bytes.
-function Cases.nobody_takes_the_bytes(host: Cases.Start, tmp: string)
+function Cases.nobody_takes_the_bytes(host: Cases.Start, tmp: string, kind?: string)
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/my end.sock"
   local listener = assert(Net.listen(Net.unix(path)))
-  with(host, tmp, { socket = path }, function(page)
+  with(host, tmp, if kind == "services" then { services = { path } } else { socket = path } end, function(page)
     local headers = sign_in(page)
     Poll.run(function()
-      local full = assert(open(page, "my%20end", headers))
+      local full = assert(open(page, "my%20end", headers, nil, kind))
       local busy = assert(listener:accept(Clock.seconds(30)))
-      assert(full:send(("x"):rep(3000000), "binary"))
+      -- The head of a long write, for a service.
+      assert(full:send(string.pack("<I4BI2", 3000000, ninep.Twrite, 1) .. ("x"):rep(3000000 - 7), "binary"))
       assert(full:close())
       -- Longer than the page waits for an end that takes nothing.
       assert(Clock.sleep(Clock.seconds(6)))
@@ -454,6 +462,88 @@ function Cases.ends_with_an_open_socket(host: Cases.Start, tmp: string)
     end)
   end)
   assert(listener:close())
+end
+
+--- Attaches to the service `name` as the user `root`, and returns what asks it more.
+local function attached(page: Page, name: string, headers: {string: string}): function(frame: string): ninep.Message
+  local socket = assert(open(page, name, headers, nil, "services"))
+  local frames = ninep.frames()
+  local function says(frame: string): ninep.Message
+    assert(socket:send(frame, "binary"))
+    while true do
+      local message = frames:next(ninep.MSIZE)
+      assert(message ~= nil)
+      if message ~= false then return message end
+      local got = assert(socket:receive(Clock.seconds(30)))
+      assert(got.kind == "binary", got.kind)
+      frames:feed(got.data)
+    end
+  end
+  assert(says(ninep.encode(ninep.Tversion, ninep.NOTAG, { ninep.MSIZE, ninep.VERSION })).type == ninep.Rversion)
+  -- No end of anything.
+  assert(socket:send("", "binary"))
+  assert(says(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "root", "", 0 })).type == ninep.Rattach)
+  return says
+end
+
+--- Reads the file `name` of a service.
+local function text_of(says: function(frame: string): ninep.Message, name: string): string
+  assert(says(ninep.walk(1, 1, 2, { name })).type == ninep.Rwalk)
+  assert(says(ninep.encode(ninep.Tlopen, 1, { 2, 0 })).type == ninep.Rlopen)
+  local text = says(ninep.encode(ninep.Tread, 1, { 2, 0, 1000 })):str(1)
+  assert(says(ninep.encode(ninep.Tclunk, 1, { 2 })).type == ninep.Rclunk)
+  return text
+end
+
+--- A page that is signed in has the services that the host was started with, and no other. Each learns the session of its
+--- caller, whatever name the page gives. One that starts later is there then.
+function Cases.gives_the_named_services(host: Cases.Start, tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local function names_of(page: Page, headers: {string: string}): string
+    return ask(page, "GET", "/services", headers).body
+  end
+  with(host, tmp, {}, function(page)
+    local headers = sign_in(page)
+    assert(names_of(page, headers) == '{"services":[]}', names_of(page, headers))
+    Poll.run(function()
+      for _, name in ipairs({ "cmd", "unix", "notes", "computer" }) do
+        assert(open(page, name, headers, nil, "services") == nil, name)
+      end
+    end)
+  end)
+  local path = tmp .. "/my notes.sock"
+  with(host, tmp, { services = { path, "/cmd", "/net/unix" } }, function(page)
+    assert(ask(page, "GET", "/services", {}).status == 401)
+    local headers, others = sign_in(page), sign_in(page)
+    assert(names_of(page, headers) == '{"services":["cmd","my notes","unix"]}', names_of(page, headers))
+    Poll.run(function()
+      for _, name in ipairs({ "cmd", "my%20notes" }) do
+        assert(open(page, name, {}, nil, "services") == nil, "no cookie")
+        assert(open(page, name, headers, "http://localhost:1", "services") == nil, "a page at another port")
+      end
+      local early = assert(open(page, "my%20notes", headers, nil, "services"))
+      assert(assert(early:receive(Clock.seconds(30))).kind == "close", "nobody listens yet")
+      local served = assert(Directory.listen(Net.unix(path), function(inner: string, user: string): Directory.File?
+        if inner == "" then return { names = function(): {string} return { "user" } end } end
+        return { read = function(): string return user end }
+      end))
+      local one, again = text_of(attached(page, "my%20notes", headers), "user"), text_of(attached(page, "my%20notes", headers), "user")
+      local other = text_of(attached(page, "my%20notes", others), "user")
+      assert(one:find("^page%-%x%x%x%x%x%x%x%x$") ~= nil and again == one, one)
+      assert(other:find("^page%-%x+$") ~= nil and other ~= one, "two sessions have one name")
+      served:close()
+      -- The page learns that the service is gone.
+      local listener = assert(Net.listen(Net.unix(path), { stale = "replace" }))
+      local last = assert(open(page, "my%20notes", headers, nil, "services"))
+      assert(assert(listener:accept(Clock.seconds(30))):close())
+      assert(assert(last:receive(Clock.seconds(30))).kind == "close")
+      assert(listener:close())
+      -- The commands of the host: `clone` gives a new id.
+      assert(#text_of(attached(page, "cmd", headers), "clone") > 5)
+      -- So do its Unix sockets.
+      assert(#text_of(attached(page, "unix", headers), "clone") > 5)
+    end)
+  end)
 end
 
 --- Any other path is a file of the site.
