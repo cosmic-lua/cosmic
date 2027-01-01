@@ -7,43 +7,25 @@
 import {refuse} from './host.mjs';
 
 const NOSPC = 51, ACCES = 2;
-/** How much of the storage a log takes at a time, so that a full one refuses a write as it is made. */
+/** How much of the storage a file that grows takes at a time, so that a full one refuses a write as it is made. */
 const PLACE = 2 ** 18;
+/** The most that is read at once, and the space that may lie between one read and the next of a row. */
+const AHEAD = 2 ** 18, GAP = 2 ** 12;
 
-/** The bytes of a file, in the storage as they are written. */
+/**
+ * The bytes of a file. SQLite reads and writes each page by itself, and a call of the storage takes far longer than its bytes do. So what is
+ * written waits until the file is flushed or read there, and goes to the storage in pieces as long as they can be. SQLite flushes a file before it
+ * writes what must come later. Who reads on gets more at a time.
+ */
 class DiskBytes {
-  constructor(handle) { Object.assign(this, {handle, size: handle.getSize(), changed: false}); }
-  read(into, at) { return at < this.size ? this.handle.read(into.subarray(0, this.size - at), {at}) : 0; }
-  write(from, at) {
-    this.changed = true;
-    const wrote = this.handle.write(from, {at});
-    this.size = Math.max(this.size, at + wrote);
-    if (wrote !== from.length) refuse(NOSPC);
-    return wrote;
-  }
-  resize(size) {
-    this.changed = true;
-    this.handle.truncate(size);
-    this.size = size;
-  }
-  flush() {
-    if (!this.changed) return;
-    this.handle.flush();
-    this.changed = false;
-  }
-}
-
-/** Those of the log. SQLite writes each page of a commit by itself, and a call of the storage takes far longer than its bytes do, so what is
- *  written behind the rest waits, and goes to the storage in one piece. */
-class LogBytes extends DiskBytes {
   constructor(handle) {
-    super(handle);
-    // What waits lies from `from` to `to`, each part at a place of its own. SQLite writes the seal of an encrypted page after the page,
-    // into the hole that it left before it: the last one is `hole`.
-    Object.assign(this, {place: this.size, parts: [], from: 0, to: 0, hole: null});
+    const size = handle.getSize();
+    // What waits lies from `from` to `to`, each part at a place of its own. `row` is what was read ahead, from `row_at` on, `next` is where the last
+    // read ended, and `place` is the size of the file in the storage.
+    Object.assign(this, {handle, size, place: size, changed: false, parts: [], from: 0, to: 0, row: new Uint8Array(0), row_at: 0, next: 0, ahead: 0});
   }
+  /** Writes what waits. */
   settle() {
-    this.hole = null;
     this.parts.sort((one, other) => one.at - other.at);
     while (this.parts.length) {
       const {at} = this.parts[0];
@@ -57,8 +39,20 @@ class LogBytes extends DiskBytes {
     }
   }
   read(into, at) {
-    if (this.parts.length && at < this.to && at + into.length > this.from) this.settle();
-    return super.read(into, at);
+    const length = Math.min(into.length, this.size - at);
+    if (length <= 0) return 0;
+    if (this.parts.length && at < this.to && at + length > this.from) this.settle();
+    if (at < this.row_at || at + length > this.row_at + this.row.length) {
+      this.ahead = at >= this.next && at - this.next <= GAP ? Math.min(Math.max(2 * this.ahead, 4 * length), AHEAD) : 0;
+      if (this.ahead <= length) { this.next = at + length; return this.handle.read(into.subarray(0, length), {at}); }
+      const row = new Uint8Array(Math.min(this.ahead, (this.parts.length && at < this.from ? this.from : this.size) - at));
+      this.row = row.subarray(0, this.handle.read(row, {at}));
+      this.row_at = at;
+    }
+    const got = this.row.subarray(at - this.row_at, at - this.row_at + length);
+    into.set(got);
+    this.next = at + got.length;
+    return got.length;
   }
   write(from, at) {
     const end = at + from.length;
@@ -69,10 +63,9 @@ class LogBytes extends DiskBytes {
         this.place = end;
       }
     }
-    const fills = this.hole?.at === at && this.hole.end === end;
-    if (this.parts.length && at < this.to && end > this.from && !fills) this.settle();
+    if (at < this.row_at + this.row.length && end > this.row_at) this.row = new Uint8Array(0);
+    if (this.parts.length && at < this.to && end > this.from && !this.fills(at, end)) this.settle();
     if (!this.parts.length) this.from = this.to = at;
-    if (fills) this.hole = null; else if (at > this.to) this.hole = {at: this.to, end: at};
     this.from = Math.min(this.from, at);
     this.parts.push({at, bytes: from.slice()});
     this.to = Math.max(this.to, end);
@@ -80,14 +73,47 @@ class LogBytes extends DiskBytes {
     this.changed = true;
     return from.length;
   }
+  /** Whether nothing waits from `at` to `end`, though that is between what waits. */
+  fills() { return false; }
   resize(size) {
     this.settle();
-    super.resize(size);
-    this.place = size;
+    this.changed = true;
+    this.row = new Uint8Array(0);
+    this.handle.truncate(size);
+    this.size = this.place = size;
   }
   flush() {
+    if (!this.changed) return;
     this.settle();
-    super.flush();
+    if (this.place > this.size) { this.handle.truncate(this.size); this.place = this.size; }
+    this.handle.flush();
+    this.changed = false;
+  }
+}
+
+/** Those of the log. It keeps its place in the storage, as it grows again and a log may end with anything. */
+class LogBytes extends DiskBytes {
+  constructor(handle) {
+    super(handle);
+    // SQLite writes the seal of an encrypted page after the page, into the hole that it left before it: the last one is `hole`.
+    this.hole = null;
+  }
+  settle() {
+    this.hole = null;
+    super.settle();
+  }
+  fills(at, end) { return this.hole?.at === at && this.hole.end === end; }
+  write(from, at) {
+    const fills = this.fills(at, at + from.length), to = this.parts.length ? this.to : at;
+    const wrote = super.write(from, at);
+    this.hole = fills ? null : at > to ? {at: to, end: at} : this.hole;
+    return wrote;
+  }
+  flush() {
+    if (!this.changed) return;
+    this.settle();
+    this.handle.flush();
+    this.changed = false;
   }
 }
 
