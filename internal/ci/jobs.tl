@@ -8,7 +8,7 @@
 ---   `checked`.
 --- - `join=run`: set when the run holds every share of the checked suite. The gate joins its C functions
 ---   (internal/ci/unentered.tl), as it does for the halves of the native suites.
---- - `products=`: the number of whole legs whose products the gate compares.
+--- - `products=`: the number of legs whose products the gate compares.
 ---
 --- internal/ci/train_suites.tl chooses a train's share of the checked suites. A pull request does not run `jobs`, to
 --- avoid waiting for it. Its four jobs are [`Jobs.platform`] for `pr`, written directly in ci.yml
@@ -42,10 +42,13 @@ local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target
 
 --- Returns one job of the platform matrix as JSON. `leg` is the host (its caches, its verdicts, COSMIC_WORKER).
 --- `part` selects what the job runs: `all`, `suite` (the native suite), `check` (the format check), or `product`
---- (assemble, the regressions, and a pull request's `changed-core`). `shard` (`I/N`) is the share of the native suite
---- to run, or "" for all of it.
+--- (assemble, the regressions, a pull request's `changed-core`, and on macOS the attestation and the product).
+--- `shard` (`I/N`) is the share of the native suite to run, or "" for all of it. The job is named for its leg, its part,
+--- or both on macOS.
 local function part_of(leg: Leg, part: string, shard: string): string
-  local name = if part == "all" or part == "suite" then leg.name else part end
+  local name = if part == "all" or part == "suite" then leg.name
+    elseif leg.name == MACOS.name then leg.name .. "-" .. part
+    else part end
   if shard ~= "" then name = name .. "-" .. shard:gsub("/", "of") end
   return ('{"name": "%s", "leg": "%s", "part": "%s", "shard": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
     name, leg.name, part, shard, leg.runner, leg.target, leg.image)
@@ -68,7 +71,8 @@ end
 --- - `pr`: a pull request, with the native suite (the longest job) split into two parallel jobs.
 --- - `train`: a train run, with alpine-x86_64's native suite also split into two parallel jobs.
 --- - `push`: a push to main.
---- - `full`: every leg whole (the scheduled run, a manual run of main, or a manual run that asks for macOS).
+--- - `full`: every leg whole, with macOS's split into two parallel jobs (the scheduled run, a manual run of main, or
+---   a manual run that asks for macOS).
 --- - `dispatch`: any other manual run, with every leg whole except macOS.
 function Jobs.platform(kind: string): string
   local jobs: mut {string} = {}
@@ -76,7 +80,10 @@ function Jobs.platform(kind: string): string
     for _, leg in ipairs({ X86_64, AARCH64, ALPINE_X86_64 }) do
       jobs[#jobs + 1] = part_of(leg, "all", "")
     end
-    if kind == "full" then jobs[#jobs + 1] = part_of(MACOS, "all", "") end
+    if kind == "full" then
+      jobs[#jobs + 1] = part_of(MACOS, "suite", "")
+      jobs[#jobs + 1] = part_of(MACOS, "product", "")
+    end
   else
     assert(kind == "pr" or kind == "train" or kind == "push", "unknown run kind: " .. kind)
     local shares: {string} = if kind == "push" then { "" } else { "1/2", "2/2" } end

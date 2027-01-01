@@ -217,7 +217,7 @@ local function unpromised(declared: {string:{string}}, all: {string}): {string}
     for _, name in ipairs(lookup_in(declared, module)) do
       -- Every system `os:` takes has a leg where it is present. No leg promises an `os:` name: the release cosmic
       -- that some legs run refuses any name it does not know in COSMIC_TEST_PROMISES. No leg promises `portable`
-      -- either: the portable suite runs a portable artifact on every leg and promises `portable` beside the leg's
+      -- either: the portable suite runs a portable artifact on every Linux leg and promises `portable` beside the leg's
       -- names (internal/ci/orchestration.tl's `portable_promise`). The tree's own tool is a portable artifact too,
       -- but no leg promises what its other suites run.
       local spec, _ = host_names.parse(name)
