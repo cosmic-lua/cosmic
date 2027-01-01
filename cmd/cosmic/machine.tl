@@ -12,6 +12,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
+local Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
 local Programs = require("cosmic.service.programs")
 local Service = require("cosmic.service")
@@ -195,6 +196,8 @@ local class Offered
   keys_at?: string
   --- The person's keys, once they are open.
   mut keys?: Factotum.Keys
+  --- The services that this computer offers on its tailnet.
+  mut offers?: Offers
 
   --- Puts what `make` returns at `path`, or says why it cannot.
   function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure))
@@ -261,7 +264,9 @@ local class Offered
     end)
     self:put(FACTOTUM, function(): (Directory.Served) | (nil, Failure) return self:opens_keys() end)
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
-      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect)))
+      local offers = if sockets ~= nil then Offers.new(Offers.daemon(Tailscale.connect), sockets) else nil end
+      self.offers = offers
+      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect), offers))
     end)
   end
 
@@ -271,6 +276,8 @@ local class Offered
     end
     local keys = self.keys
     if keys ~= nil then local _, _ = keys:close() end
+    local offers = self.offers
+    if offers ~= nil then offers:close() end
   end
 end
 
@@ -354,7 +361,7 @@ local function run(read: verb_spec.Read): integer
   end
   -- The machine in a page serves no keys, and does not load their module.
   local keys_at = if Wasm.here then nil else require("cosmic.service.factotum").path(Env.get) end
-  local shares: Offered = { served = {}, sockets = sockets, keys_at = keys_at, keys = nil }
+  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.
     local key: string? = nil
