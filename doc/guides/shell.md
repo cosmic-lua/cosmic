@@ -141,9 +141,10 @@ bind -a /home/me/bin /n/bin
 
 Each path begins with `/`. A word with a blank stands in `'…'`, and `#`
 begins a comment. If a line fails, the shell says so and goes on.
-A `mount` line does not connect, unless its `PATH` is in another mount or
-the shell starts below `PATH`. A `bind` of a directory in a mount
-connects at the start of each shell.
+A `mount` line here does not connect, so the program that serves can
+start later. It does if its `PATH` is in another mount or the shell
+starts below `PATH`. A `bind` of a directory in a mount connects at the
+start of each shell.
 
 A shell that gets names from the program that started it does not read
 the file. So `(unmount /n/notes; cosmic sh -c 'ls /n')` does not have the

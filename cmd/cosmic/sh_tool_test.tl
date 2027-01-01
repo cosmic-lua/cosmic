@@ -243,6 +243,17 @@ local function test_a_file_has_the_names_of_each_shell()
       "mount: a://b: the address is not a URL with tcp://, ws:// or wss://\n" .. at .. "5: this line failed\n0\ntext\n")
 end
 
+--- A server can start after the shell, if the file has the mount.
+local function test_a_mount_of_the_file_asks_no_server()
+  local dir = Fs.temp_dir()
+  unix_socket.skip_if_refused(dir)
+  assert(Fs.mkdirs(dir .. "/cosmic"))
+  assert(Fs.write(dir .. "/cosmic/namespace", "mount unix:" .. dir .. "/s /n\n"))
+  local program = Test.cosmic({ "sh", "-c", "echo $?; mount unix:s /m; echo $?" }, { timeout_ns = 20000000000, cwd = dir, env = { XDG_CONFIG_HOME = dir }, stdout = "capture", stderr = "stdout" })
+  local result = assert(Child.run(program.argv, program.options))
+  assert(result.stdout == "0\nmount: unix:s: Connection refused\n1\n", result.stdout)
+end
+
 --- Listens in `dir` at a socket that gives no answer, which a line of the file waits for.
 local function silent(dir: string, line: string): Net.Listener
   unix_socket.skip_if_refused(dir)

@@ -637,8 +637,8 @@ end
 --- How long `mount` waits for the program that serves the files to answer.
 local MOUNT_NS <const> = Clock.seconds(30)
 
---- Mounts the files that a program serves, as [`Directory.mount`] does with `connect_ns`, but for the shell and in place of what
---- is mounted there.
+--- Mounts the files that a program serves, as [`Directory.mount`] does, but for the shell and in place of what is mounted there.
+--- It fails if that program does not answer.
 local function mount(shell: Shell, command: Command): integer
   local options = command:options("")
   local from, to, part = options.words[1], options.words[2], options.words[3]
@@ -661,17 +661,20 @@ local function mount(shell: Shell, command: Command): integer
     local path = from:match("^unix:(.+)") or from
     address = { kind = "unix", path = Mounts.first_name(shell:place(path)) }
   end
-  local mounting = served_files.mounting(address, part or "", false)
-  local reached, unreached = ninep_client.reach(mounting.tree, MOUNT_NS, from)
-  if reached == nil then
-    if unreached.kind == "cancelled" then Flow.give_up(unreached) end
-    command:stop(tostring(unreached))
+  if not shell.beginning then
+    -- A connection of its own, as nothing ends that of the files with the shell.
+    local asked = ninep_client.new(address, 0, part)
+    local reached, unreached = ninep_client.reach(asked, MOUNT_NS, from)
+    ninep_client.hang_up(asked)
+    if reached == nil then
+      if unreached.kind == "cancelled" then Flow.give_up(unreached) end
+      command:stop(tostring(unreached))
+    end
   end
   local names = volume_calls.copy_names(shell.names)
   local at = normal(shell:whole(to))
-  local done, why, errno = volume_calls.mount_over(mounting.files, at, names)
+  local done, why, errno = volume_calls.mount_over(served_files.away(address, 0, part), at, names)
   if not done then
-    ninep_client.hang_up(mounting.tree)
     heed(errno, why)
     command:stop(from .. " at " .. to .. ": " .. why)
   end

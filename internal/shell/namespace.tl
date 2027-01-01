@@ -51,6 +51,7 @@ local function run(shell: Shells.Shell, line: string): string?
   for i = 2, #words do
     local word = words[i]!
     local option = name == "bind" and word:sub(1, 1) == "-"
+    if name == "mount" and i == 2 then word = word:match("^unix:(/.*)") or word end
     local whole = option or word:sub(1, 1) == "/" or (name == "mount" and (i == 4 or (i == 2 and word:find("://", 1, true) ~= nil)))
     if not whole then return "`" .. word .. "` is not an absolute path: begin it with /" end
   end
@@ -71,6 +72,7 @@ function Namespace.begin(shell: Shells.Shell)
     return
   end
   local number = 0
+  shell.beginning = true
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     number = number + 1
     local refused = run(shell, line)
@@ -78,6 +80,7 @@ function Namespace.begin(shell: Shells.Shell)
       shell:say(path .. ":" .. tostring(number) .. ": " .. (if refused == "" then "this line failed" else refused end))
     end
   end
+  shell.beginning = false
   shell.status = 0
 end
 
