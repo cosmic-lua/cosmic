@@ -459,7 +459,7 @@ local function test_a_part_of_a_volume(tmp: string)
     assert(Fs.mkdirs(tmp .. "/v/d/part/in"))
     assert(Fs.write(tmp .. "/v/d/beside", "secret"))
     assert(Fs.write(tmp .. "/v/d/part/file", "text"))
-    local between <close> = ninep_limiter.start(server.socket!.listener.address, { { "/d/part" } })
+    local between <close> = ninep_limiter.start(server.socket!.listener.address, { { "/d" }, { "/d/part", "/e" } })
     -- One has the whole by its names, as a program could that looks for more than it was given.
     local all = served_files.at(served_files.of_disk(between.address, sys.getpid()))
     assert(volume_calls.mount(all, tmp .. "/all"))
@@ -575,6 +575,21 @@ local function test_a_part_of_a_volume(tmp: string)
     assert(sys.close(dir))
     assert(assert(Fs.read(tmp .. "/v/d/beside")) == "secret")
 
+    -- A part that is gone stays so.
+    assert(sys.remove_tree(tmp .. "/v/d/part"))
+    refuses("unlink what is gone", sys.ENOENT, function(): integer?
+      local _, _, errno = all:unlink("/d/part")
+      return errno
+    end)
+    refuses("rmdir what is gone", sys.ENOENT, function(): integer?
+      local _, _, errno = all:rmdir("/d/part")
+      return errno
+    end)
+    assert(all:remove_tree("/d/part"))
+    refuses("make it again", sys.EPERM, function(): integer?
+      local _, _, errno = all:make("/d/part", "dir", 0x1ed)
+      return errno
+    end)
     volume_calls.close(all)
     assert(volume_calls.unmount(all))
   end)

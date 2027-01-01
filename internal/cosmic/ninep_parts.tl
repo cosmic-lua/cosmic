@@ -26,7 +26,7 @@ local function missing(): string, integer
 end
 
 --- The files of `tree` that are in `parts`. Of a directory above a part only the way to it is there. No part can itself be
---- removed or moved.
+--- removed or moved, unless it lies in another one.
 ---
 --- If `tree` is a disk, these are too, and an open file keeps to its path: one that is moved out of the parts has none any more. Who
 --- has it open can still read and write it, as on a disk.
@@ -112,7 +112,8 @@ local class Limited is FileTree.Disk
     return self.tree:rename(from, to)
   end
 
-  --- As `fixed`, for what is to be made at `path`: a directory above a part is there already.
+  --- As `fixed`, for what is to be made at `path`: a directory above a part is there already. A
+  --- part that is gone is not made again, as the directory that it was in is not given.
   function taken(self, path: string): (string, integer) | (nil)
     local why, errno = self:fixed(path)
     if why == nil then return nil end
@@ -146,11 +147,16 @@ local class Limited is FileTree.Disk
 
   function take_away(self, path: string, what: FileTree.Removal): (true) | (false, string, integer)
     local why, errno = self:fixed(path)
-    -- What is above a part, and a part itself, is a directory.
-    if errno == sys.EPERM and what == "file" then
-      return false, sys.errno_message(sys.EISDIR), sys.EISDIR
+    if why ~= nil then
+      if errno == sys.EPERM then
+        local there, gone_why, gone = self:look(path)
+        if there == nil then return false, gone_why, gone end
+        if what == "file" and there.kind == "dir" then
+          return false, sys.errno_message(sys.EISDIR), sys.EISDIR
+        end
+      end
+      return false, why, errno
     end
-    if why ~= nil then return false, why, errno end
     return self.whole_disk!:take_away(path, what)
   end
 
@@ -179,7 +185,8 @@ local class Limited is FileTree.Disk
     return path
   end
 
-  --- A file that is in no part has the mark of one that is gone. That of a directory above a part does not say what changed there.
+  --- A file that is in no part has the mark of one that is gone. That of a directory above a part is always the
+  --- same, so that no watch tells of what is beside the part.
   function marks(self, ids: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
     local all, why, errno = self.whole_disk!:marks(ids)
     if all == nil then return nil, why, errno end
@@ -225,7 +232,8 @@ function ninep_parts.limited(tree: FileTree.Tree, bytes: string): FileTree.Tree
   for part in bytes:sub(HEAD + 1):gmatch("[^\0]+") do
     if part:byte(1) == 47 then parts[#parts + 1] = part end
   end
-  local disk = tree.disk
+  -- A disk that is itself asked for over a connection is not served on as one.
+  local disk = if tree.disk ~= nil and tree.disk!.path_of ~= nil and tree.disk!.counted ~= nil then tree.disk else nil end
   local limited: Limited = { tree = tree, parts = parts, whole_disk = disk, disk = nil, whole = nil, listen = nil }
   if disk ~= nil then limited.disk = limited end
   return limited
