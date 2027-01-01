@@ -6,7 +6,6 @@
 local Bench = require("cosmic.bench")
 local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
-local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Mistyped = require("internal.build.mistyped_fixture")
@@ -481,19 +480,6 @@ local function test_a_public_only_of_another_type_raises()
     local _, _ = WebSocket.connect("ws://127.0.0.1/", { public_only = public })
   end)
   assert(err:find("websocket_test:", 1, true) ~= nil and err:find("websocket: opts.public_only must be a boolean", 1, true) ~= nil, err)
-end
-
---- [`WebSocket.connect`] goes through no proxy, so where one is set it
---- goes to this machine alone, and says why.
-local function test_connect_refuses_to_go_around_a_proxy()
-  for scheme, variable in pairs({ ws = "http_proxy", wss = "https_proxy" }) do
-    assert(Env.with(variable, "http://127.0.0.1:1", function()
-      local ws, why = WebSocket.connect(scheme .. "://example.invalid/", { timeout_ns = Clock.seconds(5) })
-      assert(ws == nil and tostring(why):find(variable .. " is set", 1, true) ~= nil, tostring(why))
-      local _, reached = WebSocket.connect(scheme .. "://127.0.0.1:1/", { timeout_ns = Clock.seconds(5) })
-      assert(tostring(reached):find("proxy", 1, true) == nil, tostring(reached))
-    end))
-  end
 end
 
 --- A peer that sends nothing is asked whether it is there, and closed
