@@ -709,7 +709,7 @@ class Service:
             "README": text_file(lambda: README, lambda: len(README.encode())),
             "archive": folder({}, lambda: self.names(1), lambda id: self.is_archived(id) and self.find(id)),
             "confirm": File(lambda reads, writes, empties: Confirm(self)),
-            "new": folder({"ctl": File(lambda reads, writes, empties: self.begin().ctl().opens(reads, writes, empties))}),
+            "clone": File(lambda reads, writes, empties: self.begin().ctl().opens(reads, writes, empties)),
         }, lambda: self.names(0), self.find)
 
     def names(self, archived):
@@ -1398,7 +1398,7 @@ An agent that answers texts: each conversation with it is a folder.
 
 # Files
 
-    new/ctl      the `ctl` of a new conversation: each open takes an id, which the first line has. The conversation is
+    clone        the `ctl` of a new conversation: each open takes an id, which the first line has. The conversation is
                  kept from the first setting, file or text on. Without one, it is gone when the service ends
     archive/     the conversations that `archive` took out of the listing. `ID/` has their files too
     ID/ctl       the settings and the commands
@@ -1469,9 +1469,9 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
 
 # Examples
 
-Start a conversation, and ask. Open `new/ctl` once, to read the id and to write the settings:
+Start a conversation, and ask. Open `clone` once, to read the id and to write the settings:
 
-    { read _ id; echo effort high >&0; } <> new/ctl
+    { read _ id; echo effort high >&0; } <> clone
     echo 'What is in this folder?' > $id/cons
     cat $id/cons
 
