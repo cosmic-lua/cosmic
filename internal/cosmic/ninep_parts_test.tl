@@ -5,6 +5,7 @@ local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
+local ninep_limiter = require("internal.build.ninep_limiter")
 local ninep_parts = require("internal.cosmic.ninep_parts")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
@@ -12,40 +13,15 @@ local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
---- Passes on all that `from` reads.
-local function pumps(from: Net.Conn, to: Net.Conn)
-  while true do
-    local data = from:read()
-    if not (data is string) or to:write(data) == nil then break end
-  end
-  local _, _ = to:close()
-end
-
 --- Runs `does` in a task of [`Poll.run`] with a path where another program would have the files of `at`, each connection
 --- limited by `limits` in turn, and with the address of the whole.
 local function limited(tmp: string, at: Directory.At, limits: {{string}}, does: function(string, Net.Address))
   Poll.run(function()
     local server <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), at))
     local whole = server.server!.listener.address
-    local between = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-    local accepts = Poll.spawn(function()
-      while true do
-        local near = between:accept()
-        if near == nil then return end
-        local far = assert(Net.connect(whole))
-        for _, parts in ipairs(limits) do
-          assert(far:write(ninep_parts.limit(parts)))
-        end
-        local _ = Poll.spawn(function() pumps(near, far) end)
-        local _ = Poll.spawn(function() pumps(far, near) end)
-      end
-    end)
-    do
-      local _mount <close> = assert(Directory.mount(tmp .. "/some", between.address))
-      does(tmp .. "/some", whole)
-    end
-    accepts:cancel()
-    assert(between:close())
+    local between <close> = ninep_limiter.start(whole, limits)
+    local _mount <close> = assert(Directory.mount(tmp .. "/some", between.address))
+    does(tmp .. "/some", whole)
   end)
 end
 
