@@ -66,7 +66,7 @@ end
 --- Its number on each system.
 local EFBIG <const> = 27
 
---- The most bytes that a [`FileTree.Bytes`] grows to.
+--- The most bytes that any [`FileTree.Bytes`] grows to.
 local MOST <const> = 1 << 30
 
 --- The bytes of a file that is written whole, as they change.
@@ -75,6 +75,8 @@ local class Bytes
   --- What was written after `text`, not yet put with it, and the size of both.
   mut more: mut {string}
   mut size: integer
+  --- The most bytes that it grows to.
+  most: integer
 
   function whole(self): string
     if #self.more > 0 then
@@ -89,9 +91,9 @@ local class Bytes
     return self:whole():sub(at + 1, at + count)
   end
 
-  --- Puts `data` at `at`, with zeros up to there. Refuses what would be over 1 GiB.
+  --- Puts `data` at `at`, with zeros up to there. Refuses what would end after `most`.
   function write(self, at: integer, data: string): (true) | (false, string, integer)
-    if at > MOST - #data then return false, sys.errno_message(EFBIG), EFBIG end
+    if at > self.most - #data then return false, sys.errno_message(EFBIG), EFBIG end
     if at == self.size then
       self.more[#self.more + 1] = data
       self.size = at + #data
@@ -104,7 +106,7 @@ local class Bytes
   end
 
   function resize(self, size: integer): (true) | (false, string, integer)
-    if size > MOST then return false, sys.errno_message(EFBIG), EFBIG end
+    if size > self.most then return false, sys.errno_message(EFBIG), EFBIG end
     local text = self:whole()
     self.text = text:sub(1, size) .. ("\0"):rep(size - #text)
     self.size = size
@@ -157,9 +159,9 @@ function FileTree.directory(look: Look): Open
   return open
 end
 
---- The bytes `text`, for a file that starts with them.
-function FileTree.bytes(text: string): Bytes
-  return { text = text, more = {}, size = #text }
+--- The bytes `text`, for a file that starts with them. It grows to `most` bytes, and never over 1 GiB, which it has if nil.
+function FileTree.bytes(text: string, most?: integer): Bytes
+  return { text = text, more = {}, size = #text, most = math.min(most or MOST, MOST) }
 end
 
 --- Whether `name` can be the name of a file in a directory.

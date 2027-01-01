@@ -133,6 +133,11 @@ local record Directory
     write?: function(data: string): (true) | (nil, Failure)
     --- Takes more content. Without it, what is appended comes to `write`, after what `read` gave.
     append?: function(data: string): (true) | (nil, Failure)
+    --- The most bytes that a program can make the file hold, 1 GiB if nil or more. A write or a resize past it is refused
+    --- with EFBIG as it is made, and after such a write `write` is not called. What a program writes is in the memory of
+    --- this one until the file is closed, so a small limit keeps that small. It does not count what goes to `append` at
+    --- each write, nor what a file with `open` takes: those functions see each write, and can refuse it.
+    most?: integer
     --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
     --- the function for it.
     open?: function(how: How): (Open) | (nil, Failure)
@@ -338,6 +343,8 @@ local class OpenWhole is FileTree.Open
   bytes: FileTree.Bytes
   --- Whether the program is still to have what was written.
   mut unsent: boolean
+  --- Why a write was refused, so that not all is there. The program does not get a part.
+  mut lost?: {why: string, errno: integer}
 
   function look(self): (FileTree.Look) | (nil, string, integer)
     return { kind = "file", mode = self.mode, size = self.bytes.size, steady = true }
@@ -359,17 +366,26 @@ local class OpenWhole is FileTree.Open
       self.bytes.size = self.bytes.size + #data
       return true
     end
+    local done, why, errno = self.bytes:write(if self.appends then self.bytes.size else at end, data)
+    if not done then
+      self.lost = { why = why, errno = errno }
+      return false, why, errno
+    end
     self.unsent = true
-    return self.bytes:write(if self.appends then self.bytes.size else at end, data)
+    return true
   end
 
   function resize(self, size: integer): (true) | (false, string, integer)
     if self.live then return false, refused(sys.EINVAL) end
+    local done, why, errno = self.bytes:resize(size)
+    if not done then return false, why, errno end
     self.unsent = true
-    return self.bytes:resize(size)
+    return true
   end
 
   function sync(self): (true) | (false, string, integer)
+    local lost = self.lost
+    if lost ~= nil then return false, lost.why, lost.errno end
     if not self.unsent then return true end
     self.unsent = false
     local takes = self.file.write or self.file.append
@@ -501,7 +517,7 @@ local class Functions is FileTree.Tree
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text), unsent = how.empties and how.writes,
+      bytes = FileTree.bytes(text, if live then nil else file.most end), unsent = how.empties and how.writes, lost = nil,
     }
     return whole
   end
