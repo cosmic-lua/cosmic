@@ -349,8 +349,8 @@ end
 --- that file along.
 local MARKS <const> = ".marks.svg"
 
---- Returns whether a read of the file `name` says that it is not there. A program that serves files can show a name that has no content
---- yet, so that it can be written.
+--- Returns whether a read of the file `name` says that it is not there. A program that serves files can give a status for a name
+--- that has no content yet, so that it can be written.
 local function is_empty_name(command: Command, name: string): boolean
   local source, why = Fs.open_read(command:path(name))
   if source == nil then return why.errno == sys.ENOENT end
