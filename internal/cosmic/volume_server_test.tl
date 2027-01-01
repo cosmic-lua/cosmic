@@ -56,10 +56,12 @@ local function away(volume: Volume.Open, directory: string): MountedFiles.Files
   return files
 end
 
---- The pieces of a large file go a few at a time, and other tasks run between them.
+--- The pieces of a large file go a few at a time, and other tasks run between them. What they remove goes too, and they do not
+--- wait for the large file.
 local function test_other_tasks_run_while_a_large_file_goes(tmp: string)
-  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
     assert(Fs.write(tmp .. "/v/large", ("x"):rep(24000000)))
+    assert(Fs.write(tmp .. "/v/small", "x"))
     local gone: boolean = false
     local turns = 0
     local task = Poll.spawn(function()
@@ -69,8 +71,14 @@ local function test_other_tasks_run_while_a_large_file_goes(tmp: string)
     while not gone do
       assert(Clock.sleep(0))
       turns = turns + 1
+      if turns == 2 then
+        assert(Fs.remove(tmp .. "/v/small"))
+        assert(not gone)
+      end
     end
     assert(task:join())
+    local left = assert(volume.files.db:one("SELECT count(*), (SELECT count(*) FROM piece) FROM file WHERE path IS NULL"))
+    assert(left:integer(1) == 0 and left:integer(2) == 0)
     assert(turns > 5, tostring(turns))
   end)
 end

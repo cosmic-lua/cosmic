@@ -157,9 +157,9 @@ local class Open
   end
 
   --- Returns the volume as it was at snapshot `id`, which you can mount beside the current volume to read. Any write
-  --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. If this volume is in
-  --- memory, or was opened with [`OpenOptions.exclusive`], its close closes the returned volume too, and only this process can
-  --- read that.
+  --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. Only this process can
+  --- read a snapshot of a volume in memory, or of one opened with [`OpenOptions.exclusive`]. The close of the volume that
+  --- [`Volume.memory`] or [`Volume.open`] returned closes that snapshot too.
   function at(self, id: integer): (Volume.Open) | (nil, Failure)
     local source = self.files.source
     if source == nil then
@@ -318,8 +318,8 @@ end
 
 --- Opens the volume that is mounted at `directory` once more, such as one that this program has from its parent, with its key. Close
 --- it, as one of [`Volume.open`]: the mount stays. Returns nil and a Failure if no volume is mounted there, or if it is locked.
---- It also fails for a volume that another program serves, as `cosmic machine FILE` does: its snapshots are at `/n/dump`. So it
---- does for a snapshot of a volume that belongs to this process alone.
+--- It also fails for a volume that another program serves, as `cosmic machine FILE` does: its snapshots are at `/n/dump`. It fails
+--- too for a snapshot of a volume that belongs to this process alone.
 ---
 --- A volume that belongs to this process alone (in memory, or opened with [`OpenOptions.exclusive`]) cannot be opened twice. For
 --- one of those, the volume returned uses the open one, and ends with it.
@@ -331,7 +331,7 @@ function Volume.mounted(directory: string): (Volume.Open) | (nil, Failure)
     return alone:lend(alone.files)
   end
   if files == nil or source == nil then
-    return nil, Failure.new("no volume that this program can open is mounted here (those of a machine's disk are at /n/dump)", directory)
+    return nil, Failure.new("no volume that this program can open is mounted here (the snapshots of a machine's disk are at /n/dump)", directory)
   end
   if files.locked then return nil, Failure.system(sys.EACCES, directory) end
   local now, why = Volume.open(Mounts.first(source), { key = files.key })

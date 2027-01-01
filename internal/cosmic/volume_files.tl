@@ -208,6 +208,17 @@ local EXCLUSIVE <const> = 4
 
 local type Holder = MountedFiles.Holder
 
+--- Whether a task deletes files with no name now ([`VolumeFiles.sweep`]).
+local class Sweep
+  mut going: boolean
+  --- Whether another file lost its name, or was closed, after the task looked for them.
+  mut again: boolean
+
+  function __close(self)
+    self.going = false
+  end
+end
+
 local class VolumeFiles is MountedFiles.Files
   db: Files
   --- The number every [`sys.Stat`] of a file here has as its device.
@@ -240,6 +251,7 @@ local class VolumeFiles is MountedFiles.Files
   database_locks: mut {integer: mut {integer: integer}}
   --- Whether the change that is made found files with no name for [`sweep`].
   mut unswept: boolean
+  sweeping: Sweep
   --- How many descriptors of this process each file has.
   opens: mut {integer: integer}
   --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
@@ -533,7 +545,22 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Deletes the files that lost their name long enough ago, but for those that a program has open. It takes a few pieces in each
   --- transaction, so that a full disk has room for the journal of one. What it cannot delete now goes with a later change.
+  --- If another task does this already, that one deletes the new files too, and this returns at once.
   function sweep(self)
+    if self.sweeping.going then
+      self.sweeping.again = true
+      return
+    end
+    local sweeping <close> = self.sweeping
+    sweeping.going = true
+    repeat
+      sweeping.again = false
+      self:sweep_once()
+    until not sweeping.again
+  end
+
+  --- Deletes the files that [`VolumeFiles.sweep`] finds at its start.
+  function sweep_once(self)
     local before = self:unnamed_before(now())
     local rows, _ = self.db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
     local ids: mut {integer} = {}
@@ -878,7 +905,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string, views?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

@@ -101,8 +101,8 @@ local FACTOTUM <const> = "/mnt/factotum"
 local KEY <const> = 32
 
 --- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
---- from here on. Returns the volume, which stays open as long as this program runs, or nil and a Failure. Only this program opens its file, and serves it to the
---- others ([`Offered.open`]).
+--- from here on. Returns the volume, which stays open as long as this program runs, or nil and a Failure. Only this program
+--- opens its file, and serves it to the others ([`Offered.open`]).
 --- TODO: do so in a page or an app too, once their hosts keep the log of a database that is open `exclusive`. Until then
 --- each program there opens the file by itself.
 local function live_in(file: string, key?: string): (Volume.Open) | (nil, Failure)
