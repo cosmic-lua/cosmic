@@ -230,6 +230,11 @@ local function test_fetch_and_bom_take_their_modes_as_subcommands(tmp: string)
   end
 end
 
+--- Returns what follows the verb's word in its usage line.
+local function usage_words(command: Flags.Command): string
+  return assert(Flags.usage(command, "cosmic"):match("^usage: cosmic ?(.*)$"))
+end
+
 --- Bare `cosmic help` is an index, not the text of every verb.
 local function test_help_is_a_short_index_of_every_verb(tmp: string)
   local all = verbs_fixture.expect(tmp, "help", { "help" }, 0).stdout
@@ -243,7 +248,7 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
   for _, verb in ipairs(Cli.order) do
     local command = Cli.verbs[verb]
     assert(command ~= nil, verb .. " is in Cli.order but has no command")
-    local usage = assert(command.usage)
+    local usage = usage_words(command)
     local beside = all:find(usage .. "  ", 1, true) ~= nil
     if not beside then
       assert(all:find(usage .. "\n", 1, true), verb .. " is not in the index:\n" .. all)
@@ -283,7 +288,7 @@ local function test_help_index_fits_80_columns(tmp: string)
     local alone = false
     for _, verb in ipairs(Cli.order) do
       local command = assert(Cli.verbs[verb])
-      if line:find(assert(command.usage), 1, true) ~= nil and line:find("%S  +%S") == nil then
+      if line:find(usage_words(command), 1, true) ~= nil and line:find("%S  +%S") == nil then
         alone = true
       end
     end

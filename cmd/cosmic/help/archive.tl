@@ -45,7 +45,6 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "list, extract or create tar and zip files",
-  usage = "<create|extract|list> ...",
   examples = {
     { line = "list release.tar.gz", about = "list what an archive holds" },
     { line = "extract release.zip -C out", about = "unpack it into out" },

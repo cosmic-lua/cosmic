@@ -53,7 +53,6 @@ local command: Flags.Command = {
     -- What CI's cache steps run ([`internal/ci/cache_trim.tl`]), on the pinned release: the formats are this binary's.
     trim = {
       about = "trim the cache files named",
-      usage = "<compiles|verdicts> ...",
       hidden = true,
       subcommands = {
         compiles = {

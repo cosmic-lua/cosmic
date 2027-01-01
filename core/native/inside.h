@@ -283,6 +283,8 @@ struct cosmic_host {
   pthread_mutex_t turns[3];
   int (*open_url)(void *, const char *, bool, bool);
   void *data;
+  /* How many connections wait for `open_url` in threads of their own. */
+  int asks;
 };
 
 /* A path that was followed. */
