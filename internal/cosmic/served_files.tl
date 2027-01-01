@@ -2,6 +2,7 @@
 --- program its functions answer, and in the programs that it starts a connection to it does
 --- ([`./internal/cosmic/ninep_client.tl`]).
 
+local disk_files = require("internal.cosmic.disk_files")
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local type Net = require("cosmic.net")
@@ -103,7 +104,7 @@ local class ServedFiles is MountedFiles.Files
     local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
     return {
       id = FileTree.number_of(path), path = path, kind = look.kind, mode = look.mode, size = look.size, modified = now,
-      changed = now, target = "",
+      changed = now, target = look.target or "",
     }
   end
 
@@ -138,7 +139,7 @@ local class ServedFiles is MountedFiles.Files
     local seconds, ns = node.modified // 1000000000, node.modified % 1000000000
     return {
       size = node.size,
-      mode = (if node.kind == "dir" then 0x4000 else 0x8000 end) | node.mode,
+      mode = (if node.kind == "dir" then 0x4000 elseif node.kind == "link" then 0xa000 else 0x8000 end) | node.mode,
       kind = node.kind,
       mtime = seconds,
       mtime_ns = ns,
@@ -178,7 +179,7 @@ local class ServedFiles is MountedFiles.Files
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
     if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
-    self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes("") }
+    self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil, where = nil, locks = nil }
     return self:found(path)
   end
 
@@ -188,7 +189,7 @@ local class ServedFiles is MountedFiles.Files
     return id
   end
 
-  function open_path(self, path: string, how: Opening): (integer, boolean) | (nil, string, integer)
+  function open_path(self, path: string, how: Opening, _?: integer): (integer, boolean) | (nil, string, integer)
     local open: FileTree.Open? = self.drafts[path]
     if open == nil then
       local opened, why, errno = self.tree:open(path, how)
@@ -201,7 +202,7 @@ local class ServedFiles is MountedFiles.Files
   end
 
   function begin_in(self, path: string): integer
-    local start: Start = { is_dir = true }
+    local start: Start = { is_dir = true, set = nil, where = nil, locks = nil }
     self.last = self.last + 1
     self.handles[self.last] = { path = path, open = start, reads = false, users = 0, lost = nil }
     return self.last
@@ -232,7 +233,7 @@ local class ServedFiles is MountedFiles.Files
     return handle.open:read(at, count)
   end
 
-  function copy(self, _: integer, _: integer): (true) | (nil, string, integer)
+  function copy(self, _: Node, _: integer): (true) | (nil, string, integer)
     -- No file here is a program.
     return nil, refused(sys.EACCES)
   end
@@ -308,7 +309,7 @@ local class ServedFiles is MountedFiles.Files
     return true
   end
 
-  function set(self, id: integer, mode: integer?, _: integer?): (true) | (false, string, integer)
+  function set(self, id: integer, mode: integer?, _: integer?, _?: string): (true) | (false, string, integer)
     -- The mode of a new file goes with its name.
     local handle = self.handles[id]
     if handle ~= nil and handle.open == self.drafts[handle.path] then return true end
@@ -317,12 +318,20 @@ local class ServedFiles is MountedFiles.Files
     return false, refused(sys.EPERM)
   end
 
-  function lock(self, _: integer, _: MountedFiles.Holder, _: string): boolean
-    return false
+  function number_of(self, id: integer): integer
+    return id
   end
 
-  function lock_database(self, _: integer, _: integer, _: integer): boolean
-    return false
+  function lock(self, _: integer, _: MountedFiles.Holder, _: string): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
+  function lock_database(self, _: integer, _: integer, _: integer): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
+  function reserved(self, _: integer): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
   end
 end
 
@@ -336,6 +345,7 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
     tree = tree,
     served = served,
     here = here,
+    takes_locks = false,
     device = (3 << 60) | FileTree.number_of(served or ""),
     locks = nil,
     log = nil,
@@ -344,11 +354,12 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
     key = nil,
     locked = false,
     placeholder = false,
-    told = nil,
-    database_locks = {},
+    told = {},
+    listen = nil,
     drafts = {},
     handles = {},
     ended = false,
+    where = nil,
     last = 0,
   }
 end
@@ -362,6 +373,19 @@ local function named(address: Net.Address | string, server: integer, part?: stri
     kind, place, port = address.kind, address.path or address.host or "", address.port or 0
   end
   return Packed.pack({ kind, place, tostring(port), tostring(server), part or "" })
+end
+
+--- Returns the address and the process that the first four of `fields` name.
+local function address_of(fields: {string}): (Net.Address | string, integer)
+  local address: Net.Address | string = if fields[1] == "url" then fields[2]!
+    elseif fields[1] == "unix" then { kind = "unix", path = fields[2] }
+    else { kind = "tcp", host = fields[2], port = math.tointeger(tonumber(fields[3])) or 0 } end
+  return address, math.tointeger(tonumber(fields[4])) or 0
+end
+
+--- What names the disk that the process `server` serves at `address`, for other processes.
+function Module.of_disk(address: Net.Address, server: integer): string
+  return Packed.pack({ "disk", named(address, server) })
 end
 
 --- The files of `tree`, which this process, whose number is `server`, serves at `address` to others.
@@ -386,13 +410,15 @@ function Module.away(address: Net.Address | string, server: integer, part?: stri
 end
 
 --- The files that `served` of another process's names.
-function Module.at(served: string): ServedFiles
+function Module.at(served: string): MountedFiles.Files
   local fields = Packed.unpack(served)
   if fields[1] == "services" then return Module.services(fields[2]!) end
-  local address: Net.Address | string = if fields[1] == "url" then fields[2]!
-    elseif fields[1] == "unix" then { kind = "unix", path = fields[2] }
-    else { kind = "tcp", host = fields[2], port = math.tointeger(tonumber(fields[3])) or 0 } end
-  return Module.away(address, math.tointeger(tonumber(fields[4])) or 0, fields[5])
+  if fields[1] == "disk" then
+    local address, server = address_of(Packed.unpack(fields[2]!))
+    return disk_files.new(ninep_client.disk(address, server), served)
+  end
+  local address, server = address_of(fields)
+  return Module.away(address, server, fields[5])
 end
 
 return Module

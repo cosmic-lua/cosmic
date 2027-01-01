@@ -129,7 +129,7 @@ local function read_function(lines: mut {string}, t: Types.Type)
     end
     add(("    local back = Answer.ask(lent, given, %s)"):format(tostring(#calls.results == 0)))
     for i, result in ipairs(calls.results) do
-      add(("    local v%d = %s"):format(i, reads(result, "back")))
+      add(("    local v%d: %s = %s"):format(i, result.teal, reads(result, "back")))
     end
     add("    Wire.finish(back)")
     if #back > 0 or calls.fails then

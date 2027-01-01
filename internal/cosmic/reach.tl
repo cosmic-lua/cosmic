@@ -21,6 +21,10 @@ end
 function Module.served(reach: Mounts.Reach, served: string, base: string)
   local fields = Packed.unpack(served)
   local kind, place = fields[1], fields[2] or ""
+  if kind == "disk" then
+    Module.served(reach, place, base)
+    return
+  end
   local function mount(url: string, part: string)
     reach.mounts[#reach.mounts + 1] = url .. "\n" .. part
   end

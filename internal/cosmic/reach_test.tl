@@ -20,6 +20,7 @@ local function test_a_mount_is_the_address_and_the_directory_that_the_program_fi
   gives(mounts({ "tcp", "::1", "564", "7", "" }, "/"), { "tcp:[::1]:564\n/" })
   gives(mounts({ "url", "TCP://notes.example:564", "0", "0", "b" }, "/"), { "tcp:notes.example:564\n/b" })
   gives(mounts({ "url", "tcp://[::1]:564", "0", "0", "" }, "/"), { "tcp:[::1]:564\n/" })
+  gives(mounts({ "disk", Packed.pack({ "tcp", "127.0.0.1", "564", "7", "" }) }, "/b"), { "tcp:127.0.0.1:564\n/b" })
   gives(mounts({ "url", "wss://notes.example/files?key=1", "0", "0", "" }, "/b"), { "wss://notes.example/files?key=1\n/b" })
 end
 
