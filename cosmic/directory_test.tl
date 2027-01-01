@@ -301,6 +301,43 @@ local function test_a_file_is_written_whole_at_its_close(tmp: string)
   end)
 end
 
+--- A client that does not ask to empty a file can write one that has no content yet, but not one that cannot be read now.
+local function test_a_file_with_no_content_yet_is_written(tmp: string)
+  Poll.run(function()
+    local held: mut {string: string} = {}
+    local _files <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "new", "broken" } end } end
+      return {
+        read = function(): (string) | (nil, Failure)
+          if path == "broken" then return nil, Failure.system(sys.EACCES, path) end
+          local text = held[path]
+          if text == nil then return nil, Failure.system(sys.ENOENT, path) end
+          return text
+        end,
+        write = function(data: string): true
+          held[path] = data
+          return true
+        end,
+      }
+    end))
+    local new = tmp .. "/w/new"
+    local both, _, both_errno = sys.open(new, sys.O_RDWR)
+    assert(both == nil and both_errno == sys.ENOENT)
+    for _, text in ipairs({ "hello", "J" }) do
+      local fd = assert(sys.open(new, sys.O_WRONLY))
+      assert(sys.write(fd, text) == #text)
+      assert(sys.close(fd))
+    end
+    -- The second write left what it did not write over.
+    assert(held["new"] == "Jello", tostring(held["new"]))
+    local broken, _, errno = sys.open(tmp .. "/w/broken", sys.O_WRONLY)
+    assert(broken == nil and errno == sys.EACCES)
+    held["new"] = nil
+    assert(Fs.append(new, "more"))
+    assert(held["new"] == "more", tostring(held["new"]))
+  end)
+end
+
 local function test_a_directory_is_served_in_a_run(tmp: string)
   local ok, why = pcall(function()
     local _, _ = Directory.serve(tmp .. "/w", function(_: string): Directory.File? return nil end)

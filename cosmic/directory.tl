@@ -23,7 +23,8 @@
 --- One function says what is at a path, and what is there says by its functions what it can do ([`Directory.File`]). A
 --- call that it has no function for is refused, and the file's permission bits say so, but for one with `open`.
 ---
---- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it.
+--- - `read` is called once for each time that a program opens the file to read it or to change a part of it, which so sees
+---   one moment of it.
 --- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
 ---   that ends before that has written nothing, and so has one whose directory closes first.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
@@ -127,7 +128,10 @@ local record Directory
     --- `from` can be in this directory too: that is a new name. There can be something with the name `name` already, which
     --- this takes the place of, or refuses. Without `move`, `mv` finds another file system here, and copies.
     move?: function(from: string, name: string): (true) | (nil, Failure)
-    --- What the file holds now.
+    --- Returns what the file holds now. An open that only writes calls it too, unless it empties the file or goes to
+    --- `append`, because what the program does not write over stays. If there is no content yet, fail with ENOENT
+    --- (`Failure.system(sys.ENOENT, path)`): an open that only writes then starts from an empty file. After any other
+    --- failure that open fails, because a write could lose what is there.
     read?: function(): (string) | (nil, Failure)
     --- Takes a new content whole. Where there is only `append`, that is given it.
     write?: function(data: string): (true) | (nil, Failure)
@@ -496,8 +500,11 @@ local class Functions is FileTree.Tree
     local text = ""
     if read ~= nil and not how.empties and (how.reads or (how.writes and not live)) then
       local got, read_why, read_errno = guarded(read)
-      if got == nil then return nil, read_why, read_errno end
-      text = got
+      if got ~= nil then
+        text = got
+      elseif how.reads or read_errno ~= sys.ENOENT then
+        return nil, read_why, read_errno
+      end
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
