@@ -26,6 +26,8 @@ local class Ahead is Stream.Reader
   --- What came and was not read yet.
   mut pieces: mut {string}
   mut size: integer
+  --- How much of the first piece was read.
+  mut from: integer
   --- Whether nothing more comes, and why if the stream failed.
   mut over: boolean
   mut why?: Failure
@@ -57,11 +59,26 @@ local class Ahead is Stream.Reader
       local woken, unwoken = self.came:wait()
       if woken == nil then return nil, unwoken end
     end
-    local all, most = table.concat(self.pieces), max_bytes or math.maxinteger
-    local rest = all:sub(most + 1)
-    self.pieces, self.size = if rest == "" then {} else { rest } end, #rest
+    local most = max_bytes or math.maxinteger
+    local first = self.pieces[1]!
+    local got = ""
+    if #first - self.from >= most then
+      -- No more than this piece, so that a small read does not copy all of them.
+      got = first:sub(self.from + 1, self.from + most)
+      self.from = self.from + #got
+      if self.from == #first then
+        table.remove(self.pieces, 1)
+        self.from = 0
+      end
+    else
+      local all = table.concat(self.pieces):sub(self.from + 1)
+      got = all:sub(1, most)
+      local rest = all:sub(most + 1)
+      self.pieces, self.from = if rest == "" then {} else { rest } end, 0
+    end
+    self.size = self.size - #got
     self.left:notify_all()
-    return all:sub(1, most)
+    return got
   end
 
   --- Ends the task. The stream stays open.
@@ -83,7 +100,7 @@ end
 
 --- Returns a stream with the bytes of `stream`, of which a task reads about `most` ahead until its `close`.
 function shared_stream.ahead(stream: Stream.Reader, most: integer): Stream.Reader
-  local made: Ahead = { skip = nil, pieces = {}, size = 0, over = false, why = nil, came = Poll.notifier(), left = Poll.notifier(), task = nil }
+  local made: Ahead = { skip = nil, pieces = {}, size = 0, from = 0, over = false, why = nil, came = Poll.notifier(), left = Poll.notifier(), task = nil }
   made.task = Poll.spawn(function() made:fill(stream, most) end)
   return made
 end

@@ -517,6 +517,8 @@ local function machine(of: shared.Node, port: integer, err: function(line: strin
   for _, name in ipairs({ "TS_AUTHKEY", "TS_AUTH_KEY" }) do
     local _, _ = Env.set(name, nil)
   end
+  -- On Linux a program of the same user could otherwise open this process's memory by /proc, and take the node's keys.
+  local _, _ = sys.dumpable(0)
   local listening = verb.doors(of.state, assert(node:listen(port)), err)
   if listening == nil then
     node:close()

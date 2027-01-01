@@ -132,7 +132,10 @@ local function piped(conn: Net.Conn): (Wire) | (nil, string, integer)
   end
   local wire: Piped = { conn = conn, fd = ends.reader, carrying = Poll.spawn(function()
     local into = Stream.to_fd(ends.writer, { nonblocking = true })
-    local _ <close> = Defer.new(function() local _, _ = into:close() end)
+    local _ <close> = Defer.new(function()
+      Poll.closing(ends.writer)
+      local _, _ = sys.close(ends.writer)
+    end)
     while true do
       local data = conn:read()
       if data == nil or data == false or into:write(data) == nil then return end
@@ -1098,6 +1101,13 @@ local class Client is FileTree.Tree
 end
 
 local record ninep_client
+  --- The tree at the other end of a connection.
+  record Over
+    tree: FileTree.Tree
+    --- Closes the connection, and ends each call that waits for it.
+    hang_up: function()
+  end
+
   parks: function(): boolean
   wholly: function(does: function())
 end
@@ -1115,13 +1125,16 @@ function ninep_client.new(address: Net.Address | string, server: integer, part?:
   return made
 end
 
---- Returns the tree that is served at the other end of `conn`, in a task of [`Poll.run`]. It ends with `conn`.
-function ninep_client.over(conn: Net.Conn): FileTree.Tree
+--- Returns what is served at the other end of `conn`, in a task of [`Poll.run`].
+function ninep_client.over(conn: Net.Conn): ninep_client.Over
   local made: Client = {
     address = "", conn = conn, server = 0, part = "", session = nil,
     making = Poll.flight("a file at the other end of a connection cannot be used here while a task connects to it"),
   }
-  return made
+  return { tree = made, hang_up = function()
+    local session = made.session
+    if session ~= nil then session:drop() end
+  end }
 end
 
 return ninep_client

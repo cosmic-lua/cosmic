@@ -2,10 +2,12 @@
 --- `cosmic tailscale exec`.
 
 local Channel = require("cosmic.channel")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local type FileTree = require("internal.cosmic.file_tree")
 local Json = require("cosmic.json")
 local type Net = require("cosmic.net")
+local ninep = require("internal.cosmic.ninep")
 local ninep_client = require("internal.cosmic.ninep_client")
 local Poll = require("cosmic.poll")
 local Shape = require("cosmic.shape")
@@ -45,24 +47,40 @@ local function how(reads: boolean, writes: boolean): FileTree.How
   return { reads = reads, writes = writes, appends = false, empties = false }
 end
 
+local function lost(errno: integer): boolean
+  return errno == sys.ECONNRESET or errno == sys.ECONNREFUSED
+end
+
 local function failed(why: string, errno: integer): Failure
-  if errno == sys.ECONNRESET or errno == sys.ECONNREFUSED then
+  if lost(errno) then
     return Failure.new("the connection ended before the command did")
   end
   return Failure.new(why)
 end
 
 --- Runs `call` at the other end of `conn`, in a task of [`Poll.run`], and returns its exit status, as a shell has it. The
---- caller closes `conn`, which ends the command if it still runs.
+--- call closes `conn`, which ends the command if it still runs.
 function command_call.run(conn: Net.Conn, call: command_call.Call): (integer) | (nil, Failure)
-  local tree = ninep_client.over(conn)
+  local words, unworded = Json.encode(Json.array(call.words))
+  if words == nil then return nil, Failure.within(unworded, "the command") end
+  local start = "exec " .. words .. "\n"
+  -- What is over one message comes there in parts, and a part is not a command.
+  if #start > ninep.MSIZE - ninep.LEAST then
+    return nil, Failure.new("the command is longer than 1 MiB")
+  end
+  local there = ninep_client.over(conn)
+  local tree, hang_up = there.tree, there.hang_up
   local function open(path: string, reads: boolean, writes: boolean): (FileTree.Open) | (nil, Failure)
     local file, why, errno = tree:open(path, how(reads, writes))
     if file == nil then return nil, failed(why, errno) end
     return file
   end
-  local control, unmade = open("/clone", true, true)
-  if control == nil then return nil, unmade end
+  local _ <close> = Defer.new(hang_up)
+  local control, unmade, unmade_errno = tree:open("/clone", how(true, true))
+  if control == nil then
+    if lost(unmade_errno) then return nil, Failure.new("no machine answers there") end
+    return nil, Failure.new(unmade)
+  end
   local id, unread, id_errno = control:read(0, 100)
   if id == nil then return nil, failed(unread, id_errno) end
   local at = "/" .. id:gsub("%s+$", "")
@@ -72,6 +90,7 @@ function command_call.run(conn: Net.Conn, call: command_call.Call): (integer) | 
   local over = Poll.notifier()
   local status: integer? = nil
   local function fail(why: Failure)
+    if status ~= nil then return end
     trouble = trouble or why
     over:notify_all()
   end
@@ -95,7 +114,7 @@ function command_call.run(conn: Net.Conn, call: command_call.Call): (integer) | 
   local unopened = trouble
   if unopened ~= nil then return nil, unopened end
   local errors, typed, output, waits = files["errors"]!, files["typed"]!, files["output"]!, files["waits"]!
-  local started, unstarted, start_errno = control:write(0, "exec " .. assert(Json.encode(Json.array(call.words))) .. "\n")
+  local started, unstarted, start_errno = control:write(0, start)
   if not started then return nil, failed(unstarted, start_errno) end
 
   local function follow(fd: integer, file: FileTree.Open)
@@ -172,13 +191,15 @@ function command_call.run(conn: Net.Conn, call: command_call.Call): (integer) | 
     local woken, why = over:wait()
     if woken == nil then cancelled = why end
   end
+  local why = trouble or cancelled
   Poll.shielded(function()
+    -- First, as a write waits until the command reads, which may be never.
+    hang_up()
     for _, task in ipairs({ reading, typing, signalling, waiting, out, err }) do
       task:cancel()
       local _, _ = task:join()
     end
   end)
-  local why = trouble or cancelled
   if why ~= nil then return nil, why end
   return assert(status)
 end

@@ -176,8 +176,8 @@
 ---      "app": {"cosmic.as/cap/machine": [{}]}}
 ---
 --- Whoever has it runs any program here, as the user who started `machine` and in the directory `machine` was started
---- in. The policy is checked when a connection begins: an open connection outlives the grant. A connection's programs
---- end when the connection ends. `machine` runs until stopped.
+--- in. The policy is checked when a connection begins: an open connection outlives the grant. A program
+--- ends when no connection has its files open. `machine` runs until stopped.
 ---
 --- `cosmic tailscale exec [options] host command [args...]`: runs a cosmic command on the machine `host`, where
 --- `machine` runs, and exits with its status:
@@ -192,7 +192,8 @@
 --- proxy unless you name a node or its control server. Otherwise `exec` uses the node that `run` would use. `exec`
 --- exits 5 if the machine cannot be reached, refuses the connection, or is lost before the command ends.
 --- What `machine` serves is files ([`cosmic.child.srv`]), by the protocol 9P. So where a program can reach `host`, it can also have them
---- at a path, and start several commands at a time: `Directory.mount("/n/mack", "tcp://mack:2676")`.
+--- at a path, and start several commands at a time: `Directory.mount("/n/mack", "tcp://mack:2676")`. All that the policy grants this share
+--- one folder of commands.
 ---
 --- Without `--hostname`, each of these commands uses the last hostname given to a command whose node joined, or
 --- `cosmic-proxy` if none has. Commands for the same node find each other through a socket in its state directory
