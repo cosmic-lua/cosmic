@@ -180,7 +180,7 @@ end
 local function test_a_program_draws_on_the_screen_of_the_client(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local client <close> = machine(tmp)
-  local line = [[{ read id; echo '{"kind":"ready","text":"a\\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/new]]
+  local line = [[{ read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/new]]
   client:ask({ id = "sh", start = { words = { "sh", "-c", line } } })
   local drawn = client:hear()
   local message = assert(drawn.draw, client.said["sh:2"])
