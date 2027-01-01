@@ -130,6 +130,7 @@ local record ninep
   GETATTR_BASIC: integer
   STEADY: integer
   ON_DISK: integer
+  UNTOLD: integer
   BEGINNING: integer
   LOCK_SHARED: integer
   LOCK_EXCLUSIVE: integer
@@ -337,6 +338,8 @@ ninep.REMOVE_TREE = 0x40000000
 ninep.STEADY = 1
 --- What the same field has for a file or a folder of a disk ([`FileTree.Look.on_disk`]).
 ninep.ON_DISK = 2
+--- The same, if the server does not tell of a change of it ([`FileTree.Look.untold`]).
+ninep.UNTOLD = 3
 --- The offset of a Tread that asks a server of the version [`ninep.WORDED`] for the beginning of a file that is steady or of a
 --- disk. The server refuses this read for any other file, so it takes no event and waits for nothing. A client can therefore send it with
 --- the open, before it knows what the file is.

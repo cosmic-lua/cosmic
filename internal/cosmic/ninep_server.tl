@@ -467,7 +467,7 @@ local class Session
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
       KINDS[look.kind]! | look.mode, sys.geteuid(), sys.getegid(),
       if look.nameless == true then 0 elseif look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
-      seconds, ns, seconds, ns, changed // 1000000000, changed % 1000000000, 0, 0, if look.on_disk == true then ninep.ON_DISK elseif look.steady then ninep.STEADY else 0 end, 0,
+      seconds, ns, seconds, ns, changed // 1000000000, changed % 1000000000, 0, 0, if look.on_disk == true then if look.untold == true then ninep.UNTOLD else ninep.ON_DISK end elseif look.steady then ninep.STEADY else 0 end, 0,
     })
   end
 
@@ -996,10 +996,10 @@ local class Session
       local disk = tree.disk!
       request.reading = Poll.spawn(function()
         local _ <close> = Defer.new(function() self:finish(request) end)
-        local count, changes: integer?, {FileTree.Change}? = nil, nil
-        if disk.counted ~= nil then count, changes = disk:counted(lane.seen) end
+        if disk.counted == nil then return end
+        local count, changes = disk:counted(lane.seen)
         if count == nil then
-          self:refuse(tag, EINTR)
+          self:refuse(tag, if changes == sys.EOPNOTSUPP then EOPNOTSUPP else EINTR end)
         else
           lane.seen = count
           local data = if changes ~= nil then ninep.changes(below(changes, lane.root)) else "" end

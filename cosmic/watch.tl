@@ -336,19 +336,6 @@ local class Watcher
     return changed
   end
 
-  --- Waits until the system has something to tell, or a program that serves a disk has.
-  function readable(self, timeout_ns: integer?): (true) | (nil, Failure)
-    local also = watch_also.fds[self.fd]
-    if also == nil then return Poll.readable(self.fd, timeout_ns) end
-    local fds, events: mut {integer}, mut {integer} = { self.fd }, { sys.POLLIN }
-    for _, fd in ipairs(also) do
-      fds[#fds + 1], events[#events + 1] = fd, sys.POLLIN
-    end
-    local had, why = Poll.wait_any(fds, events, timeout_ns)
-    if had == nil then return nil, why end
-    return true
-  end
-
   --- Waits until something changes, at most `timeout_ns` nanoseconds (no limit when nil), and returns the paths that
   --- did, as [`Watch.open`] was given them. Where another program is writing in a volume, this first waits until that one is
   --- through, also past `timeout_ns`, and fails after a minute. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
@@ -370,7 +357,7 @@ local class Watcher
       if over then return nil, Failure.timeout() end
       local left = if ends ~= nil then math.max(ends - Clock.monotonic_ns(), 0) else nil end
       -- Where the last look is not sure, the other tasks run once and then it looks again.
-      local ready, wait_why = self:readable(if self.unsure then 0 else left end)
+      local ready, wait_why = watch_also.wait(self.fd, if self.unsure then 0 else left end)
       if ready == nil and not (self.unsure and wait_why.kind == "timeout") then
         return nil, wait_why
       end

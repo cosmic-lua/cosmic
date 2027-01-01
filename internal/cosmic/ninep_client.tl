@@ -521,6 +521,11 @@ local function walks_of(path: string): {{string}}
   return walks
 end
 
+--- Returns whether an Rgetattr is of a file or folder of a disk.
+local function is_on_disk(attr: Message): boolean
+  return attr:int(21) == ninep.ON_DISK or attr:int(21) == ninep.UNTOLD
+end
+
 local function look_of(attr: Message): FileTree.Look
   local mode = attr:int(5)
   local kind = mode & ninep.S_IFMT
@@ -533,7 +538,7 @@ local function look_of(attr: Message): FileTree.Look
     changed = FileTree.time(attr:int(17), attr:int(18)),
     id = attr:int(4),
     nameless = attr:int(8) == 0,
-    on_disk = attr:int(21) == ninep.ON_DISK,
+    on_disk = is_on_disk(attr), untold = attr:int(21) == ninep.UNTOLD,
   }
 end
 
@@ -1412,7 +1417,7 @@ local class Client is FileTree.Disk
     if replies == nil then return nil, session, fid end
     local data = replies[3]!:str(1)
     -- A disk gives all that it has up to the end. A file that a service gives among those of the disk can have more.
-    local all_given = replies[2]!:int(21) == ninep.ON_DISK or is_steady(replies[2]!)
+    local all_given = is_on_disk(replies[2]!) or is_steady(replies[2]!)
     if data == "" or (all_given and #data < asked) or #data >= most then
       session:clunk(fid, true)
       return data
@@ -1425,7 +1430,7 @@ local class Client is FileTree.Disk
   --- Returns what the server opened, by its reply to the open and to a Tgetattr after that.
   function opened(self, session: Session, fid: integer, how: FileTree.How, opened: Message, attr: Message, beginning?: Message): FileTree.Open
     local steady = opened:int(2) ~= 0
-    local on_disk = attr:int(21) == ninep.ON_DISK
+    local on_disk = is_on_disk(attr)
     local open: Remote = {
       steady = steady, on_disk = self.on_disk and on_disk,
       is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),

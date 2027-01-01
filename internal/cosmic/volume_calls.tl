@@ -2417,6 +2417,7 @@ end
 
 local function put(space: Space, mount: Mount)
   space.mounts[#space.mounts + 1] = mount
+  if space == present then Mounts.tell() end
   if mount.files == nil or mount.base ~= "/" then space.bound = true end
   table.sort(space.mounts, function(a: Mount, b: Mount): boolean
     if #a.directory ~= #b.directory then return #a.directory > #b.directory end
@@ -2604,6 +2605,7 @@ local function take(space: Space, goes: function(Mount): boolean): boolean
     kept[#kept + 1] = { ...root, files = volume_files.placeholder(), base = "/" }
   end
   space.mounts = kept
+  if found and space == present then Mounts.tell() end
   return found
 end
 

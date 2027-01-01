@@ -6,6 +6,7 @@
 local Clock = require("cosmic.clock")
 local FileTree = require("internal.cosmic.file_tree")
 local Mounts = require("internal.cosmic.mounts")
+local name_watch = require("internal.cosmic.name_watch")
 local Number = require("cosmic.number")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
@@ -41,13 +42,14 @@ local function parts_of(at: integer?): (integer?, integer?)
   return at // 1000000000, at % 1000000000
 end
 
---- Returns what `st` says. `on_disk` says if it is a disk's, where it is a directory, a link or a plain file.
-local function look_of(st: sys.Stat, on_disk: boolean, target?: string): FileTree.Look
+--- Returns what `st` says. `on_disk` says if it is a disk's, where it is a directory, a link or a plain file, and `told` if its
+--- changes are told.
+local function look_of(st: sys.Stat, on_disk: boolean, told: boolean, target?: string): FileTree.Look
   return {
     kind = kind_of(st.kind), mode = st.mode & 0xfff, size = st.size, steady = false,
     modified = FileTree.time(st.mtime, st.mtime_ns), changed = FileTree.time(st.ctime, st.ctime_ns), id = number_of(st),
     target = target, nameless = st.nlink == 0,
-    on_disk = on_disk and (st.kind == "dir" or st.kind == "link" or st.kind == "file"),
+    on_disk = on_disk and (st.kind == "dir" or st.kind == "link" or st.kind == "file"), untold = not told,
   }
 end
 
@@ -60,6 +62,8 @@ local class Opened is FileTree.Lockable
   number: integer
   --- Whether it is a file of a disk ([`FileTree.Look`]).
   on_disk: boolean
+  --- Whether its changes are told.
+  told: boolean
   steady: boolean
   grows: boolean
   --- Whether it has an offset: a plain file, or one that a program serves.
@@ -76,7 +80,7 @@ local class Opened is FileTree.Lockable
   function look(self): (FileTree.Look) | (nil, string, integer)
     local st, why, errno = sys.fstat(self.fd)
     if st == nil then return nil, why, errno end
-    return { ...look_of(st, self.on_disk), steady = self.steady, grows = self.grows }
+    return { ...look_of(st, self.on_disk, self.told), steady = self.steady, grows = self.grows }
   end
 
   --- Waits until the file is ready for `events`. Returns an errno if it is closed, or if the calling task is cancelled.
@@ -252,13 +256,27 @@ local class Names is FileTree.Disk
   computed: {integer: boolean}
   --- This tree itself.
   mut disk?: FileTree.Disk
+  --- What tells of changes, once another program asked for them.
+  mut watch?: name_watch.Watched
+
+  --- Has the changes of what is at `path` told from now on, if another program asks for them: call it before a look. Returns false if
+  --- they are not told.
+  function tells(self, path: string): boolean
+    local watch = self.watch
+    if watch == nil then return false end
+    local st, _, _ = sys.lstat(path)
+    local itself = st ~= nil and (st.kind == "dir" or (st.kind == "file" and sys.WATCH_FILES_APART ~= 0))
+    if st ~= nil and self.computed[st.dev] == true then return false end
+    return (path == "/" or watch:covers(FileTree.parent_of(path), true)) and (not itself or watch:covers(path, true))
+  end
 
   function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
+    local told = self:tells(path)
     local mounted = Mounts.now
     if mounted ~= nil then
       local st, target, on_disk = mounted.look(path)
       if st == nil then return nil, target, on_disk, nil end
-      return look_of(st, on_disk and self.computed[st.dev] ~= true, target)
+      return look_of(st, on_disk and self.computed[st.dev] ~= true, told, target)
     end
     local st, why, errno = sys.lstat(path)
     if st == nil then return nil, why, errno, nil end
@@ -268,10 +286,11 @@ local class Names is FileTree.Disk
       if read == nil then return nil, read_why, read_errno, nil end
       target = read
     end
-    return look_of(st, self.computed[st.dev] ~= true, target)
+    return look_of(st, self.computed[st.dev] ~= true, told, target)
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
+    local _ = self:tells(path)
     local found, why, errno = sys.readdir(path)
     if found == nil then return nil, why, errno end
     local names: mut {string: FileTree.Kind} = {}
@@ -286,6 +305,7 @@ local class Names is FileTree.Disk
     local all = flags | sys.O_NONBLOCK | sys.O_NOFOLLOW | (if not how.writes then sys.O_RDONLY elseif how.reads then sys.O_RDWR else sys.O_WRONLY end) |
       (if how.writes and how.empties then sys.O_TRUNC else 0 end) | (if how.appends then sys.O_APPEND else 0 end)
     local pause = Clock.ms(1)
+    local told = self:tells(path)
     local fd, why, errno = sys.open(path, all, mode)
     while fd == nil and errno == ENXIO do
       -- A pipe that nobody reads. The open waits for who does, as it does without O_NONBLOCK.
@@ -303,7 +323,7 @@ local class Names is FileTree.Disk
     end
     if st.kind == "dir" then
       local _, _ = sys.close(fd)
-      return FileTree.directory(look_of(st, self.computed[st.dev] ~= true))
+      return FileTree.directory(look_of(st, self.computed[st.dev] ~= true, told))
     end
     local mounted = Mounts.now
     local given = if mounted ~= nil then mounted.given(fd) else nil end
@@ -318,7 +338,7 @@ local class Names is FileTree.Disk
       on_disk, steady, grows = look.on_disk == true, look.steady, look.grows == true
     end
     local opened: Opened = {
-      is_dir = false, fd = fd, path = path, how = how, number = number_of(st), on_disk = on_disk and st.kind == "file", steady = steady,
+      is_dir = false, fd = fd, path = path, how = how, number = number_of(st), on_disk = on_disk and st.kind == "file", told = told, steady = steady,
       grows = grows, seeks = st.kind == "file", waits = st.kind == "fifo", closed = false, level = 0, lock_fd = -1, locks = nil, where = nil,
     }
     opened.locks = opened
@@ -383,20 +403,38 @@ local class Names is FileTree.Disk
   function marks(self, _: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
     return nil, refused(sys.EOPNOTSUPP)
   end
+
+  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil, integer)
+    if self.watch == nil then
+      local made, _ = name_watch.open()
+      if made == nil then return nil, sys.EOPNOTSUPP end
+      self.watch = made
+    end
+    local count, changed = self.watch!.changes:since(seen)
+    if count == nil then return nil, changed end
+    return count, changed
+  end
+
+  --- Watches no more.
+  function close(self)
+    if self.watch ~= nil then self.watch!:close() end
+    self.watch = nil
+  end
 end
 
 local record name_tree
+  type Names = Names
 end
 
---- Returns the files that this program has by a path, for the tasks of a [`Poll.run`].
-function name_tree.new(): FileTree.Disk
+--- Returns the files that this program has by a path, for the tasks of a [`Poll.run`]. Close it once nobody has it.
+function name_tree.new(): Names
   local computed: mut {integer: boolean} = {}
   local root, _, _ = sys.lstat("/")
   for _, path in ipairs({ "/proc", "/sys", "/sys/fs/cgroup" }) do
     local st, _, _ = sys.lstat(path)
     if st ~= nil and root ~= nil and st.dev ~= root.dev then computed[st.dev] = true end
   end
-  local made: Names = { computed = computed, disk = nil, path_of = nil, counted = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
+  local made: Names = { computed = computed, disk = nil, watch = nil, path_of = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
   made.disk = made
   return made
 end

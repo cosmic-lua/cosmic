@@ -214,9 +214,9 @@ local class VolumeTree is FileTree.Disk
     return self.files:marks(ids)
   end
 
-  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil)
+  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil, integer)
     local count, changed = self.changes:since(seen)
-    if count == nil then return nil end
+    if count == nil then return nil, changed end
     return count, changed
   end
 

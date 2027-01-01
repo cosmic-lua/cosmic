@@ -1,7 +1,7 @@
 --- Internal: a cache in front of a disk that another program serves ([`Directory.mount`] with `cache`), for a connection that is
 --- slow. It is a disk too, so the programs that the mounting program starts share it.
 ---
---- Only what [`FileTree.Look.on_disk`] is true for is kept, in memory. All other files, such as those of events, are asked for as
+--- Only what [`FileTree.Look`] says is on a disk, and not untold, is kept, in memory. All other files, such as those of events, are asked for as
 --- they are. What is written goes through at once.
 ---
 --- - A server that tells of its changes ([`FileTree.Disk.hear`]) is asked once for each thing. What it names is forgotten. An
@@ -581,7 +581,7 @@ local class Cache is FileTree.Disk
   --- Keeps `look`, and `data` if given, which were asked for in the turn `turn` of `node`. Returns the turn that they are of.
   function keep(self, node: Node, turn: integer, look: FileTree.Look, data?: string): integer
     self.heard_at = Clock.monotonic_ns()
-    if look.on_disk ~= true then
+    if look.on_disk ~= true or (look.untold == true and not self.deaf) then
       if look.kind == "dir" then node.passes = true end
       return turn
     end
@@ -995,12 +995,12 @@ local class Cache is FileTree.Disk
     return self.far:marks(ids)
   end
 
-  --- As [`FileTree.Disk.counted`] has it. nil where the server tells of no change.
-  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil)
+  --- As [`FileTree.Disk.counted`] has it.
+  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil, integer)
     self:ready()
-    if not self.hearing then return nil end
+    if not self.hearing then return nil, if self.deaf then sys.EOPNOTSUPP else sys.EINTR end end
     local count, changed = self.changes:since(seen)
-    if count == nil then return nil end
+    if count == nil then return nil, changed end
     return count, changed
   end
 
