@@ -1071,9 +1071,19 @@ function Stream.copy(reader: Stream.Reader, writer: Stream.Writer): (integer) | 
   end
 end
 
---- How long a splice goes on reading a side whose bytes the other refuses, once that side has its whole answer, and how
---- long closing each connection may take.
+--- How long a splice reads and drops what a side still sends once the other side takes nothing, and how long closing
+--- each connection may take.
 local LINGER_NS <const> = Clock.seconds(5)
+
+--- One direction of a [`Stream.splice`].
+local record Way
+  --- The task that carries it, which the other direction may cancel.
+  mut task?: Poll.Task
+  --- Whether its source has sent everything.
+  mut ended: boolean
+  --- Whether its target refused a write, so that what it reads is dropped.
+  mut drops: boolean
+end
 
 --- What the two directions of one [`Stream.splice`] share.
 local record Spliced
@@ -1083,54 +1093,80 @@ local record Spliced
   idle_ns?: integer
   --- The first read or write that failed.
   mut failed?: Failure
-  --- The sides that refused a write.
-  refuses: mut {Stream.Duplex: boolean}
-  --- The monotonic time when a direction ended, or nil while both go on.
-  mut ended_at?: integer
 end
 
---- Moves bytes from `from` to `to` until `from` ends, then ends what `to` is sent. A side may answer and stop reading,
---- so a refused write does not stop the other direction. The bytes that `to` refuses are still read, because a
---- connection that closes with unread bytes is reset, and then `from` loses the end of its answer. Any other failure
---- aborts both connections.
-local function carry(from: Stream.Duplex, to: Stream.Duplex, both: Spliced)
+--- Ends what `side` is sent, then reads and drops what it sends until it ends or [`LINGER_NS`] passes. A connection that
+--- closes with unread bytes is reset, and then `side` loses the end of what it was sent.
+local function drain(side: Stream.Duplex)
+  local _, _ = side:shutdown("write")
+  local deadline = Clock.monotonic_ns() + LINGER_NS
+  while true do
+    local left = deadline - Clock.monotonic_ns()
+    if left <= 0 then return end
+    side:set_timeout(left)
+    local data, _ = side:read(chunk_size)
+    if data == nil or data == false then return end
+  end
+end
+
+--- Carries `way`, the bytes from `from` to `to`, until `from` ends, then ends what `to` is sent. `other` is the
+--- opposite direction. A side may answer and stop reading, so a refused write leaves `other` running. A broken read is
+--- the end of `from` both ways, but `to` still gets what it was sent. A timeout aborts both connections.
+local function carry(from: Stream.Duplex, to: Stream.Duplex, both: Spliced, way: Way, other: Way)
   local idle_ns = both.idle_ns
-  local function stop(failure: Failure)
+  local function cancel_other()
+    local task = other.task
+    if task ~= nil then task:cancel() end
+  end
+  local function timed_out(failure: Failure)
     both.failed = both.failed or failure
+    cancel_other()
     local _, _ = from:abort()
     local _, _ = to:abort()
   end
-  local takes = true
   while true do
-    local wait: integer? = if idle_ns ~= nil then math.max(both.moved_at + idle_ns - Clock.monotonic_ns(), 0) else nil end
-    if not takes then wait = math.min(wait or LINGER_NS, LINGER_NS) end
-    from:set_timeout(wait)
+    from:set_timeout(if idle_ns ~= nil then math.max(both.moved_at + idle_ns - Clock.monotonic_ns(), 0) else nil end)
     local data, failure = from:read(chunk_size)
     if data == false then break end
     if data == nil then
-      local idle = if idle_ns ~= nil then Clock.monotonic_ns() - both.moved_at >= idle_ns else takes end
-      local broken = failure.kind ~= "timeout" and failure.kind ~= "cancelled"
-      if broken and both.refuses[from] == true then break end
-      if failure.kind ~= "timeout" or idle then return stop(failure) end
-    elseif takes then
+      -- The other direction or the splice's own end cancelled this one.
+      if failure.kind == "cancelled" then return end
+      if failure.kind ~= "timeout" then
+        both.failed = both.failed or failure
+        cancel_other()
+        drain(to)
+        return
+      end
+      if idle_ns == nil or Clock.monotonic_ns() - both.moved_at >= idle_ns then
+        return timed_out(failure)
+      end
+    elseif not way.drops then
       both.moved_at = Clock.monotonic_ns()
       to:set_timeout(idle_ns)
       local wrote, refused = to:write(data)
       if wrote ~= nil then
         both.moved_at = Clock.monotonic_ns()
-      elseif refused.kind == "timeout" or refused.kind == "cancelled" then
-        return stop(refused)
+      elseif refused.kind == "cancelled" then
+        return
+      elseif refused.kind == "timeout" then
+        return timed_out(refused)
       else
         both.failed = both.failed or refused
-        both.refuses[to] = true
-        takes = false
+        if other.ended then
+          drain(from)
+          return
+        end
+        way.drops = true
       end
     end
-    local ended_at = both.ended_at
-    if not takes and ended_at ~= nil and Clock.monotonic_ns() - ended_at >= LINGER_NS then break end
   end
-  local _, _ = to:shutdown("write")
-  both.ended_at = Clock.monotonic_ns()
+  way.ended = true
+  if other.drops then
+    cancel_other()
+    drain(to)
+  else
+    local _, _ = to:shutdown("write")
+  end
 end
 
 --- Carries bytes both ways between `a` and `b` until both directions end, then closes both. This is the whole work of
@@ -1150,13 +1186,13 @@ end
 --- timeouts of both connections.
 ---
 --- Returns true if both directions ended, or nil and the first [`Failure`]: a read or write that failed, kind
---- "timeout" after `idle_ns`, or kind "cancelled" if the calling task is cancelled. A side that refuses a write may
---- still have answered, and the other side has that answer. No connection or task is left however `splice` ends, also if
---- the calling task is killed, so nothing of it holds up [`Poll.run`]. Both connections are closed if both directions
---- ended, and aborted otherwise. Raises in a coroutine that a task made, where [`Poll.spawn`] raises.
+--- "timeout" after `idle_ns`, or kind "cancelled" if the calling task is cancelled. A side that breaks may
+--- still have answered, and the other side then has that answer. No connection or task is left however `splice` ends, also if
+--- the calling task is killed, so nothing of it holds up [`Poll.run`]. Both connections are aborted after a
+--- timeout, a cancel or a kill, and closed otherwise. Raises in a coroutine that a task made, where [`Poll.spawn`] raises.
 function Stream.splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns?: integer): (true) | (nil, Failure)
   Poll.checked_ns(idle_ns, "stream", "idle_ns", 2)
-  local both: Spliced = { moved_at = Clock.monotonic_ns(), idle_ns = idle_ns, failed = nil, refuses = {}, ended_at = nil }
+  local both: Spliced = { moved_at = Clock.monotonic_ns(), idle_ns = idle_ns, failed = nil }
   Poll.within(function()
     local closed = false
     -- Aborted and not closed, because closing may wait to send what is queued, and a killed task cannot wait.
@@ -1166,13 +1202,19 @@ function Stream.splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns?: integer): (
     local _ <close> = Defer.new(function()
       if not closed then local _, _ = b:abort() end
     end)
-    local back = Poll.spawn(function() carry(b, a, both) end)
-    local _ <close> = Defer.new(function() back:cancel() end)
-    carry(a, b, both)
-    local joined, cancelled = back:join()
-    if not joined then
-      both.failed = both.failed or cancelled
-      return
+    local there: Way = { task = nil, ended = false, drops = false }
+    local back: Way = { task = nil, ended = false, drops = false }
+    local going = Poll.spawn(function() carry(a, b, both, there, back) end)
+    local _ <close> = Defer.new(function() going:cancel() end)
+    local coming = Poll.spawn(function() carry(b, a, both, back, there) end)
+    local _ <close> = Defer.new(function() coming:cancel() end)
+    there.task, back.task = going, coming
+    for _, task in ipairs({ going, coming }) do
+      local joined, cancelled = task:join()
+      if not joined then
+        both.failed = both.failed or cancelled
+        return
+      end
     end
     a:set_timeout(LINGER_NS)
     b:set_timeout(LINGER_NS)

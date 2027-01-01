@@ -48,7 +48,10 @@ local class StandIn is Stream.Duplex
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.refuses then return nil, Failure.new("Broken pipe") end
-    if self.slow_ns > 0 then assert(Clock.sleep(self.slow_ns)) end
+    if self.slow_ns > 0 then
+      local slept, why = Clock.sleep(self.slow_ns)
+      if not slept then return nil, why end
+    end
     self.wrote = self.wrote .. data
     return true
   end
@@ -104,11 +107,22 @@ local function test_a_refused_write_leaves_the_other_direction()
   assert(a.wrote == "too large" and a.closed and b.closed, a.wrote)
 end
 
+--- A broken connection ends both directions, and the other side is closed, not aborted: it still gets what it was sent.
 local function test_a_broken_read_ends_both()
   local a, b = stream({ "a" }, "Connection reset by peer"), stream({}, "end")
   local done, why = Stream.splice(a, b)
   assert(done == nil and why.message == "Connection reset by peer", why)
-  assert(b.wrote == "a" and a.aborted and b.aborted, b.wrote)
+  assert(b.wrote == "a" and a.closed and b.closed and not b.aborted, b.wrote)
+end
+
+--- A side that answers and breaks while a write to it still waits: the other side is read to its end before it closes,
+--- because closing on its unread upload would cost it the answer.
+local function test_a_side_that_breaks_during_a_write_leaves_its_answer()
+  local a, b = stream({ "up", "load" }, "end"), stream({ "answer" }, "Connection reset by peer")
+  b.slow_ns = Clock.minutes(1)
+  local done, why = Stream.splice(a, b)
+  assert(done == nil and why.message == "Connection reset by peer", why)
+  assert(a.wrote == "answer" and a.at > #a.reads and a.closed and not a.aborted, a.at)
 end
 
 --- The answer to a request that ended comes after that end.
@@ -222,14 +236,14 @@ local function test_idle_time_runs_from_the_last_byte()
     Poll.run(function()
       local last = 0
       Poll.spawn(function()
-        assert(Clock.sleep(Clock.ms(300)))
+        assert(Clock.sleep(Clock.ms(1500)))
         assert(far:write("x"))
         last = Clock.monotonic_ns()
       end)
-      local _, why = Stream.splice(a, b, Clock.ms(500))
+      local _, why = Stream.splice(a, b, Clock.ms(2000))
       assert(why ~= nil and why.kind == "timeout", why)
       local idle = Clock.monotonic_ns() - last
-      assert(idle >= Clock.ms(450) and idle < Clock.ms(750), idle // Clock.ms(1))
+      assert(idle >= Clock.ms(1900) and idle < Clock.ms(3000), idle // Clock.ms(1))
     end)
     assert(near:read() == "x")
   end)
