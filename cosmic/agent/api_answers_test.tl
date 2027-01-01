@@ -134,7 +134,7 @@ local function test_an_api_answers_with_the_tools_of_the_machine(tmp: string)
     end)
 end
 
-local function test_a_text_that_no_api_can_answer_is_refused(tmp: string)
+local function test_settings_and_keys_that_do_not_fit(tmp: string)
   machine(tmp, { text_reply("ok") }, function(m: Machine)
     local talk = begin(m.at, "model opus\ntools own\n")
     local done, why = Fs.write(talk .. "/cons", "hi")

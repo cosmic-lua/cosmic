@@ -19,6 +19,7 @@
 ---
 --- It writes:
 ---
+---     {"leaves":true}         at the start: this program ends when no answer is to come ([`Loop.Options.leaves`])
 ---     {"log":KIND,"fields":[[NAME, VALUE], …]}   a line for `log`
 ---     {"stored":true}         a message is in the database
 ---     {"steers":true}         asks which texts came meanwhile
@@ -50,6 +51,9 @@ local record Loop
     db: Sqlite.Handle
     --- The folder of a conversation with no setting `dir`, and of the calls of an agent that answers elsewhere.
     cwd: string
+    --- Whether [`Loop.hold`] returns when no answer is to come, so that a window can have the loop then. [`Files.Options.loop`]
+    --- wants such a program.
+    leaves?: boolean
     --- Returns what [`Agent.new`] takes for the model `model` of the conversation `id`, which works in the folder `dir`: the
     --- key and the instructions, say. This is asked for each text, and a Failure ends the answer. Its `tools` are what
     --- `tools machine` gives this agent, in place of [`Loop.Options.tools`]. If nil, the key is that of the environment
@@ -206,22 +210,39 @@ function Loop.serve(link: Loop.Link, files: Loop.FilesOf, options: Loop.Options)
   end
 end
 
+--- Returns a function that takes the pieces of a text, and returns the whole lines that each one ends.
+function Loop.splitter(): function(piece: string): {string}
+  local rest: mut {string} = {}
+  return function(piece: string): {string}
+    local lines: mut {string} = {}
+    local from = 1
+    while true do
+      local ends = piece:find("\n", from, true)
+      if ends == nil then break end
+      rest[#rest + 1] = piece:sub(from, ends - 1)
+      lines[#lines + 1] = table.concat(rest)
+      rest, from = {}, ends + 1
+    end
+    if from <= #piece then rest[#rest + 1] = piece:sub(from) end
+    return lines
+  end
+end
+
 --- Returns the messages at `fd`, a file that is open to read and to write.
 function Loop.link(fd: integer): Loop.Link
   local writing = Poll.lock("loop: a message outside a task")
-  local rest = ""
+  local splits = Loop.splitter()
+  local lines: {string} = {}
+  local taken = 0
   return {
     receive = function(): string?
-      while true do
-        local line, after = rest:match("^([^\n]*)\n(.*)$")
-        if line ~= nil then
-          rest = after or ""
-          return line
-        end
+      while lines[taken + 1] == nil do
         local more, _ = sys.read(fd, 65536)
         if more == nil or more == "" then return nil end
-        rest = rest .. more
+        lines, taken = splits(more), 0
       end
+      taken = taken + 1
+      return lines[taken]
     end,
     send = function(said: string)
       local held, _ = writing:acquire()
@@ -249,7 +270,9 @@ function Loop.hold(at: string, options: Loop.Options, ready?: function()): (true
   if fd == nil then return nil, Failure.of_errno(errno, why, talk .. "/loop") end
   local _closed <close> = Defer.new(function() local _, _ = sys.close(fd) end)
   if ready ~= nil then ready() end
-  Loop.serve(Loop.link(fd), {
+  local link = Loop.link(fd)
+  if options.leaves == true then link.send(assert(Json.encode({ leaves = true }))) end
+  Loop.serve(link, {
     read = function(name: string): (string | false) | (nil, Failure)
       local bytes, unread = Fs.read(talk .. "/files/" .. name)
       if bytes ~= nil then return bytes end

@@ -41,14 +41,14 @@ local function who(name: string): Tools.Tool
     end }
 end
 
-local function machine(tmp: string, replies: {Json.Value}, answers: Answers, body: function(Machine))
+local function machine(tmp: string, replies: {Json.Value}, answers: Answers, body: function(Machine), slow?: boolean)
   Poll.run(function()
     local api = agent_fixture.api(replies)
     local at <const> = tmp .. "/agent"
     local began: mut {string} = {}
-    local function run(id: string, name: string, ready?: function()): (true) | (nil, Failure)
+    local function run(id: string, name: string, leaves: boolean, ready?: function()): (true) | (nil, Failure)
       local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
-      return Loop.hold(at, { id = id, db = db, cwd = "/", tools = { who(name) },
+      return Loop.hold(at, { id = id, db = db, cwd = "/", tools = { who(name) }, leaves = leaves,
         api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
           return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = "/",
             send = function(url: string, options: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
@@ -62,13 +62,18 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
     local talks = assert(AgentService.new({ answers = answers, tools = { "machine" } }, tmp .. "/kept.db"))
     local service <close> = assert(Directory.serve(tmp .. "/n", talks.at))
     local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/",
-      loop = function(id: string): (true) | (nil, Failure) return run(id, "service") end,
+      loop = function(id: string): (true) | (nil, Failure)
+        if slow == true and Clock.sleep(Clock.ms(60)) == nil then
+          return nil, Failure.cancelled()
+        end
+        return run(id, "service", true)
+      end,
       service = function(_: string): string return tmp .. "/n" end }))
     local served <close> = assert(Directory.serve(at, agents.at))
     body({ at = at, began = began, window = function(id: string, name: string): function()
       local has = false
       local task = Poll.spawn(function()
-        assert(run(id, name, function() has = true end))
+        assert(run(id, name, false, function() has = true end))
       end)
       while not has do
         assert(Clock.sleep(Clock.ms(1)))
@@ -159,5 +164,87 @@ local function test_an_agent_elsewhere_has_the_tools_of_the_window(tmp: string)
     ends()
     local said = assert(Fs.read(talk .. "/cons"))
     assert(said:find('"text":"service"', 1, true) ~= nil and lost > 0, said)
+  end)
+end
+
+local function idle(talk: string)
+  while assert(Fs.read(talk .. "/status")):find('"idle"', 1, true) == nil do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
+--- A program that the service starts can come late: after a stop, or after a window.
+local function test_a_program_that_comes_late(tmp: string)
+  local text_reply = agent_fixture.text_reply
+  local called = false
+  machine(tmp, { call(NOTHING), text_reply("one"), text_reply("two") }, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    called = true
+    local got, why = turn:mcp({ jsonrpc = "2.0", id = 1, method = "tools/call", params = { name = "who", arguments = NOTHING } })
+    if got == nil then return nil, why end
+    return turn:reply("done")
+  end, function(m: Machine)
+    -- Stopped before the program is there: the model never gets the text, and the program leaves.
+    local id = begin(m.at, "model opus\ntools machine\n")
+    local talk <const> = m.at .. "/" .. id
+    assert(Fs.write(talk .. "/cons", "never"))
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    idle(talk)
+    assert(assert(Fs.read(talk .. "/body")):find("never", 1, true) == nil)
+    -- A window that comes first keeps the loop.
+    assert(Fs.write(talk .. "/cons", "a"))
+    local ends = m.window(id, "window")
+    local said = assert(Fs.read(talk .. "/cons"))
+    assert(said == "one", said)
+    assert(Clock.sleep(Clock.ms(100)))
+    says(talk, "b", "two")
+    assert(table.concat(m.began, " ") == "service window", table.concat(m.began, " "))
+    ends()
+    -- The same for an agent that answers elsewhere.
+    local other = begin(m.at, "model echo\ntools machine\n")
+    assert(Fs.write(m.at .. "/" .. other .. "/cons", "go"))
+    while not called do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.write(m.at .. "/" .. other .. "/ctl", "stop\n"))
+    idle(m.at .. "/" .. other)
+    assert(Clock.sleep(Clock.ms(100)))
+    m.window(other, "last")()
+  end, true)
+end
+
+--- Another program has the database for a time, while an answer ends and a setting changes.
+local function test_a_database_that_another_program_has(tmp: string)
+  local replies: mut {Json.Value} = {}
+  for i = 1, 10 do
+    replies[i] = agent_fixture.text_reply("ok")
+  end
+  machine(tmp, replies, function(_: AgentService.Turn): (true) | (nil, Failure)
+    return nil, Failure.new("nobody asks this")
+  end, function(m: Machine)
+    local id = begin(m.at, "model opus\n")
+    local talk <const> = m.at .. "/" .. id
+    local ends = m.window(id, "window")
+    local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+    for i = 1, 10 do
+      assert(Fs.write(talk .. "/cons", "go"))
+      local writes: mut {Poll.Task} = {}
+      for _, effort in ipairs({ "low", "high", "low" }) do
+        writes[#writes + 1] = Poll.spawn(function()
+          assert(Fs.write(talk .. "/ctl", "effort " .. effort .. "\n"))
+        end)
+      end
+      assert(db:transact(function(): true
+        assert(Clock.sleep(Clock.ms(5)))
+        return true
+      end))
+      for _, task in ipairs(writes) do
+        assert(task:join())
+      end
+      assert(assert(Fs.read(talk .. "/cons")) == "ok", tostring(i))
+      assert(Fs.read(talk .. "/status") == '{"state":"idle","waiting":0}\n', assert(Fs.read(talk .. "/status")))
+    end
+    local kept = assert(Sessions.served(db))[1]!
+    assert(not kept.open and #kept.asked == 0)
+    ends()
   end)
 end
