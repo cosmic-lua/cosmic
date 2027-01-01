@@ -1,6 +1,6 @@
 --- @public
---- The person's keys ([`cosmic.factotum.srv`]), as `cosmic agent` uses them if its environment sets none. `cosmic agent
---- key` adds and deletes them. They are in `keys.db` beside the agent's MCP config, in a directory that is not granted to the
+--- The person's keys ([`cosmic.factotum.srv`]), as `cosmic agent` uses them if its environment sets none. `cosmic keys`
+--- adds and deletes them. They are in `keys.db` beside the agent's MCP config, in a directory that is not granted to the
 --- agent's tools ([`cosmic.agent.policy`]), and only the person can read the file.
 ---
 --- A run loads the keys of the model providers as it starts, and uses each as if its environment variable were set
