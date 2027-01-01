@@ -20,6 +20,9 @@ Test.policy{ loopback = { "127.0.0.1" } }
 
 local LONG <const> = Clock.seconds(30)
 
+--- Its number on each system.
+local EFBIG <const> = 27
+
 --- What the files of a test hold, and what was done to them.
 local record Held
   mut body: string
@@ -57,7 +60,7 @@ local function files(held: Held): Directory.At
       return { names = function(): {string} return { "1", "gone" } end }
     elseif path == "1" then
       return { names = function(): {string}
-        return { "body", "ctl", "event", "ask", "mail", "raises" }
+        return { "body", "ctl", "event", "ask", "mail", "raises", "small", "log" }
       end }
     elseif path == "1/body" then
       return {
@@ -135,6 +138,25 @@ local function files(held: Held): Directory.At
               return true
             end,
           }
+        end,
+      }
+    elseif path == "1/small" then
+      return {
+        most = 8,
+        read = function(): string return held.body end,
+        write = function(data: string): true
+          held.done[#held.done + 1] = "small"
+          held.body = data
+          return true
+        end,
+      }
+    elseif path == "1/log" then
+      return {
+        most = 8,
+        read = function(): string return held.body end,
+        append = function(data: string): true
+          held.body = held.body .. data
+          return true
         end,
       }
     elseif path == "1/raises" then
@@ -253,7 +275,7 @@ end
 local function test_the_program_itself_sees_the_files(tmp: string)
   served(tmp, function(at: string, held: Held)
     assert(table.concat(assert(Fs.list(at)), " ") == "1")
-    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "ask body ctl event mail raises")
+    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "ask body ctl event log mail raises small")
     assert(assert(Fs.stat(at .. "/1")).kind == "dir")
     assert(assert(Fs.stat(at .. "/1/event")).kind == "file")
     local stat = assert(Fs.stat(at .. "/1/body"))
@@ -298,6 +320,59 @@ local function test_a_file_is_written_whole_at_its_close(tmp: string)
     assert(sys.write(more, "45") == 2)
     assert(sys.read(more, 10) == "")
     assert(sys.close(more))
+  end)
+end
+
+--- What would make a file larger than its `most` is refused at once, and none of it reaches the service.
+local function test_a_file_grows_to_its_most(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    local small = at .. "/1/small"
+    assert(Fs.write(small, "12345678"))
+    assert(held.body == "12345678")
+    local over, why = Fs.write(small, "123456789")
+    assert(over == nil and why.errno == EFBIG, tostring(why))
+    local more, no_more = Fs.append(small, "9")
+    assert(more == nil and no_more.errno == EFBIG, tostring(no_more))
+
+    local fd = assert(sys.open(small, sys.O_RDWR))
+    local cut, _, cut_errno = sys.ftruncate(fd, 1 << 29)
+    assert(not cut and cut_errno == EFBIG)
+    -- A resize that is refused changes nothing, so the file is still good.
+    assert(sys.write(fd, "abc") == 3)
+    assert(sys.close(fd))
+    assert(held.body == "abc45678", held.body)
+
+    local far = assert(sys.open(small, sys.O_WRONLY | sys.O_TRUNC))
+    assert(sys.write(far, "part") == 4)
+    assert(sys.lseek(far, 1 << 29, sys.SEEK_SET) == (1 << 29))
+    local wrote, _, far_errno = sys.write(far, "x")
+    assert(wrote == nil and far_errno == EFBIG)
+    local closed, _, close_errno = sys.close(far)
+    assert(not closed and close_errno == EFBIG)
+    assert(held.body == "abc45678" and table.concat(held.done, " ") == "small small", held.body)
+
+    -- What is over the limit already can be made shorter.
+    held.body = "0123456789abcdef"
+    local long = assert(sys.open(small, sys.O_RDWR))
+    assert(sys.ftruncate(long, 12))
+    assert(sys.close(long))
+    assert(held.body == "0123456789ab", held.body)
+  end)
+end
+
+--- What is appended is counted only where the server keeps it, for a program that reads the file too.
+local function test_an_append_is_held_to_the_most_where_it_is_kept(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    held.body = "1234"
+    local log = at .. "/1/log"
+    local fd = assert(sys.open(log, sys.O_RDWR | sys.O_APPEND))
+    assert(sys.write(fd, "5678") == 4)
+    local wrote, _, errno = sys.write(fd, "9")
+    assert(wrote == nil and errno == EFBIG)
+    local _, _, _ = sys.close(fd)
+    assert(held.body == "12345678", held.body)
+    assert(Fs.append(log, "9 and more"))
+    assert(held.body == "123456789 and more", held.body)
   end)
 end
 
@@ -347,7 +422,7 @@ local function test_what_is_refused_says_why(tmp: string)
     assert(not locked and lock_errno == sys.EOPNOTSUPP)
     assert(sys.close(fd))
     -- No draft is left of what was refused.
-    assert(#assert(Fs.list(at .. "/1")) == 6)
+    assert(#assert(Fs.list(at .. "/1")) == 8)
   end)
 end
 
