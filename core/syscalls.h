@@ -1334,6 +1334,21 @@ COSMIC_SYSCALL(flock, 3);
 COSMIC_SYSCALL(lock_holder, 3);
 
 /*
+ * --- Takes or releases an fcntl lock on the bytes `start` to `start + length` of a file, for the open file that `fd` is of: F_OFD_SETLK. It
+ * --- excludes an fcntl lock of another process, such as SQLite's, as `F_SETLK` does, and also one of another open of the file in this process.
+ * --- Only the close of this open file, or "unlock", releases it. It is never waited for: EAGAIN if another lock is in the way. An exclusive lock needs a descriptor open for
+ * --- writing and a shared one a descriptor open for reading, EBADF otherwise. ENOSYS in a web page.
+ * ---@param fd integer the descriptor, open on the file to lock
+ * ---@param how string "exclusive", "shared" or "unlock", or "test", which takes none: EAGAIN if another has a lock there, this process's own of `F_SETLK` included
+ * ---@param start integer the first byte, from the file's start
+ * ---@param length integer how many bytes, 0 for all from `start` on
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(lock_bytes, 4);
+
+/*
  * --- How a `flock` of the file `fd` is open on stands to fcntl locks, SQLite's among them: "apart" where the two are kept apart, so neither excludes the other, as Linux keeps them on a local filesystem; "shared" where they are in one list, and a whole-file flock conflicts with an fcntl lock of another owner, even another open of this same process -- as Darwin and the BSDs keep them, and as Linux's clients of SMB, and of NFS but where it is mounted with local_lock "flock" or "all", make a flock a whole-file fcntl lock.
  * ---@param fd integer the descriptor, open on the file to ask about
  * ---@return string|nil kind "apart" or "shared", or nil on failure

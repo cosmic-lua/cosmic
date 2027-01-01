@@ -533,6 +533,7 @@ local function look_of(attr: Message): FileTree.Look
     changed = FileTree.time(attr:int(17), attr:int(18)),
     id = attr:int(4),
     nameless = attr:int(8) == 0,
+    on_disk = attr:int(21) == ninep.ON_DISK,
   }
 end
 
@@ -555,7 +556,7 @@ local class Remote is FileTree.Lockable
   --- Whether it changes only by who has it open ([`FileTree.Look`]).
   steady: boolean
   --- Whether it is of a disk. Then others change it too, so that nothing of it is kept here, and each write is done once it is
-  --- answered.
+  --- answered. A disk can have files of a service among its own, which are not.
   on_disk: boolean
   session: Session
   fid: integer
@@ -1371,8 +1372,9 @@ local class Client is FileTree.Disk
     end)
     if replies == nil then return nil, session, fid end
     local data = replies[3]!:str(1)
-    -- A disk gives all that it has up to the end.
-    if #data < asked or #data >= most then
+    -- A disk gives all that it has up to the end. A file that a service gives among those of the disk can have more.
+    local all_given = replies[2]!:int(21) == ninep.ON_DISK or is_steady(replies[2]!)
+    if data == "" or (all_given and #data < asked) or #data >= most then
       session:clunk(fid, true)
       return data
     end
@@ -1389,7 +1391,7 @@ local class Client is FileTree.Disk
       at = at + #more
       -- A read that gives less than that did not always find the end: the connection can be lost, or the task cancelled. The
       -- next read says so.
-      if more == "" or (at == size and #more < count) then break end
+      if more == "" or (all_given and at == size and #more < count) then break end
     end
     return table.concat(parts)
   end
@@ -1398,7 +1400,7 @@ local class Client is FileTree.Disk
   function opened(self, session: Session, fid: integer, how: FileTree.How, opened: Message, attr: Message, beginning?: Message): FileTree.Open
     local steady = opened:int(2) ~= 0
     local open: Remote = {
-      steady = steady, on_disk = self.on_disk,
+      steady = steady, on_disk = self.on_disk and attr:int(21) == ninep.ON_DISK,
       is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),
       ahead = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,
@@ -1479,8 +1481,8 @@ function ninep_client.new(address: Net.Address | string, server: integer, part?:
 end
 
 --- As [`ninep_client.new`], for a disk, which one of cosmic's programs serves.
-function ninep_client.disk(address: Net.Address | string, server: integer): FileTree.Disk
-  return client(address, server, "", true)
+function ninep_client.disk(address: Net.Address | string, server: integer, part?: string): FileTree.Disk
+  return client(address, server, part or "", true)
 end
 
 --- Returns what is served at the other end of `conn`, in a task of [`Poll.run`].

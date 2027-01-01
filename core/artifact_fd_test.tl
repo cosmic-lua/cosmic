@@ -118,6 +118,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   futimens = function(_: integer, fd: integer) local _, _ = sys.futimens(fd, nil, nil, 0) end,
   flock = function(_: integer, fd: integer) local _, _ = sys.flock(fd, "exclusive") end,
   flock_kind = function(_: integer, fd: integer) local _, _ = sys.flock_kind(fd) end,
+  lock_bytes = function(_: integer, fd: integer) local _, _ = sys.lock_bytes(fd, "unlock", 0, 1) end,
   lock_holder = function(_: integer, fd: integer) local _, _ = sys.lock_holder(fd, 0, 1) end,
   set_nonblocking = function(_: integer, fd: integer) local _, _ = sys.set_nonblocking(fd, false) end,
   fd_status = function(_: integer, fd: integer) local _, _ = sys.fd_status(fd) end,

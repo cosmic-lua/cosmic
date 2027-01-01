@@ -200,6 +200,9 @@ out of the files.
   can connect. It refuses a parent directory that others own or can
   write. It does not check an `srv` that is there, and the socket has only
   the mode that the umask gives.
+- **All files of a program**: [`cosmic.fs.srv`] gives who connects all
+  that the program itself can do with files. That is as much as to run
+  programs as its user.
 - **The page**: `cosmic machine --page` gives a page only the services
   that `--service` names, and only after a sign-in with a key. The page
   makes the key from a passkey, and an app has its own. A new key needs
@@ -373,6 +376,7 @@ stand ([`doc/landing.md`]).
 [`cosmic.child.srv`]: ../cosmic/child/srv.tl
 [`cosmic.directory`]: ../cosmic/directory.tl
 [`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
+[`cosmic.fs.srv`]: ../cosmic/fs/srv.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
 [`cosmic.github_device`]: ../cosmic/github_device.tl
 [`cosmic.github`]: ../cosmic/github.tl
