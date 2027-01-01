@@ -65,7 +65,7 @@ end
 --- What comes from a connection is cut anywhere.
 local function test_messages_come_out_of_any_pieces()
   local all = ninep.encode(ninep.Tclunk, 1, { 4 }) .. ninep.encode(ninep.Rread, 2, { ("x"):rep(50) }) ..
-    ninep.encode(ninep.Rflush, 3, {})
+    ninep.encode(ninep.Twrite, 3, { 7, 1 << 40, ("y"):rep(40) .. "z" }) .. ninep.encode(ninep.Rflush, 4, {})
   for size = 1, #all do
     local frames = ninep.frames()
     local tags = ""
@@ -74,13 +74,30 @@ local function test_messages_come_out_of_any_pieces()
       local message = frames:next(100)
       while message ~= false and message ~= nil do
         tags = tags .. tostring(message.tag)
+        if message.type == ninep.Rread then assert(message:str(1) == ("x"):rep(50)) end
+        if message.type == ninep.Twrite then
+          assert(message:int(1) == 7 and message:int(2) == (1 << 40) and message:str(3) == ("y"):rep(40) .. "z")
+        end
         message = frames:next(100)
       end
       assert(message == false)
     end
-    assert(tags == "123", tags)
+    assert(tags == "1234", tags)
   end
   local long = ninep.frames()
   long:feed(ninep.encode(ninep.Rread, 2, { ("x"):rep(100) }):sub(1, 20))
   assert(long:next(100) == nil, "one over the size that was agreed is not waited for")
+end
+
+--- A message whose data has another size than it says is no message, in one piece or in several.
+local function test_data_of_another_size_is_no_message()
+  local said = ninep.read_head(1, 30) .. ("x"):rep(30)
+  assert(said == ninep.encode(ninep.Rread, 1, { ("x"):rep(30) }))
+  local lies = said:sub(1, 7) .. string.pack("<I4", 29) .. said:sub(12)
+  for _, cut in ipairs({ #lies, 11, 20 }) do
+    local frames = ninep.frames()
+    frames:feed(lies:sub(1, cut))
+    if cut < #lies then frames:feed(lies:sub(cut + 1)) end
+    assert(frames:next(100) == nil, tostring(cut))
+  end
 end
