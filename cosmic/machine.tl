@@ -56,6 +56,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local type Factotum = require("cosmic.service.factotum")
 local type MachineKeys = require("internal.cosmic.machine_keys")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -313,6 +314,8 @@ local class Kernel
   running: mut {string: Running}
   --- The keys, once the client has named one.
   mut keys?: MachineKeys.Keys
+  --- The keys that this process has a proxy for, if any.
+  own?: Factotum.Keys
   --- The task that reports the last refused request, after earlier ones.
   mut refusing?: Poll.Task
 
@@ -453,9 +456,11 @@ local class Kernel
   function opened(self): (MachineKeys.Keys) | (nil, Failure)
     local keys = self.keys
     if keys ~= nil then return keys end
+    local own = self.own
     local opened, why = require("internal.cosmic.machine_keys").open(function(host: string, state: string, key?: string)
       self:tell({ id = "", sign_in = { host = host, state = state, key = key } })
-    end)
+    end, if own == nil then nil else function(host: string): (string | false) | (nil, Failure) return own:find(host) end end,
+      if own == nil then nil else own.puts end)
     if opened == nil then return nil, why end
     self.keys = opened
     return opened
@@ -534,14 +539,18 @@ end
 ---
 --- A read from `input` with no data ready must wait with [`Poll.wait`], as a non-blocking descriptor does, so running
 --- programs are read meanwhile. A write to `output` with no room must wait the same way.
+---
+--- `own` are keys of the person whose proxy this process has in its environment ([`Factotum.Keys.proxy`]). The programs
+--- of a client that names a key can then use those keys too, and the key of the client comes first.
+---
 --- On Linux this process can no longer be dumped or traced by its user from then on ([`sys.dumpable`]).
-function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (nil, Failure)
+function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factotum.Keys): (true) | (nil, Failure)
   -- Before any program starts: on Linux one of the same user could otherwise open this process's memory or its input by
   -- /proc, and take a key that the client sends.
   local _, _ = sys.dumpable(0)
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
-    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, refusing = nil }
+    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, own = own, refusing = nil }
     -- If this task is killed, only this ends the keys, whose tasks would go on.
     local _ <close> = Defer.new(function()
       local keys = kernel.keys

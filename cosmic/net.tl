@@ -67,6 +67,7 @@ local type Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
+local Mounts = require("internal.cosmic.mounts")
 local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local errors = require("internal.cosmic.errors")
@@ -589,6 +590,9 @@ local record Net
     --- if none remain. No second lookup is made, so a name cannot return one address to the check and another to the
     --- connection. False by default.
     public_only?: boolean
+    --- When true, connects by the system's own network, even if another program serves the files of `/net`
+    --- ([`cosmic.net.srv`]). False by default.
+    direct?: boolean
   end
 
   --- What [`Net.serve`] serves, and how. A value out of range (no
@@ -1773,6 +1777,54 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   end
 end
 
+--- Puts `conn`, which something else than this program made for a dial of `host`, under the TLS of `opts`, if it has any.
+local function secured_as_asked(conn: Net.Conn, host: string, port: integer, opts: Net.DialOptions, deadline: integer?): (Net.Conn) | (nil, Failure)
+  local client = opts.tls
+  if client == nil then return conn end
+  local timeout_ns = opts.timeout_ns
+  local securing <close>: Securing = { conn = conn }
+  if opts.connect_ns ~= nil then
+    local left = Clock.left(deadline)
+    if left ~= nil and (timeout_ns == nil or left < timeout_ns) then conn:set_timeout(left) end
+  end
+  local secured, why = conn:start_tls(client, opts.server_name or host)
+  if not secured then return nil, Failure.within(why, Ip.authority(host, port)) end
+  securing:done()
+  conn:set_timeout(timeout_ns)
+  return conn
+end
+
+--- [`Net.dial`] by the files that another program serves at `/net`. Returns false if there are none, if this program makes
+--- such files itself, or if this computer or its link owns `host`, so that no network of that program takes it.
+local function dialing_by_files(host: string, port: integer, opts: Net.DialOptions): (Net.Conn | false) | (nil, Failure)
+  local mounted = Mounts.now
+  if mounted == nil or opts.direct == true or Mounts.makes_net or not mounted.elsewhere("/net/tcp/clone") then
+    return false
+  end
+  -- Few programs need these.
+  local MountedNet = require("internal.cosmic.mounted_net")
+  if MountedNet.is_own(host) then return false end
+  local where = Ip.authority(host, port)
+  if opts.public_only == true then
+    return nil, Failure.new(where .. ": opts.public_only does not work with the files of /net, where another program looks names up")
+  end
+  local timeout_ns = opts.timeout_ns
+  local deadline = Clock.deadline(opts.connect_ns or timeout_ns)
+  local lost: Failure? = nil
+  local addresses = opts.addresses or { host }
+  for i, address in ipairs(addresses) do
+    -- One that does not answer leaves time for those after it.
+    local left = Clock.left(deadline)
+    local within = if left ~= nil then left // (#addresses - i + 1) else nil end
+    local conn, why = MountedNet.dial(Net.connect, address, port, within, timeout_ns)
+    if conn == false then return false end
+    if conn ~= nil then return secured_as_asked(conn, host, port, opts, deadline) end
+    lost = why
+    if why.kind == "cancelled" or Clock.left(deadline) == 0 then break end
+  end
+  return nil, Failure.within(lost!, where)
+end
+
 --- [`Net.dial`] in a program that runs in a web page, which looks names up itself.
 local function dialing_in_page(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
   if opts.public_only == true then
@@ -1794,18 +1846,7 @@ local function dialing_in_page(host: string, port: integer, opts: Net.DialOption
     if why.kind == "cancelled" or Clock.left(deadline) == 0 then break end
   end
   if conn == nil then return nil, lost! end
-  local client = opts.tls
-  if client == nil then return conn end
-  local securing <close>: Securing = { conn = conn }
-  if opts.connect_ns ~= nil then
-    local left = Clock.left(deadline)
-    if left ~= nil and (timeout_ns == nil or left < timeout_ns) then conn:set_timeout(left) end
-  end
-  local secured, why = conn:start_tls(client, opts.server_name or host)
-  if not secured then return nil, Failure.within(why, Ip.authority(host, port)) end
-  securing:done()
-  conn:set_timeout(timeout_ns)
-  return conn
+  return secured_as_asked(conn, host, port, opts, deadline)
 end
 
 --- Connects to TCP `port` at `host` (a name or numeric address) using RFC 8305's Happy Eyeballs. It looks up the name
@@ -1834,6 +1875,12 @@ end
 --- `opts.resolve`. TLS still runs in this program. `opts.public_only` fails in a page because the page does not
 --- report addresses.
 ---
+--- If another program serves the files of [`cosmic.net.srv`] at `/net`, that program makes the connection, by its own
+--- networks: it looks up `host` and ignores `opts.resolve` and `opts.attempt_delay_ns`, and `opts.addresses` are tried in
+--- order, each in its share of the time left. TLS runs in this program, and `opts.public_only` fails. `localhost` and a loopback, link-local or unspecified
+--- address are this computer's own, and are dialed directly. `opts.direct` dials each host so, and so does a
+--- program that makes such files itself.
+---
 ---     local conn = assert(Net.dial("example.com", 443,
 ---       { tls = assert(Tls.client()), timeout_ns = Clock.seconds(10) }))
 function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Conn) | (nil, Failure)
@@ -1845,6 +1892,9 @@ function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Con
   if o.server_name ~= nil and o.tls == nil then
     error("net: opts.server_name requires opts.tls", 2)
   end
+  local made, why = dialing_by_files(host, port, o)
+  if made == nil then return nil, why end
+  if made ~= false then return made end
   if Wasm.here then return dialing_in_page(host, port, o) end
   return dialing(host, port, o)
 end

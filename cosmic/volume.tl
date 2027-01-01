@@ -13,8 +13,8 @@
 ---     print(Fs.read("/home/notes/today.txt"))  -- hello
 ---
 --- Several programs can open the same volume at once. Each change is its own transaction, so other programs see
---- writes right away, and a program that stops leaves no file half renamed. [`Volume.write_files`] writes many files
---- in few transactions. As on a disk, a change survives a power loss once the file is synced ([`Fs.File.sync`]).
+--- writes right away, and a program that stops leaves no file half renamed. As on a disk, a change survives a power
+--- loss once the file is synced ([`Fs.File.sync`]).
 ---
 --- The volume keeps history in the same file. `volume:snapshot()` marks a moment, and `volume:changes(id)` lists what
 --- changed since. `volume:restore(id)` reverts to that snapshot (and can itself be undone). `volume:at(id)` returns
@@ -254,20 +254,6 @@ function Volume.memory(): (Volume.Open) | (nil, Failure)
   return volume_of(db, nil, nil, (1 << 61) | in_memory)
 end
 
---- Writes many files beneath `directory`, which is in a mounted volume. `texts` holds the text of each file by its path
---- there, such as `notes/today.txt`. It makes the directories that a path needs, and replaces a file that exists. This does
---- what [`Fs.mkdirs`] and [`Fs.write`] do for each file, but with many files in each transaction. That is several times faster for
---- small files, above all in a web page.
----
----     assert(Volume.write_files("/home", { ["notes/today.txt"] = "hello", ["plan.txt"] = "" }))
----
---- Other programs see each file whole, as it was or as it is now. The files are written in the order of their paths. If one
---- cannot be written, some of those before it may be there. Returns nil and a [`Failure`] that names the path if a file cannot be
---- written, or if `directory` is not in a volume.
-function Volume.write_files(directory: string, texts: {string: string}): (true) | (nil, Failure)
-  return volume_calls.write_files(directory, texts)
-end
-
 --- Volumes inherited from the parent process, kept open while this process runs.
 local inherited: mut {string: Volume.Open} = {}
 
@@ -290,21 +276,22 @@ local function inherit(text: string)
   local keys = keys_in(pipe or "")
   local at = 1
   local locked = false
-  for i = 2, #fields - 5, 6 do
+  for i = 2, #fields - 6, 7 do
     local directory, resolved, path = fields[i]!, fields[i + 1]!, fields[i + 2]!
     local snapshot, kind, base = fields[i + 3]!, fields[i + 4]!, fields[i + 5]!
+    local creates = fields[i + 6] == "c"
     if kind == "first" then
       -- The volumes so far are only where the databases of the others lie.
       volume_calls.begin_anew()
       continue
     elseif kind == "served" then
-      volume_calls.adopt(served_files.at(path), directory, resolved, base)
+      volume_calls.adopt(served_files.at(path), directory, resolved, base, creates)
       continue
     elseif kind == "system" then
-      volume_calls.adopt(nil, directory, resolved, path)
+      volume_calls.adopt(nil, directory, resolved, path, creates)
       continue
     elseif kind == "empty" then
-      volume_calls.adopt(volume_files.placeholder(), directory, resolved)
+      volume_calls.adopt(volume_files.placeholder(), directory, resolved, "/", creates)
       continue
     end
     local key: string? = nil
@@ -332,7 +319,7 @@ local function inherit(text: string)
       end
       inherited[path .. ":" .. snapshot] = volume
     end
-    volume_calls.adopt(volume.files, directory, resolved, base)
+    volume_calls.adopt(volume.files, directory, resolved, base, creates)
   end
   volume_calls.lead()
   local directory = fields[1]

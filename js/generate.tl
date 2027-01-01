@@ -49,7 +49,8 @@ local FIRST <const>: {string} = {
   "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version", "cmd.cosmic.eval", "lang.chunk_requires", "internal.build.standalone",
   "internal.build.pipeline", "lang.check.entry", "cmd.cosmic.verb_list", "cmd.cosmic.verb_help", "cmd.cosmic.tree_root", "cmd.cosmic.check",
   "cmd.cosmic.help.check", "cmd.cosmic.sh", "cmd.cosmic.help.sh", "internal.build.bare", "internal.build.line_editor", "internal.shell.session",
-  "cmd.cosmic.machine", "cmd.cosmic.help.machine",
+  "cmd.cosmic.machine", "cmd.cosmic.help.machine", "cmd.cosmic.run_root",
+  "internal.build.program_folder", "internal.build.load_module",
 }
 
 --- Writes this cosmic, named as the commit of the tree, in the folder `dir`.

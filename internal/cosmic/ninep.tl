@@ -6,7 +6,8 @@
 --- which this module turns into those of this system by name.
 ---
 --- 9P2000.L has no words for a failure, only an errno. A client that asks for the version [`ninep.WORDED`] and gets it
---- has each failure as an Rerror of 9P2000.u, which holds words and an errno. A server that does not know this version
+--- has each failure as an Rerror of 9P2000.u, which holds words and an errno, but for a walk to what is not there: that
+--- is an Rwalk with the names that are, or none. A server that does not know this version
 --- answers "unknown", and the client asks for [`ninep.VERSION`].
 ---
 --- Plain 9P2000 ([`ninep.PLAIN`]), which Inferno calls Styx, is what the clients of Plan 9, of Inferno and of most Go
@@ -97,6 +98,7 @@ local record ninep
   SET_SIZE: integer
   GETATTR_BASIC: integer
   STEADY: integer
+  BEGINNING: integer
 
   --- One value of a message.
   type Value = integer | string
@@ -247,6 +249,10 @@ ninep.GETATTR_BASIC = 0x7ff
 --- What a server of the version [`ninep.WORDED`] has as the field `gen` of an Rgetattr for a file that, once it is open,
 --- changes only by who has it open. GETATTR_BASIC does not hold `gen`, so that another client passes it over.
 ninep.STEADY = 1
+--- The offset of a Tread that asks a server of the version [`ninep.WORDED`] for the beginning of a steady file. The server
+--- refuses this read for any other file, so it takes no event and waits for nothing. A client can therefore send it with
+--- the open, before it knows if the file is steady.
+ninep.BEGINNING = -1
 
 --- The fields of each type, as string.pack has them, after the size, the type and the tag. A qid is "BI4I8". Twalk and
 --- Rwalk have lists, which [`ninep.walk`], [`ninep.walked`] and [`ninep.decode`] make apart.

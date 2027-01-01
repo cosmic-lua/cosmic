@@ -446,8 +446,8 @@ local function test_the_tailnet_as_files(tmp: string)
   local client <close> = machine(tmp)
   client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /net/tailnet; echo reboot > /net/tailnet/ctl" } } })
   assert(client:status("sh") ~= 0)
-  assert(client.said["sh:1"] == "ctl\nevent\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
-  assert(client.said["sh:2"]!:find("ctl takes up, down, logout and exit NAME, not reboot", 1, true) ~= nil, client.said["sh:2"])
+  assert(client.said["sh:1"] == "README\nctl\nevent\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
+  assert(client.said["sh:2"]!:find("ctl takes up, down, logout, exit NAME and serve NAME PORT, not reboot", 1, true) ~= nil, client.said["sh:2"])
 end
 
 --- The programs of a machine see each other, start commands, and have the services of this computer, also if the machine has

@@ -26,6 +26,10 @@ local function test_a_child_is_there_until_it_ends(tmp: string)
     -- Not every sandbox of a test lets it have a Unix socket.
     local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
     local mounted <close> = assert(Directory.mount(prog, files.server!.listener.address))
+    local readme = assert(Fs.read(prog .. "/README"))
+    for _, name in ipairs(assert(Fs.list(prog .. "/" .. tostring(sys.getpid())))) do
+      assert(readme:find("\n    PID/" .. name .. " ", 1, true) ~= nil, name)
+    end
     local own = status(prog .. "/" .. tostring(sys.getpid()))
     assert(own["parent"] == sys.getppid() and own["state"] == "running" and #assert(Json.array_of(own["words"])) > 0)
     local argv, env, fds = Proc.relaunch_command({ "sh", "-c", "sleep 600" })
@@ -34,6 +38,11 @@ local function test_a_child_is_there_until_it_ends(tmp: string)
     local at = prog .. "/" .. tostring(child.pid)
     assert(Fs.status(at) ~= nil)
     local its = status(at)
+    -- Linux has no words of a program yet just after its start.
+    while #assert(Json.array_of(its["words"])) == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+      its = status(at)
+    end
     local words = assert(Json.array_of(its["words"]))
     assert(its["parent"] == sys.getpid() and its["pid"] == child.pid and words[#words] == "sleep 600")
     assert(its["dir"] == assert(sys.realpath(tmp)), tostring(its["dir"]))
@@ -64,13 +73,13 @@ end
 
 local function test_the_mounts_of_an_environment()
   local text = "COSMIC_VOLUMES=;" .. Packed.pack({ "/n/a",
-    "/w", "/w", "/w.db", "", "", "/",
-    "", "", "", "", "first", "",
-    "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served", "/",
-    "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served", "/",
-    "/v", "/v", "/v.db", "3", "", "/",
-    "/m", "/m", "/v.db", "", "", "/c",
-    "/d", "/d", "/home", "", "system", "/" })
+    "/w", "/w", "/w.db", "", "", "/", "c",
+    "", "", "", "", "first", "", "",
+    "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served", "/", "c",
+    "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served", "/", "c",
+    "/v", "/v", "/v.db", "3", "", "/", "",
+    "/m", "/m", "/v.db", "", "", "/c", "c",
+    "/d", "/d", "/home", "", "system", "/", "c" })
   local env = { "A=b", text }
   assert(programs.began(env) == "/n/a" and programs.began({}) == nil)
   local mounted = programs.mounts(env)

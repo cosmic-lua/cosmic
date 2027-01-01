@@ -144,7 +144,7 @@ local function read_whole(tree: FileTree.Tree, path: string): string
   return table.concat(parts)
 end
 
-local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
+local function test_a_small_read_is_one_trip(tmp: string)
   served(tmp, function(address: Net.Address, held: Held)
     local count: Count = { types = {}, trips = 0, passes = nil }
     local tree = ninep_client.new(counted(address, count), sys.getpid())
@@ -158,11 +158,11 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
       assert(read_whole(tree, "/body") == "hello\n")
     end
     local first = sent(read)
-    -- A version and an attach together, then a walk, an open and the attributes, and a read.
-    assert(first == "100 104 110 12 24 116 in 3", first)
-    -- The close of the one before, a walk, an open and a read.
+    -- A version and an attach together, then a walk, an open, the attributes and a read.
+    assert(first == "100 104 110 12 24 116 in 2", first)
+    -- The close of the one before goes with them.
     local again = sent(read)
-    assert(again == "120 110 12 116 in 1", again)
+    assert(again == "120 110 12 24 116 in 1", again)
     local look = sent(function() assert(assert(tree:look("/body")).size == 0) end)
     assert(look == "120 110 24 in 1", look)
     local write = sent(function()
@@ -175,12 +175,82 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
     local names = sent(function() assert(assert(tree:list("/"))["event"] == "file") end)
     assert(names == "110 12 40 in 1", names)
     count.passes!:cancel()
-    -- What a look said is enough for the open to ask for the bytes.
-    local looks = ninep_client.new(counted(address, count), sys.getpid())
-    assert(looks:look("/body"))
-    local after_look = sent(function() assert(read_whole(looks, "/body") == "new") end)
-    assert(after_look == "120 110 12 116 in 1", after_look)
+  end)
+end
+
+--- An open that is followed by no read takes no event, and does not wait for one.
+local function test_an_open_takes_no_event(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local tree = ninep_client.new(address, sys.getpid())
+    local how: FileTree.How = { reads = true, writes = false, appends = false, empties = false }
+    assert(held.events:send("one"))
+    assert(assert(tree:open("/event", how)):close(true))
+    local open = assert(tree:open("/event", how))
+    assert(open:read(0, 10) == "one")
+    assert(held.events:send("two"))
+    assert(open:read(3, 10) == "two")
+    assert(open:close(true))
+  end)
+end
+
+--- One question says that a file is not there, and if the directory that it would be in is.
+local function test_an_absent_file_is_asked_for_once(tmp: string)
+  served(tmp, function(address: Net.Address, _: Held)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local _ <close> = assert(Directory.mount(tmp .. "/m", counted(address, count)))
+    assert(sys.stat(tmp .. "/m/body"))
+    local deep = ("/a"):rep(ninep.WALKS)
+    for _, case in ipairs({
+        { path = "/absent", errno = sys.ENOENT },
+        { path = "/absent/below", errno = sys.ENOENT },
+        { path = "/body/below", errno = sys.ENOTDIR },
+        { path = "/body" .. deep, errno = sys.ENOTDIR },
+        { path = deep .. "/a", errno = sys.ENOENT },
+    }) do
+      count.trips = 0
+      local none, _, errno = sys.stat(tmp .. "/m" .. case.path)
+      assert(none == nil and errno == case.errno, case.path .. ": " .. tostring(errno))
+      assert(count.trips == 1, case.path .. ": " .. tostring(count.trips) .. " trips")
+    end
+    count.trips = 0
+    local fd, _, errno = sys.open(tmp .. "/m/absent", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL)
+    assert(fd == nil and errno == sys.ENOENT and count.trips == 1, tostring(errno) .. " in " .. tostring(count.trips))
+    local tree = ninep_client.new(address, sys.getpid())
+    for path, in_dir in pairs({ ["/absent"] = true, ["/absent/below"] = false, [deep] = false }) do
+      local look, _, look_errno, said = tree:look(path)
+      assert(look == nil and look_errno == sys.ENOENT and said == in_dir, path .. ": " .. tostring(said))
+    end
     count.passes!:cancel()
+  end)
+end
+
+--- A root that was a file can be a directory later, and a path can be there as far as the first of its walks goes.
+local function test_an_absent_file_below_any_root(tmp: string)
+  Poll.run(function()
+    local is_dir = false
+    local directory <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" or path:match("^[d/]+$") ~= nil or (path == "part" and is_dir) then
+        return { names = function(): {string} return { "d", "part" } end }
+      elseif path == "part" then
+        return { read = function(): string return "text" end }
+      end
+      return nil
+    end))
+    local address = directory.server!.listener.address
+    local _ <close> = assert(Directory.mount(tmp .. "/m", address))
+    local _ <close> = assert(Directory.mount(tmp .. "/p", address, { part = "part" }))
+    local function errno_of(path: string): integer?
+      local _, _, errno = sys.stat(tmp .. path)
+      return errno
+    end
+    assert(errno_of("/p/x") == sys.ENOTDIR)
+    is_dir = true
+    assert(errno_of("/p/x") == sys.ENOENT)
+    for _, count in ipairs({ ninep.WALKS - 1, ninep.WALKS, ninep.WALKS + 1 }) do
+      local deep = "/m" .. ("/d"):rep(count)
+      assert(errno_of(deep) == nil and errno_of(deep .. "/x") == sys.ENOENT and errno_of(deep .. "/x/y") == sys.ENOENT, deep)
+      assert(errno_of(deep .. "/part/x") == sys.ENOENT)
+    end
   end)
 end
 
@@ -383,6 +453,9 @@ local function test_a_plain_server_that_gives_short_reads()
     for _ = 1, 2 do
       assert(read_whole(tree, "/text") == text)
     end
+    -- It walks one name of any path, to a file.
+    local below, _, errno = tree:look("/text/below")
+    assert(below == nil and errno == sys.ENOTDIR, tostring(errno))
     serves:cancel()
     assert(listener:close())
   end)
@@ -1000,11 +1073,10 @@ local function test_what_a_file_cannot_give_is_refused_alone(tmp: string)
     assert(assert(tree:open("/turns", reads)).is_dir)
     kind = "file"
     assert(read_whole(tree, "/turns") == "text")
-    -- A read that waits holds up the first read, and not the open, and what it gives is not lost.
+    -- And one that gives events.
     kind = "stream"
     local stream = assert(tree:open("/turns", reads))
-    assert(stream:read(0, 5) == "event")
-    assert(stream:read(0, 5) == " 1")
+    assert(stream:read(0, 9) == "event 1")
     assert(stream:read(0, 9) == "event 2")
     assert(stream:close(true))
     assert(big:close(true))

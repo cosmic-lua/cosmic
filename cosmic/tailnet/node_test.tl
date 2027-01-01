@@ -14,6 +14,7 @@ local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
 local ControlMap = require("cosmic.tailnet.control_map")
 local DerpMap = require("cosmic.tailnet.derp_map")
+local Directory = require("cosmic.directory")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -26,14 +27,17 @@ local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local NetstackFixture = require("internal.build.netstack_fixture")
+local Offers = require("cosmic.tailscale.offers")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
 local Router = require("cosmic.net.router")
 local Store = require("cosmic.tailnet.store")
+local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
+local type Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
@@ -42,6 +46,7 @@ local Tunnels = require("cosmic.wireguard")
 local Wireguard = require("cosmic.wireguard.device")
 local acme_fixture = require("internal.build.acme_fixture")
 local derp_fixture = require("internal.build.derp_fixture")
+local unix_socket = require("internal.build.unix_socket")
 
 -- The cookie test waits WireGuard's 5 s retry of a handshake, and the
 -- magicsock test a disco round on loopback.
@@ -914,6 +919,53 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
   assert(got[5] == "the switches", got[5])
   assert(got[6] == "alice@example.com alice-laptop.example.ts.net 100.64.0.2", got[6])
   assert(world.updates >= 1, "the socket's endpoints went to control")
+end
+
+--- A node offers a service ([`cosmic.tailscale.offers`]), which gets the login of the one that connects, whatever name that
+--- one gives. The offer ends with the node.
+local function test_a_node_offers_a_service(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local world = new_world()
+  local alice = Tailnet.new(options(world, "alice-laptop", 1))
+  local wiki = Tailnet.new(options(world, "wiki", 2))
+  Poll.run(function()
+    assert(wiki:up(WAIT))
+    assert(alice:up(WAIT))
+    local _notes <close> = assert(Directory.listen(Net.unix(tmp .. "/notes.sock"), function(path: string, user: string): Directory.File?
+      return if path == "" then { names = function(): {string} return { user } end } else { read = function(): string return "" end } end
+    end))
+    local offers <close> = Offers.new({
+      listen = function(port: integer): ({Net.Acceptor}) | (nil, Failure)
+        local one, why = wiki:listen(port)
+        if one == nil then return nil, why end
+        return { one }
+      end,
+      whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+        return wiki:whois(address)
+      end,
+    }, tmp)
+    assert(offers:serve("notes", 564))
+    local conn <close> = assert(alice:dial("wiki", 564, { timeout_ns = WAIT }))
+    local function ask(kind: integer, body: string): string
+      assert(conn:write(string.pack("<I4BI2", #body + 7, kind, 1) .. body))
+      local head = assert(Stream.read_exact(conn, 7))
+      local size, answered = string.unpack("<I4B", head)
+      assert(answered == kind + 1, answered)
+      return assert(Stream.read_exact(conn, size - 7))
+    end
+    local _ = ask(100, string.pack("<I4s2", 65536, "9P2000.L"))
+    local _ = ask(104, string.pack("<I4I4s2s2I4", 1, 0xffffffff, "root", "", 0))
+    local _ = ask(12, string.pack("<I4I4", 1, 0))
+    local names = ask(40, string.pack("<I4I8I4", 1, 0, 4096))
+    assert(names:find("alice@example.com", 1, true) ~= nil and names:find("root", 1, true) == nil, names)
+    wiki:close()
+    local deadline = Clock.monotonic_ns() + WAIT
+    while offers:ports()["notes"] ~= nil do
+      assert(Clock.monotonic_ns() < deadline, "the offer outlived its node")
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    alice:close()
+  end)
 end
 
 --- Two ends of a WireGuard tunnel on the loopback: 10.77.0.1, and the one that reaches it.

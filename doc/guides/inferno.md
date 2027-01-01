@@ -71,8 +71,9 @@ twice echo hi
 `bind OLD NEW` has a directory at a second name, `mount ADDRESS PATH` has
 the files that a program serves (`mount ADDRESS PATH PART` has one
 directory of them), and `unmount PATH` takes what is mounted
-at a path. A bind on `/` makes a new root. They are
-those of [`cosmic sh`](shell.md). After `pctl forkns`, an `@{}` changes
+at a path. `bind -b` and `bind -a` put `OLD` before or
+after what is at `NEW`, and `-c` has new files made in it. A bind on `/`
+makes a new root. They are those of [`cosmic sh`](shell.md). After `pctl forkns`, an `@{}` changes
 names and its directory for itself alone:
 
 ```text
@@ -84,6 +85,9 @@ names and its directory for itself alone:
     cosmic program.tl
 }
 ```
+
+Each shell begins with the names in the file
+[`~/.config/cosmic/namespace`](shell.md#names-for-every-shell).
 
 ## faults
 
@@ -131,9 +135,13 @@ shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 - An empty command beside `&&`, `||` or `|`, and `$(`, are errors.
 - `*` leaves out names that begin with `.`.
 - `>{cmd}` waits for the end of its block.
-- `bind`, `mount` and `unmount` take no options, and a bind or a mount
-  takes the place of what was there. The address of a `mount` is the path
-  of a socket or a `ws://` or `wss://` URL.
+- After `bind -b` or `bind -a` without `-c`, new files are made in the
+  directory that was there. In Inferno they are refused.
+- `mount` takes no options, and takes the place of what was there. Its
+  address is the path of a socket, or a URL: `tcp://HOST:PORT` for
+  `tcp!HOST!PORT`, `ws://` or `wss://`.
+- `unmount` takes all that is at a path. It does not take one directory
+  out of several.
 - A part of a pipeline and a command with `&` have names of their own
   from the start, without `pctl forkns`. `pctl` has no other word.
 - `${pipe}` and `unload` are not there.

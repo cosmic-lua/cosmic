@@ -69,6 +69,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Mounts = require("internal.cosmic.mounts")
+local ninep_address = require("internal.cosmic.ninep_address")
 local ninep_client = require("internal.cosmic.ninep_client")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
@@ -173,6 +174,14 @@ local record Directory
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
     --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil. An empty one is an error.
     part?: string
+  end
+
+  --- What [`Directory.bind`] takes.
+  record BindOptions
+    --- Where the names of `old` are among those that are at `new`: "before" them or "after" them. If nil, `old` takes the place of what is there.
+    order?: volume_calls.Order
+    --- Whether a new name at `new` is made in `old` rather than in a directory after it. Without an `order`, `old` is the only one.
+    creates?: boolean
   end
 
   --- What [`Directory.serve_connections`] takes.
@@ -454,10 +463,12 @@ local class Functions is FileTree.Tree
     return there
   end
 
-  function look(self, path: string): (FileTree.Look) | (nil, string, integer)
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
     local file, why, errno = self:found(path)
-    if file == nil then return nil, why, errno end
-    return look_of(file)
+    if file == nil then return nil, why, errno, nil end
+    local look, look_why, look_errno = look_of(file)
+    if look == nil then return nil, look_why, look_errno, nil end
+    return look
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
@@ -681,7 +692,8 @@ local function mounted(files: served_files.ServedFiles, directory: string): (Dir
 end
 
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
---- program and those that it starts. For the files of [`Directory.accept`], `address` is a `ws://` or `wss://` URL, which
+--- program and those that it starts. `address` can also be a URL. `tcp://HOST:PORT` is a server at a host with a name, which each
+--- connection looks up ([`Net.dial`]). For the files of [`Directory.accept`], it is a `ws://` or `wss://` URL, which
 --- [`WebSocket.connect`] opens, or in a web page the browser. The programs that this one starts can read the URL.
 ---
 --- What is there already is hidden meanwhile, and the directories above it need not be there. Each program connects at its
@@ -693,6 +705,7 @@ end
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
 ---     print(assert(Fs.read("/tmp/notes/today")))
 ---     local far <close> = assert(Directory.mount("/tmp/far", "wss://notes.example.com/files"))
+---     local near <close> = assert(Directory.mount("/tmp/near", "tcp://notes.example.com:564"))
 function Directory.mount(directory: string, address: Net.Address | string, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
   local part = if options ~= nil then options.part else nil end
   -- A part that is empty by mistake must not be the whole.
@@ -706,9 +719,8 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
   end
   local named = address
   if address is string then
-    if address:lower():match("^wss?://") == nil then
-      error("directory: the address of a mount is a Net.Address, or a URL with ws:// or wss://", 2)
-    end
+    local trouble = ninep_address.trouble(address)
+    if trouble ~= nil then error("directory: " .. trouble, 2) end
   else
     local path = address.path
     -- A program that this one starts can have another directory.
@@ -736,6 +748,21 @@ end
 --- program that serves it. The directories above `new` need not be there. What was at `new` is hidden, and what was mounted
 --- there, or in it, is taken away.
 ---
+--- With [`Directory.BindOptions.order`], what was at `new` stays, and `new` is a union: it has the names of both directories. So
+--- a program finds its user's own apps beside those that came with it, and one of its user's hides the one of the same name:
+---
+---     assert(Directory.bind("/home/apps", "/use/apps", { order = "before", creates = true }))
+---
+--- - A name is that of the first directory that has it, with all that is in it. Two directories of one name do not become one.
+--- - A directory that gets a name later has it in the union at once. So a path in the union can lead elsewhere from then on, also
+---   one from the current directory. What was mounted in the directories at the bind comes before such a name.
+--- - A new name is made in the first directory that takes them: `old` if `creates` is true, and what was at `new` always. What is
+---   there is written and removed where it is. A name that was removed can then be that of a later directory.
+--- - A name that is renamed in the union stays in its directory, and hides the new name of a later one. If an earlier one has
+---   the new name, it is replaced there.
+--- - A directory that cannot be asked, as its service is not there, has no names.
+--- - [`Fs.dir`] refuses a union, as it holds one directory.
+---
 --- If `new` is `/`, `old` is the new root: a path then finds only what is in `old`. So a program keeps some names and lets
 --- go of the others, for itself and for those that it starts:
 ---
@@ -754,9 +781,10 @@ end
 --- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
 ---
 --- What differs from Inferno: what is mounted in `old` later is not in `new`, a file cannot be bound, and
---- [`Directory.unmount`] does not bring back what a bind took away.
-function Directory.bind(old: string, new: string): (true) | (nil, Failure)
-  local done, why, errno = volume_calls.bind(old, new)
+--- [`Directory.unmount`] takes all that is at a path, and does not bring back what a bind took away.
+function Directory.bind(old: string, new: string, options?: Directory.BindOptions): (true) | (nil, Failure)
+  local order = if options ~= nil then options.order else nil end
+  local done, why, errno = volume_calls.bind(old, new, nil, order, options ~= nil and options.creates == true)
   if not done then return nil, Failure.of_errno(errno, why, "bind " .. old .. " " .. new) end
   return true
 end

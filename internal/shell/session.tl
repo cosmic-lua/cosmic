@@ -14,6 +14,7 @@ local Help = require("internal.shell.help")
 local Json = require("cosmic.json")
 local type LineEditor = require("internal.build.line_editor")
 local Machine = require("internal.shell.machine")
+local Namespace = require("internal.shell.namespace")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Programs = require("internal.shell.programs")
@@ -127,14 +128,12 @@ end
 --- The directory the shell starts in: what `PWD` says where that is where the process is, so that a link keeps its name.
 local function here(): string
   local said = Env.get("PWD")
-  local now, _ = Fs.stat(".")
-  if said ~= nil and said:sub(1, 1) == "/" then
-    local there, _ = Fs.stat(said)
-    if there ~= nil and now ~= nil and there.dev == now.dev and there.ino == now.ino then
-      return Builtins.normal(said)
-    end
-  end
   local at, _ = sys.getcwd()
+  -- A directory that is bound to another name is the same one in the system, so the names are compared and not the directories.
+  if said ~= nil and said:sub(1, 1) == "/" and at ~= nil then
+    local real, _ = sys.realpath(said)
+    if real == at then return Builtins.normal(said) end
+  end
   return at or "/"
 end
 
@@ -527,6 +526,14 @@ function Session.run(request: Session.Request): integer
       end
     end
     status = shell:finish(function(): integer
+      -- A line of the file can wait for a server.
+      local cut, left = attended(shell, function() Namespace.begin(shell) end)
+      local ends = if left ~= nil then left.status elseif cut then 130 else nil end
+      if ends == 130 and request.interactive and not shell.session.ended then
+        newline(shell)
+      elseif ends ~= nil then
+        return ends
+      end
       local text = request.text
       local body = request.body
       if body == nil and text == nil and request.file ~= nil then

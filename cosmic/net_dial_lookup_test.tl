@@ -208,11 +208,10 @@ local function test_a_complete_lookup_that_times_out_is_of_kind_timeout()
   end)
 end
 
---- A lookup of a server that refuses keeps the errno.
+--- A lookup of a server that refuses keeps the errno. The server is port 1, which the system gives to no socket that
+--- asks for any port. The lookup's own socket could get a port that was closed here, and then it waits for itself.
 local function test_a_refused_lookup_keeps_its_errno()
-  local socket = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
-  local servers: {Net.Endpoint} = { { host = "127.0.0.1", port = assert(socket.address.port) } }
-  assert(socket:close())
+  local servers: {Net.Endpoint} = { { host = "127.0.0.1", port = 1 } }
   local found, why = Net.resolve("dial.example.test", { servers = servers, timeout_ns = Clock.seconds(20) })
   assert(found == nil and why.kind == "system" and why.errno == sys.ECONNREFUSED, tostring(why))
   local records, unread = Net.lookup("dial.example.test", 33, { servers = servers, timeout_ns = Clock.seconds(20) })

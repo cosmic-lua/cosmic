@@ -1,4 +1,4 @@
---- `cosmic agent ask [prompt...] | <chat|model|policy|prompt|resume|rpc|sessions|show> ...`: a small coding
+--- `cosmic agent ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...`: a small coding
 --- agent, after pi. It pairs Claude or another model with one tool, run. The run tool checks and runs snippets in the
 --- cosmic environment in a worker kept for the session. Those snippets read, edit and write files, run programs
 --- allowed by `--commands`, and query what the agent has kept. Every snippet runs in a sandbox.
@@ -29,6 +29,11 @@
 --- - `resume` finishes the turn that a run left unfinished.
 --- - `rpc` runs one session for another program. It reads commands as JSON lines on standard input and writes events
 ---   on standard output. A failed turn does not end the session.
+--- - `serve` gives the Claude Code of this computer, with its own sign-in, to other programs as files, until a signal
+---   comes ([`cosmic.agent.claude_service`]). The programs of a `cosmic machine` here have it at `/n/claude`.
+---   `--port 5640` also offers it at that port to the other machines of the tailnet of this computer, for as long as
+---   the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can connect, by the policy of the tailnet,
+---   then uses your Claude account, and can let Claude Code run programs here with your rights.
 --- - While `chat` or `rpc` waits for a line, it sends the last request again every 4.5 minutes, asking for no reply,
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs
 ---   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc reports
@@ -120,7 +125,9 @@
 ---   With `--sandbox off`, a snippet can still run a program.
 --- - `--modules` sets where snippets can load code from. `cosmic` is the standard library. A directory lets snippets
 ---   require modules under it as a file at its root does (`.` is the working directory; any other directory needs a
----   `--grant`). `--modules none` loads only Host, Fs, Shell (a snippet's file calls) and the MCP servers' modules.
+---   `--grant`). `NAME=MODULE`, as in `cosmic,.,Window=lib.window`, gives every snippet that module of the other items as
+---   `Window` without a require. `--modules none` loads only Host, Fs, Shell (a snippet's file calls) and the MCP
+---   servers' modules.
 ---   Snippets never have `load`, `loadfile` or `dofile`. The default is `cosmic,.`. This applies only to snippets; a
 ---   program run with `--commands` (including `cosmic -e`) loads whatever the sandbox allows.
 --- - `--sandbox read` lets snippets and their programs change nothing.
@@ -196,7 +203,8 @@ local commands: Flags.Option = { about = "let snippets run programs (Host.bash),
     "by default none runs" }
 local modules: Flags.Option = { value = "list",
   about = "what snippets may load code from, by commas: cosmic (the standard library), a directory (its tree's " ..
-    "modules, . the working directory's; --grant another), or none (default cosmic,.)" }
+    "modules, . the working directory's; --grant another), NAME=MODULE (one of these modules, which then needs no " ..
+    "require), or none (default cosmic,.)" }
 local budget: Flags.Option = { value = "limits",
   about = "the most each turn may spend, such as tokens=200000,cost=0.50,turns=20,time=10m; the first reached ends it" }
 local mcp: Flags.Option = { value = "file",
@@ -240,12 +248,13 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "run Claude, a coding agent, in a sandbox",
-  usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|sessions|show> ...",
+  usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "start a conversation, one prompt per line" },
     { line = "model haiku", about = "ask Haiku from now on, in fresh sessions" },
     { line = "sessions", about = "list the kept sessions" },
+    { line = "serve --port 5640", about = "offer the Claude Code of this computer to your other machines" },
     { line = "show --session k3x9a7bq", about = "print a kept session as Markdown" },
   },
   subcommands = {
@@ -255,7 +264,9 @@ local command: Flags.Command = {
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
     bridge = { moved = "`cosmic machine --page 8100` gives the page of use.cosmic.as the Claude Code of this computer" },
-    serve = { moved = "`cosmic agent chat` holds a conversation, and `cosmic agent rpc` runs a session for another program" },
+    serve = { about = "give the Claude Code of this computer to other programs as files, and with --port to your tailnet",
+      usage = "[--port <port>]", spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 },
+        about = "offer it at this port to the other machines of the tailnet too; who can connect uses your Claude account and your rights here" } } },
     sessions = { about = "list the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
     show = { about = "print a kept session as Markdown: the newest in this directory, or --session",

@@ -11,7 +11,7 @@
 --- the name of its user. What a session opened goes
 --- with its connection. There is no Tauth, and no file is made: a program makes, removes and renames only what the tree lets it.
 
-local Clock = require("cosmic.clock")
+local connections = require("internal.cosmic.connections")
 local Defer = require("cosmic.defer")
 local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
@@ -245,8 +245,9 @@ local class Session
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
       if step ~= nil then look, why, errno = tree:look(step) end
       if look == nil then
-        -- A client that hears words hears why; to another, the names that are there say how far it came.
-        if #qids == 0 or self.worded then
+        -- The names that are there say how far it came. A client that hears words hears why instead, but where nothing is
+        -- there: then the names tell it if the directory is, also where there are none.
+        if if self.worded then errno ~= sys.ENOENT else #qids == 0 end then
           self:failed(message.tag, why!, errno!)
         else
           self:say(ninep.walked(message.tag, qids))
@@ -614,8 +615,8 @@ local class Session
     end
   end
 
-  function read_now(self, open: FileTree.Open, message: Message)
-    local got, why, errno = open:read(message:int(2), math.min(message:int(3), self.msize - ninep.HEAD))
+  function read_now(self, open: FileTree.Open, message: Message, at: integer)
+    local got, why, errno = open:read(at, math.min(message:int(3), self.msize - ninep.HEAD))
     if got == nil then
       self:failed(message.tag, why, errno)
     else
@@ -661,6 +662,9 @@ local class Session
       self:wstat(lane, tree, path, message)
     elseif kind == ninep.Tmkdir or kind == ninep.Tunlinkat or kind == ninep.Trenameat then
       self:names(tree, path, message)
+    elseif kind == ninep.Tread and message:int(2) == ninep.BEGINNING and self.worded and open ~= nil and lane.version ~= 0 and
+        lane.reads_it then
+      self:read_now(open, message, 0)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
       if kind == ninep.Twrite and lane.writes_it then lane.lacks = true end
       self:refuse(tag, EINVAL)
@@ -673,12 +677,12 @@ local class Session
       self:read_stats(lane, tree, path, message)
     elseif open ~= nil and kind == ninep.Tread then
       if lane.version ~= 0 then
-        self:read_now(open, message)
+        self:read_now(open, message, message:int(2))
         return true
       end
       request.reading = Poll.spawn(function()
         local _ <close> = Defer.new(function() self:finish(request) end)
-        self:read_now(open, message)
+        self:read_now(open, message, message:int(2))
       end)
       return false
     elseif open ~= nil and kind == ninep.Twrite then
@@ -892,50 +896,9 @@ local function converse(tree_of: TreeOf, conn: Both)
   end
 end
 
---- What serves a tree. Close it to stop.
-local class Served
-  listener: Net.Acceptor
-  tasks: mut {Poll.Task: boolean}
-  mut closed: boolean
-
-  --- Takes no more connections, and ends each one.
-  function close(self)
-    if self.closed then return end
-    self.closed = true
-    for task in pairs(self.tasks) do
-      task:cancel()
-    end
-    local _, _ = self.listener:close()
-  end
-
-  function __close(self)
-    self:close()
-  end
-
-  function spawn(self, does: function())
-    local task: Poll.Task? = nil
-    local one = Poll.spawn(function()
-      local _ <close> = Defer.new(function()
-        local mine = task
-        if mine ~= nil then self.tasks[mine] = nil end
-      end)
-      does()
-    end)
-    task = one
-    self.tasks[one] = true
-  end
-end
-
 local record ninep_server
-  --- The most connections that are served at once, in all and for one address of a peer, nil for no limit. [`on_error`] is
-  --- called for each connection that a limit closes, and with the error that `trees_of` raised.
-  record Options
-    connections?: integer
-    connections_each?: integer
-    on_error: function(trouble: string)
-  end
-
-  type Served = Served
+  type Options = connections.Options
+  type Served = connections.Served
   type Both = Both
   type TreeOf = TreeOf
   answer: function(tree_of: TreeOf, conn: Both)
@@ -944,50 +907,22 @@ end
 ninep_server.answer = converse
 
 --- Serves to each connection of `listener` the files that `trees_of` gives for it, in tasks of [`Poll.run`], until it is
---- closed. If `trees_of` returns nil, the connection is closed.
-function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options): Served
-  local served: Served = { listener = listener, tasks = {}, closed = false }
-  local most, most_each = options.connections or math.maxinteger, options.connections_each or math.maxinteger
-  local open = 0
-  local of_each: mut {string: integer} = {}
-  served:spawn(function()
-    while true do
-      local conn, trouble = listener:accept()
-      if conn ~= nil then
-        local peer = conn:peer()
-        local host = if peer ~= nil then peer.host or "" else "" end
-        local its = of_each[host] or 0
-        if open >= most or its >= most_each then
-          local _, _ = conn:close()
-          options.on_error(("a connection from %s is closed: %d are open, %d of them from there"):format(
-            if host == "" then "a peer with no address" else host end, open, its))
-          continue
-        end
-        open, of_each[host] = open + 1, its + 1
-        served:spawn(function()
-          local _ <close> = Defer.new(function()
-            local left = of_each[host]! - 1
-            open = open - 1
-            if left > 0 then of_each[host] = left else of_each[host] = nil end
-            local _, _ = conn:close()
-          end)
-          local tree_of: TreeOf? = nil
-          local ran, raised = pcall(function() tree_of = trees_of(conn) end)
-          local its_files = tree_of
-          if not ran then
-            -- A close cancels the waits of `trees_of`, which is no trouble.
-            if not served.closed then options.on_error(tostring(raised)) end
-          elseif its_files ~= nil then
-            converse(its_files, conn)
-          end
-        end)
-      elseif trouble.kind == "closed" or trouble.kind == "cancelled" or Clock.sleep(Clock.ms(20)) == nil then
-        -- Any other trouble, such as no descriptor left, may pass.
-        return
-      end
+--- closed. If `trees_of` returns nil or raises, the connection is closed, and `on_error` of `options` gets the error.
+function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options): connections.Served
+  local served: connections.Served? = nil
+  local made = connections.serve(listener, function(conn: Net.Conn)
+    local tree_of: TreeOf? = nil
+    local ran, raised = pcall(function() tree_of = trees_of(conn) end)
+    local its_files = tree_of
+    if not ran then
+      -- A close cancels the waits of `trees_of`, which is no trouble.
+      if not served!.closed then options.on_error(tostring(raised)) end
+    elseif its_files ~= nil then
+      converse(its_files, conn)
     end
-  end)
-  return served
+  end, options)
+  served = made
+  return made
 end
 
 return ninep_server

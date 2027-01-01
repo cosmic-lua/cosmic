@@ -86,6 +86,17 @@ local function test_a_file_of_a_mount_is_opened_with_no_look_before_it(tmp: stri
   end)
 end
 
+local function test_served_files_in_a_union(tmp: string)
+  Poll.run(function()
+    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
+    assert(Fs.mkdirs(tmp .. "/own"))
+    assert(Fs.write(tmp .. "/own/plan", "mine\n"))
+    same(sh(tmp, "mount s n; bind -a own n; ls n; cat n/plan n/notes/car"), "notes\nplan\nmine\nfirst\n0")
+    same(sh(tmp, "mount s n; bind -bc own n; ls n; cat n/plan n/notes/car; echo new > n/more; ls own; rm n/more"),
+      "notes\nplan\nmine\nfirst\nmore\nplan\n0")
+  end)
+end
+
 local function test_a_websocket_is_mounted(tmp: string)
   local troubles = assert(Server.serving({
     handle = function(request: Server.Request): Server.Reply
@@ -98,10 +109,30 @@ local function test_a_websocket_is_mounted(tmp: string)
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
+--- A name is looked up at each connection, and a server that starts again is found again.
+local function test_a_tcp_address_with_a_name_is_mounted(tmp: string)
+  Poll.run(function()
+    local first = assert(Directory.listen(Net.tcp("127.0.0.1", 0), tree()))
+    local address = first.server!.listener.address
+    local url = "tcp://localhost:" .. tostring(address.port)
+    same(sh(tmp, "mount " .. url .. " n; cat n/notes/car; mount TCP://127.0.0.1:" .. tostring(address.port) .. " m notes; echo b > m/car; cat n/notes/car"), "first\nb\n0")
+    local mount <close> = assert(Directory.mount(tmp .. "/w", url))
+    assert(Fs.read(tmp .. "/w/notes/car") == "b\n")
+    first:close()
+    local lost, why = Fs.read(tmp .. "/w/notes/car")
+    assert(lost == nil and why.message:find("localhost:" .. tostring(address.port), 1, true) ~= nil, tostring(why))
+    local _ <close> = assert(Directory.listen(Net.tcp("127.0.0.1", address.port!), tree()))
+    assert(Fs.read(tmp .. "/w/notes/car") == "first\n")
+    assert(not mount.closed)
+  end)
+end
+
 local function test_what_mount_refuses(tmp: string)
   Poll.run(function()
     same(sh(tmp, "mount https://example.com/files /n"),
-      "mount: https://example.com/files: an address is a URL with ws:// or wss://, or the path of a service's socket\n1")
+      "mount: https://example.com/files: the address is not a URL with tcp://, ws:// or wss://\n1")
+    same(sh(tmp, "mount tcp://h n; mount tcp://h:564/x n"), "mount: tcp://h: a tcp:// address ends with a port, as tcp://HOST:564 does\n" ..
+        "mount: tcp://h:564/x: a tcp:// address has a host and a port only, as tcp://HOST:564 does\n1")
     same(sh(tmp, "mount s n ''; mount s n a/../b"), "mount: the part is empty\nmount: a/../b: `..` cannot be a name in a part\n1")
     same(sh(tmp, "mount s 2> /dev/null"), "2")
     assert(Fs.write(tmp .. "/f", ""))

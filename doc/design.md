@@ -248,9 +248,11 @@ A mount is a name for the files of a volume, those that a program
 serves, or a directory of the system. [`Directory.bind`] and
 [`Directory.unmount`] ([`cosmic.directory`]) change the names of a program
 and of those that it starts, and a bind on `/` leaves only what is in
-one directory. The databases that are open keep the names from before
-the first such change: SQLite and the volumes look theirs up in that
-older list.
+one directory. Several mounts at one directory are a union: each lookup
+asks them in turn for the first part of the path beneath it, so a name
+that one of them gets later is there at once. The databases that are
+open keep the names from before the first such change: SQLite and the
+volumes look theirs up in that older list.
 
 A program can also serve the files of a directory itself
 ([`cosmic.directory`]). They are mounted as a volume's are
@@ -259,11 +261,14 @@ its functions. Another program asks them over 9P2000.L, on one
 connection for all its tasks: a unix socket, or in a page a loopback
 port ([`internal/cosmic/ninep_client.tl`],
 [`internal/cosmic/ninep_server.tl`]). The requests that a call needs go
-together, so a small read is one trip of four messages. A task that
-waits for a reply is parked, and a read can wait for as long as the
-server has nothing to say. A client and a server that agree on the
-version `9P2000.L.cosmic` differ from the standard in one thing: a
-refusal carries the words of the function that refused. The server also
+together, so a small read is one trip. A task that waits for a reply is
+parked, and a read can wait for as long as the server has nothing to
+say. A client and a server that agree on the version `9P2000.L.cosmic`
+differ from the standard. A refusal carries the words of the function
+that refused. The server says which files are steady: once such a file
+is open, it changes only by who has it open. An open to read asks for
+the beginning of the file at once, by a read at the offset -1, which the
+server refuses for a file that is not steady. The server also
 answers plain 9P2000 (Styx), for the clients of Plan 9, of Inferno and of
 most Go programs. A web server
 can give the same files to other computers, as the bytes of a WebSocket
@@ -275,6 +280,14 @@ https hosts through its proxy on the loopback. The program sends
 `key:HOST` in an authorization header, and the machine makes that
 request again with the key, as a sandbox's relay does for a `credential`
 grant.
+
+On a computer, the person's own keys are a service,
+[`cosmic.service.factotum`], with the database
+`~/.config/cosmic/keys.db`. `cosmic machine` runs it, and gives it a
+proxy of the same kind, which asks the database at each connection. All
+programs of the machine have the variables of that proxy. A machine that
+gets keys from its client starts another proxy, which has both kinds of
+keys and does not go through the first one.
 
 The client can also name services that the person signs in to
 ([`internal/cosmic/machine_sign_ins.tl`]). A program then makes the
@@ -2664,6 +2677,7 @@ with the status `proposed`.
 [`cosmic.regex`]: ../cosmic/regex.tl
 [`cosmic.sandbox.policy`]: ../cosmic/sandbox/policy.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
+[`cosmic.service.factotum`]: ../cosmic/service/factotum.tl
 [`cosmic.service`]: ../cosmic/service.tl
 [`cosmic.shape`]: ../cosmic/shape.tl
 [`cosmic.signal`]: ../cosmic/signal.tl

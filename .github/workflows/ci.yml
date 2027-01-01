@@ -284,13 +284,16 @@
     # suites of the two other Linux legs, alpine-x86_64's in halves too, and the
     # checked jobs. A push to main runs
     # `check` and every Linux leg's suite, for the caches they save. A scheduled and a manual run have whole legs,
-    # with the portable suite, the attestation and the product, whose bytes
-    # the join compares. What only a whole leg runs (internal/ci/README.md lists it)
+    # with the portable suite (not on macOS), the attestation and the product, whose bytes
+    # the join compares. What only these runs run (internal/ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
+    # macOS's leg is two jobs at once, `suite` and `product` (named
+    # `macos-aarch64-product`), since it takes twice as long as a Linux one:
+    # `product` also attests and uploads the product, as a whole leg does.
     # No pull request, train or push runs macOS here: its five runners would
     # serve them all, and nothing would land while jobs waited for one. A pull
     # request that changes what macos.yml lists runs its suite there. The daily
-    # scheduled run runs all four legs whole, as does a manual run of main
+    # scheduled run runs all four legs, as does a manual run of main
     # (prerelease-next starts one after a green push where none started in
     # six hours) or one that asks for it (`macos`), so any other failure only
     # macOS shows is met there, after the change landed, and holds up the
@@ -331,6 +334,10 @@
         # every leg the weekly run (Sunday's) and a dispatch that asks for
         # it (`fixed_point`). A pull request leaves it out (phase_fixtures).
         COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'run' || 'skip' }}",
+        # macOS skips the portable suite, which runs the native suite's tests
+        # again on the product: 13 min there, and a prerelease waits for macOS
+        # longest. Each Linux leg runs it.
+        COSMIC_CI_PORTABLE_SUITE: "${{ matrix.leg == 'macos-aarch64' && 'skip' || 'run' }}",
         # The self-driven fixture's boot of the tree by the product, which
         # proves it can be the next pin: the daily run and a manual run, not
         # a pull request or a train (some 2 min of the job).
@@ -572,12 +579,12 @@
         },
         {
           name: "run the product suite from fresh tracked source",
-          if: "matrix.part == 'all'",
+          if: "(matrix.part == 'all' || matrix.leg == 'macos-aarch64' && matrix.part == 'product')",
           run: "cosmic-ci platform portable",
         },
         {
           name: "attest the exact executed product bytes",
-          if: "matrix.part == 'all'",
+          if: "(matrix.part == 'all' || matrix.leg == 'macos-aarch64' && matrix.part == 'product')",
           run: "cosmic-ci platform attest",
         },
         # The host program of this leg's system (`cosmic pack --without
@@ -586,13 +593,13 @@
         # the release added (internal/ci/prerelease.tl).
         {
           name: "write and run the host program",
-          if: "github.event_name != 'pull_request' && matrix.part == 'all'",
+          if: "github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.leg == 'macos-aarch64' && matrix.part == 'product')",
           run: "cosmic-ci platform host",
         },
         # Read by the `ci` join, and by prerelease.yml as main's run ends.
         {
           name: "upload the attested product",
-          if: "matrix.part == 'all'",
+          if: "(matrix.part == 'all' || matrix.leg == 'macos-aarch64' && matrix.part == 'product')",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "portable-product-${{ matrix.leg }}",
@@ -601,10 +608,12 @@
             "retention-days": 7,
           },
         },
+        # Not in a `product` job, which runs few tests: its rows, saved as the
+        # leg's newest, would hide the suite's.
         {
           name: "keep only this run's compiles and parses",
           id: "compiles-trim",
-          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
+          if: "always() && (matrix.part == 'all' || matrix.part == 'suite') && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci compiles-trim \"${{ steps.setup.outputs.since }}\"",
         },
         # A run that failed keeps what it restored too (`whole`). Else cut
@@ -612,7 +621,7 @@
         {
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
-          if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
+          if: "always() && (matrix.part == 'all' || matrix.part == 'suite') && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci verdicts-trim ${{ job.status == 'success' && steps.setup.outputs.since || 'whole' }}",
         },
         # A failed run's diagnostics, the container's removal and the tree's
@@ -760,7 +769,7 @@
         },
         {
           name: "save the pinned zig",
-          if: "always() && matrix.part != 'check' && steps.boot.outcome == 'success' && env.COSMIC_CI_SAVES == 'true' && steps.setup.outputs.zig-hit != 'true'",
+          if: "always() && (matrix.part == 'all' || matrix.part == 'suite') && steps.boot.outcome == 'success' && env.COSMIC_CI_SAVES == 'true' && steps.setup.outputs.zig-hit != 'true'",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/cache/cosmic/zig",

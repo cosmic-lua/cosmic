@@ -596,8 +596,8 @@ local SUITE_PART <const> = "(matrix.part == 'all' || matrix.part == 'suite')"
 --- Assemble and the regressions.
 local PRODUCT_PART <const> = "(matrix.part == 'all' || matrix.part == 'product')"
 local CHECK_PART <const> = "(matrix.part == 'all' || matrix.part == 'check')"
---- The portable suite, the attestation and the product, which only a whole leg runs.
-local WHOLE_LEG <const> = "matrix.part == 'all'"
+--- The portable phase, the attestation and the product: a whole leg, and macOS's `product`.
+local WHOLE_LEG <const> = "(matrix.part == 'all' || matrix.leg == 'macos-aarch64' && matrix.part == 'product')"
 
 local function strings_of(value: any, what: string): {string}
   local list, err = Shape.into(value, Shape.list(Shape.string))
@@ -1900,8 +1900,10 @@ local function test_a_manual_test_run_is_each_leg()
   local setup = step_named(job.steps, "set up the leg", "tests.yml: ")
   local legs = platform_legs("full")
   local count = 0
-  for name, leg in pairs(legs) do
-    count = count + 1
+  for _, leg in pairs(legs) do
+    -- macOS's leg is two jobs: count it by the one that runs its suite.
+    if leg["part"] ~= "product" then count = count + 1 end
+    local name = assert(leg["leg"])
     local offered = false
     for _, option in ipairs(options) do
       offered = offered or option == name
@@ -2111,7 +2113,7 @@ local function test_each_kind_of_run_has_its_legs()
   local part_at = restore_keys:find("}}part-${{ steps.names.outputs.core }}-", 1, true)
   assert(whole_at ~= nil and part_at ~= nil and whole_at < part_at,
     "a run restores no zig build outputs a failed assemble saved, or prefers them to a whole entry: " .. restore_keys)
-  assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64",
+  assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64 macos-aarch64-product",
     "a full run's legs: " .. names_of(full))
   -- A branch's manual run runs the full run's legs but macOS, unless it asks for it.
   local dispatch = platform_legs("dispatch")
@@ -2142,6 +2144,9 @@ local function test_each_kind_of_run_has_its_legs()
   assert(alpine["runner"] == "ubuntu-24.04" and alpine["target"] == "x86_64-linux-musl",
     "alpine-x86_64's values: " .. tostring(alpine["runner"]) .. " " .. tostring(alpine["target"]))
   assert(assert(full["macos-aarch64"])["image"] == "", "macos-aarch64 has an image")
+  for _, key in ipairs({ "leg", "shard", "runner", "target", "image" }) do
+    assert(assert(full["macos-aarch64-product"])[key] == assert(full["macos-aarch64"])[key], "macOS's two jobs differ in " .. key)
+  end
   local platform = job_of(ci_workflow().jobs, "platform")
   assert(platform.name == "${{ matrix.name }}" and map_of(platform.env)["COSMIC_WORKER"] == "${{ matrix.leg }}",
     "the legs' names: " .. tostring(platform.name))
@@ -2157,9 +2162,26 @@ local FORMAT_RUNS <const> = "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. 
 local PATHS_PART <const> = "(matrix.part == 'all' || matrix.part == 'check' || github.event_name == 'pull_request' && matrix.part == 'product')"
 local BASE_RUNS <const> = "matrix.leg == 'linux-x86_64' && " .. PATHS_PART .. " && github.event.schedule != '41 3 * * 1-6'"
 
+--- Returns the platform phases that the job `leg` runs, in order, as GitHub would choose `steps` for it.
+local function phases_run(steps: {Step}, leg: {string: string}, event: string, ref: string, named: {string: Value}): {string}
+  local ran: mut {string} = {}
+  for _, step in ipairs(steps) do
+    local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
+    local condition = step["if"]
+    if phase ~= nil then
+      local runs: Value = true
+      if condition ~= nil then
+        runs = evaluate("${{ " .. condition .. " }}", leg, event, ref, named)
+      end
+      if runs ~= false and runs ~= "" then ran[#ran + 1] = phase end
+    end
+  end
+  return ran
+end
+
 --- A train runs, before a change lands, the native suite of each Linux leg, the checks and the root tests, and
---- linux-x86_64's assemble and regressions, each part a job. The portable suite, the attestation and the product run in
---- whole legs alone.
+--- linux-x86_64's assemble and regressions, each part a job. Only a full run runs the portable phase, the attestation
+--- and the product.
 local function test_a_train_runs_each_part_in_a_job()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
@@ -2169,7 +2191,7 @@ local function test_a_train_runs_each_part_in_a_job()
   end
   for _, name in ipairs({ "run the product suite from fresh tracked source", "attest the exact executed product bytes",
       "upload the attested product" }) do
-    assert(step_named(steps, name)["if"] == WHOLE_LEG, name .. " runs other than in a whole leg")
+    assert(step_named(steps, name)["if"] == WHOLE_LEG, name .. " runs elsewhere than in a whole leg and macOS's product")
   end
   assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PRODUCT_PART,
     "the regressions run other than in a whole leg or `product`")
@@ -2189,21 +2211,24 @@ local function test_a_train_runs_each_part_in_a_job()
     check = "boot format",
   }
   for name, leg in pairs(platform_legs("train")) do
-    local ran: mut {string} = {}
-    for _, step in ipairs(steps) do
-      local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
-      local condition = step["if"]
-      if phase ~= nil then
-        local runs: Value = true
-        if condition ~= nil then
-          runs = evaluate("${{ " .. condition .. " }}", leg, "push", "refs/heads/train/1", named)
-        end
-        if runs ~= false and runs ~= "" then ran[#ran + 1] = phase end
-      end
-    end
+    local ran = phases_run(steps, leg, "push", "refs/heads/train/1", named)
     local part = assert(leg["part"])
     local expected = assert(want[part], name .. "'s part " .. part)
     assert(table.concat(ran, " ") == expected, name .. " runs " .. table.concat(ran, " "))
+  end
+  -- A full run's Linux legs run every phase, and macOS's two jobs share them out. Its `product` runs the portable
+  -- phase without its suite.
+  local whole_want <const>: {string: string} = {
+    all = "boot local-suite darwin-suite assemble fixtures portable attest host",
+    suite = "boot local-suite darwin-suite",
+    product = "boot assemble fixtures portable attest host",
+  }
+  local portable_suite = assert(map_of(job_of(jobs, "platform").env)["COSMIC_CI_PORTABLE_SUITE"])
+  for name, leg in pairs(platform_legs("full")) do
+    local ran = table.concat(phases_run(steps, leg, "workflow_dispatch", "refs/heads/main", named), " "):gsub(" format", "")
+    assert(ran == whole_want[assert(leg["part"])], name .. " runs " .. ran)
+    assert(evaluate(portable_suite, leg, "workflow_dispatch", "refs/heads/main") ==
+        (if leg["leg"] == "macos-aarch64" then "skip" else "run" end), name .. "'s portable suite")
   end
   local suite = step_named(steps, "run release Cosmic's native suite")
   assert(suite["if"] == SUITE_PART,
@@ -2536,14 +2561,15 @@ local function test_the_format_check_stands_on_mains_memo()
 end
 
 --- `check` shares linux-x86_64's caches with its suite job, which alone saves them: `check` runs no suite, so what it
---- used of the verdicts and compiles would be saved as the newest, and holds none. A suite job on main's push also
+--- used of the verdicts and compiles would be saved as the newest, and holds none. So with macOS's `product` and its
+--- suite job. A suite job on main's push also
 --- assembles, so a train's `product` and checked jobs and the daily run find their cores built.
 local function test_check_leaves_the_legs_saves_to_the_suite()
   local steps = job_of(ci_workflow().jobs, "platform").steps
   for _, name in ipairs({ "keep only this run's compiles and parses", "keep only this run's test verdicts",
       "save the pinned zig" }) do
     local condition = step_named(steps, name)["if"] or ""
-    assert(condition:find("always() && matrix.part != 'check' && ", 1, true) == 1, name .. " runs in `check`: " .. condition)
+    assert(condition:find("always() && " .. SUITE_PART .. " && ", 1, true) == 1, name .. " runs in a job with no suite: " .. condition)
   end
   -- A boot alone is never saved as the leg's whole entry, nor as its core's: a later run would match it and save no
   -- whole one. A job whose suite failed skips assemble, so it saves neither.
@@ -2734,7 +2760,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     end
     return n
   end
-  assert(count(platform_legs("dispatch")) == 3 and count(platform_legs("full")) == 4, "the runs' legs")
+  assert(count(platform_legs("dispatch")) == 3 and count(platform_legs("full")) == 5, "the runs' legs")
   -- prerelease.yml publishes four lanes, so only from a run of all four:
   -- the scheduled and a manual run of main, never a push. `next` chooses
   -- it from main's runs (internal/ci/prerelease_next_test.tl), so nothing here reads

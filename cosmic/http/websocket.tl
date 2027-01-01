@@ -827,6 +827,9 @@ local record DialOptions
   --- Whether [`WebSocket.connect`] connects only to public addresses, for untrusted URLs (see
   --- [`Net.DialOptions.public_only`]). Redirects are never followed, so only this one connection is checked.
   public_only?: boolean
+  --- Whether [`WebSocket.connect`] uses the system's own network, even if another program serves `/net` (see
+  --- [`Net.DialOptions.direct`]).
+  direct?: boolean
 end
 
 --- Which end of a connection a [`Socket`] is: a client masks what it
@@ -1245,7 +1248,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   -- A DNS answer for *.localhost must not lead off the machine.
   local addresses = if local_only and Ip.address(parts.host) == nil then { "127.0.0.1", "::1" } else nil end
   local conn, connect_why = Net.dial(parts.host, port, { timeout_ns = timeout_ns, tls = client, addresses = addresses,
-    public_only = opts.public_only })
+    public_only = opts.public_only, direct = opts.direct })
   if conn == nil then return nil, Failure.within(connect_why, "websocket: cannot connect") end
   return agreed_over(conn, request, key, opts)
 end
