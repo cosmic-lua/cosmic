@@ -133,6 +133,10 @@ local interface Disk is Tree
   make_directory: function(Disk, path: string, mode: integer): (true) | (false, string, integer)
   link: function(Disk, path: string, target: string): (true) | (false, string, integer)
   take_away: function(Disk, path: string, what: Removal): (true) | (false, string, integer)
+  --- Makes a file with the bytes `data` and the permission bits `mode` at `path`, in the place of the file that is there, as
+  --- a rename does: nobody finds it half written. ELOOP if a link is there. If `kept`, returns only once the disk keeps it;
+  --- where that fails, the new file is there already.
+  store: function(Disk, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
   --- As `rename`, but EEXIST if something is at `to`.
   rename_new: function(Disk, from: string, to: string): (true) | (false, string, integer)
   --- As [`Open.set`], for what is at `path`.

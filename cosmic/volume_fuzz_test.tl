@@ -41,7 +41,7 @@ local function gen_call(src: Fuzz.Source): string
     "rmdir", "remove_tree", "stat", "lstat", "readdir", "readlink", "realpath", "chmod", "utime", "chdir", "access",
     "open", "open", "open", "open_dir", "read", "read", "pread", "write", "write", "seek", "truncate", "fstat", "close",
     "dup", "openat", "fstatat", "mkdirat", "unlinkat", "rmdirat", "renameat", "symlinkat", "readlinkat", "chmodat",
-    "open_dir_at", "get", "get",
+    "open_dir_at", "get", "get", "replace", "replace", "keep",
   })
   return ("%s|%s|%s|%d|%d"):format(call, gen_path(src), gen_path(src), src:int(0, 255),
     if src:int(0, 3) == 0 then src:int(0, 70000) else src:int(0, 40) end)
@@ -128,6 +128,16 @@ local function run(root: string, input: string): {string}
     elseif call == "symlink" then
       local target = (if n % 5 == 0 then root .. "/" .. two else two end):gsub("/+$", "")
       done, why, errno = sys.symlink(target, path)
+    elseif call == "replace" or call == "keep" then
+      local data = ("x"):rep(n * 300)
+      local writes = if call == "keep" then Fs.save else Fs.write end
+      local wrote, trouble = writes(path, data, 0x180 | (n & 0x3f))
+      if wrote == nil then
+        -- The temporary file is then in the directory that it cannot replace, and kernels differ in what they look at first.
+        local last = one:match("[^/]*$")
+        return if last == "" or last == "." or last == ".." then "refused" else refusal(trouble.errno) end
+      end
+      done = true
     elseif call == "rename" then
       done, why, errno = sys.rename(path, two)
     elseif call == "rename_new" then
