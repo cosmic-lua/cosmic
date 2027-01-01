@@ -94,7 +94,7 @@ export class Keys {
     if (!this.empty) await this.starts();
     return this.list.map(({host}) => host);
   }
-  /** Adds `key` for `host`, a name with a port if that is not 443. It fails if the host has a key. */
+  /** Adds `key` for `host`, a name with a port if that is not 443. That for Tailscale's control server is an auth key. It fails if the host has a key. */
   async add(host, key) { await this.asks({add: {host, key}}); }
   /** Deletes the key or the sign-in of `host`. No program can do this. */
   async delete(host) { await this.asks({delete: host}); }
@@ -102,6 +102,8 @@ export class Keys {
   async state(name) { return this.empty ? null : (await this.asks({state: name})).value ?? null; }
   /** Keeps `value` as `name`, or with null deletes it. */
   async keep(name, value) { await this.asks({keep: {name, value: value ?? undefined}}); }
+  /** Returns the auth key with which the page's node joins at the control server with the URL `server`, or null. No program sees it. */
+  async authKey(server) { return this.empty ? null : (await this.asks({auth_key: server})).value ?? null; }
   /** Copies all to the new storage `name`, encrypted with `key`. */
   async copy(name, key) {
     const disk = await Disk.open(name), at = '/copy';
