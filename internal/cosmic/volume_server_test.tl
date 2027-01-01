@@ -228,7 +228,7 @@ local function test_a_deep_path_that_is_not_there_changes_nothing_above(tmp: str
       assert(Fs.write(tmp .. "/w" .. deep .. path, "no") == nil)
     end
     -- As where the directory goes after the program found it.
-    assert(files:make(deep .. "/missing/new", "file", 0x180) == nil and files:make(deep .. "/missing/new", "dir", 0x1c0) == nil)
+    assert(files:open_new(deep .. "/missing/new", { reads = false, writes = true, appends = false, empties = false }, 0x180, false) == nil and files:make(deep .. "/missing/new", "dir", 0x1c0) == nil)
     local unlinked, _ = files:unlink(deep .. "/missing/x")
     local set, _ = files:set(0, 0, nil, deep .. "/missing/x")
     assert(not unlinked and not set)

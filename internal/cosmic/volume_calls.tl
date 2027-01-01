@@ -638,7 +638,12 @@ local function reserve(): (integer) | (nil, string, integer)
   return real.open("/dev/null", sys.O_RDONLY)
 end
 
-local function attach(open: Open): (integer) | (nil, string, integer)
+--- Gives a descriptor to the open file `id` of `files`.
+local function attach(files: Files, id: integer, how: MountedFiles.Opening, directory: boolean): (integer) | (nil, string, integer)
+  local open: Open = {
+    files = files, id = id, directory = directory, reads = how.reads, writes = how.writes, appends = how.appends, at = 0, users = 1,
+    holder = { lock = -1 },
+  }
   local fd, why, errno = reserve()
   local _, _ = open.files:count(open.id, 1)
   if fd == nil then
@@ -672,45 +677,32 @@ local function open_node(files: Files, path: string, node: Node?, flags: integer
     (nil, string, integer)
   local access = flags & (sys.O_WRONLY | sys.O_RDWR)
   local writes = access ~= sys.O_RDONLY
-  local there = node
-  if there == nil then
-    if (flags & sys.O_CREAT) == 0 then return nil, refused(sys.ENOENT) end
-    local made, why, errno = files:make(path, "file", masked(mode or 0x1a4))
-    if made == nil then
-      -- Another program made it first.
-      if errno ~= sys.EEXIST or (flags & sys.O_EXCL) ~= 0 then return nil, why, errno end
-      local again, again_why, again_errno = files:find(path)
-      if again == nil then return nil, again_why, again_errno end
-      there = again
-    else
-      there = made
-    end
-  elseif (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0 then
-    return nil, refused(sys.EEXIST)
-  end
-  if there.kind == "link" then return nil, refused(sys.ELOOP) end
   local how: MountedFiles.Opening = {
     reads = access ~= sys.O_WRONLY and names ~= true,
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
     empties = (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil,
   }
+  local there = node
+  if there == nil then
+    if (flags & sys.O_CREAT) == 0 then return nil, refused(sys.ENOENT) end
+    local id, why, errno = files:open_new(path, how, masked(mode or 0x1a4), false)
+    if id ~= nil then return attach(files, id, how, false) end
+    -- Another program made it first.
+    if errno ~= sys.EEXIST or (flags & sys.O_EXCL) ~= 0 then return nil, why, errno end
+    local again, again_why, again_errno = files:find(path)
+    if again == nil then return nil, again_why, again_errno end
+    there = again
+  elseif (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0 then
+    return nil, refused(sys.EEXIST)
+  end
+  if there.kind == "link" then return nil, refused(sys.ELOOP) end
   if there.kind == "dir" and (writes or (flags & sys.O_CREAT) ~= 0) then
     return nil, refused(sys.EISDIR)
   end
   local id, open_why, open_errno = files:open(there, how)
   if id == nil then return nil, open_why, open_errno end
-  return attach({
-    files = files,
-    id = id,
-    directory = there.kind == "dir",
-    reads = how.reads,
-    writes = writes,
-    appends = how.appends,
-    at = 0,
-    users = 1,
-    holder = { lock = -1 },
-  })
+  return attach(files, id, how, there.kind == "dir")
 end
 
 --- Whether `name` is the name of one file, and no way to another directory.
@@ -834,10 +826,7 @@ local function open_straight(files: Files, path: string, flags: integer, mode: i
   if files.open_path == nil then error("volume_calls: files that have no open_path") end
   local id, is_dir, errno = files:open_path(path, how, makes)
   if id == nil then return nil, is_dir, errno end
-  local fd, why, attach_errno = attach({
-    files = files, id = id, directory = is_dir, reads = how.reads, writes = writes, appends = how.appends, at = 0, users = 1,
-    holder = { lock = -1 },
-  })
+  local fd, why, attach_errno = attach(files, id, how, is_dir)
   if fd == nil then return nil, why, attach_errno end
   return fd
 end
@@ -893,9 +882,10 @@ local function calls_open_temporary(path: string, mode?: integer): (sys.Temporar
     -- One beside a name with no room for more takes the place of its last bytes.
     local dropped = if too_long(path .. ending) then math.min(#ending, #(path:match("[^/]*$") or "")) else 0 end
     local kept = -dropped - 1
-    local made, make_why, make_errno = files:make_temporary(at.path:sub(1, kept) .. ending, masked(mode or 0x1a4))
-    if made ~= nil then
-      local fd, open_why, open_errno = open_node(files, at.path:sub(1, kept) .. ending, made, sys.O_RDWR, nil)
+    local how: MountedFiles.Opening = { reads = true, writes = true, appends = false, empties = false }
+    local id, make_why, make_errno = files:open_new(at.path:sub(1, kept) .. ending, how, masked(mode or 0x1a4), true)
+    if id ~= nil then
+      local fd, open_why, open_errno = attach(files, id, how, false)
       if fd == nil then return nil, open_why, open_errno end
       return { fd = fd, path = path:sub(1, kept) .. ending }
     end
@@ -2430,12 +2420,19 @@ function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, str
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
-  if files ~= nil then
-    if node == nil then return nil, refused(sys.ENOENT) end
+  if files ~= nil and node ~= nil then
     return files:stat(node), node.target, node.on_disk ~= false
   end
-  local st, stat_why, stat_errno = real.lstat(at.path)
-  if st == nil then return nil, stat_why, stat_errno end
+  local st, stat_why, stat_errno: sys.Stat?, string?, integer? = nil, sys.errno_message(sys.ENOENT), sys.ENOENT
+  if files == nil then st, stat_why, stat_errno = real.lstat(at.path) end
+  if st == nil and stat_errno == sys.ENOENT and is_above_mount(at.space, at.whole) then
+    -- A mount needs no directory above it. Who walks to it a name at a time finds one.
+    local way = volume_files.placeholder()
+    local root, root_why, root_errno = way:find("/")
+    if root == nil then return nil, root_why, root_errno end
+    return way:stat(root), "", true
+  end
+  if st == nil then return nil, stat_why!, stat_errno! end
   local target = ""
   if st.kind == "link" then
     local read, read_why, read_errno = real.readlink(at.path)

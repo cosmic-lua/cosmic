@@ -371,8 +371,10 @@ local class VolumeFiles is MountedFiles.Files
     return names
   end
 
-  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
-    return self:make(path, "file", mode)
+  function open_new(self, path: string, _: MountedFiles.Opening, mode: integer, _: boolean): (integer) | (nil, string, integer)
+    local node, why, errno = self:make(path, "file", mode)
+    if node == nil then return nil, why, errno end
+    return node.id
   end
 
   function open(self, node: Node, how: MountedFiles.Opening): (integer) | (nil, string, integer)

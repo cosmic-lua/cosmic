@@ -42,6 +42,13 @@ local function test_a_disk_of_another_program(tmp: string)
     local here, there = assert(sys.stat(tmp .. "/dir/a")), assert(sys.stat(far .. "/dir/a"))
     assert((here.mode & 0x1ff) == 0x1a0 and here.mtime == 1000000000 and here.mtime_ns == 5)
     assert(there.mode == here.mode and there.mtime == here.mtime and there.mtime_ns == 5 and there.size == 8)
+    -- Who makes a file that nobody may write can write it until the close.
+    assert(Fs.write(far .. "/dir/b", "only\n", 0x124))
+    local new = assert(sys.open(far .. "/dir/c", sys.O_RDWR | sys.O_CREAT | sys.O_EXCL, 0x124))
+    assert(sys.write(new, "c") == 1)
+    assert(sys.close(new))
+    assert(Fs.read(tmp .. "/dir/c") == "c")
+    assert(sys.unlink(far .. "/dir/c"))
     assert(Fs.rename(far .. "/dir/a", far .. "/dir/b"))
     local names: mut {string} = {}
     for name in pairs(assert(sys.readdir(far .. "/dir"))) do
@@ -125,6 +132,29 @@ local function test_sqlite_locks_hold_for_both_programs(tmp: string)
     assert(here:exec("COMMIT"))
     assert(assert(there:one("SELECT count(*) FROM t")):integer(1) == 2)
     assert(assert(here:one("SELECT count(*) FROM t")):integer(1) == 2)
+  end)
+end
+
+--- SQLite itself has the database open in the program that serves.
+local function test_locks_of_who_serves_and_of_a_lost_client(given: string)
+  local tmp = assert(Fs.absolute(given))
+  Poll.run(function()
+    local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0)))
+    local here <close> = assert(Sqlite.open(tmp .. "/t.db", { writable = true, create = true, busy_timeout_ns = 0 }))
+    assert(here:exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x); INSERT INTO t VALUES (1)"))
+    local tree = ninep_client.disk(server.address, 0)
+    local file = assert(tree:open(tmp .. "/t.db", { reads = true, writes = true, appends = false, empties = false }))
+    local locks = file.locks!
+    assert(locks:reserved() == false)
+    assert(here:exec("BEGIN IMMEDIATE"))
+    assert(locks:reserved() == true and locks:lock_database(1) == true and locks:lock_database(2) == false)
+    assert(locks:lock_database(0) == true)
+    assert(here:exec("COMMIT; BEGIN; SELECT * FROM t"))
+    assert(locks:lock_database(1) == true and locks:lock_database(2) == true)
+    assert(not runs(here, "INSERT INTO t VALUES (2)"))
+    server:close()
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(here:exec("INSERT INTO t VALUES (2); COMMIT"))
   end)
 end
 
@@ -212,6 +242,48 @@ local function test_what_a_lost_client_wrote_is_a_part(tmp: string)
     over.hang_up()
     assert(answering:join())
     assert(text == "old", "a part was taken for the whole")
+  end)
+end
+
+local function test_a_read_after_the_close_takes_no_event_of_another_file(tmp: string)
+  served(tmp, function(far: string, _: Net.Address)
+    local read: mut {string} = {}
+    -- No directory is above it.
+    local _ <close> = assert(Directory.serve(tmp .. "/none/svc", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "a", "b" } end } end
+      return { open = function(_: Directory.How): Directory.Open
+        return { read = function(_: integer, _: integer): string
+          read[#read + 1] = path
+          return path
+        end }
+      end }
+    end))
+    local a = assert(sys.open(far .. "/none/svc/a", sys.O_RDONLY))
+    local reading = Poll.spawn(function() local _, _ = sys.read(a, 100) end)
+    local closing = Poll.spawn(function() assert(sys.close(a)) end)
+    local opening = Poll.spawn(function()
+      local b = assert(sys.open(far .. "/none/svc/b", sys.O_RDONLY))
+      assert(Clock.sleep(Clock.ms(20)))
+      assert(sys.close(b))
+    end)
+    for _, task in ipairs({ reading, closing, opening }) do
+      assert(task:join())
+    end
+    assert(table.concat(read):find("b", 1, true) == nil, table.concat(read))
+  end)
+end
+
+local function test_a_pipe_that_nobody_reads_any_more_ends_no_server(tmp: string)
+  served_by_another(tmp, {}, function(address: Net.Address)
+    local _ <close> = assert(Directory.mount(tmp .. "/all", address, { disk = true }))
+    assert(sys.mkfifo(tmp .. "/pipe", 0x180))
+    local reader = assert(sys.open(tmp .. "/pipe", sys.O_RDONLY | sys.O_NONBLOCK))
+    local writer = assert(sys.open(tmp .. "/all" .. tmp .. "/pipe", sys.O_WRONLY))
+    assert(sys.close(reader))
+    local wrote, _, errno = sys.write(writer, "x")
+    assert(wrote == nil and errno == sys.EPIPE)
+    assert(sys.close(writer))
+    assert(sys.lstat(tmp .. "/all" .. tmp .. "/pipe"))
   end)
 end
 

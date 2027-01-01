@@ -16,7 +16,8 @@
 --- - A name leads to what this program finds by it at that time, also after a later [`Directory.bind`] or [`Directory.mount`].
 --- - A link is given as it is. The other program follows it among its own names, so one that begins with `/` leads to a file there.
 --- - Files of a service that is mounted here, such as `/mnt/acme`, work too, and so do pipes and terminals. A read that waits for an event
----   holds neither program.
+---   holds neither program. But an open of a pipe to write, and a write to one that is full, go on after a cancel until somebody reads
+---   the pipe or the connection ends.
 --- - A lock keeps out the programs of both computers. SQLite's locks are among them, so a database there can be used from
 ---   both, but not by the other program if the database is in WAL mode and a program here has it open.
 --- - A new file gets the permission bits that the umask of both programs leaves.
