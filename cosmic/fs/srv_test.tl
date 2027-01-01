@@ -274,8 +274,13 @@ local function test_a_mount_with_no_directory_above_it(tmp: string)
     end))
     assert(Fs.read(far .. "/none/svc/text") == "text")
     assert(assert(sys.lstat(far .. "/none")).ino == assert(sys.lstat(far .. "/none")).ino)
+    assert(assert(sys.readdir(far))["none"] == "dir" and assert(sys.readdir(far .. "/none"))["svc"] == "dir")
+    local _, written = Fs.write(far .. "/none", "text")
+    assert(written ~= nil and written.errno == sys.EISDIR and sys.lstat(tmp .. "/none") == nil, tostring(written))
     assert(Fs.mkdirs(far .. "/none/other"))
     assert(assert(sys.lstat(tmp .. "/none/other")).kind == "dir")
+    -- The next mount finds no directory there either.
+    assert(Fs.remove_tree(tmp .. "/none"))
   end)
 end
 
