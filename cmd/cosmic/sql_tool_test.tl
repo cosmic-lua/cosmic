@@ -4,6 +4,7 @@
 --- `tool`; the verb's own cases are in `sql_test.tl`.
 
 local Fs = require("cosmic.fs")
+local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local tool_fixture = require("internal.build.tool_fixture")
 
@@ -45,6 +46,16 @@ local function test_help_points_between_sql_and_json(tmp: string)
   assert(sql.out:find("sales.csv", 1, true) and sql.out:find("cosmic json", 1, true), sql.out)
   local json = tool_fixture.cosmic(tmp, { "help", "json" })
   assert(json.out:find("use `cosmic sql`", 1, true), json.out)
+end
+
+--- A database with checksums, such as a volume, has a header of its own.
+local function test_a_database_with_checksums_is_one(tmp: string)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/x.db", { writable = true, checksums = true }))
+    assert(db:exec("CREATE TABLE a (n INTEGER); INSERT INTO a VALUES (7)"))
+  end
+  local ran = tool_fixture.cosmic(tmp, { "sql", "SELECT n FROM a", "x.db" })
+  assert(ran.code == 0 and ran.out == "n\n7\n", ran.out .. ran.err)
 end
 
 local function test_a_csv_from_a_file_and_standard_input_through_the_binary(tmp: string)
