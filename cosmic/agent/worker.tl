@@ -101,7 +101,9 @@ local record Worker
     commands?: boolean
     --- Sources a snippet may load code from, beside Host and its MCP modules: "cosmic" for the standard library, and
     --- a directory for the modules in that tree (for example, `require("util")` reads its `util.tl`, and "." is the
-    --- working directory). {} loads no modules and no other code, since a snippet never has `load`, `loadfile` or
+    --- working directory). `NAME=MODULE` names a module that each snippet has without a require, as it has Fs: with
+    --- "Window=lib.window", `Window.list()` calls that module's function. Another source must give the module, and a
+    --- file still requires it. {} loads no modules and no other code, since a snippet never has `load`, `loadfile` or
     --- `dofile`. Defaults to [`Worker.MODULES`]. A run whose modules differ from the running worker's starts a new
     --- worker.
     modules?: {string}
@@ -181,6 +183,13 @@ local MOST_ASKED <const> = Clock.minutes(5)
 local OUTPUT_WAIT <const> = Clock.seconds(5)
 
 Worker.MODULES = { "cosmic", "." }
+
+--- Returns the name and the module of `source` if it is a `NAME=MODULE` of [`Worker.Options`] `modules`, or nil.
+function Worker.named(source: string): (string, string) | (nil, nil)
+  local name, module = source:match("^([%a_][%w_]*)=([%w_.]+)$")
+  if name == nil or module == nil then return nil, nil end
+  return name, module
+end
 
 --- Returns a new set with no running worker. When started, the worker runs `argv` (if given) with `env`, `fds` and
 --- `ask_connect` from `base`.

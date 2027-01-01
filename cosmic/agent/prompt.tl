@@ -151,10 +151,19 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
   end
   local run = Tools.find(for_model, "run") ~= nil
   local given = if options ~= nil then options.loads else nil end
-  local loads = given or require("cosmic.agent.worker").MODULES
+  local Worker = require("cosmic.agent.worker")
+  local loads = given or Worker.MODULES
   local cosmic, tree = false, false
+  local named: mut {Data.Named} = {}
   for _, word in ipairs(loads) do
-    if word == "cosmic" then cosmic = true elseif word == "." then tree = true end
+    local name, module = Worker.named(word)
+    if word == "cosmic" then
+      cosmic = true
+    elseif word == "." then
+      tree = true
+    elseif name ~= nil then
+      named[#named + 1] = { name = name, module = module }
+    end
   end
   local modules: string? = nil
   if run and cosmic then
@@ -177,6 +186,7 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     commands = run and options ~= nil and options.commands == true,
     run = run,
     tree = run and tree,
+    named = if run and #named > 0 then named else nil end,
     cosmic = cosmic,
     instructions = if #instructions > 0 then instructions else nil end,
     modules = modules,

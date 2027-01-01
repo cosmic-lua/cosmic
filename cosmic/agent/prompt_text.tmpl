@@ -30,6 +30,9 @@ Tools a snippet of run calls with Host.use(name, input), which answers the tool'
 {{- if .tree}}
 - A snippet requires the working directory's own modules as a file there does: require("util") reads util.tl and checks it with the snippet, so require a file you wrote to run and check it
 {{- end}}
+{{- with .named}}{{range .}}
+- A snippet has {{.name}} without a require; a file you write requires it: local {{.name}} = require("{{.module}}")
+{{- end}}{{end}}
 {{- with .github}}
 - To share committed work, Host.git_push("{{.}}name") pushes HEAD to a new branch of the origin, and Host.github_pr({branch = "{{.}}name", title = "...", body = "..."}) -> {number, url} opens a draft pull request of it; a branch starts with {{.}}
 {{- end}}

@@ -373,6 +373,8 @@ local record Loading
   cosmic: boolean
   --- The trees whose modules it may require ([`lang.chunk_requires`]).
   roots: {string}
+  --- The modules each snippet has without a require, each as its name and module ([`PRELUDE`], [`Worker.named`]).
+  named: {{string}}
   --- The modules of those trees the checker read, by module ([`Alone.Options.nearby`]).
   found: mut {string: Alone.Nearby}
   --- Provider for MCP server modules and the standard library, without the snippet's trees. [`Host.check`] reads this
@@ -480,15 +482,14 @@ local function binds(code: string, name: string): boolean
   return code:find("%f[%w_]local%s+function%s+" .. name .. "%f[^%w_]") ~= nil
 end
 
---- Returns a single-line string of require statements for each [`PRELUDE`] module whose field `code` reads and does
+--- Returns a single-line string of require statements for each module of `named` whose field `code` reads and does
 --- not bind itself (or every one it reads when `whole` is true). Returns "" when it reads none.
-local function prelude_of(code: string, whole?: boolean, cosmic?: boolean): string
+local function prelude_of(named: {{string}}, code: string, whole?: boolean, cosmic?: boolean): string
   local bound: mut {string} = {}
-  for _, entry in ipairs(PRELUDE) do
+  for _, entry in ipairs(named) do
     local name, module = entry[1] or "", entry[2] or ""
-    -- Host is the agent's own. Fs and Shell are bound here only when the checker does not bind standard library
-    -- modules.
-    local let = name == "Host" or cosmic == false
+    -- Fs and Shell are bound here only when the checker does not bind standard library modules.
+    local let = cosmic == false or (module ~= "cosmic.fs" and module ~= "cosmic.shell")
     if let and code:find("%f[%w_]" .. name .. "%s*[%.:]") ~= nil and (whole == true or not binds(code, name)) then
       bound[#bound + 1] = "local " .. name .. " = require(\"" .. module .. "\") "
     end
@@ -499,14 +500,15 @@ local function prelude_of(code: string, whole?: boolean, cosmic?: boolean): stri
   return table.concat(bound)
 end
 
---- Checks `code` with its prelude ([`prelude_of`]) using `kept`. If the snippet binds a prelude name, tries the
+--- Checks `code` with its prelude ([`prelude_of`]) using the checker of `loading`. If the snippet binds a prelude name, tries the
 --- prelude without it, then the full prelude. If both fail, returns the first failure. Otherwise, if checking with
 --- the prelude fails and the snippet alone passes, returns the result for the snippet alone. If both fail, returns
 --- the failure with the prelude, unless it names a prelude declaration (`declared at 1:C`, C within the prelude).
 --- Error locations refer to the snippet itself.
-local function snippet_check(kept: Alone.Kept, code: string, cosmic: boolean): Alone.Made
-  local prelude = prelude_of(code, false, cosmic)
-  local whole = prelude_of(code, true, cosmic)
+local function snippet_check(loading: Loading, code: string): Alone.Made
+  local kept, cosmic = loading.kept, loading.cosmic
+  local prelude = prelude_of(loading.named, code, false, cosmic)
+  local whole = prelude_of(loading.named, code, true, cosmic)
   -- [`binds`] does not skip comments or strings. If it mistakes one for a binding and the snippet fails, try the full
   -- prelude.
   if whole ~= prelude then
@@ -530,14 +532,14 @@ local function snippet_check(kept: Alone.Kept, code: string, cosmic: boolean): A
   return Alone.moved_back(made, SNIPPET, 1, 0, #prelude)
 end
 
---- Checks `code` with `kept` ([`snippet_check`]). If the check fails and the checker's error rewrites
+--- Checks `code` with `loading` ([`snippet_check`]). If the check fails and the checker's error rewrites
 --- ([`lang.rewrite`]) change `code`, returns the result for the rewritten snippet and lines describing those changes.
 --- The model receives those lines either way: a passing rewrite runs, and a failing rewrite reports the errors that
 --- remain so the next snippet need not fix what the rewrites already did. Rewrites add no lines, so remaining error
 --- line numbers match the snippet as written.
-local function checked_fixed(kept: Alone.Kept, code: string, cosmic: boolean): Alone.Made, {string}
+local function checked_fixed(loading: Loading, code: string): Alone.Made, {string}
   local rewritten = Rewrite.fixed(code, function(text: string): Alone.Made
-    return snippet_check(kept, text, cosmic)
+    return snippet_check(loading, text)
   end, function(checked: Alone.Made): {Rewrite.Edit}
     return if checked.code ~= nil then {} else checked.edits or {} end
   end, ROUNDS)
@@ -683,7 +685,7 @@ local function refresh(loading: Loading, code: string)
   if #loading.roots == 0 then return end
   local moved = Nearby.moved(loading.roots, loading.found)
   if not moved then
-    local required, _ = Alone.requires(SNIPPET, code)
+    local required, _ = Alone.requires(SNIPPET, prelude_of(loading.named, code, true, loading.cosmic) .. code)
     for _, name in ipairs(required or {}) do
       if loading.found[name] == nil and Nearby.find(loading.roots, name) ~= nil then
         moved = true
@@ -802,7 +804,7 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
   local refusals = unloadable(loading, code)
   if #refusals > 0 then return { id = id, refused = lines_within(refusals) } end
   refresh(loading, code)
-  local made, fixed = checked_fixed(loading.kept, code, loading.cosmic)
+  local made, fixed = checked_fixed(loading, code)
   local lua = made.code
   if lua == nil then
     local lines: mut {string} = {}
@@ -890,9 +892,17 @@ function worker.main(given?: {string}): integer
   local made = Driver.stubs(modules.teal)
   local loads = given or Worker.MODULES
   local roots: mut {string} = {}
+  local named: mut {{string}} = { table.unpack(PRELUDE) }
   local cosmic = false
   for _, word in ipairs(loads) do
-    if word == "cosmic" then cosmic = true else roots[#roots + 1] = word end
+    local name, module = Worker.named(word)
+    if word == "cosmic" then
+      cosmic = true
+    elseif name ~= nil then
+      named[#named + 1] = { name, module }
+    else
+      roots[#roots + 1] = word
+    end
   end
   local found: mut {string: Alone.Nearby} = {}
   local near = Nearby.provider(roots, found)
@@ -907,7 +917,7 @@ function worker.main(given?: {string}): integer
   options.nearby = found
   -- A snippet runs once and no one reads it after: an unused name is no reason to refuse it.
   options.lax = true
-  local loading: Loading = { cosmic = cosmic, roots = roots, found = found, carried = carried, options = options,
+  local loading: Loading = { cosmic = cosmic, roots = roots, named = named, found = found, carried = carried, options = options,
     kept = Alone.keeping(SNIPPET, options) }
   local channel: Channel = { input = input, out = out, pending = "", id = Json.null, next_call = 1, replies = {},
     reading = false, waiting = 0, changes = {} }

@@ -1341,6 +1341,44 @@ local function test_a_tree_the_worker_cannot_read_says_so()
   worker_close(w)
 end
 
+--- A module that `modules` names is there without a require, also after it changes on disk, and a snippet's own local of
+--- the name wins.
+local function test_a_snippet_has_a_named_module_without_a_require()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  assert(Fs.mkdirs(dir .. "/lib"))
+  local function holds(body: string)
+    assert(Fs.write(dir .. "/lib/window.tl", "local record W\nend\nfunction W.count(): integer return " .. body .. " end\nreturn W\n"))
+  end
+  local function under(code: string, modules?: {string}): Worker.Answer
+    return assert(worker_run(w, code, { cwd = dir, seconds = 60, modules = modules or { "cosmic", ".", "Window=lib.window" } }))
+  end
+  holds("1")
+  -- The first snippet does not use the module: a later one still finds it.
+  assert(value_text(under("return { n = #Shell.find(\".\")! }")) == "{\"n\":1}")
+  local one = under("return { n = Window.count(), s = Json.quote(\"x\") ~= \"\" }")
+  assert(one["ok"] == true and value_text(one) == "{\"n\":1,\"s\":true}", shown(one))
+  holds("22")
+  local changed = under("return { n = Window.count() }")
+  assert(changed["ok"] == true and value_text(changed) == "{\"n\":22}", shown(changed))
+  for _, code in ipairs({ "local Window = require(\"lib.window\")\nreturn { n = Window.count() }",
+      "local Window = { count = function(): integer return 22 end }\nreturn { n = Window.count() }" }) do
+    local own = under(code)
+    assert(own["ok"] == true and value_text(own) == "{\"n\":22}", shown(own))
+  end
+  -- A refusal has the place of the snippet's own text.
+  local wrong = Json.to_array(under("local n: string = Window.count()\nreturn n")["refused"])!
+  assert(tostring(wrong[1]):find("run.tl:1:19:", 1, true) ~= nil, tostring(wrong[1]))
+  -- Without the name, and with a fault in the module, the snippet is refused, but one that does not use it runs.
+  assert(under("return { n = Window.count() }", { "cosmic", "." })["refused"] ~= nil)
+  holds("\"x\"")
+  local broken = under("return { n = Window.count() }")
+  assert(shown(broken):find("lib/window.tl:3", 1, true) ~= nil, shown(broken))
+  local apart = under("return { s = \"Window.count\" }")
+  assert(apart["ok"] == true, shown(apart))
+  worker_close(w)
+end
+
 --- `modules` holds a snippet to the code it names: with none, it requires no `cosmic.*` module and no module of the
 --- tree, and `load` raises; Host stays.
 local function test_a_snippet_loads_no_code_its_modules_do_not_name()
