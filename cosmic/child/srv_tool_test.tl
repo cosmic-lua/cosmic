@@ -110,7 +110,7 @@ local function test_what_ctl_refuses(tmp: string)
     for _, one in ipairs({
         { "exec", "use: exec WORD..." }, { "exec [1]", "a list of strings" }, { 'exec ["a", null]', "a list of strings" }, { "exec [\"a\"", "" },
         { "exec no-such-program-here", "no-such-program-here" }, { "signal 0", "from 1 to 64" }, { "kill", "exec starts" },
-        { "dir", "dir PATH" }, { "env A", "NAME=VALUE" }, { "nice 3", "ctl takes" },
+        { "dir", "dir PATH" }, { "env A", "NAME=VALUE" }, { "nice 3", "no such command. Use dir, env, exec, kill or signal" },
     }) do
       local done, why = say(ctl, one[1]!)
       assert(done == nil and why:find(one[2]!, 1, true) ~= nil, one[1]! .. ": " .. tostring(why))

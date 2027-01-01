@@ -12,9 +12,12 @@
 ---       local ticks = Service.log()
 ---       return Service.folder({
 ---         README = Service.readme(README),
----         ctl = Service.control(function(): string return "zone UTC\n" end, function(name: string, _: string): (true) | (nil, Failure)
----           return nil, Failure.new("no such command: " .. name)
----         end),
+---         ctl = Service.control(function(): string return "zone UTC\n" end, {
+---           zone = function(value: string): (true) | (nil, Failure)
+---             if value ~= "UTC" then return nil, Failure.new("use: zone UTC") end
+---             return true
+---           end,
+---         }),
 ---         ticks = Service.file(ticks:file()),
 ---         event = Service.file(ticks:event("ticks")),
 ---       })
@@ -227,6 +230,10 @@ local record Service
   --- A text that only grows, as [`Service.log`] makes it.
   type Log = Log
 
+  --- Does one line of a file of commands ([`Service.control`]). `value` is the rest of the line, with no blanks around it, and
+  --- `name` is its first word. A Failure says how to write the line, such as `use: dir PATH`.
+  type Take = function(value: string, name: string): (true) | (nil, Failure)
+
   --- The entries of a folder that change while it is served.
   record Others
     --- Returns their names, for a listing.
@@ -353,10 +360,23 @@ local function reader_of(says: function(): (string) | (nil, Failure)): function(
   end
 end
 
---- Returns a file of settings and commands. A read gives the text of `says`, or fails as it does. Each line that is written calls `takes`
---- with its first word and with the rest of the line. The write fails with the first Failure of `takes`, and the lines
---- after that one are not taken. Each write has whole lines, as `echo model opus > ctl` writes them.
-function Service.control(says: function(): (string) | (nil, Failure), takes: function(name: string, value: string): (true) | (nil, Failure)): Service.At
+--- Returns why a file of commands that takes those in `takes` refuses a line. It names the ones that it takes. It does not
+--- have the word that was written, which can be a secret, such as a key, that nobody else should read.
+local function no_such(takes: {string: Service.Take}): Failure
+  local names: mut {string} = {}
+  for name in pairs(takes) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  local last = table.remove(names) or "no command"
+  return Failure.new("no such command. Use " .. (if #names > 0 then table.concat(names, ", ") .. " or " else "" end) .. last)
+end
+
+--- Returns a file of settings and commands. A read gives the text of `says`, or fails as it does. Each line that is written
+--- begins with a name in `takes`, and calls the function there. A name that is not there is refused with those that are. The
+--- write fails with the first Failure, and the lines after that one are not taken. Each write has whole lines, as
+--- `echo model opus > ctl` writes them.
+function Service.control(says: function(): (string) | (nil, Failure), takes: {string: Service.Take}): Service.At
   return Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
     local read, anew = reader_of(says)
     return {
@@ -366,7 +386,9 @@ function Service.control(says: function(): (string) | (nil, Failure), takes: fun
         for line in data:gmatch("[^\n]+") do
           local name, value = line:match("^%s*(%S+)%s*(.-)%s*$")
           if name ~= nil then
-            local taken, why = takes(name, value or "")
+            local take = takes[name]
+            if take == nil then return nil, no_such(takes) end
+            local taken, why = take(value or "", name)
             if taken == nil then return nil, why end
           end
         end
@@ -374,6 +396,17 @@ function Service.control(says: function(): (string) | (nil, Failure), takes: fun
       end,
     }
   end })
+end
+
+--- Returns a command for [`Service.control`] that has no words after it, such as `stop`. A line with words is refused, and
+--- `does` is not called. Otherwise `does` gets the name.
+function Service.bare(does: function(name: string): (true) | (nil, Failure)): Service.Take
+  return function(value: string, name: string): (true) | (nil, Failure)
+    if value ~= "" then
+      return nil, Failure.new(name .. " takes nothing after it, and nothing was done")
+    end
+    return does(name)
+  end
 end
 
 --- Returns a file to which each program adds one text, such as the comments on something. A read gives the text of `says`,

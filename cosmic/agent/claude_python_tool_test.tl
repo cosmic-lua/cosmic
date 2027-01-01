@@ -264,8 +264,8 @@ end
 local function test_ctl(tmp: string)
   both(tmp, function(at: string)
     local talk = begun(at)
-    for line, words in pairs({ ["sing"] = "no such command: sing", ["tools all"] = "no tools 'all'", ["dir here"] = "not an absolute path",
-        ["stop now"] = "takes no words" }) do
+    for line, words in pairs({ ["sing"] = "no such command. Use archive, clear, ", ["tools all"] = "no tools 'all'", ["dir here"] = "not an absolute path",
+        ["stop now"] = "stop takes nothing after it" }) do
       refused(words, Fs.append(talk .. "/ctl", line .. "\n"))
     end
     assert(Fs.append(talk .. "/ctl", "tools\tmachine own machine\n"))

@@ -23,7 +23,7 @@
 ---
 --- The connection ends once no program has a file of it open.
 ---
---- **tcp/N/ctl** takes one command in each write, and the write fails with the reason if the command does:
+--- **tcp/N/ctl** takes a command on each line, and the write fails with the reason if the command does:
 ---
 --- - `connect HOST!PORT` connects, and returns once that is done. HOST is a name or an address, and the program that serves
 ---   looks the name up. It is given up after two minutes.
@@ -320,24 +320,19 @@ function NetSrv.tree(router: Router): Service.At
     return true
   end
 
-  local function control(id: string, line: Line): Directory.Open
-    return held(id, line, {
-      read = function(at: integer, count: integer): string
-        return (id .. "\n"):sub(at + 1, at + count)
-      end,
-      write = function(data: string): (true) | (nil, Failure)
-        local verb, rest = data:match("^%s*(%l+)%s*(.-)%s*$")
-        if verb == "hangup" and rest == "" then
-          hang_up(line)
-          return true
-        elseif verb ~= "connect" then
-          return nil, Failure.new("ctl takes connect HOST!PORT and hangup")
-        end
-        local host, port = place(rest!)
+  local function control(id: string, line: Line, how: Directory.How): Directory.Open
+    local file = assert(Service.control(function(): string return id .. "\n" end, {
+      connect = function(value: string): (true) | (nil, Failure)
+        local host, port = place(value)
         if host == nil then return nil, port end
         return connect(line, host, port)
       end,
-    })
+      hangup = Service.bare(function(_: string): true
+        hang_up(line)
+        return true
+      end),
+    })("", ""))
+    return held(id, line, assert(file.open!(how)))
   end
 
   local function data(id: string, line: Line): (Directory.Open) | (nil, Failure)
@@ -443,8 +438,8 @@ function NetSrv.tree(router: Router): Service.At
   --- Returns the folder of connection `id`.
   local function folder(id: string, line: Line): Service.At
     return Service.folder({
-      ctl = Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
-        return control(id, line)
+      ctl = Service.file({ mode = 0x180, open = function(how: Directory.How): Directory.Open
+        return control(id, line, how)
       end }),
       data = Service.file({ mode = 0x180, open = function(_: Directory.How): (Directory.Open) | (nil, Failure)
         return data(id, line)
@@ -491,12 +486,12 @@ function NetSrv.tree(router: Router): Service.At
     end, nothing),
     iproute = Service.file({ read = function(): string return routes(router) end }),
     tcp = Service.folder({
-      clone = Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
+      clone = Service.file({ mode = 0x180, open = function(how: Directory.How): Directory.Open
         local id = tostring(next_id)
         next_id = next_id + 1
         local line: Line = { conn = nil, turn = 0, dialing = nil, holders = 0, asked = "", given = false, sent = nil }
         lines[id] = line
-        return control(id, line)
+        return control(id, line, how)
       end }),
     }, {
       names = function(): {string}
