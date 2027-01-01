@@ -272,6 +272,110 @@ local function test_writes_go_with_the_close(tmp: string)
   end)
 end
 
+--- A program that hears of a refused write only as it asks for the size hears of it again at the close.
+local function test_a_write_refused_after_it_returned_fails_the_close(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local far <close> = assert(Directory.mount(tmp .. "/far", address))
+    local fd = assert(sys.open(tmp .. "/far/body", sys.O_WRONLY | sys.O_TRUNC))
+    assert(sys.write(fd, "a"))
+    assert(sys.lseek(fd, 1 << 30, sys.SEEK_SET))
+    assert(sys.write(fd, "b"))
+    assert(sys.fstat(fd) == nil)
+    local closed, _, errno = sys.close(fd)
+    assert(not closed and errno == 27, tostring(errno))
+    assert(#held.written == 0)
+    -- A name below a file is told from one that is not there.
+    local none, _, list_errno = sys.readdir(tmp .. "/far/body/x")
+    assert(none == nil and list_errno == sys.ENOTDIR, tostring(list_errno))
+    far:close()
+  end)
+end
+
+--- Tasks that share an open file: a read that was under way as another task wrote keeps no old bytes, and what one wrote
+--- is not lost where it cannot be sent yet.
+local function test_tasks_share_an_open_file(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    held.body = ("o"):rep(1 << 20)
+    local tree = ninep_client.new(address, sys.getpid())
+    local open = assert(tree:open("/body", { reads = true, writes = true, appends = false, empties = false }))
+    assert(open:read(0, 1000))
+    assert(open:read(1000, 1000))
+    local reads = Poll.spawn(function() assert(open:read(2000, 1000)) end)
+    assert(Clock.sleep(0))
+    assert(open:write(3500, "NEW"))
+    assert(open:read(3500, 3) == "NEW")
+    assert(reads:join())
+    assert(open:read(3500, 3) == "NEW")
+    assert(open:close(true))
+    local events = assert(tree:open("/event", { reads = false, writes = true, appends = false, empties = false }))
+    open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = true }))
+    assert(open:write(0, "abc"))
+    local sends = Poll.spawn(function() assert(events:write(0, ("x"):rep(1 << 20))) end)
+    assert(Clock.sleep(0))
+    -- Code that cannot wait as a task does is refused meanwhile.
+    local looked: FileTree.Look? = nil
+    coroutine.wrap(function() looked = open:look() end)()
+    assert(looked == nil)
+    assert(sends:join())
+    assert(open:write(3, "def"))
+    assert(open:close(true))
+    assert(events:close(true))
+    assert(held.body == "abcdef", held.body)
+  end)
+end
+
+--- Another server than cosmic's: it knows only the plain version, says nothing to an attach before that, and gives less
+--- than was asked for.
+local function test_a_plain_server_that_gives_short_reads()
+  Poll.run(function()
+    local text = ("0123456789"):rep(3000)
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local serves = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      local frames = ninep.frames()
+      local agreed = false
+      while true do
+        local message = frames:next(ninep.MSIZE)
+        if message == nil then return end
+        if message == false then
+          local data = conn:read()
+          if data == nil or data == false then return end
+          frames:feed(data)
+          continue
+        end
+        local kind, tag = message.type, message.tag
+        local reply = ""
+        if kind == ninep.Tversion then
+          agreed = message:str(2) == ninep.VERSION
+          reply = ninep.encode(ninep.Rversion, tag, { 8192, if agreed then ninep.VERSION else "unknown" end })
+        elseif not agreed then
+          continue
+        elseif kind == ninep.Tattach then
+          reply = ninep.encode(ninep.Rattach, tag, { ninep.QTDIR, 0, 1 })
+        elseif kind == ninep.Twalk then
+          reply = ninep.walked(tag, { { type = 0, version = 7, path = 2 } })
+        elseif kind == ninep.Tlopen then
+          reply = ninep.encode(ninep.Rlopen, tag, { 0, 7, 2, 0 })
+        elseif kind == ninep.Tgetattr then
+          reply = ninep.encode(ninep.Rgetattr, tag, { 0x7ff, 0, 7, 2, 0x81a4, 0, 0, 1, 0, #text, 4096, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })
+        elseif kind == ninep.Tread then
+          local at = message:int(2)
+          reply = ninep.encode(ninep.Rread, tag, { text:sub(at + 1, at + math.min(message:int(3), 1000)) })
+        else
+          reply = ninep.encode(kind + 1, tag, {})
+        end
+        assert(conn:write(reply))
+      end
+    end)
+    local tree = ninep_client.new(listener.address, 0)
+    for _ = 1, 2 do
+      assert(read_whole(tree, "/text") == text)
+    end
+    serves:cancel()
+    assert(listener:close())
+  end)
+end
+
 --- A wait for a file parks the task that asks, and not its program.
 local function test_a_clock_goes_on_beside_a_slow_read(tmp: string)
   served(tmp, function(address: Net.Address, held: Held)
@@ -574,9 +678,10 @@ local function test_a_write_far_out_is_refused(tmp: string)
     assert(open:write(1 << 50, "x"))
     local done, why = open:sync()
     assert(not done and why == "File too large", tostring(why))
-    -- The program that serves the file takes no part of it after that.
+    -- The program that serves the file takes no part of it after that, and the close says so.
     assert(open:write(6, "more"))
-    assert(open:close(true))
+    local closed, close_why = open:close(true)
+    assert(not closed and close_why == "File too large", tostring(close_why))
     assert(read_whole(tree, "/body") == "hello\n")
   end)
 end

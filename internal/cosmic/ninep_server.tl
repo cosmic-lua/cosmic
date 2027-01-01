@@ -60,6 +60,8 @@ local record Lane
   mut open?: FileTree.Open
   --- Whether the client said that what it wrote is a part, by a write at an offset below 0.
   mut lacks: boolean
+  --- Why a write was refused. The close fails too, and the program that serves the file hears that not all is there.
+  mut lost?: {why: string, errno: integer}
   --- Whether it was opened to be read, and to be written.
   mut reads_it: boolean
   mut writes_it: boolean
@@ -148,11 +150,15 @@ local class Session
 
   --- Lets go of the file of `lane`, which ends its reads.
   function shut(self, lane: Lane, keeps: boolean): (true) | (false, string, integer)
-    local open, whole = lane.open, keeps and not lane.lacks
-    lane.open, lane.path, lane.entries, lane.lacks = nil, nil, nil, false
+    local open, lost = lane.open, lane.lost
+    local whole = keeps and not lane.lacks and lost == nil
+    lane.open, lane.path, lane.entries, lane.lacks, lane.lost = nil, nil, nil, false, nil
     lane.reads_it, lane.writes_it = false, false
     if open == nil then return true end
-    return open:close(whole)
+    local done, why, errno = open:close(whole)
+    if lost ~= nil then return false, lost.why, lost.errno end
+    if not done then return false, why, errno end
+    return true
   end
 
   --- Lets go of all that is open, as the connection ends or begins again, and cancels each request. Returns the tasks that
@@ -438,8 +444,8 @@ local class Session
       if wrote then
         self:reply(ninep.Rwrite, tag, { #data })
       else
-        -- A close that was sent with the write must not take the rest for all.
-        lane.lacks = true
+        -- The close, which can have come with the write, must not save the file without these bytes.
+        lane.lost = lane.lost or { why = why, errno = errno }
         self:failed(tag, why, errno)
       end
     elseif kind == ninep.Tfsync then
@@ -583,7 +589,7 @@ local class Session
         self:refuse(message.tag, if #message.values == 0 then EOPNOTSUPP else EBADF end)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", tree = nil, open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, entries = nil }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", tree = nil, open = nil, lacks = false, lost = nil, reads_it = false, writes_it = false, version = 0, entries = nil }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }

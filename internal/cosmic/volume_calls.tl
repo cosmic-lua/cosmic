@@ -1004,8 +1004,9 @@ local function calls_readdir(path: string): ({string: sys.Kind}) | (nil, string,
   local direct, inner, whole = straight_to(path)
   if direct ~= nil then
     local listed, list_why, list_errno = direct:list(inner)
-    if listed == nil then return nil, list_why, list_errno end
-    return with_mounts(listed, whole)
+    if listed ~= nil then return with_mounts(listed, whole) end
+    -- Below, a part of the path that is a file is told from one that is not there.
+    if list_errno ~= sys.ENOENT then return nil, list_why, list_errno end
   end
   local at, why, errno = place(path, "follow")
   if at == nil then return nil, why, errno end
