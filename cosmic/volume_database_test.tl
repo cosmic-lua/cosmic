@@ -6,20 +6,21 @@ local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.volume_database_fake")
+local volume_database_play = require("internal.build.volume_database_play")
+local volume_server = require("internal.cosmic.volume_server")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 local LONG <const> = Clock.seconds(60)
 
---- What a query answers, its rows and columns as text.
-local function answer(db: Sqlite.Handle, sql: string): string
-  local rows, why = db:rows("SELECT coalesce(group_concat(t, ' '), '') FROM (" .. sql .. ")")
-  if rows == nil then return tostring(why) end
-  return rows[1]!:text(1)
-end
+local answer <const> = volume_database_play.answer
 
 local function test_a_database_in_a_volume_is_read_and_written(tmp: string)
   for _, wal in ipairs({ false, true }) do
@@ -313,6 +314,21 @@ local function test_programs_share_a_database_in_a_volume(tmp: string)
   assert(not assert(Fs.status(path .. "-journal")).exists)
 end
 
+--- Random statements for [`volume_database_play.play`].
+local function gen(src: Fuzz.Source): string
+  local calls: mut {string} = {}
+  repeat
+    local sql = Fuzz.pick(src, {
+      "INSERT OR REPLACE INTO a SELECT value, printf('%0' || (N * 20) || 'd', value) FROM generate_series(N, N + 60)",
+      "UPDATE a SET t = t || k WHERE k % 7 = N % 7", "DELETE FROM a WHERE k > N", "BEGIN", "BEGIN IMMEDIATE", "COMMIT",
+      "COMMIT", "ROLLBACK", "VACUUM", "PRAGMA journal_mode = persist", "PRAGMA journal_mode = truncate",
+      "PRAGMA journal_mode = delete", "PRAGMA journal_mode = wal",
+    })
+    calls[#calls + 1] = tostring(src:int(1, 2)) .. " " .. sql:gsub("N", tostring(src:int(1, 99)))
+  until not Fuzz.more(src, #calls, 30)
+  return table.concat(calls, "\n")
+end
+
 --- Random statements on two connections answer the same in a volume as on the disk.
 local function fuzz_a_database_answers_as_on_the_disk(tmp: string): Fuzz.Target
   local runs = 0
@@ -320,41 +336,9 @@ local function fuzz_a_database_answers_as_on_the_disk(tmp: string): Fuzz.Target
   -- makes one for each input runs out of time on a busy disk.
   local shared = assert(Volume.open(tmp .. "/v.db"))
   assert(shared:mount(tmp .. "/v"))
-  local function play(directory: string, input: string): string
-    assert(Fs.mkdirs(directory))
-    local path = directory .. "/x.db"
-    local one <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
-    local two <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
-    -- Wait for no disk: the answers are the same, and a busy one takes longer than the test may.
-    assert(one:exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 2; CREATE TABLE a (k INTEGER PRIMARY KEY, t TEXT)"))
-    assert(two:exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 2"))
-    local said: mut {string} = {}
-    for who, sql in input:gmatch("(%d) ([^\n]+)") do
-      local db = if who == "1" then one else two end
-      local done, why = db:exec(sql)
-      said[#said + 1] = who .. " " .. sql .. ": " .. (if done then "done" else tostring(why) end) .. " " ..
-        answer(db, "SELECT count(*) || ':' || total(length(t)) || ':' || total(k) AS t FROM a")
-    end
-    local _, _ = one:exec("ROLLBACK")
-    local _, _ = two:exec("ROLLBACK")
-    said[#said + 1] = answer(one, "SELECT k || t AS t FROM a") .. answer(two, "SELECT integrity_check AS t FROM pragma_integrity_check")
-    return table.concat(said, "\n")
-  end
   return Fuzz.target({
     name = "volume databases",
-    gen = function(src: Fuzz.Source): string
-      local calls: mut {string} = {}
-      repeat
-        local sql = Fuzz.pick(src, {
-          "INSERT OR REPLACE INTO a SELECT value, printf('%0' || (N * 20) || 'd', value) FROM generate_series(N, N + 60)",
-          "UPDATE a SET t = t || k WHERE k % 7 = N % 7", "DELETE FROM a WHERE k > N", "BEGIN", "BEGIN IMMEDIATE", "COMMIT",
-          "COMMIT", "ROLLBACK", "VACUUM", "PRAGMA journal_mode = persist", "PRAGMA journal_mode = truncate",
-          "PRAGMA journal_mode = delete", "PRAGMA journal_mode = wal",
-        })
-        calls[#calls + 1] = tostring(src:int(1, 2)) .. " " .. sql:gsub("N", tostring(src:int(1, 99)))
-      until not Fuzz.more(src, #calls, 30)
-      return table.concat(calls, "\n")
-    end,
+    gen = gen,
     check = function(input: string): boolean, string
       runs = runs + 1
       -- Connections share no write-ahead log in a volume in memory.
@@ -364,11 +348,41 @@ local function fuzz_a_database_answers_as_on_the_disk(tmp: string): Fuzz.Target
         local home = ("%s/m%d"):format(tmp, runs)
         local volume <close> = assert(Volume.memory())
         assert(volume:mount(home))
-        there = play(home, input)
+        there = volume_database_play.play(home, input)
       else
-        there = play(("%s/v/%d"):format(tmp, runs), input)
+        there = volume_database_play.play(("%s/v/%d"):format(tmp, runs), input)
       end
-      local here = play(("%s/d%d"):format(tmp, runs), input)
+      local here = volume_database_play.play(("%s/d%d"):format(tmp, runs), input)
+      return there == here, there .. "\n\nbut on the disk\n" .. here
+    end,
+  })
+end
+
+--- The same for a program that has the volume from another one, over 9P.
+local function fuzz_a_served_database_answers_as_on_the_disk(tmp: string): Fuzz.Target
+  local runs = 0
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  return Fuzz.target({
+    name = "served databases",
+    -- Each statement is some messages, and each input a program.
+    cost = 60,
+    gen = gen,
+    check = function(input: string): boolean, string
+      runs = runs + 1
+      -- Programs share no write-ahead log of a database that is served.
+      local said = input:gsub("= wal", "= delete")
+      local there = ""
+      Poll.run(function()
+        local volume <close> = assert(Volume.memory())
+        assert(volume:mount(tmp .. "/s"))
+        -- The sandbox of a test that draws inputs has no socket with a path, which is what volume_server.tl listens at by itself.
+        local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+        local served <close> = assert(volume_server.serve(volume.files, listener))
+        local ran = assert(Child.run({ program, "play", tmp .. "/s/d" }, { input = said, stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+        there = ran.stdout! .. ran.stderr!
+        assert(served.files == volume.files)
+      end)
+      local here = volume_database_play.play(("%s/d%d"):format(tmp, runs), said)
       return there == here, there .. "\n\nbut on the disk\n" .. here
     end,
   })

@@ -99,7 +99,7 @@ end
 
 --- Returns the tree of the services whose sockets are in `folder`, an absolute path. Nothing is asked before the first call.
 function service_tree.new(folder: string): FileTree.Tree
-  local made: Services = { folder = folder, clients = {} }
+  local made: Services = { folder = folder, clients = {}, disk = nil }
   return made
 end
 

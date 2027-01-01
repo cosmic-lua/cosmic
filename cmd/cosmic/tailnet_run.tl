@@ -249,12 +249,20 @@ function shared.sayer(err: function(line: string)): function(line: string)
   end
 end
 
+--- Returns the auth key that the person's key service has for the control server `server` ([`Factotum.auth_key`]).
+function shared.stored_key(server: string): (string | false) | (nil, Failure)
+  local Factotum = require("cosmic.factotum.srv")
+  local path = Factotum.path(Env.get)
+  if path == nil then return false end
+  return Factotum.auth_key(path, server)
+end
+
 --- Creates a node as commands start one, writing its sign-in URL and log to `err`.
 function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
   local say = shared.sayer(err)
   return Tailnet.new{
     hostname = of.hostname, state = of.state, ephemeral = of.ephemeral, control_url = of.control_url,
-    control_key = of.control_key, exit_node = of.exit_node,
+    control_key = of.control_key, exit_node = of.exit_node, stored_key = shared.stored_key,
     on_login_url = function(url: string)
       -- Not opened in `browse`'s browser: its PAC file is not served
       -- until the node is up, which this sign-in is for.

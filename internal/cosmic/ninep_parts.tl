@@ -133,7 +133,9 @@ function ninep_parts.limited(tree: FileTree.Tree, bytes: string): FileTree.Tree
   for part in bytes:sub(HEAD + 1):gmatch("[^\0]+") do
     if part:byte(1) == 47 then parts[#parts + 1] = part end
   end
-  local limited: Limited = { tree = tree, parts = parts }
+  -- TODO: limit what only a disk can do too, before a served disk ([`./internal/cosmic/volume_server.tl`]) has a program under
+  -- a new root. Until then the server refuses that here.
+  local limited: Limited = { tree = tree, parts = parts, disk = nil }
   return limited
 end
 
