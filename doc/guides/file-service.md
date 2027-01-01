@@ -151,7 +151,9 @@ files there in these ways:
 - In `cosmic sh`, `mount ~/.local/state/cosmic/srv/notes.sock /n/notes`
   has them. [The shell's guide](shell.md#names-for-every-shell) says how
   to keep a mount.
-- A Teal program calls [`Directory.mount`].
+- A Teal program calls [`Directory.mount`]. With `connect_ns`, a dead
+  address fails at the mount. A program that has a connection already,
+  such as one through a proxy, calls [`Directory.mount_connection`].
 - If `notes.tl` runs in a `cosmic machine`, the socket is
   `/dev/machine/notes`, for the programs of that machine. They mount it:
   `mount /dev/machine/notes /n/notes`. Other programs of this computer
@@ -269,6 +271,7 @@ These parts make such a service:
 [`cosmic.tailnet`]: ../../cosmic/tailnet/init.tl
 [`Directory.accept`]: ../../cosmic/directory.tl
 [`Directory.File`]: ../../cosmic/directory.tl
+[`Directory.mount_connection`]: ../../cosmic/directory.tl
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Directory.serve_connections`]: ../../cosmic/directory.tl
 [`Directory.serve`]: ../../cosmic/directory.tl

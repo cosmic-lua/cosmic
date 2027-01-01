@@ -3,6 +3,7 @@
 --- directory, the open descriptors, a named pipe, more bytes than a pipe
 --- holds, what a call writes to a descriptor and a small project. Test support.
 
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -133,6 +134,15 @@ function test_support_fixture.captured(fd: integer, dir: string, run: function()
   assert(sys.close(file))
   if not ok then error(failure) end
   return (assert(Fs.read(path)))
+end
+
+--- Waits until `is` returns true, and raises after 30 seconds.
+function test_support_fixture.wait_for(is: function(): boolean)
+  local ends = Clock.monotonic_ns() + Clock.seconds(30)
+  while not is() do
+    assert(Clock.monotonic_ns() < ends, "it took too long")
+    assert(Clock.sleep(Clock.ms(1)))
+  end
 end
 
 return test_support_fixture
