@@ -1,5 +1,5 @@
 --- Boots 9front, a Plan 9 that is still made, in QEMU, and has its own programs use the files that cosmic serves over
---- plain 9P2000: a folder of cosmic's services, and a disk. Exits 1 if one of them says something else than it should.
+--- plain 9P2000: all files of a `cosmic machine`, and a folder of a service. Exits 1 if one of them says something else than it should.
 ---
 ---     bin/cosmic test/interop/ninefront.tl [IMAGE]
 ---
@@ -15,23 +15,18 @@
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
-local Dump = require("cosmic.volume.srv")
-local Factotum = require("cosmic.factotum.srv")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Host = require("test.interop.host")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local Programs = require("cosmic.proc.srv")
 local Service = require("cosmic.service")
-local type Stream = require("cosmic.stream")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
-local Volume = require("cosmic.volume")
-local volume_server = require("internal.cosmic.volume_server")
 
 local IMAGE <const> = "https://9front.org/iso/9front-11952.amd64.iso.gz"
 local DIGEST <const> = "59ba79f1304f02c1aae573b337fa2569fc78027ce8e4c2056c4117e971025b91"
@@ -67,44 +62,47 @@ local CASES <const>: {Case} = {
   { name = "the network is there", line = "ip/ipconfig", says = "" },
   { name = "srv and mount, which asks for a sign-in first", line = "srv -n tcp!10.0.2.2!$parts parts >[2]/dev/null; mount /srv/parts /n/parts",
     says = "" },
-  { name = "ls", line = "ls /n/parts", says = "/n/parts/big\n/n/parts/cmd\n/n/parts/dump\n/n/parts/factotum\n/n/parts/log\n/n/parts/prog\n/n/parts/user\n" },
+  { name = "ls", line = "ls /n/parts", says = "/n/parts/big\n/n/parts/log\n/n/parts/user\n" },
   { name = "the name of the user", line = "cat /n/parts/user", says = "glenda" },
   { name = "a long file, whole and by several readers", line = "for(i in 1 2 3 4 5 6 7 8) cmp /n/parts/big /n/parts/big & wait; wc -c /n/parts/big",
     says = " 320000 /n/parts/big\n" },
   { name = "a file that only grows", line = "echo one > /n/parts/log; echo two >> /n/parts/log; cat /n/parts/log", says = "one\ntwo\n" },
   { name = "a file that is not there", line = "cat /n/parts/none", has = { "file does not exist" } },
-  { name = "a part as a root of its own", line = "mount /srv/parts /n/sub cmd; ls /n/sub", says = "/n/sub/README\n/n/sub/clone\n" },
 
   { name = "a mount through a command, as with ssh", says = "glenda",
     line = "srv -n -e 'aux/trampoline tcp!10.0.2.2!$parts' through /n/through >[2]/dev/null; cat /n/through/user" },
 
-  { name = "/cmd: a command", line = "<>/n/parts/cmd/clone { id=`{read}; echo exec echo from cosmic >[1=0]; cat /n/parts/cmd/$id/data /n/parts/cmd/$id/wait }",
+  { name = "all files of a machine", line = "srv -nc tcp!10.0.2.2!$mack mack /n/mack >[2]/dev/null; ls -d /n/mack/^(cmd machine net prog); ls /n/mack/net",
+    says = "/n/mack/cmd\n/n/mack/machine\n/n/mack/net\n/n/mack/prog\n/n/mack/net/tailnet\n/n/mack/net/unix\n" },
+  { name = "a part as a root of its own", line = "mount /srv/mack /n/sub cmd; ls /n/sub", says = "/n/sub/README\n/n/sub/clone\n" },
+  { name = "a file of this computer", line = "cmp /n/mack$dir/kernel /n/mack$dir/kernel; cat /n/mack$dir/plan9.ini", has = { "user=glenda" } },
+  { name = "/cmd: a command", line = "<>/n/mack/cmd/clone { id=`{read}; echo exec echo from cosmic >[1=0]; cat /n/mack/cmd/$id/data /n/mack/cmd/$id/wait }",
     has = { "from cosmic\n", '"code":0' } },
-  { name = "/cmd: its input", line = "<>/n/parts/cmd/clone { id=`{read}; echo exec sort >[1=0]; {echo b; echo a} > /n/parts/cmd/$id/data; cat /n/parts/cmd/$id/data }",
+  { name = "/cmd: its input", line = "<>/n/mack/cmd/clone { id=`{read}; echo exec sort >[1=0]; {echo b; echo a} > /n/mack/cmd/$id/data; cat /n/mack/cmd/$id/data }",
     says = "a\nb\n" },
-  { name = "/cmd: a program that is not there", line = "<>/n/parts/cmd/clone { id=`{read}; echo exec /no/such >[1=0] }", has = { "No such file or directory" } },
-  { name = "/cmd: twenty at a time", line = "for(i in `{seq 1 20}) { { <>/n/parts/cmd/clone { id=`{read}; echo exec echo p >[1=0]; cat /n/parts/cmd/$id/data } } & }; wait",
-    says = ("p\n"):rep(20) },
+  { name = "/cmd: a program that is not there", line = "<>/n/mack/cmd/clone { id=`{read}; echo exec /no/such >[1=0] }", has = { "No such file or directory" } },
+  { name = "/cmd: twenty at a time", line = "{ for(i in `{seq 1 20}) { { <>/n/mack/cmd/clone { id=`{read}; echo exec echo p >[1=0]; cat /n/mack/cmd/$id/data } } & }; wait } | sort | uniq -c",
+    has = { " 20 p\n" } },
   { name = "/cmd: DEL ends a read that waits, and the command", interrupted = true,
-    line = [[<>/n/parts/cmd/clone { id=`{read}; echo 'exec ["sh","-c","echo $$ > $dir/pid; exec sleep 1000"]' >[1=0]; cat /n/parts/cmd/$id/wait }]] },
+    line = [[<>/n/mack/cmd/clone { id=`{read}; echo 'exec ["sh","-c","echo $$ > $dir/pid; exec sleep 1000"]' >[1=0]; cat /n/mack/cmd/$id/wait }]] },
 
-  { name = "/prog", line = "cat /n/parts/prog/$own/status", has = { '"pid":$own,', '"state":"running"' } },
+  { name = "/prog", line = "cat /n/mack/prog/$own/status", has = { '"pid":$own,', '"state":"running"' } },
   { name = "/mnt/factotum: a key is added, and its secret is not shown",
-    line = [[echo 'key {"proto":"header","host":"api.a.test","!key":"sk-secret"}' > /n/parts/factotum/ctl; cat /n/parts/factotum/ctl]],
+    line = [[echo 'key {"proto":"header","host":"api.a.test","!key":"sk-secret"}' > /n/mack/mnt/factotum/ctl; cat /n/mack/mnt/factotum/ctl]],
     says = 'key {"proto":"header","host":"api.a.test","!key":null}\n' },
 
-  { name = "a disk", line = "srv -nc tcp!10.0.2.2!$disk disk /n/disk >[2]/dev/null; cat /n/disk/d/a; ls /n/disk/d", says = "from cosmic\n/n/disk/d/a\n" },
-  { name = "a write at the end, and a shorter text", line = "echo more >> /n/disk/d/a; cat /n/disk/d/a; echo short > /n/disk/d/a; cat /n/disk/d/a",
+  { name = "a disk", line = "mkdir /n/mack/machine/d; echo from cosmic > /n/mack/machine/d/a; cat /n/mack/machine/d/a; ls /n/mack/machine/d", says = "from cosmic\n/n/mack/machine/d/a\n" },
+  { name = "a write at the end, and a shorter text", line = "echo more >> /n/mack/machine/d/a; cat /n/mack/machine/d/a; echo short > /n/mack/machine/d/a; cat /n/mack/machine/d/a",
     says = "from cosmic\nmore\nshort\n" },
-  { name = "a new file", line = "echo new > /n/disk/d/new; cat /n/disk/d/new; cp /n/parts/big /n/disk/d/big; cmp /n/parts/big /n/disk/d/big", says = "new\n" },
-  { name = "touch makes a file, and sets a time", line = "touch /n/disk/d/empty; touch -t 1000000000 /n/disk/d/new; wc -c /n/disk/d/empty; mtime /n/disk/d/new",
-    has = { " 0 /n/disk/d/empty", "1000000000" } },
-  { name = "chmod", line = "chmod 600 /n/disk/d/new; ls -l /n/disk/d/new", has = { "--rw-------" } },
-  { name = "mkdir, mv and rm", line = "mkdir /n/disk/d/sub; mv /n/disk/d/new /n/disk/d/b; rm /n/disk/d/big /n/disk/d/empty; ls /n/disk/d; rm -r /n/disk/d/sub; ls /n/disk/d",
-    says = "/n/disk/d/a\n/n/disk/d/b\n/n/disk/d/sub\n/n/disk/d/a\n/n/disk/d/b\n" },
-  { name = "tar out and in", line = "cd /n/disk; tar c d >[2]/dev/null | {mkdir -p /n/disk/out; cd /n/disk/out; tar x}; cmp /n/disk/d/a /n/disk/out/d/a; cat /n/disk/out/d/a; cd /",
+  { name = "a new file", line = "echo new > /n/mack/machine/d/new; cat /n/mack/machine/d/new; cp /n/parts/big /n/mack/machine/d/big; cmp /n/parts/big /n/mack/machine/d/big", says = "new\n" },
+  { name = "touch makes a file, and sets a time", line = "touch /n/mack/machine/d/empty; touch -t 1000000000 /n/mack/machine/d/new; wc -c /n/mack/machine/d/empty; mtime /n/mack/machine/d/new",
+    has = { " 0 /n/mack/machine/d/empty", "1000000000" } },
+  { name = "chmod", line = "chmod 600 /n/mack/machine/d/new; ls -l /n/mack/machine/d/new", has = { "--rw-------" } },
+  { name = "mkdir, mv and rm", line = "mkdir /n/mack/machine/d/sub; mv /n/mack/machine/d/new /n/mack/machine/d/b; rm /n/mack/machine/d/big /n/mack/machine/d/empty; ls /n/mack/machine/d; rm -r /n/mack/machine/d/sub; ls /n/mack/machine/d",
+    says = "/n/mack/machine/d/a\n/n/mack/machine/d/b\n/n/mack/machine/d/sub\n/n/mack/machine/d/a\n/n/mack/machine/d/b\n" },
+  { name = "tar out and in", line = "cd /n/mack/machine; tar c d >[2]/dev/null | {mkdir -p /n/mack/machine/out; cd /n/mack/machine/out; tar x}; cmp /n/mack/machine/d/a /n/mack/machine/out/d/a; cat /n/mack/machine/out/d/a; cd /",
     says = "short\n" },
-  { name = "/n/dump: a snapshot keeps a text that changes", line = "<>/n/parts/dump/new { echo $dir/v/d/a >[1=0]; kept=`{read} }; echo later > /n/disk/d/a; cat /n/disk/d/a; cat /n/parts/dump/$kept",
+  { name = "/n/dump: a snapshot keeps a text that changes", line = "<>/n/mack/n/dump/new { echo /machine/d/a >[1=0]; kept=`{read} }; echo later > /n/mack/machine/d/a; cat /n/mack/machine/d/a; cat /n/mack/n/dump/$kept",
     says = "later\nshort\n" },
 }
 
@@ -221,23 +219,41 @@ local function fetches(dir: string, image: string?)
   Fs.write(dir .. "/plan9.ini", SETTINGS)!
 end
 
+--- Leads each connection of `listener` to the Unix socket at `path`, as QEMU's guest reaches only ports.
+local function joins(listener: Net.Listener, path: string)
+  while true do
+    local near, _ = listener:accept()
+    if near == nil then return end
+    local _ = Poll.spawn(function()
+      local from <close> = near
+      local to <close> = Net.connect(Net.unix(path))!
+      local back = Poll.spawn(function()
+        local _, _ = Stream.copy(to, from)
+        local _, _ = from:close()
+      end)
+      local _, _ = Stream.copy(from, to)
+      back:cancel()
+    end)
+  end
+end
+
 --- Serves the files, boots 9front and runs the cases. Returns whether all passed.
 local function runs_all(dir: string): boolean
-  local volume <close> = Volume.open(dir .. "/v.db", { exclusive = true })!
-  volume:mount(dir .. "/v")!
-  Fs.mkdirs(dir .. "/v/d")!
-  Fs.write(dir .. "/v/d/a", "from cosmic\n")!
-  local dump = Dump.open(dir .. "/v")!
-  local _ <close> = Defer.new(dump.close)
-  local keys = Factotum.open(dir .. "/keys.db", {})!
-  local _ <close> = Defer.new(function() local _, _ = keys:close() end)
-  local entries: mut {string: Service.At} = { cmd = Commands.open(), prog = Programs.open(), dump = dump.at, factotum = keys.at }
-  for name, at in pairs(own_files()) do
-    entries[name] = at
+  local parts <close> = Directory.listen(Net.tcp("127.0.0.1", 0), Service.folder(own_files()))!
+  -- Its keys and its sockets are in `dir`, and not those of who runs this.
+  local env = Env.all()
+  env["HOME"], env["XDG_STATE_HOME"], env["XDG_CONFIG_HOME"] = dir, nil, nil
+  local argv, own_env, fds = Proc.relaunch_command({ "machine", "--serve", dir .. "/mack.sock", dir .. "/disk.db" }, env, nil, false)
+  if argv == nil then error(own_env) end
+  local mack <close> = Child.start(argv, { env = own_env, fds = fds, stdin = "stream", timeout_ns = ALL })!
+  local there = becomes(function(): boolean return Fs.stat(dir .. "/mack.sock") ~= nil end)
+  if not there then
+    print("the machine did not start")
+    return false
   end
-  local parts <close> = Directory.listen(Net.tcp("127.0.0.1", 0), Service.folder(entries))!
   local listener = Net.listen(Net.tcp("127.0.0.1", 0))!
-  local _ <close> = volume_server.serve(volume.files, listener)!
+  local joining = Poll.spawn(function() joins(listener, dir .. "/mack.sock") end)
+  local _ <close> = Defer.new(function() joining:cancel() end)
 
   local machine <close> = Child.start({
     assert(Proc.find("qemu-system-x86_64"), "qemu-system-x86_64 is not here"), "-accel", "tcg", "-cpu", "max", "-m", "1024",
@@ -264,7 +280,7 @@ local function runs_all(dir: string): boolean
   end
   print(("9front started in %d s"):format((Clock.monotonic_ns() - began) // Clock.seconds(1)))
   local names = {
-    parts = tostring(parts.server!.listener.address.port), disk = tostring(listener.address.port), dir = dir, own = tostring(sys.getpid()),
+    parts = tostring(parts.server!.listener.address.port), mack = tostring(listener.address.port), dir = dir, own = tostring(mack.pid),
   }
   local passed, ran = 0, 0
   for _, one in ipairs(CASES) do

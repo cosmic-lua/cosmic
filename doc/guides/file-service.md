@@ -228,6 +228,12 @@ this way, as the service `laptop`: its disk, `/cmd`, `/prog`, `/n`,
 The machine finds itself at `/n/laptop` too, so a walk through its `/n`
 does not end.
 
+9front has them by ssh as above, and `-c` lets it make files:
+
+```text
+srv -nc -e 'ssh ann@mack nc -U .local/state/cosmic/srv/laptop.sock' laptop /n/laptop
+```
+
 Who connects can do all that the program can do with files, so choose the
 socket with care.
 
