@@ -9,6 +9,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -163,6 +164,8 @@ local function main(words: {string}): integer
       if case.closes ~= nil then until_said(run, case.closes) end
       local _, _ = input:close()
     end)
+    -- Also if this task is killed, because its input can wait for what never comes.
+    local _ <close> = Defer.new(function() typing:kill() end)
     local beside = if case.beside ~= nil then Poll.spawn(function() case.beside!(run) end) else nil end
     local output = assert(child.stdout_stream)
     while true do
@@ -172,7 +175,6 @@ local function main(words: {string}): integer
     end
     local ended = assert(child:wait())
     if beside ~= nil then beside:kill() end
-    typing:kill()
     return ended
   end
 
@@ -284,7 +286,7 @@ local function main(words: {string}): integer
           "echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
             "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; said=$(cosmic agent ask --sandbox off hi 2>/dev/null); " ..
             "{ read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
-            "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/new" },
+            "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; cat /mnt/factotum/ctl && echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/new" },
         prints = '{"id":"ID","draw":{"said":"done"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
         beside = function(run: Running)
