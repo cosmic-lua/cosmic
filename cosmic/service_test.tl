@@ -382,6 +382,12 @@ local function test_a_socket_in_a_bound_directory(tmp: string)
       local _ <close> = assert(Directory.mount(tmp .. "/n", Net.unix(path)))
       assert(Fs.read(tmp .. "/n/note") == "hello", path)
     end
+    -- A service at a link takes the place of nothing, as with no bind.
+    assert(Fs.symlink(tmp .. "/gone", tmp .. "/real/to"))
+    for _, stale in ipairs({ false, true }) do
+      local none, _ = Directory.listen(Net.unix(tmp .. "/b/to"), note, if stale then { stale = "replace" } else nil end)
+      assert(none == nil and Fs.lstat(tmp .. "/gone") == nil)
+    end
     local mount <close> = assert(Directory.mount(tmp .. "/m", Net.unix(tmp .. "/b/x")))
     assert(Directory.bind(tmp .. "/other", tmp .. "/b"))
     assert(Fs.read(tmp .. "/m/note") == "hello")
