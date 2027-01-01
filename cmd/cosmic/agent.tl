@@ -488,10 +488,10 @@ local function modules_of(got: Flags.Parsed): {string}?, string
     if trimmed == "none" then
       none = true
     elseif trimmed ~= "" then
-      if trimmed ~= "cosmic" then
+      if trimmed ~= "cosmic" and Worker.named(trimmed) == nil then
         local status, _ = Fs.status(trimmed)
         if status == nil or not status.is_dir then
-          return nil, "--modules: " .. trimmed .. " is not a directory; each item must be cosmic, a directory, or none alone"
+          return nil, "--modules: " .. trimmed .. " is not a directory; each item must be cosmic, a directory, NAME=MODULE, or none alone"
         end
       end
       out[#out + 1] = trimmed
