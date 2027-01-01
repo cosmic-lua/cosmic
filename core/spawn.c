@@ -895,11 +895,12 @@ static int read_descriptors (lua_State *L, int *source, int *top) {
 
 int cosmic_read_exec_fds (lua_State *L, int slot, struct exec_fds *fds) {
   fds->top = -1;
+  fds->given = !lua_isnoneornil(L, slot);
   for (int i = 0; i <= CHILD_FD_MAX; i++) {
     fds->source[i] = fds->pinned[i] = fds->before[i] = -1;
     fds->changed[i] = false;
   }
-  if (lua_isnoneornil(L, slot)) return 0;
+  if (!fds->given) return 0;
   luaL_checktype(L, slot, LUA_TTABLE);
   lua_pushnil(L);
   while (lua_next(L, slot) != 0) {
@@ -916,6 +917,18 @@ int cosmic_read_exec_fds (lua_State *L, int slot, struct exec_fds *fds) {
     lua_pop(L, 1);
   }
   return 0;
+}
+
+/* Marks every descriptor from `from` up closed on exec. */
+static void mark_closed_on_exec (int from) {
+#if defined(SYS_close_range) && defined(CLOSE_RANGE_CLOEXEC)
+  if (syscall(SYS_close_range, (unsigned)from, ~0u, CLOSE_RANGE_CLOEXEC) == 0) return;
+#endif
+  long limit = sysconf(_SC_OPEN_MAX);
+  for (int fd = from; fd < limit; fd++) {
+    int flags = fcntl(fd, F_GETFD);
+    if (flags >= 0 && !(flags & FD_CLOEXEC)) (void)fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+  }
 }
 
 int cosmic_place_exec_fds (struct exec_fds *fds) {
@@ -942,8 +955,9 @@ int cosmic_place_exec_fds (struct exec_fds *fds) {
     fds->before[t] = fcntl(t, F_DUPFD_CLOEXEC, fds->top + 1);
     if (fds->before[t] < 0) failure = errno;
   }
+  if (!failure && fds->given) mark_closed_on_exec(3);
   for (int t = 0; !failure && t <= fds->top; t++) {
-    if (fds->source[t] < 0) continue;
+    if (fds->pinned[t] < 0) continue;
     int made;
     COSMIC_RETRY(made, dup2(fds->pinned[t], t));
     if (made < 0) failure = errno;

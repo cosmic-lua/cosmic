@@ -278,13 +278,13 @@ local function become(words: {string}, env: {string: string}, cwd: string, stand
     local fd = standard[number]
     if fd == nil then
       local null, why, errno = sys.open("/dev/null", sys.O_RDWR)
-      if null == nil then Flow.quit(126, Failure.of_errno(errno, why, "/dev/null").message) end
+      if null == nil then Flow.quit(126, tostring(Failure.of_errno(errno, why, "/dev/null"))) end
       fd = null
     end
     given[number] = fd
   end
   local there, why, errno = sys.chdir(cwd)
-  if not there then Flow.quit(126, Failure.of_errno(errno, why, cwd).message) end
+  if not there then Flow.quit(126, tostring(Failure.of_errno(errno, why, cwd))) end
   yields()
   Flow.quit(126, Proc.exec(words, { env = env, fds = given }).message)
 end
@@ -334,9 +334,9 @@ local function start(asked: Shells.Launch): integer?
     local input, output = open.input, open.output
     -- Only this process has a file of a mounted volume open, so the program has no such descriptor. [`Child.start`] gives it
     -- pipes for the first three.
-    if fd > 2 and open.fd ~= nil and mounted ~= nil and mounted.holds(open.fd) then
+    if open.fd ~= nil and mounted ~= nil and mounted.holds(open.fd) then
       keeps = true
-      continue
+      if fd > 2 then continue end
     end
     local at: integer? = nil
     if input ~= nil and (output == nil or (open.fd == nil and fd == 0)) then

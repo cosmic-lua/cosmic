@@ -111,6 +111,10 @@ local exempt: {string: string} = {
   ["core/spawn.c cosmic_sys_relaunch descriptor-argument"] =
     "its artifact_fd and core_fd are the numbers the child is to see its " ..
     "descriptors as, 3 to 255, not descriptors of this process",
+  ["core/syscalls.c cosmic_sys_execve descriptor-argument"] =
+    "cosmic_read_exec_fds (core/spawn.c) takes each descriptor of the table through cosmic_argfd",
+  ["core/wasm/process.c cosmic_sys_execve descriptor-argument"] =
+    "it refuses a table of descriptors whole, with ENOSYS",
   ["core/wasm/compat.h cosmic_wasm_getpid single-file"] =
     "the core for wasm calls it by the name `getpid`, for which that header puts it, in files this check reads as native",
   ["core/wasm/compat.h cosmic_wasm_fchmod single-file"] =

@@ -839,7 +839,7 @@ COSMIC_SYSCALL(rand_draw, 5);
  * ---@param path string the executable to run
  * ---@param argv {string} the arguments, the program's own name first
  * ---@param environment {string:string} the environment the program starts with
- * ---@param fds? {integer:integer} descriptors the program gets, by the number it sees them as, 0 to 255: each a descriptor of this process. For any other number it has what this process has open and not closed on exec. Each number names what it did again after a failure. Refused, EBUSY, where a number names a database file a connection of this process holds a lock on; ENOSYS in WebAssembly
+ * ---@param fds? {integer:integer} descriptors the program gets, by the number it sees them as, 0 to 255: each a descriptor of this process. Every other descriptor above 2 is closed in the program, and stays marked so after a failure. Without `fds`, the program has all that is not marked. After a failure, each number names again what it did. Refused, EBUSY, where a number names a database file a connection of this process holds a lock on; ENOSYS in WebAssembly
  * ---@return false ok false, since the call returns only on failure
  * ---@return string error what went wrong
  * ---@return integer errno the error number

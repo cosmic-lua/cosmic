@@ -210,6 +210,7 @@ struct spawn_plan {
 /* The descriptors `execve` gives the next program, by the number it sees
  * them as, and what puts this process's own back if the exec fails. */
 struct exec_fds {
+  bool given; /* whether there is a table: every number above 2 that it leaves out is closed */
   int top; /* the highest number, or -1 if none is given */
   int source[CHILD_FD_MAX + 1]; /* this process's, or -1 */
   int pinned[CHILD_FD_MAX + 1]; /* a copy of it above `top` */
@@ -223,7 +224,8 @@ struct exec_fds {
  * anything is opened. */
 int cosmic_read_exec_fds (lua_State *L, int slot, struct exec_fds *fds);
 
-/* Has each number name what it is given. Returns 0, or an errno with
+/* Has each number name what it is given, and every other above 2 closed on
+ * exec, which a failure does not undo. Returns 0, or an errno with
  * every number put back. */
 int cosmic_place_exec_fds (struct exec_fds *fds);
 

@@ -30,9 +30,9 @@ local record Proc
     --- The program's whole environment, by name: it replaces this
     --- process's rather than adding to it. Nil inherits this process's.
     env: {string:string}
-    --- Descriptors the program gets, by the number it sees them as (0 to 255): each a descriptor of this process. For
-    --- any other number, the program has what this process has open and not closed on exec. WebAssembly has no such
-    --- exec: it fails with ENOSYS.
+    --- Descriptors the program gets, by the number it sees them as (0 to 255): each a descriptor of this process. Every
+    --- other descriptor above 2 is closed in the program. Without `fds`, it has all that this process has open and not
+    --- closed on exec. WebAssembly has no such exec: it fails with ENOSYS.
     fds?: {integer:integer}
   end
 
@@ -471,7 +471,18 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     end
     reach_text = text
   end
-  local _, _, errno = sys.execve(path, argv, environment, asked)
+  local fds: mut {integer:integer}? = nil
+  if asked ~= nil then
+    local given: mut {integer:integer} = {}
+    for number, fd in pairs(asked) do
+      given[number] = fd
+    end
+    for _, fd in ipairs(passed) do
+      given[fd] = fd
+    end
+    fds = given
+  end
+  local _, _, errno = sys.execve(path, argv, environment, fds)
   if reach_text ~= "" then local _ = confined("") end
   undo()
   return Failure.system(errno, named)
