@@ -1,0 +1,284 @@
+--- Internal: the files of a disk that another program serves ([`FileTree.Disk`]), for
+--- [`./internal/cosmic/volume_calls.tl`]. They do all that a volume's own files do
+--- ([`./internal/cosmic/volume_files.tl`]), but for locks, databases and watches. Nothing of a file is kept here: others
+--- change it too.
+--- TODO: have the server keep the locks of files and of SQLite, and tell of changes, before the programs of a machine use
+--- this in place of a volume.
+
+local FileTree = require("internal.cosmic.file_tree")
+local MountedFiles = require("internal.cosmic.mounted_files")
+local sys = require("cosmic.sys")
+
+local type Node = MountedFiles.Node
+local type Opening = MountedFiles.Opening
+
+--- How much of a program is read at once to start it.
+local CHUNK <const> = 1 << 20
+
+--- Its number is the same on each system that cosmic runs on.
+local EBUSY <const> = 16
+
+local function refused(errno: integer): string, integer
+  return sys.errno_message(errno), errno
+end
+
+--- An open file.
+local record Handle
+  --- Its path as it was opened, or as this process moved it since.
+  mut path: string
+  --- nil for the directory that this program starts in.
+  open?: FileTree.Open
+  reads: boolean
+  mut users: integer
+end
+
+local function node_of(path: string, look: FileTree.Look): Node
+  local modified = look.modified or 0
+  return {
+    id = look.id or 0, path = if look.nameless == true then nil else path end, kind = look.kind, mode = look.mode,
+    size = look.size, modified = modified, changed = look.changed or modified, target = look.target or "",
+  }
+end
+
+local class DiskFiles is MountedFiles.Files
+  --- The number every [`sys.Stat`] of a file here has as its device.
+  device: integer
+  disk: FileTree.Disk
+  --- The open files. Their numbers are below 0, and so differ from those of the files themselves.
+  handles: mut {integer: Handle}
+  mut last: integer
+
+  function find(self, path: string): (Node) | (nil, string, integer, boolean?)
+    local look, why, errno, in_dir = self.disk:look(path)
+    if look ~= nil then return node_of(path, look) end
+    -- Nothing has a path through a link. Who asks then follows it.
+    if errno == sys.ELOOP then return nil, sys.errno_message(sys.ENOENT), sys.ENOENT, nil end
+    return nil, why, errno, in_dir
+  end
+
+  function held(self, id: integer): (Node) | (nil, string, integer)
+    local handle = self.handles[id]
+    if handle == nil then return nil, refused(sys.ENOENT) end
+    local open = handle.open
+    if open == nil then
+      local found, find_why, find_errno = self:find(handle.path)
+      if found == nil then return nil, find_why, find_errno end
+      return found
+    end
+    local look, why, errno = open:look()
+    if look == nil then return nil, why, errno end
+    return node_of(handle.path, look)
+  end
+
+  function stat(self, node: Node): sys.Stat
+    local kind_bits = if node.kind == "dir" then 0x4000 elseif node.kind == "link" then 0xa000 else 0x8000 end
+    local modified, modified_ns = node.modified // 1000000000, node.modified % 1000000000
+    return {
+      size = node.size, mode = kind_bits | node.mode, kind = node.kind, mtime = modified, mtime_ns = modified_ns,
+      atime = modified, atime_ns = modified_ns, ctime = node.changed // 1000000000, ctime_ns = node.changed % 1000000000,
+      ino = node.id, dev = self.device, nlink = if node.path == nil then 0 else 1 end, uid = sys.geteuid(), gid = sys.getegid(),
+    }
+  end
+
+  function list(self, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
+    local found, why, errno = self.disk:list(path)
+    if found == nil then return nil, why, errno end
+    local names: mut {string: sys.Kind} = {}
+    for name, kind in pairs(found) do
+      names[name] = kind
+    end
+    return names
+  end
+
+  function make(self, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
+    if path == "/" then return nil, refused(sys.EEXIST) end
+    local done, why, errno: boolean, string?, integer? = true, nil, nil
+    if kind == "file" then
+      local open, open_why, open_errno = self.disk:create(path, { reads = true, writes = false, appends = false, empties = false }, mode, true)
+      if open == nil then return nil, open_why, open_errno end
+      local look, look_why, look_errno = open:look()
+      local _, _ = open:close(true)
+      if look == nil then return nil, look_why, look_errno end
+      return node_of(path, look)
+    elseif kind == "dir" then
+      done, why, errno = self.disk:make_directory(path, mode)
+    else
+      done, why, errno = self.disk:link(path, target or "")
+    end
+    if not done then return nil, why!, errno! end
+    local node, find_why, find_errno = self:find(path)
+    if node == nil then return nil, find_why, find_errno end
+    return node
+  end
+
+  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
+    return self:make(path, "file", mode)
+  end
+
+  --- Counts `open`, the file at `path`, as a new open file.
+  function hold(self, path: string, open: FileTree.Open?, reads: boolean): integer
+    self.last = self.last - 1
+    self.handles[self.last] = { path = path, open = open, reads = reads, users = 0 }
+    return self.last
+  end
+
+  function open(self, node: Node, how: Opening): (integer) | (nil, string, integer)
+    local id, why, errno = self:open_path(node.path or "/", how)
+    if id == nil then return nil, why, errno end
+    return id
+  end
+
+  function open_path(self, path: string, how: Opening, makes?: integer): (integer, boolean) | (nil, string, integer)
+    local open, why, errno: FileTree.Open?, string?, integer? = nil, nil, nil
+    if makes ~= nil and path == "/" then return nil, refused(sys.EISDIR) end
+    if makes ~= nil then
+      open, why, errno = self.disk:create(path, how, makes, false)
+    else
+      open, why, errno = self.disk:open(path, how)
+    end
+    if open == nil then return nil, why!, errno! end
+    return self:hold(path, open, how.reads), open.is_dir
+  end
+
+  function begin_in(self, path: string): integer
+    return self:hold(path, nil, false)
+  end
+
+  function settle(self, id: integer): (true) | (false, string, integer)
+    local handle = self.handles[id]
+    if handle == nil or handle.open == nil then return true end
+    return handle.open!:sync()
+  end
+
+  function count(self, id: integer, by: integer): (true) | (false, string, integer)
+    local handle = self.handles[id]
+    if handle == nil then return true end
+    handle.users = handle.users + by
+    if handle.users > 0 then return true end
+    self.handles[id] = nil
+    if handle.open == nil then return true end
+    return handle.open!:close(true)
+  end
+
+  --- The open file `id`, to read or change its bytes.
+  function opened(self, id: integer): (FileTree.Open) | (nil, string, integer)
+    local handle = self.handles[id]
+    if handle == nil or handle.open == nil then return nil, refused(sys.EBADF) end
+    return handle.open!
+  end
+
+  function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
+    local open, why, errno = self:opened(id)
+    if open == nil then return nil, why, errno end
+    return open:read(at, count)
+  end
+
+  function copy(self, node: Node, to: integer): (true) | (nil, string, integer)
+    local open, why, errno = self.disk:open(node.path or "/", { reads = true, writes = false, appends = false, empties = false })
+    if open == nil then return nil, why, errno end
+    local at = 0
+    while true do
+      local data, read_why, read_errno = open:read(at, CHUNK)
+      local written = 0
+      while data ~= nil and written < #data do
+        local count, write_why, write_errno = sys.write(to, data, written + 1)
+        if count == nil then
+          data, read_why, read_errno = nil, write_why, write_errno
+        else
+          written = written + count
+        end
+      end
+      if data == nil or data == "" then
+        local _, _ = open:close(true)
+        if data == nil then return nil, read_why!, read_errno! end
+        return true
+      end
+      at = at + #data
+    end
+  end
+
+  function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
+    local open, why, errno = self:opened(id)
+    if open == nil then return nil, why, errno end
+    local done, write_why, write_errno = open:write(at or 0, data)
+    if not done then return nil, write_why, write_errno end
+    if at == nil and self.handles[id]!.reads then
+      -- The next read goes on from the end. The write is done, even if a cancel ends this question.
+      local look, _, _ = open:look()
+      if look ~= nil then return look.size end
+    end
+    return (at or 0) + #data
+  end
+
+  function resize(self, id: integer, size: integer): (true) | (false, string, integer)
+    local open, why, errno = self:opened(id)
+    if open == nil then return false, why, errno end
+    return open:resize(size)
+  end
+
+  function marks(self, _: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
+  function unlink(self, path: string): (true) | (false, string, integer)
+    if path == "/" then return false, refused(sys.EISDIR) end
+    return self.disk:take_away(path, "file")
+  end
+
+  function rmdir(self, path: string): (true) | (false, string, integer)
+    if path == "/" then return false, refused(EBUSY) end
+    return self.disk:take_away(path, "dir")
+  end
+
+  function remove_tree(self, path: string): (true) | (false, string, integer)
+    if path == "/" then return false, refused(EBUSY) end
+    local done, why, errno = self.disk:take_away(path, "tree")
+    if done or errno == sys.ENOENT then return true end
+    return false, why, errno
+  end
+
+  --- Moves `from` to `to`. Who wants a `new` name has looked if one is there.
+  --- TODO: have the server refuse a name that another program takes meanwhile: 9P2000.L's Trenameat has no flag for it.
+  function rename(self, from: string, to: string, _: boolean): (true) | (false, string, integer)
+    if from == "/" or to == "/" then return false, refused(EBUSY) end
+    local done, why, errno = self.disk:rename(from, to)
+    if not done then return false, why, errno end
+    for _, handle in pairs(self.handles) do
+      if handle.path == from or handle.path:sub(1, #from + 1) == from .. "/" then
+        handle.path = to .. handle.path:sub(#from + 1)
+      end
+    end
+    return true
+  end
+
+  function set(self, id: integer, mode: integer?, modified: integer?, path?: string): (true) | (false, string, integer)
+    if path ~= nil then return self.disk:set(path, mode, modified) end
+    local open, why, errno = self:opened(id)
+    if open == nil then return false, why, errno end
+    if open.set == nil then return false, refused(sys.EPERM) end
+    return open:set(mode, modified)
+  end
+
+  function lock(self, _: integer, _: MountedFiles.Holder, _: string): boolean
+    return false
+  end
+
+  function lock_database(self, _: integer, _: integer, _: integer): boolean
+    return false
+  end
+end
+
+local record disk_files
+end
+
+--- Returns the files of `disk`, which the text `served` names for another process.
+function disk_files.new(disk: FileTree.Disk, served: string): MountedFiles.Files
+  local made: DiskFiles = {
+    disk = disk, served = served, here = false, takes_locks = false, device = (3 << 60) | FileTree.number_of(served), locks = nil,
+    log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = nil, database_locks = {},
+    handles = {}, last = 0,
+  }
+  return made
+end
+
+return disk_files

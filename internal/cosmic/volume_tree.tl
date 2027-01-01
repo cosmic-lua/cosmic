@@ -1,0 +1,181 @@
+--- Internal: the files of a [`cosmic.volume`] as a tree that [`./internal/cosmic/ninep_server.tl`] serves. The process that
+--- serves them is the only one that reads and writes the database: the others ask it.
+
+local FileTree = require("internal.cosmic.file_tree")
+local Mounts = require("internal.cosmic.mounts")
+local sys = require("cosmic.sys")
+local type volume_files = require("internal.cosmic.volume_files")
+
+local type Node = volume_files.Node
+local type VolumeFiles = volume_files.VolumeFiles
+
+local function refused(errno: integer): string, integer
+  return sys.errno_message(errno), errno
+end
+
+local function look_of(node: Node): FileTree.Look
+  return {
+    kind = if node.kind == "dir" then "dir" elseif node.kind == "link" then "link" else "file" end,
+    mode = node.mode, size = node.size, steady = false, modified = node.modified, changed = node.changed, id = node.id,
+    target = node.target, nameless = node.path == nil, on_disk = true,
+  }
+end
+
+--- An open file or directory, which stays the same one if it gets another name or loses it.
+local class Opened is FileTree.Open
+  is_dir: boolean
+  files: VolumeFiles
+  id: integer
+  how: FileTree.How
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    local node, why, errno = self.files:held(self.id)
+    if node == nil then return nil, why, errno end
+    return look_of(node)
+  end
+
+  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
+    if self.is_dir then return nil, refused(sys.EISDIR) end
+    return self.files:read(self.id, at, count)
+  end
+
+  function write(self, at: integer, data: string): (true) | (false, string, integer)
+    local ends, why, errno = self.files:write(self.id, if self.how.appends then nil else at end, data)
+    if ends == nil then return false, why, errno end
+    return true
+  end
+
+  function resize(self, size: integer): (true) | (false, string, integer)
+    if not self.how.writes then return false, refused(sys.EINVAL) end
+    return self.files:resize(self.id, size)
+  end
+
+  --- Has the disk keep all that was written. The database's log holds it.
+  function sync(self): (true) | (false, string, integer)
+    local log = self.files.log
+    if log == nil then return true end
+    local fd, why, errno = sys.open(Mounts.first(log), sys.O_RDONLY)
+    if fd == nil then return false, why, errno end
+    local done, sync_why, sync_errno = sys.fsync(fd)
+    local _, _ = sys.close(fd)
+    if not done then return false, sync_why, sync_errno end
+    return true
+  end
+
+  function close(self, _: boolean): (true) | (false, string, integer)
+    return self.files:count(self.id, -1)
+  end
+
+  function set(self, mode: integer?, modified: integer?): (true) | (false, string, integer)
+    return self.files:set(self.id, mode, modified)
+  end
+end
+
+local class VolumeTree is FileTree.Disk
+  files: VolumeFiles
+  --- The tree itself.
+  mut disk?: FileTree.Disk
+
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
+    local node, why, errno, in_dir = self.files:find(path)
+    if node == nil then return nil, why, errno, in_dir end
+    return look_of(node)
+  end
+
+  function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
+    local found, why, errno = self.files:list(path)
+    if found == nil then return nil, why, errno end
+    local names: mut {string: FileTree.Kind} = {}
+    for name, kind in pairs(found) do
+      names[name] = if kind == "dir" then "dir" elseif kind == "link" then "link" else "file" end
+    end
+    return names
+  end
+
+  --- Opens `node`, which was found or made just now.
+  function begin(self, node: Node, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
+    if node.kind == "link" then return nil, refused(sys.ELOOP) end
+    if node.kind == "dir" and how.writes then return nil, refused(sys.EISDIR) end
+    local id, why, errno = self.files:open(node, { ...how, empties = how.empties and how.writes })
+    if id == nil then return nil, why, errno end
+    local counted, count_why, count_errno = self.files:count(id, 1)
+    if not counted then return nil, count_why, count_errno end
+    local opened: Opened = { is_dir = node.kind == "dir", files = self.files, id = id, how = how }
+    return opened
+  end
+
+  function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
+    local node, why, errno = self.files:find(path)
+    if node == nil then return nil, why, errno end
+    return self:begin(node, how)
+  end
+
+  function create(self, path: string, how: FileTree.How, mode: integer, new: boolean): (FileTree.Open) | (nil, string, integer)
+    while true do
+      local node, why, errno = self.files:find(path)
+      if node ~= nil then
+        if new then return nil, refused(sys.EEXIST) end
+        if node.kind == "dir" then return nil, refused(sys.EISDIR) end
+        return self:begin(node, how)
+      elseif errno ~= sys.ENOENT then
+        return nil, why, errno
+      end
+      local made, make_why, make_errno = self.files:make(path, "file", mode)
+      if made ~= nil then return self:begin(made, how) end
+      -- Another task made it meanwhile.
+      if make_errno ~= sys.EEXIST then return nil, make_why, make_errno end
+    end
+  end
+
+  function make_directory(self, path: string, mode: integer): (true) | (false, string, integer)
+    local made, why, errno = self.files:make(path, "dir", mode)
+    if made == nil then return false, why, errno end
+    return true
+  end
+
+  function make(self, path: string): (true) | (false, string, integer)
+    return self:make_directory(path, 0x1ed)
+  end
+
+  function link(self, path: string, target: string): (true) | (false, string, integer)
+    if target == "" then return false, refused(sys.ENOENT) end
+    if target:find("\0", 1, true) ~= nil then return false, refused(sys.EINVAL) end
+    local made, why, errno = self.files:make(path, "link", 0x1ff, target)
+    if made == nil then return false, why, errno end
+    return true
+  end
+
+  function take_away(self, path: string, what: FileTree.Removal): (true) | (false, string, integer)
+    if what == "tree" then return self.files:remove_tree(path) end
+    if what == "dir" then return self.files:rmdir(path) end
+    return self.files:unlink(path)
+  end
+
+  function remove(self, path: string): (true) | (false, string, integer)
+    local node, why, errno = self.files:find(path)
+    if node == nil then return false, why, errno end
+    return self:take_away(path, if node.kind == "dir" then "dir" else "file" end)
+  end
+
+  function rename(self, from: string, to: string): (true) | (false, string, integer)
+    return self.files:rename(from, to, false)
+  end
+
+  function set(self, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
+    local node, why, errno = self.files:find(path)
+    if node == nil then return false, why, errno end
+    return self.files:set(node.id, mode, modified)
+  end
+end
+
+local record volume_tree
+end
+
+--- Returns the tree of `files`.
+function volume_tree.new(files: VolumeFiles): FileTree.Disk
+  local made: VolumeTree = { files = files, disk = nil }
+  made.disk = made
+  return made
+end
+
+return volume_tree

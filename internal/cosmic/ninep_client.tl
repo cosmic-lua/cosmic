@@ -458,12 +458,16 @@ end
 
 local function look_of(attr: Message): FileTree.Look
   local mode = attr:int(5)
+  local kind = mode & ninep.S_IFMT
   return {
-    kind = if (mode & 0xf000) == ninep.S_IFDIR then "dir" else "file" end,
+    kind = if kind == ninep.S_IFDIR then "dir" elseif kind == ninep.S_IFLNK then "link" else "file" end,
     mode = mode & 0xfff,
     size = attr:int(10),
     steady = attr:int(3) ~= 0,
     modified = attr:int(15) * 1000000000 + attr:int(16),
+    changed = attr:int(17) * 1000000000 + attr:int(18),
+    id = attr:int(4),
+    nameless = attr:int(8) == 0,
   }
 end
 
@@ -472,11 +476,22 @@ local function is_steady(attr: Message): boolean
   return attr:int(21) == ninep.STEADY
 end
 
+--- Returns a Tsetattr of what is given: the permission bits, and when the file changed last.
+local function sets(tag: integer, fid: integer, mode: integer?, modified: integer?): string
+  local what = (if mode ~= nil then ninep.SET_MODE else 0 end) |
+    (if modified ~= nil then ninep.SET_MTIME | ninep.SET_MTIME_GIVEN else 0 end)
+  local at = modified or 0
+  return ninep.encode(ninep.Tsetattr, tag, { fid, what, mode or 0, 0, 0, 0, 0, 0, at // 1000000000, at % 1000000000 })
+end
+
 --- An open file of a session.
 local class Remote is FileTree.Open
   is_dir: boolean
   --- Whether it changes only by who has it open ([`FileTree.Look`]).
   steady: boolean
+  --- Whether it is of a disk. Then others change it too, so that nothing of it is kept here, and each write is done once it is
+  --- answered.
+  on_disk: boolean
   session: Session
   fid: integer
   mut known?: FileTree.Look
@@ -527,6 +542,7 @@ local class Remote is FileTree.Open
       self.upto = at + #got
       return got
     end
+    if self.on_disk then return self:parts(at, count) end
     if not self.steady then
       -- It gives what it has, and a read for more could wait.
       local reply, why, errno = self:ask(function(tag: integer): string
@@ -549,7 +565,7 @@ local class Remote is FileTree.Open
     return data:sub(1, count)
   end
 
-  --- Returns `count` bytes of a steady file from `at` on, or those before the first that cannot be read.
+  --- Returns `count` bytes of a file whose reads never wait from `at` on, or those before the first that cannot be read.
   function parts(self, at: integer, count: integer): (string) | (nil, string, integer)
     local most = self.session.msize - ninep.HEAD
     local parts: mut {string} = {}
@@ -682,6 +698,10 @@ local class Remote is FileTree.Open
     end)
   end
 
+  function set(self, mode: integer?, modified: integer?): (true) | (false, string, integer)
+    return self:change(function(tag: integer): string return sets(tag, self.fid, mode, modified) end)
+  end
+
   function sync(self): (true) | (false, string, integer)
     local handed, hand_why, hand_errno = self:hand_over()
     if not handed then return false, hand_why, hand_errno end
@@ -698,7 +718,7 @@ local class Remote is FileTree.Open
     if not whole and #self.kept > 0 then
       self.kept, self.kept_size, self.wrote = {}, 0, true
     end
-    if not self.wrote and #self.kept == 0 then
+    if self.on_disk or (not self.wrote and #self.kept == 0) then
       local known = self.known
       if known ~= nil and known.steady then
         self.session:clunk_later(self.fid, true)
@@ -737,17 +757,29 @@ local class Remote is FileTree.Open
   end
 end
 
+local function asks(tag: integer, fid: integer): string
+  return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
+end
+
+--- Returns Linux's flags for `how`.
+local function flags_of(how: FileTree.How): integer
+  return (if not how.writes then 0 elseif how.reads then ninep.O_RDWR else ninep.O_WRONLY end) |
+    (if how.appends then ninep.O_APPEND else 0 end) | (if how.empties then ninep.O_TRUNC else 0 end)
+end
+
 local function ahead_of(session: Session): integer
   return math.min(AHEAD, session.msize - ninep.HEAD)
 end
 
-local class Client is FileTree.Tree
+local class Client is FileTree.Disk
   --- A `tcp://`, `ws://` or `wss://` URL, if it is a string.
   address: Net.Address | string
   --- The process that serves; 0 for one that is not known.
   server: integer
   --- The path there that is the root here; "" for the whole.
   part: string
+  --- Whether the server is one of cosmic's that serves a disk.
+  on_disk: boolean
   mut session?: Session
   --- One task makes the connection that others then use too.
   making: Poll.Flight
@@ -866,13 +898,17 @@ local class Client is FileTree.Tree
     -- directory by now.
     local in_dir: boolean? = if session.root_is_dir then true else nil end
     local lacks = 0
+    local through_link = false
     for i, names in ipairs(walks) do
       local reply = slots[i]!.reply
       if not whole then
         lacks = lacks + #names
       elseif reply ~= nil and reply.type == ninep.Rwalk then
         local qid = reply.qids[#reply.qids]
-        if qid ~= nil then in_dir = (qid.type & ninep.QTDIR) ~= 0 end
+        if qid ~= nil then
+          in_dir = (qid.type & ninep.QTDIR) ~= 0
+          through_link = (qid.type & ninep.QTSYMLINK) ~= 0
+        end
         lacks = #names - #reply.qids
         whole = lacks == 0
       end
@@ -893,6 +929,10 @@ local class Client is FileTree.Tree
       session:free_fid(fid)
     end
     settled = true
+    -- Who asked follows the link, which the server does not.
+    if through_link and (not whole or errno == sys.ENOTDIR) then
+      return nil, sys.errno_message(sys.ELOOP), sys.ELOOP, nil
+    end
     if not whole then
       local absent, absent_errno = refused(if in_dir == false then sys.ENOTDIR else sys.ENOENT end)
       return nil, absent, absent_errno, if in_dir == nil then nil else in_dir and lacks == 1 end
@@ -921,8 +961,17 @@ local class Client is FileTree.Tree
       return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
     end)
     if replies == nil then return nil, session, fid, in_dir end
+    local look = look_of(replies[1]!)
+    if look.kind == "link" then
+      local read, why, errno = session:all(session:send(function(tag: integer): string
+        return ninep.encode(ninep.Treadlink, tag, { fid })
+      end))
+      session:clunk_later(fid, true)
+      if read == nil then return nil, why, errno, nil end
+      return { ...look, target = read:str(1) }
+    end
     session:clunk_later(fid, true)
-    return look_of(replies[1]!)
+    return look
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
@@ -944,7 +993,7 @@ local class Client is FileTree.Tree
       if entries == nil or #entries == 0 then break end
       for _, entry in ipairs(entries) do
         if entry.name ~= "." and entry.name ~= ".." then
-          names[entry.name] = if entry.type == ninep.DT_DIR then "dir" else "file" end
+          names[entry.name] = if entry.type == ninep.DT_DIR then "dir" elseif entry.type == ninep.DT_LNK then "link" else "file" end
         end
         offset = entry.offset
       end
@@ -981,16 +1030,48 @@ local class Client is FileTree.Tree
     return false, why, errno
   end
 
-  function make(self, path: string): (true) | (false, string, integer)
+  function make_directory(self, path: string, mode: integer): (true) | (false, string, integer)
     return self:change(path, function(tag: integer, fid: integer, name: string): string
-      return ninep.encode(ninep.Tmkdir, tag, { fid, name, 0x1ed, sys.getegid() })
+      return ninep.encode(ninep.Tmkdir, tag, { fid, name, mode, sys.getegid() })
+    end)
+  end
+
+  function make(self, path: string): (true) | (false, string, integer)
+    return self:make_directory(path, 0x1ed)
+  end
+
+  function link(self, path: string, target: string): (true) | (false, string, integer)
+    return self:change(path, function(tag: integer, fid: integer, name: string): string
+      return ninep.encode(ninep.Tsymlink, tag, { fid, name, target, sys.getegid() })
+    end)
+  end
+
+  function take_away(self, path: string, what: FileTree.Removal): (true) | (false, string, integer)
+    local flags = if what == "dir" then ninep.REMOVE_DIR elseif what == "tree" then ninep.REMOVE_TREE else 0 end
+    return self:change(path, function(tag: integer, fid: integer, name: string): string
+      return ninep.encode(ninep.Tunlinkat, tag, { fid, name, flags })
     end)
   end
 
   function remove(self, path: string): (true) | (false, string, integer)
-    return self:change(path, function(tag: integer, fid: integer, name: string): string
-      return ninep.encode(ninep.Tunlinkat, tag, { fid, name, 0 })
+    return self:take_away(path, "file")
+  end
+
+  function set(self, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
+    local done, why, errno = false, "", 0
+    wholly(function()
+      local replies, session, fid = self:walked(path, false, function(tag: integer, fid: integer): string
+        return sets(tag, fid, mode, modified)
+      end)
+      if replies == nil then
+        why, errno = session, fid
+        return
+      end
+      session:clunk_later(fid, true)
+      done = true
     end)
+    if done then return true end
+    return false, why, errno
   end
 
   function rename(self, from: string, to: string): (true) | (false, string, integer)
@@ -1018,23 +1099,11 @@ local class Client is FileTree.Tree
     return false, why, errno
   end
 
-  function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
-    local flags = (if not how.writes then 0 elseif how.reads then ninep.O_RDWR else ninep.O_WRONLY end) |
-      (if how.appends then ninep.O_APPEND else 0 end) | (if how.empties then ninep.O_TRUNC else 0 end)
-    local function opens(tag: integer, fid: integer): string
-      return ninep.encode(ninep.Tlopen, tag, { fid, flags })
-    end
-    local function asks(tag: integer, fid: integer): string
-      return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
-    end
-    local only_reads = how.reads and not how.writes
-    -- The server may have done an open to write before the connection ended, so that one is not sent again.
-    local replies, session, fid = self:walked_again(path, not how.writes, only_reads, opens, asks)
-    if replies == nil then return nil, session, fid end
-    local opened, attr, beginning = replies[1]!, replies[2]!, replies[3]
+  --- Returns what the server opened, by its reply to the open and to a Tgetattr after that.
+  function opened(self, session: Session, fid: integer, how: FileTree.How, opened: Message, attr: Message, beginning?: Message): FileTree.Open
     local steady = opened:int(2) ~= 0
     local open: Remote = {
-      steady = steady,
+      steady = steady, on_disk = self.on_disk,
       is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, known = look_of(attr),
       ahead = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,
@@ -1043,6 +1112,44 @@ local class Client is FileTree.Tree
     }
     return open
   end
+
+  function create(self, path: string, how: FileTree.How, mode: integer, new: boolean): (FileTree.Open) | (nil, string, integer)
+    local parent, name = FileTree.parent_of(path), FileTree.name_of(path)
+    local open: FileTree.Open? = nil
+    local why, errno = "", 0
+    wholly(function()
+      local replies, session, fid = self:walked(parent, false, function(tag: integer, fid: integer): string
+        return ninep.encode(ninep.Tlcreate, tag, { fid, name, flags_of(how) | (if new then ninep.O_EXCL else 0 end), mode, sys.getegid() })
+      end, asks)
+      if replies == nil then
+        why, errno = session, fid
+      else
+        open = self:opened(session, fid, how, replies[1]!, replies[2]!)
+      end
+    end)
+    local made = open
+    if made ~= nil then return made end
+    return nil, why, errno
+  end
+
+  function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
+    local flags = flags_of(how)
+    local function opens(tag: integer, fid: integer): string
+      return ninep.encode(ninep.Tlopen, tag, { fid, flags })
+    end
+    local only_reads = how.reads and not how.writes and not self.on_disk
+    -- The server may have done an open to write before the connection ended, so that one is not sent again.
+    local replies, session, fid = self:walked_again(path, not how.writes, only_reads, opens, asks)
+    if replies == nil then return nil, session, fid end
+    return self:opened(session, fid, how, replies[1]!, replies[2]!, replies[3])
+  end
+end
+
+local function client(address: Net.Address | string, server: integer, part: string, on_disk: boolean): Client
+  return {
+    address = address, server = server, part = part, on_disk = on_disk, session = nil,
+    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil,
+  }
 end
 
 local record ninep_client
@@ -1056,11 +1163,12 @@ ninep_client.wholly = wholly
 --- Returns the tree that the process `server` serves at `address`, 0 for one that is not known. `part` is the path there
 --- that is the root here, "" for the whole. Nothing is asked before the first call.
 function ninep_client.new(address: Net.Address | string, server: integer, part?: string): FileTree.Tree
-  local made: Client = {
-    address = address, server = server, part = part or "", session = nil,
-    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"),
-  }
-  return made
+  return client(address, server, part or "", false)
+end
+
+--- As [`ninep_client.new`], for a disk, which one of cosmic's programs serves.
+function ninep_client.disk(address: Net.Address | string, server: integer, part?: string): FileTree.Disk
+  return client(address, server, part or "", true)
 end
 
 return ninep_client

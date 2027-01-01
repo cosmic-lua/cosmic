@@ -2,10 +2,20 @@
 --- numbers included, that it gets in a directory of the system. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- (cosmic/fuzz.tl).
 
+local type FileTree = require("internal.cosmic.file_tree")
 local Fuzz = require("cosmic.fuzz")
+local Net = require("cosmic.net")
+local ninep_server = require("internal.cosmic.ninep_server")
+local Poll = require("cosmic.poll")
+local served_files = require("internal.cosmic.served_files")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_tree = require("internal.cosmic.volume_tree")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 --- The names files are made under. Few, so that calls meet each other's files.
 local NAMES <const> = { "a", "b", "c" }
@@ -287,29 +297,80 @@ end
 --- Which directory a run is in, so that none meets another's files.
 local runs = 0
 
+--- Runs `input` in a directory of the system and in one that `mount` mounts, and compares what they say.
+local function compare(base: string, input: string, mount: function(mounted: string): (function())): boolean, string
+  runs = runs + 1
+  local real, mounted = ("%s/disk-%06d"):format(base, runs), ("%s/tree-%06d"):format(base, runs)
+  assert(sys.mkdir(real, 0x1ed))
+  local on_disk = run(real, input)
+  assert(sys.chdir(base))
+  assert(sys.remove_tree(real))
+  local unmount = mount(mounted)
+  local in_volume = run(mounted, input)
+  assert(sys.chdir(base))
+  unmount()
+  for i, line in ipairs(on_disk) do
+    if line:find("-> done", 1, true) ~= nil then Fuzz.label("changed something") end
+    if in_volume[i] ~= line then
+      return false, ("disk:   %s\nvolume: %s"):format(line, in_volume[i] or "nothing")
+    end
+  end
+  return #on_disk == #in_volume, "only in the volume: " .. (in_volume[#on_disk + 1] or "")
+end
+
 local function fuzz_a_volume_answers_as_a_disk_does(tmp: string): Fuzz.Target
   local base = assert(sys.realpath(tmp))
   return Fuzz.target({
     name = "volume as a disk",
     gen = gen,
     check = function(input: string): boolean, string
-      runs = runs + 1
-      local real, mounted = ("%s/disk-%06d"):format(base, runs), ("%s/tree-%06d"):format(base, runs)
-      assert(sys.mkdir(real, 0x1ed))
-      local on_disk = run(real, input)
-      assert(sys.chdir(base))
-      assert(sys.remove_tree(real))
-      local volume <close> = assert(Volume.memory())
-      assert(volume:mount(mounted))
-      local in_volume = run(mounted, input)
-      assert(sys.chdir(base))
-      for i, line in ipairs(on_disk) do
-        if line:find("-> done", 1, true) ~= nil then Fuzz.label("changed something") end
-        if in_volume[i] ~= line then
-          return false, ("disk:   %s\nvolume: %s"):format(line, in_volume[i] or "nothing")
-        end
-      end
-      return #on_disk == #in_volume, "only in the volume: " .. (in_volume[#on_disk + 1] or "")
+      return compare(base, input, function(mounted: string): (function())
+        local volume = assert(Volume.memory())
+        assert(volume:mount(mounted))
+        return function() assert(volume:close()) end
+      end)
+    end,
+    requires = { "changed something" },
+  })
+end
+
+--- The same for a program that has the volume from another one, over 9P.
+local function fuzz_a_served_volume_answers_as_a_disk_does(tmp: string): Fuzz.Target
+  local base = assert(sys.realpath(tmp))
+  return Fuzz.target({
+    name = "served volume as a disk",
+    gen = gen,
+    check = function(input: string): boolean, string
+      local same, why = false, ""
+      Poll.run(function()
+        same, why = compare(base, input, function(mounted: string): (function())
+          local volume = assert(Volume.memory())
+          -- The sandbox of a test that draws inputs has no socket with a path, which volume_server.tl listens at.
+          local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+          local tree = volume_tree.new(volume.files)
+          local function tree_of(_: string): FileTree.Tree return tree end
+          local served = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf
+            return tree_of
+          end, listener, { on_error = error })
+          -- As a program that this one starts has it.
+          local away = served_files.at(served_files.of_disk(listener.address, 0))
+          assert(volume_calls.mount(away, mounted))
+          return function()
+            local tasks: mut {Poll.Task} = {}
+            volume_calls.close(away)
+            assert(volume_calls.unmount(away))
+            for task in pairs(served.tasks) do
+              tasks[#tasks + 1] = task
+            end
+            served:close()
+            for _, task in ipairs(tasks) do
+              local _, _ = task:join()
+            end
+            assert(volume:close())
+          end
+        end)
+      end)
+      return same, why
     end,
     requires = { "changed something" },
   })

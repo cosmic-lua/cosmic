@@ -22,11 +22,23 @@ local record Look
   grows?: boolean
   --- When it changed last, in nanoseconds since 1970; nil for now.
   modified?: integer
+  --- When its name, mode or bytes changed last, in the same unit; nil where that is `modified`.
+  changed?: integer
+  --- A number that no other file of the tree has; nil for one that its path stands for.
+  id?: integer
+  --- What a link leads to.
+  target?: string
+  --- Whether an open file has lost its name. false if nil.
+  nameless?: boolean
+  --- Whether a read never waits and gives all that is there, as on a disk, though others can change the file at any time.
+  --- false if nil.
+  on_disk?: boolean
 end
 
 local enum Kind
   "dir"
   "file"
+  "link"
 end
 
 --- How a file is opened.
@@ -50,6 +62,8 @@ local interface Open
   sync: function(Open): (true) | (false, string, integer)
   --- Closes the file. What was written and not taken yet is lost unless `keeps`.
   close: function(Open, keeps: boolean): (true) | (false, string, integer)
+  --- Sets what is given: the permission bits, and when it changed last. nil where neither can be set.
+  set?: function(Open, mode: integer?, modified: integer?): (true) | (false, string, integer)
 end
 
 local interface Tree
@@ -64,6 +78,27 @@ local interface Tree
   remove: function(Tree, path: string): (true) | (false, string, integer)
   --- Gives what is at `from` the path `to`. EXDEV where no file moves to that directory.
   rename: function(Tree, from: string, to: string): (true) | (false, string, integer)
+  --- The same tree with all that a disk does; nil for one that is no disk.
+  mut disk?: Disk
+end
+
+--- What a remove takes away: a file or a link, an empty directory, or whatever is there with all in it.
+local enum Removal
+  "file"
+  "dir"
+  "tree"
+end
+
+--- The files of a disk. A link is given as it is: no call here follows one, and nothing is at a path through one.
+local interface Disk is Tree
+  --- Opens the file at `path` as `how` says. If nothing is there, makes it with the permission bits `mode`. If `new`,
+  --- refuses a file that is there.
+  create: function(Disk, path: string, how: How, mode: integer, new: boolean): (Open) | (nil, string, integer)
+  make_directory: function(Disk, path: string, mode: integer): (true) | (false, string, integer)
+  link: function(Disk, path: string, target: string): (true) | (false, string, integer)
+  take_away: function(Disk, path: string, what: Removal): (true) | (false, string, integer)
+  --- As [`Open.set`], for what is at `path`.
+  set: function(Disk, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
 end
 
 --- Its number on each system.
@@ -165,11 +200,13 @@ local record FileTree
   type How = How
   type Open = Open
   type Tree = Tree
+  type Disk = Disk
+  type Removal = Removal
 end
 
 --- An open directory, of which `look` is known.
 function FileTree.directory(look: Look): Open
-  local open: OpenDirectory = { is_dir = true, its_look = look }
+  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil }
   return open
 end
 
