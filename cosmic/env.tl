@@ -23,6 +23,8 @@ local record Env
     --- The process id of a replaced listening `cosmic lsp` whose place the successor takes, and the files that
     --- triggered the replacement.
     "COSMIC_LSP_LISTENER"
+    --- The folder with the sockets of the services that the programs of a `cosmic machine` have, which the machine sets.
+    "COSMIC_SERVICES"
     --- "0" turns the build's caches off.
     "COSMIC_BUILD_CACHE"
     --- Moves the build directory.

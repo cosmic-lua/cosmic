@@ -180,12 +180,16 @@ local class Offered
   --- What gives the disk to the programs, and its snapshots.
   mut disk_served?: volume_server.Served
   mut dump?: Dump.Open
-  --- The folder with the sockets of the services of this computer.
+  --- The folder with the sockets of the services that the machine has.
   sockets?: string
+  --- Whether that folder is its own, and not that of the computer or of the machine that it is in.
+  named: boolean
   --- The database of the person's keys.
   keys_at?: string
   --- The key of that database if the client gave both; nil for the keys of this computer.
   keys_key?: string
+  --- Whether the machine has none of the person's keys.
+  keyless: boolean
   --- The person's keys, once they are open.
   mut keys?: Factotum.Keys
   --- The services that this computer offers on its tailnet.
@@ -280,9 +284,18 @@ local class Offered
     end)
     local sockets = self.sockets
     if sockets ~= nil then
-      self:put("/n", function(): (Directory.Served) | (nil, Failure)
+      local function services(): (Directory.Served) | (nil, Failure)
         return Directory.mount_services("/n", sockets)
-      end)
+      end
+      if self.named then
+        -- Also in a machine, whose folder has other services. It fails if there is none.
+        local _, _ = Directory.unmount("/n")
+        local served, why = services()
+        if served == nil then return nil, Failure.within(why, "/n") end
+        self.served[#self.served + 1] = served
+      else
+        self:put("/n", services)
+      end
     end
     if disk ~= nil then
       local shown, why = self:shows_past()
@@ -293,7 +306,7 @@ local class Offered
     self:put(UNIX, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(UNIX, Unix.open())
     end)
-    if self.keys_key == nil then
+    if self.keys_key == nil and not self.keyless then
       self:put(FACTOTUM, function(): (Directory.Served) | (nil, Failure)
         return self:opens_keys()
       end)
@@ -355,6 +368,10 @@ local function run(read: verb_spec.Read): integer
   if keys_file ~= nil and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the page of --page has keys of its own: give it no --keys")
   end
+  local keyless = read.line.set["--no-keys"] == true
+  if keyless and keys_file ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--no-keys and --keys do not go together: give one")
+  end
   if #program > 0 and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
   end
@@ -374,6 +391,10 @@ local function run(read: verb_spec.Read): integer
     if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
     return bytes
   end
+  if keyless and Fs.stat(FACTOTUM) ~= nil then
+    -- The proxy of that one is in the environment, with what the person has set there.
+    return undone(Failure.new("--no-keys: this program is in a machine that has the keys at " .. FACTOTUM .. ". Start that one with --no-keys"))
+  end
   if keys_file ~= nil and file == nil then
     local key: string? = nil
     if encrypted then
@@ -389,20 +410,26 @@ local function run(read: verb_spec.Read): integer
   if port == nil and #wanted_services > 0 then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--service is for a page: give --page too")
   end
+  local name = read.line.values["--name"]
+  local sockets: string? = nil
+  do
+    -- Before the home changes to that of the disk, and before a service for a page is looked for.
+    local folder, nowhere = Service.sockets(name)
+    if folder ~= nil then
+      if name ~= nil or Fs.stat("/n") == nil then sockets = folder end
+      -- A program that serves files listens where the machine looks, also if its home is on the disk.
+      if not Wasm.here then assert(sys.setenv("COSMIC_SERVICES", folder)) end
+    elseif name ~= nil then
+      return undone(nowhere)
+    elseif Fs.stat("/n") == nil then
+      lacks("/n", nowhere)
+    end
+  end
   local services, unshared = shared(wanted_services)
   if services == nil then return undone(unshared) end
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
-  local sockets: string? = nil
-  if Fs.stat("/n") == nil then
-    -- Before the home changes to that of the disk.
-    local folder, nowhere = Service.sockets()
-    if folder == nil then
-      bare.err("cosmic: machine: no /n: " .. bare.escape(nowhere.message, { strict_utf8 = true }))
-    end
-    sockets = folder
-  end
   local disk_key, keys_key, keys_at: string?, string?, string?
   if encrypted then
     local key, unread = given_key("the disk")
@@ -420,7 +447,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
+  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, keyless = keyless, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
   if file ~= nil then
     local home, homeless = live_in(file, disk_key)
     if home == nil then return undone(homeless) end

@@ -241,6 +241,31 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
   end)
 end
 
+--- With `--no-keys`, a request keeps the name of a key that the person has, and no file or variable leads to the keys.
+local function test_a_machine_with_none_of_the_keys(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local keys = assert(Factotum.open((env["HOME"] or "") .. "/.config/cosmic/keys.db"))
+    assert(keys:add("api.a.test", KEY))
+    assert(keys:close())
+    local function run(input: string, words: {string}): Child.Result
+      local started = Test.cosmic({ "machine", table.unpack(words) },
+        { cwd = tmp, stdin = "stream", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
+      local child <close> = assert(Child.start(started.argv, started.options))
+      assert(assert(child.stdin_stream):write(input))
+      return assert(child:wait())
+    end
+    local script = ("cosmic %s/get.tl https://api.a.test/ Authorization 'Bearer key:api.a.test'; ls /mnt/factotum /n/factotum 2>/dev/null; echo $https_proxy >&2"):format(tmp)
+    local ran = run("", { "--no-keys", "disk.db", "sh", "-c", script })
+    assert(ran.stderr == "200 api.a.test Bearer key:api.a.test\n" .. env["https_proxy"]! .. "\n", ran.stderr)
+    assert(seen[#seen] == "Bearer key:api.a.test")
+    -- A machine in one that has the keys cannot be without them.
+    local inner = run("", { "disk.db", "machine", "--no-keys", "inner.db", "sh", "-c", "echo ran" })
+    assert(inner.code == 5 and inner.stderr!:find("Start that one with --no-keys", 1, true) ~= nil, inner.stderr)
+    assert(run("", { "--no-keys", "--keys", "keys.db", "disk.db" }).code == 2)
+  end)
+end
+
 --- A program signs the person in to GitHub, and sees the code alone. The names of both hosts stand for the token at both.
 local function test_a_sign_in_by_the_files_is_spent(tmp: string)
   unix_socket.skip_if_refused(tmp)

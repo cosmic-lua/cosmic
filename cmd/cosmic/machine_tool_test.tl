@@ -352,6 +352,58 @@ local function test_programs_commands_and_services_as_files(tmp: string)
   end)
 end
 
+--- Two machines with names run a service of one name at the same time, each with a disk. Each sees its own, and not that of this computer. A
+--- program outside has the files of both. A machine with no name sees those of this computer, and so does its service.
+local function test_two_machines_have_names_of_their_own(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Env.all()
+  env["HOME"], env["XDG_STATE_HOME"] = tmp .. "/home", nil
+  local srv = tmp .. "/home/.local/state/cosmic/srv"
+  assert(Fs.mkdirs(srv))
+  assert(Fs.write(tmp .. "/serve.tl", [[
+local Service = require("cosmic.service")
+local function main(args: {string}): integer
+  assert(Service.run(args[1]!, function(): Service.At
+    return Service.folder({ who = Service.file({ read = function(): string return args[2]! .. "\n" end }) })
+  end))
+  return 0
+end
+return main
+]]))
+  Poll.run(function()
+    local _ <close> = assert(Directory.listen(Net.unix(srv .. "/host.sock"),
+      Service.folder({ who = Service.file({ read = function(): string return "the computer\n" end }) })))
+    local function start(words: {string}): Client
+      local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, env = env, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+      local child = assert(Child.start(started.argv, started.options))
+      return { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
+    end
+    local function serves(client: Client, name: string, who: string): string
+      client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl", name, who } } })
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "until [ -e /n/" .. name .. " ]; do sleep 0.05; done; ls /n; cat /n/" .. name .. "/who" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      return client.said["sh:1"]!
+    end
+    local a <close> = start({ "--no-keys", "--name", "a", "a.db" })
+    local b <close> = start({ "--no-keys", "--name=b", "b.db" })
+    assert(serves(a, "notes", "a") == "dump\nnotes\na\n", a.said["sh:1"])
+    assert(serves(b, "notes", "b") == "dump\nnotes\nb\n", b.said["sh:1"])
+    for _, name in ipairs({ "a", "b" }) do
+      local _ <close> = assert(Directory.mount_services(tmp .. "/" .. name, srv .. "-" .. name))
+      assert(Fs.read(tmp .. "/" .. name .. "/notes/who") == name .. "\n")
+    end
+    local c <close> = start({ "--no-keys", "c.db" })
+    assert(serves(c, "notes", "c") == "dump\nhost\nnotes\nc\n", c.said["sh:1"])
+    -- A machine in a machine has a folder of its own too.
+    local d <close> = start({ "--no-keys", "--name", "d" })
+    d:ask({ id = "in", start = { words = { "sh", "-c", "sleep 30 | cosmic machine --no-keys --name e e.db sh -c 'ls /n; echo $COSMIC_SERVICES' 2>&1" } } })
+    d:until_said("in", 1, "dump\n" .. srv .. "-d-e\n")
+  end)
+  local wrong = Test.cosmic({ "machine", "--name", "a/b" }, { cwd = tmp, env = env, stdin = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local refused = assert(Child.run(wrong.argv, wrong.options))
+  assert(refused.code == 5 and refused.stderr!:find("not the name of a machine", 1, true) ~= nil, refused.stderr)
+end
+
 --- The first program is given by words. Its machine has only what is drawn on its output, and ends with its status.
 local function test_the_first_program_comes_by_words(tmp: string)
   unix_socket.skip_if_refused(tmp)

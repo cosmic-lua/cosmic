@@ -58,6 +58,7 @@
 
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
@@ -484,15 +485,35 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
   end })
 end
 
---- Returns the folder with the sockets of the services: `srv` in the folder `cosmic` of [`Fs.state_dir`], which is
---- `~/.local/state/cosmic`, and `/srv` in a web page or its app. Makes the folder. Returns nil and a Failure if it cannot be
---- made.
-function Service.sockets(): (string) | (nil, Failure)
+--- Returns the folder with the sockets of the services that this program has:
+---
+--- - `srv` in the folder `cosmic` of [`Fs.state_dir`], which is `~/.local/state/cosmic`;
+--- - in a `cosmic machine`, the folder of that machine, which `$COSMIC_SERVICES` names;
+--- - `/srv` in a web page or its app.
+---
+--- With `machine`, returns the folder of `cosmic machine --name MACHINE`, which is beside that one and ends in `-MACHINE`. So a
+--- program outside of the machine has its services too:
+---
+---     assert(Directory.mount_services("/n", assert(Service.sockets("lab"))))
+---
+--- Makes the folder. Returns nil and a Failure if it cannot be made, if `machine` cannot be in the name of a file, or if it is
+--- given in a web page or its app, where a machine has no name.
+function Service.sockets(machine?: string): (string) | (nil, Failure)
   local folder = "/srv"
   if not Wasm.here then
-    local state, why = Fs.state_dir("cosmic")
-    if state == nil then return nil, why end
-    folder = state .. "/srv"
+    folder = Env.read("COSMIC_SERVICES") or ""
+    if folder:sub(1, 1) ~= "/" then
+      local state, why = Fs.state_dir("cosmic")
+      if state == nil then return nil, why end
+      folder = state .. "/srv"
+    end
+  end
+  if machine ~= nil then
+    if Wasm.here then return nil, Failure.new("service: a machine in a web page has no name") end
+    if machine == "" or machine:find("[/\0]") ~= nil then
+      return nil, Failure.new("service: " .. string.format("%q", machine) .. " is not the name of a machine")
+    end
+    folder = folder .. "-" .. machine
   end
   local made, unmade = Fs.mkdirs(folder, 0x1c0)
   if made == nil then return nil, unmade end
