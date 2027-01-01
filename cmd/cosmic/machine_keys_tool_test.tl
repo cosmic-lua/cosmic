@@ -44,11 +44,9 @@ return function(args: {string}): integer
 end
 ]==]
 
---- Runs `body` with a machine, and what asks it: a function that sends requests and gives all that came until a program or a refusal ended. `seen` has the
---- credentials that the server got, and `stored` what the machine told to store. `answer` may answer a request to the server.
-local function with_machine(tmp: string, body: function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn}),
-                            answer?: function(req: Server.Request): Server.Reply?, made?: Certificate.Made, gh_token?: string)
-  local stored: mut {Machine.SignIn} = {}
+--- Runs `body` with the environment of a machine whose programs reach a server of the test at each host. `seen` has the
+--- credentials that the server got. `answer` may answer a request to the server.
+local function with_hosts(tmp: string, body: function(env: {string: string}, seen: {string}), answer?: function(req: Server.Request): Server.Reply?, made?: Certificate.Made, gh_token?: string)
   local seen: mut {string} = {}
   local troubles = assert(Server.serving({
     tls = if made ~= nil then Tls.certs(Tls.static({ made.pair })) else TlsFixture.certs() end,
@@ -67,31 +65,40 @@ local function with_machine(tmp: string, body: function(ask: function(...: Machi
     end, function(port: integer)
       assert(Fs.write(tmp .. "/get.tl", PROGRAM))
       assert(Fs.write(tmp .. "/ca.pem", if made ~= nil then made.authority else TlsFixture.read("ca.pem") end))
-      local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60),
-        env = { https_proxy = "http://127.0.0.1:" .. tostring(port), SSL_CERT_FILE = tmp .. "/ca.pem", XDG_CACHE_HOME = tmp .. "/cache", HOME = tmp .. "/home", no_proxy = "other.test", XDG_CONFIG_HOME = "", XDG_STATE_HOME = "", GITHUB_TOKEN = "", GH_TOKEN = gh_token or "" } })
-      local child <close> = assert(Child.start(started.argv, started.options))
-      local lines = Stream.lines(assert(child.stdout_stream), 1 << 24)
-      body(function(...: Machine.Request): string
-        for _, request in ipairs({ ... }) do
-          assert(assert(child.stdin_stream):write(assert(Json.encode_any(request)) .. "\n"))
-        end
-        local said = ""
-        while true do
-          local line, why = lines:next()
-          if line == nil then error(why) end
-          assert(line ~= false, "the machine ended")
-          local event = assert(Shape.decode_into(line, EVENT.spec))
-          if event.sign_in ~= nil then stored[#stored + 1] = event.sign_in! end
-          if event.output ~= nil then said = said .. assert(Codec.unbase64(event.output)) end
-          if event.error ~= nil then return "refused: " .. event.error end
-          if event.exit ~= nil then return said end
-        end
-      end, seen, stored)
-      assert(assert(child.stdin_stream):close())
-      assert(assert(child:wait()).code == 0)
+      body({ https_proxy = "http://127.0.0.1:" .. tostring(port), SSL_CERT_FILE = tmp .. "/ca.pem", XDG_CACHE_HOME = tmp .. "/cache", HOME = tmp .. "/home", no_proxy = "other.test", XDG_CONFIG_HOME = "", XDG_STATE_HOME = "", GITHUB_TOKEN = "", GH_TOKEN = gh_token or "" }, seen)
     end)
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- Runs `body` with a machine, and what asks it: a function that sends requests and gives all that came until a program or a refusal ended. `seen` has the
+--- credentials that the server got, and `stored` what the machine told to store. `answer` may answer a request to the server.
+local function with_machine(tmp: string, body: function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn}),
+                            answer?: function(req: Server.Request): Server.Reply?, made?: Certificate.Made, gh_token?: string)
+  local stored: mut {Machine.SignIn} = {}
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60), env = env })
+    local child <close> = assert(Child.start(started.argv, started.options))
+    local lines = Stream.lines(assert(child.stdout_stream), 1 << 24)
+    body(function(...: Machine.Request): string
+      for _, request in ipairs({ ... }) do
+        assert(assert(child.stdin_stream):write(assert(Json.encode_any(request)) .. "\n"))
+      end
+      local said = ""
+      while true do
+        local line, why = lines:next()
+        if line == nil then error(why) end
+        assert(line ~= false, "the machine ended")
+        local event = assert(Shape.decode_into(line, EVENT.spec))
+        if event.sign_in ~= nil then stored[#stored + 1] = event.sign_in! end
+        if event.output ~= nil then said = said .. assert(Codec.unbase64(event.output)) end
+        if event.error ~= nil then return "refused: " .. event.error end
+        if event.exit ~= nil then return said end
+      end
+    end, seen, stored)
+    assert(assert(child.stdin_stream):close())
+    assert(assert(child:wait()).code == 0)
+  end, answer, made, gh_token)
 end
 
 local function get(host: string, header: string, value: string): Machine.Request
@@ -165,6 +172,72 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
     assert(keys:close())
     ask(sh(get_it))
     assert(seen[#seen] == name, seen[#seen])
+  end)
+end
+
+--- The first program of a machine with a disk spends the keys of an encrypted file that the client names, and those of this
+--- computer are not there. Another program of the client deletes a key while the machine runs. Another key of the file, a part of one and a file
+--- that is not encrypted are refused, before any program starts.
+local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local DISK <const>, KEYS <const> = ("d"):rep(32), "\n\0k{" .. ("k"):rep(28)
+  local name = "Bearer key:api.a.test"
+  local get_it = ("cosmic %s/get.tl https://api.a.test/ Authorization '%s'; "):format(tmp, name)
+  local stars = "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n"
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local function start(words: {string}, input: string): Child.Handle
+      local started = Test.cosmic({ "machine", table.unpack(words) },
+        { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
+      local child = assert(Child.start(started.argv, started.options))
+      assert(assert(child.stdin_stream):write(input))
+      return child
+    end
+    local function ends(child: Child.Handle): Child.Result
+      local result = assert(child:wait())
+      assert(child:close())
+      return result
+    end
+    local own = (env["HOME"] or "") .. "/.config/cosmic/keys.db"
+    local keys = assert(Factotum.open(own))
+    assert(keys:add("own.a.test", KEY))
+    assert(keys:close())
+    local added = ends(start({ "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
+      ([[echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
+        get_it .. "cat /mnt/factotum/ctl; ls /n" }, DISK .. KEYS))
+    assert(added.stderr == stars .. 'key {"proto":"header","host":"api.a.test","!key":null}\n', added.stderr)
+    assert(seen[#seen] == "Bearer " .. KEY)
+    assert(assert(Fs.read(tmp .. "/keys.db")):sub(1, 6) ~= "SQLite")
+
+    -- A disk that is not encrypted changes nothing for the keys.
+    local machine = start({ "--keys", "keys.db", "plain.db", "sh", "-c",
+      get_it .. "{ read id; echo '{}' > /dev/draw/$id/data; head -n 1 /dev/draw/$id/data; } < /dev/draw/new; " .. get_it }, KEYS)
+    local drawn = Stream.lines(assert(machine.stdout_stream)):next()
+    assert(drawn is string, "it drew nothing")
+    local deletes = start({ "--encrypted", "--keys", "keys.db" }, KEYS .. '{"id":"1","delete":"api.a.test"}\n')
+    local told = Stream.lines(assert(deletes.stdout_stream))
+    while true do
+      local line = told:next()
+      assert(line is string, "it did not delete")
+      if line:find('"id":"1"', 1, true) ~= nil then
+        assert(line:find('"done":true', 1, true) ~= nil, line)
+        break
+      end
+    end
+    assert(assert(deletes.stdin_stream):close())
+    assert(ends(deletes).code == 0)
+    assert(assert(machine.stdin_stream):write(('{"id":"%s","act":{"n":1}}\n'):format(assert(drawn:match('"id":"(%w+)"')))))
+    local spent = ends(machine)
+    assert(spent.stderr == stars .. '{"n":1}\n200 api.a.test ' .. name .. "\n", spent.stderr)
+
+    for _, case in ipairs({
+        { "keys.db", ("x"):rep(32), "the keys: " }, { "keys.db", "short", "no key of the keys" }, { own, KEYS, "not an encrypted database" },
+    }) do
+      local child = start({ "--keys", case[1]!, "plain.db", "sh", "-c", "echo ran" }, case[2]!)
+      assert(assert(child.stdin_stream):close())
+      local refused = ends(child)
+      assert(refused.code == 5 and refused.stderr!:find(case[3]!, 1, true) ~= nil and refused.stderr!:find("ran\n", 1, true) == nil, refused.stderr)
+    end
+    assert(ends(start({ "--page", "8100", "--keys", "keys.db" }, "")).code == 2)
   end)
 end
 

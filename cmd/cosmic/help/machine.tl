@@ -28,6 +28,12 @@
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
 ---
+--- With `--keys <file>` before a disk, your keys are in the database `file` and not in that of this computer: `cosmic machine --keys keys.db
+--- home.db windows.tl`. The programs have them at `/mnt/factotum`, also in an app, and the other programs of this computer do not.
+--- The database is always encrypted, because programs may be able to read the file. Its key is 32 random bytes on standard input,
+--- after the key of the disk if that is encrypted. The machine does not start if the key does not open the file. No program can delete a key. To do that, an app starts
+--- `cosmic machine --encrypted --keys keys.db` beside the machine, writes the key of the file and then the line `{"id":"1","delete":"HOST"}`.
+---
 --- The programs have these files, unless this computer has something at the path itself:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
@@ -51,7 +57,7 @@
 --- can connect to. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
 --- cannot choose another.
 ---
---- `--keys <file>` runs no programs. It gives a web page the keys in the database `file` by messages ([`cosmic.factotum.page`]).
+--- `--keys <file>` without a disk runs no programs. It gives a web page the keys in the database `file` by messages ([`cosmic.factotum.page`]).
 --- `keys.mjs` starts it, in a part of the page that no program of the page can read. With `--encrypted`, the key of the file is the first
 --- 32 bytes of standard input.
 --- @public
@@ -83,8 +89,8 @@ local command: Flags.Command = {
   },
   rest = own_words,
   spec = {
-    ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
-    ["--keys"] = { value = "file", about = "serve the keys in this database to a web page, and run no programs" },
+    ["--encrypted"] = { about = "the disk is encrypted: its key is the first 32 bytes of standard input" },
+    ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },

@@ -91,7 +91,7 @@ local SCREEN <const> = "/dev/draw"
 --- Where the keys of the person are, as files.
 local FACTOTUM <const> = "/mnt/factotum"
 
---- How many bytes the key of an encrypted disk has.
+--- How many bytes the key of an encrypted file has.
 local KEY <const> = 32
 
 --- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
@@ -173,6 +173,8 @@ local class Offered
   sockets?: string
   --- The database of the person's keys.
   keys_at?: string
+  --- The key of that database if the client gave both; nil for the keys of this computer.
+  keys_key?: string
   --- The person's keys, once they are open.
   mut keys?: Factotum.Keys
   --- The services that this computer offers on its tailnet.
@@ -195,7 +197,7 @@ local class Offered
   function opens_keys(self): (Directory.Served) | (nil, Failure)
     local path = self.keys_at
     if path == nil then return nil, Failure.new("HOME is not set, and the keys are kept there") end
-    local keys, why = require("cosmic.factotum.srv").open(path)
+    local keys, why = require("cosmic.factotum.srv").open(path, { key = self.keys_key })
     if keys == nil then return nil, why end
     self.keys = keys
     local env, unproxied = keys:proxy()
@@ -213,7 +215,8 @@ local class Offered
         assert(sys.setenv(name, value))
       end
     end
-    self:shares(keys)
+    -- The keys of a client are for this machine.
+    if self.keys_key == nil then self:shares(keys) end
     return served
   end
 
@@ -231,7 +234,14 @@ local class Offered
   end
 
   --- Puts all files in place, in a task of [`Poll.run`]. A machine whose policy lets it have no socket goes on without them.
-  function open(self)
+  --- Returns nil and a Failure if the keys that the client gave cannot be opened.
+  function open(self): (true) | (nil, Failure)
+    if self.keys_key ~= nil then
+      -- Also if there is a folder already: that one has other keys.
+      local served, why = self:opens_keys()
+      if served == nil then return nil, Failure.within(why, "the keys") end
+      self.served[#self.served + 1] = served
+    end
     self:put(COMMANDS, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(COMMANDS, Commands.open())
     end)
@@ -245,11 +255,15 @@ local class Offered
       end)
     end
     -- The programs of a page have its sockets as they are, and the host puts the tailnet of the page there.
-    if Wasm.here then return end
+    if Wasm.here then return true end
     self:put(UNIX, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(UNIX, Unix.open())
     end)
-    self:put(FACTOTUM, function(): (Directory.Served) | (nil, Failure) return self:opens_keys() end)
+    if self.keys_key == nil then
+      self:put(FACTOTUM, function(): (Directory.Served) | (nil, Failure)
+        return self:opens_keys()
+      end)
+    end
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
       local offers = if sockets ~= nil then Offers.new(Offers.daemon(Tailscale.connect), sockets) else nil end
       self.offers = offers
@@ -259,6 +273,7 @@ local class Offered
         return keys:auth_key(server)
       end), offers))
     end)
+    return true
   end
 
   function close(self)
@@ -301,8 +316,8 @@ local function run(read: verb_spec.Read): integer
   end
   local encrypted = read.line.set["--encrypted"] == true
   local keys_file = read.line.values["--keys"]
-  if keys_file ~= nil and (file ~= nil or read.line.integers["--page"] ~= nil) then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys serves no machine: give it no disk and no --page")
+  if keys_file ~= nil and read.line.integers["--page"] ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the page of --page has keys of its own: give it no --keys")
   end
   if #program > 0 and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
@@ -315,17 +330,20 @@ local function run(read: verb_spec.Read): integer
     return bare.undone
   end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
-  --- Reads the key from standard input. It is not in a variable or an argument, which the programs of the machine can read.
-  local function given_key(of: string): (string | false) | (nil, Failure)
-    if not encrypted then return false end
+  --- Reads the next key from standard input. It is not in a variable or an argument, which the programs of the machine can read.
+  local function given_key(of: string): (string) | (nil, Failure)
     local bytes, unread = Stream.read_exact(requests, KEY)
     if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
     return bytes
   end
-  if keys_file ~= nil then
-    local key, unread = given_key("the keys")
-    if key == nil then return undone(unread) end
-    local served, unserved = serve_keys(keys_file, if key == false then nil else key end, requests)
+  if keys_file ~= nil and file == nil then
+    local key: string? = nil
+    if encrypted then
+      local given_one, unread = given_key("the keys")
+      if given_one == nil then return undone(unread) end
+      key = given_one
+    end
+    local served, unserved = serve_keys(keys_file, key, requests)
     return if served ~= nil then bare.ok else undone(unserved) end
   end
   local port = read.line.integers["--page"]
@@ -347,13 +365,26 @@ local function run(read: verb_spec.Read): integer
     end
     sockets = folder
   end
-  -- The machine in a page serves no keys, and does not load their module.
-  local keys_at = if Wasm.here then nil else require("cosmic.factotum.srv").path(Env.get) end
-  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys = nil }
-  if file ~= nil then
+  local disk_key, keys_key, keys_at: string?, string?, string?
+  if encrypted then
     local key, unread = given_key("the disk")
     if key == nil then return undone(unread) end
-    local home, homeless = live_in(file, if key == false then nil else key end)
+    disk_key = key
+  end
+  if keys_file ~= nil then
+    local key, unread = given_key("the keys")
+    if key == nil then return undone(unread) end
+    -- Before the directory changes to the disk.
+    local whole, nowhere = from_root(keys_file)
+    if whole == nil then return undone(nowhere) end
+    keys_key, keys_at = key, whole
+  elseif not Wasm.here then
+    -- The machine in a page has no keys here, and does not load their module.
+    keys_at = require("cosmic.factotum.srv").path(Env.get)
+  end
+  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil }
+  if file ~= nil then
+    local home, homeless = live_in(file, disk_key)
     if home == nil then return undone(homeless) end
   end
   if port ~= nil and page ~= nil then
@@ -362,7 +393,8 @@ local function run(read: verb_spec.Read): integer
     end
     local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, services, {
       on_start = function(): true
-        shares:open()
+        -- It fails only for keys of the client, which a page has not.
+        assert(shares:open())
         return true
       end,
       on_end = function() shares:close() end,
@@ -375,8 +407,12 @@ local function run(read: verb_spec.Read): integer
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
   Poll.run(function()
-    shares:open()
     local _ <close> = Defer.new(function() shares:close() end)
+    local opened, unopened = shares:open()
+    if opened == nil then
+      troubles[1] = unopened
+      return
+    end
     -- Also if there is one already: a machine in a machine has a client of its own.
     local screen = Draw.screen()
     local drawn, undrawn = Directory.serve(SCREEN, screen:files())
