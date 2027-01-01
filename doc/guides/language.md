@@ -1,5 +1,7 @@
 # the language
 
+<!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
+
 This guide covers the rules of the Teal that cosmic reads, starting with
 the cases a program meets first. Each section gives the rule, a program
 that follows it, and the checker code that names the mistake.
@@ -852,7 +854,7 @@ intro
 and functions of `Came`. What `Win` declares itself replaces what `Came` has under the same name. The record stands at
 the top level of its module, and neither it nor the record that `Came` returns has type parameters.
 
-```teal
+```teal file=words.tl
 local Came = require("cosmic.string")
 
 local record String is Came end
@@ -864,13 +866,17 @@ end
 print(#String.words(" one two three "))
 ```
 
+```sh
+cosmic words.tl
+```
+
 ```output
 3
 ```
 
 `String` starts as a copy of the table of `Came`. `Came` keeps its own functions, and they call each other and not those
 of `String`. A later change to a `mut` field of one is not seen in the other. A type inside `Came` is one type under both
-names.
+names. A value of type `String` is not a `Came`, so a function that takes a `Came` does not take it.
 
 ## a literal with no type is a record of its fields
 

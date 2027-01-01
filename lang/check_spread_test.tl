@@ -221,6 +221,15 @@ local function test_the_source_is_copied_before_an_override_runs_that_changes_it
   prints("local c: Cell = { ...r, n = bump() }\nprint(c.n, c.m, r.m)\n", "1\t2\t99", head)
 end
 
+local function test_a_map_spread_takes_more_items_than_lua_has_locals()
+  local items: mut {string} = {}
+  for i = 1, 230 do
+    items[i] = "k" .. tostring(i) .. " = " .. tostring(i) .. ", [\"x\" .. tostring(" .. tostring(i) .. ")] = 0"
+  end
+  prints("local m: {string: integer} = { k1 = 0, z = 5 }\nlocal c: {string: integer} = { ...m, " .. table.concat(items, ", ") ..
+    " }\nprint(c[\"k1\"], c[\"k230\"], c[\"x9\"], c[\"z\"], m[\"k1\"])\n", "1\t230\t0\t5\t0", "")
+end
+
 local function test_the_entries_of_a_map_are_copied_and_the_items_after_them_win()
   local head = HEAD .. "local m: mut {string: integer} = { a = 1, b = 2 }\n"
   prints("local n = 3\nlocal c: {string: integer} = { ...m, b = n, [\"c d\"] = 4 }\nprint(c[\"a\"], c[\"b\"], c[\"c d\"], m[\"b\"])\n", "1\t3\t4\t2", head)

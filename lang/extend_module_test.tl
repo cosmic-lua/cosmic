@@ -102,4 +102,12 @@ local function test_only_the_record_of_a_required_module_is_extended_and_only_at
   undeclared("local record B<T> is Came\n  x: T\nend\nlocal b: B<integer>? = nil\nprint(b)\n", "super_not_interface")
   undeclared("do\n  local record B is Came end\n  local b: B? = nil\n  print(b)\nend\n", "super_not_interface")
   undeclared("local class B is Came end\nlocal b: B? = nil\nprint(b)\n", "super_not_interface")
+  -- The table of the module is there only after the `require`.
+  local late = Programs.run("local record Win is Came end\nlocal Came = require(\"came\")\nprint(Win, Came)\n", { came = CAME })
+  assert(late.before[1] == "super_not_interface", table.concat(late.before, " "))
+end
+
+local function test_a_module_that_returns_a_value_of_a_record_is_extended_with_its_fields()
+  prints("local record Win is Came end\nfunction Win.twice(): integer\n  return Win.size * 2\nend\nprint(Win.twice(), Win.name)\n",
+    "8\tx", { came = "local record Sizes\n  size: integer\n  name: string\nend\nlocal it: Sizes = { size = 4, name = \"x\" }\nreturn it\n" })
 end

@@ -697,50 +697,33 @@ end
 --- have that name (`shadows`).
 local COPY <const> = "(function(s) local c = {} for k, v in next, s do c[k] = v end return c end)"
 
---- Emits `{ ...source, a = 1, [k] = v }` when `source` is a map, as [`spread_literal`] does for a record:
---- `(function(c, v1, k2, v2) c.a = v1 c[k2] = v2 return c end)((function(s) local c = {} for k, v in next, s do c[k] = v end return c end)(source), 1, k, v)`.
---- A key that is a string literal is written in the function. Any other key is an argument before its value, so keys
---- and values evaluate in the order written.
+--- A function that puts the entries of its second argument into its first and returns that.
+local MERGE <const> = "(function(c, own) for k, v in next, own do c[k] = v end return c end)"
+
+--- Emits `{ ...source, a = 1, [k] = v }` when `source` is a map: `MERGE(COPY(source), { a = 1, [k] = v })`. The copy is
+--- made before the items evaluate, and the items evaluate in the order written.
 local function map_spread(node: Ast.Table, spread: Ast.Spread): Output
   local y = line_of(node.first)
   local yend = line_of(node.last)
-  local params: mut {string} = { "c" }
-  local sets: mut {string} = {}
-  local given: mut {Ast.Exp} = {}
+  local items: mut {Ast.Item} = {}
   for i, it in ipairs(node.items) do
     if i > 1 then
-      local n = tostring(i - 1)
-      local name = given_name(it)
-      if name ~= nil then
-        local _, at = field_spelling(name)
-        sets[#sets + 1] = "c" .. at .. " = v" .. n
-      elseif it.kind == "Keyed" then
-        params[#params + 1] = "k" .. n
-        given[#given + 1] = it.key
-        sets[#sets + 1] = "c[k" .. n .. "] = v" .. n
-      end
-      params[#params + 1] = "v" .. n
-      given[#given + 1] = it.value
+      items[#items + 1] = it
     end
   end
-  local copy = COPY .. "("
+  local first = items[1]
   local out = new(y)
-  if #sets == 0 then
-    put(out, copy)
-  else
-    put(out, "(function(" .. table.concat(params, ", ") .. ") " .. table.concat(sets, " ") .. " return c end)(" .. copy)
-  end
+  put(out, if first ~= nil then MERGE .. "(" .. COPY .. "(" else COPY .. "(" end)
   local child_y = line_of(spread.first)
   indent_in(y, child_y)
   add_child(out, Make.exp(spread.value))
   put(out, ")")
-  for _, one in ipairs(given) do
+  if first ~= nil then
     put(out, ",")
-    local child = Make.exp(one)
-    add_child(out, child, " ", if child.y ~= y then G.indent else nil end)
+    add_child(out, Make.exp({ kind = "Table", id = 0, first = first.first, last = node.last, items = items }), " ", G.indent)
   end
   indent_out(y, child_y)
-  add_child(out, text(yend, if #sets == 0 then "" else ")" end), "", G.indent)
+  add_child(out, text(yend, if first ~= nil then ")" else "" end), "", G.indent)
   return out
 end
 
@@ -1508,8 +1491,7 @@ local function record_statement(node: Ast.Record): Output
   local came = extended_module(node)
   if came ~= nil then
     written = if written == "{}" then COPY .. "(" .. came.name .. ")" else
-      "(function(c, own) for k, v in next, own do c[k] = v end return c end)(" .. COPY .. "(" .. came.name .. "), " ..
-        written .. ")" end
+      MERGE .. "(" .. COPY .. "(" .. came.name .. "), " .. written .. ")" end
   end
   add_child(out, text(y, written), " ")
   return out

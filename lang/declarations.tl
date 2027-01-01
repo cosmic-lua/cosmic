@@ -2416,7 +2416,7 @@ end
 
 --- Returns the binding of the required module that `s` names, and what that module returns, when `s` stands after
 --- `is` in a record that extends it: a record without type parameters at the top level of a module, `s` is the name of
---- the `require`, and the module returns a record without type parameters.
+--- a `require` above it, and the module returns a record without type parameters.
 local function extended_by(ctx: Ctx, node: Ast.Node, s: Ast.TypeName): integer?, Entry?
   if node.kind ~= "Record" or #s.path ~= 1 or #typeparams_of(node) > 0 then
     return nil, nil
@@ -2424,7 +2424,7 @@ local function extended_by(ctx: Ctx, node: Ast.Node, s: Ast.TypeName): integer?,
   local vid = ctx.scoped.resolved[s.id]
   local v = if vid ~= nil then ctx.scoped.vars[vid] else nil end
   local entry = ctx.entry_of[base_of(node).id]
-  if vid == nil or v == nil or v.module == "" or v.module == ctx.module or entry == nil or entry.module ~= ctx.module or
+  if vid == nil or v == nil or v.module == "" or v.module == ctx.module or v.from > base_of(node).first or entry == nil or entry.module ~= ctx.module or
       #entry.names ~= 1 then
     return nil, nil
   end
@@ -2542,7 +2542,7 @@ local function lower_supers(ctx: Ctx, build: Build, supers: {Ast.TypeName}): Ent
       report_at(ctx, "super_not_interface", s, quoted(build.decl.name) .. " lists " .. quoted(show(ctx, t)) ..
           ", which is " .. (if what == "interface" then "an " else "a " end) .. what .. ", and only an interface can follow `is`",
         "list an interface here" .. (if (t.tag == "named") then ", or declare " .. quoted(t.decl.name) .. " as an interface" else "" end) ..
-          ". A record at the top level of a module can also extend what one required module returns: " ..
+          ". A record at the top level of a module can also extend one module that is required above it and returns a record: " ..
           "`local Came = require(...)`, then `local record " .. build.decl.name .. " is Came`",
         { show(ctx, t) })
     end
