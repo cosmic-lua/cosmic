@@ -106,7 +106,12 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
     local failed: Failure? = nil
     -- Loaded here, as below.
     local Pages = require("internal.cosmic.page_stream")
-    if Pages.browser then
+    if address:lower():find("tcp://", 1, true) == 1 then
+      local host, port = require("internal.cosmic.ninep_address").tcp(address)
+      if host == nil then return nil, port, 0 end
+      local conn, why = require("cosmic.net").dial(host, port, { connect_ns = Clock.seconds(30) })
+      if conn ~= nil then wire = plain(conn) else failed = why end
+    elseif Pages.browser then
       local conn, why = Pages.connect(address, Clock.seconds(30))
       if conn ~= nil then wire = plain(conn) else failed = why end
     else
@@ -735,7 +740,7 @@ local function ahead_of(session: Session): integer
 end
 
 local class Client is FileTree.Tree
-  --- A `ws://` or `wss://` URL, if it is a string.
+  --- A `tcp://`, `ws://` or `wss://` URL, if it is a string.
   address: Net.Address | string
   --- The process that serves; 0 for one that is not known.
   server: integer
