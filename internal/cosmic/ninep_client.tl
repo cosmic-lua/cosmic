@@ -843,6 +843,7 @@ local class News is FileTree.News
     if reply == nil then return false end
     if reply.type ~= ninep.Rnews then return nil, refused(sys.EOPNOTSUPP) end
     self.slot = self.session:send(asks_news)[1]!
+    if self.session.gone then return nil, LOST, sys.ECONNRESET end
     return true
   end
 
