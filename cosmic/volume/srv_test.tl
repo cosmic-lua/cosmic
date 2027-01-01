@@ -186,6 +186,27 @@ local function test_a_directory_with_no_volume_is_refused(tmp: string)
   end)
 end
 
+--- What a snapshot keeps is compressed soon after the next one.
+local function test_a_snapshot_packs_what_the_earlier_ones_keep(tmp: string)
+  served(tmp, function(home: string, dump: string)
+    local old = ("two cups\n"):rep(5000)
+    assert(Fs.write(home .. "/plan.md", old))
+    local day = keep(dump, "")
+    assert(Fs.write(home .. "/plan.md", "three cups\n"))
+    -- The volume of `served` keeps a file with no name for 10 s, so this one changes in place too.
+    assert(Fs.append(home .. "/plan.md", "four cups\n"))
+    local volume <close> = assert(Volume.mounted(home))
+    assert(volume.files.db:run("DELETE FROM file WHERE path IS NULL"))
+    local function loose(): integer
+      return assert(volume.files.db:one("SELECT count(*) FROM piece_was WHERE bytes IS NOT NULL")):integer(1)
+    end
+    assert(loose() == 3, tostring(loose()))
+    keep(dump, "")
+    while loose() > 0 do assert(Clock.sleep(Clock.ms(5))) end
+    assert(Fs.read(dump .. "/" .. day .. home .. "/plan.md") == old)
+  end)
+end
+
 --- The date in the name of a snapshot is the one of the zone.
 local function test_a_day_begins_in_its_zone(tmp: string)
   Poll.run(function()

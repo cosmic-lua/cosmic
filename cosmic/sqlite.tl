@@ -339,7 +339,7 @@ end
 --- `statement` stepped once, as [`raw_sqlite.Statement.step_result`] does.
 --- In a task of [`Poll.run`], a step that meets another connection's lock
 --- before the run's first row waits as [`waited`] does; anywhere else the
---- core waits, holding the thread. `key` encrypts the copy of a `VACUUM INTO`.
+--- core waits, holding the thread. `key` encrypts the copy of a `VACUUM INTO`, and "" gives it checksums.
 local function stepped(statement: raw_sqlite.Statement, key?: string): string | raw_sqlite.ExecResult
   local state = statement:step_result(false, key)
   if state is string or state.parked ~= true then return state end
@@ -422,6 +422,9 @@ local record SnapshotOptions
   mode?: integer
   --- Replaces a file already at the path; without it the copy fails there.
   replace?: boolean
+  --- Gives the copy of a plain database a checksum for each page: see [`Sqlite.open`]. The copy of one that has them has
+  --- them too. Does nothing for an encrypted database, which needs none.
+  checksums?: boolean
   --- The 32 bytes that encrypt the copy: see [`Sqlite.open`]. Nil is the key
   --- of the database itself, or none where it has none.
   key?: string
@@ -1356,10 +1359,14 @@ local class Handle
     local key = if opts ~= nil then opts.key else nil end
     if key ~= nil then
       check_key(key, "snapshot")
+    elseif opts ~= nil and opts.checksums == true then
+      key = ""
+    end
+    if key ~= nil then
       local size, size_why = self:one("PRAGMA main.page_size")
       if size == nil then return nil, size_why! end
       if size:integer(1) ~= SEALED_PAGE then
-        return nil, Failure.new(("sqlite: snapshot: an encrypted database has pages of %d bytes, and this one's have %d")
+        return nil, Failure.new(("sqlite: snapshot: a database that is encrypted or has checksums has pages of %d bytes, and this one's have %d")
             :format(SEALED_PAGE, size:integer(1)), path)
       end
     end
@@ -1867,6 +1874,10 @@ local record Sqlite
     --- opened `writable` gets them; any other open fails when the file
     --- does not hold them, column for column.
     schema?: Schema
+    --- Gives a new database a checksum for each page, so that a read of bytes that the disk changed fails: see
+    --- [`Sqlite.open`]. One that exists opens as it was made. Does nothing with a `key`, as an encrypted database needs
+    --- none. Raises for a temporary database.
+    checksums?: boolean
     --- 32 random bytes that encrypt the database: see [`Sqlite.open`].
     --- Another length raises, and so does a temporary database (`""` or
     --- `:memory:`).
@@ -2075,6 +2086,13 @@ end
 --- another SQLite says that it is no database, and may first remove the log
 --- or the journal that a program left as it stopped.
 ---
+--- `opts.checksums` gives a new database that is not encrypted a checksum for each page, and for each part of its
+--- write-ahead log and its journal. A page that the disk changed, or wrote at another place, then fails to be read, with
+--- "disk I/O error". Without them SQLite gives the wrong bytes and no error. An older copy of a page is not noticed, nor
+--- is a change that somebody makes on purpose. Every open finds out by itself that a database has them, and one without
+--- them gets them only in a copy ([`Handle.snapshot`]). Its pages have 4096 bytes. It is a file for cosmic alone, as an
+--- encrypted one is.
+---
 --- `handle:limit(name, value)` sets one of the connection's limits and
 --- returns the old one. A handle may attach 10 databases
 --- (`ATTACH DATABASE`) until `handle:limit("attached", n)` sets more,
@@ -2106,6 +2124,11 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     if path == "" or path == ":memory:" then
       error("sqlite: key is a file's, and a temporary database has no file", 2)
     end
+  elseif opts ~= nil and opts.checksums == true then
+    if path == "" or path == ":memory:" then
+      error("sqlite: checksums are a file's, and a temporary database has no file", 2)
+    end
+    key = ""
   end
   local mode = opts and opts.mode
   if mode ~= nil then

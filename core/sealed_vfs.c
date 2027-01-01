@@ -23,6 +23,12 @@
  * What stays in sight: the sizes and names of the files, which pages change
  * and when, and, while the database is open or after a crash, the page
  * numbers in the `-shm` file, with a checksum over the whole log.
+ *
+ * A sealer with no key encrypts nothing. Its seal is a checksum of 8 bytes
+ * (XXH64), which is bound to what the bytes are and to their place as the
+ * other is. So a byte that the disk changed, or a page that it wrote at
+ * another place, fails to be read. It does not stop somebody who changes the
+ * file on purpose.
  */
 
 #include "sealed_vfs.h"
@@ -35,25 +41,28 @@
 
 #include "crypto.h"
 
+/* Its functions come in here as static ones. */
+#define XXH_INLINE_ALL
+#include "common/xxhash.h"
+
 #define PAGE 4096
 #define TAG 16
 #define NONCE 24
-/* What a seal adds: the tag, then the nonce. */
-#define SEAL (TAG + NONCE)
-#define BODY (PAGE - SEAL)
+/* What a seal adds: the tag, then the nonce, or a checksum. */
+#define KEY_SEAL (TAG + NONCE)
+#define CHECKSUM 8
 
 /* The log as SQLite writes it, and as it is on the disk. */
 #define LOG_HEAD 32
 #define FRAME_HEAD 24
 #define FRAME (FRAME_HEAD + PAGE)
-#define SEALED_LOG_HEAD (LOG_HEAD + SEAL)
-#define SEALED_FRAME_HEAD (FRAME_HEAD + SEAL)
-#define SEALED_FRAME (SEALED_FRAME_HEAD + PAGE)
 
 /* The start of a file: 8 bytes that every sealed database has, and 8 that
  * are its key's. */
 #define HEAD 16
 static const char sealed_head[9] = "cosmic-1";
+/* The start of one with checksums. */
+static const char checked_head[HEAD + 1] = "cosmic-2checksum";
 static const char plain_head[HEAD] = "SQLite format 3";
 
 struct cosmic_sealer {
@@ -61,6 +70,9 @@ struct cosmic_sealer {
   sqlite3_vfs vfs;
   sqlite3_vfs *below;
   int holders;
+  /* Whether it has a key, and how many bytes its seal adds. */
+  bool keyed;
+  int seal;
   EVP_AEAD_CTX cipher;
   uint8_t mask_key[COSMIC_SHA256_LENGTH];
   uint8_t head[HEAD];
@@ -104,10 +116,23 @@ static void bind_to (uint8_t bound[BOUND], enum use use, uint64_t place) {
   for (int i = 0; i < 8; i++) bound[1 + i] = (uint8_t)(place >> (8 * i));
 }
 
-/* Seals `length` bytes at `from` into `to`, which may be the same and gets
- * SEAL bytes more. */
+/* What a page holds beside its seal. */
+static int body_of (const struct cosmic_sealer *s) { return PAGE - s->seal; }
+
+static void checksum (uint8_t out[CHECKSUM], enum use use, uint64_t place, const uint8_t *bytes, size_t length) {
+  uint64_t sum = XXH64(bytes, length, (uint64_t)use << 56 ^ place);
+  for (int i = 0; i < CHECKSUM; i++) out[i] = (uint8_t)(sum >> (8 * i));
+}
+
+/* Seals `length` bytes at `from` into `to`, which gets the bytes of the seal
+ * more. */
 static bool seal (struct cosmic_sealer *s, enum use use, uint64_t place, uint8_t *to, const uint8_t *from,
                   size_t length) {
+  if (!s->keyed) {
+    memcpy(to, from, length);
+    checksum(to + length, use, place, to, length);
+    return true;
+  }
   uint8_t bound[BOUND];
   size_t made = 0;
   bind_to(bound, use, place);
@@ -118,13 +143,21 @@ static bool seal (struct cosmic_sealer *s, enum use use, uint64_t place, uint8_t
 
 /* Opens in place `length` bytes and their seal, which become zeros. */
 static bool unseal (struct cosmic_sealer *s, enum use use, uint64_t place, uint8_t *at, size_t length) {
-  uint8_t bound[BOUND];
-  size_t made = 0;
-  bind_to(bound, use, place);
-  bool done = EVP_AEAD_CTX_open(&s->cipher, at, &made, length, at + length + TAG, NONCE, at, length + TAG, bound,
-                                sizeof bound) == 1;
-  if (!done) ERR_clear_error();
-  memset(done ? at + length : at, 0, done ? SEAL : length + SEAL);
+  bool done = false;
+  if (s->keyed) {
+    uint8_t bound[BOUND];
+    size_t made = 0;
+    bind_to(bound, use, place);
+    done = EVP_AEAD_CTX_open(&s->cipher, at, &made, length, at + length + TAG, NONCE, at, length + TAG, bound,
+                             sizeof bound) == 1;
+    if (!done) ERR_clear_error();
+  }
+  else {
+    uint8_t sum[CHECKSUM];
+    checksum(sum, use, place, at, length);
+    done = memcmp(sum, at + length, CHECKSUM) == 0;
+  }
+  memset(done ? at + length : at, 0, (size_t)s->seal + (done ? 0 : length));
   return done;
 }
 
@@ -144,7 +177,7 @@ static int read_page (struct sealed_file *f, uint8_t *to, sqlite3_int64 number) 
     return rc;
   }
   size_t clear = number == 0 ? HEAD : 0;
-  if (!unseal(f->sealer, FOR_PAGE, (uint64_t)number, to + clear, BODY - clear)) {
+  if (!unseal(f->sealer, FOR_PAGE, (uint64_t)number, to + clear, (size_t)body_of(f->sealer) - clear)) {
     memset(to, 0, PAGE);
     return SQLITE_IOERR_DATA;
   }
@@ -172,7 +205,7 @@ static int sealed_size (sqlite3_file *file, sqlite3_int64 *out);
  * write a page past the end and later read one before it that it never wrote,
  * as one it gave up; a hole there would not open. */
 static int fill_to (struct sealed_file *f, sqlite3_int64 at) {
-  static const uint8_t zeros[BODY];
+  static const uint8_t zeros[PAGE];
   if (f->extent < 0) {
     int rc = sealed_size(&f->base, &f->extent);
     if (rc != SQLITE_OK) return rc;
@@ -181,7 +214,7 @@ static int fill_to (struct sealed_file *f, sqlite3_int64 at) {
   for (sqlite3_int64 end = f->extent - f->extent % PAGE; end < at; end += PAGE) {
     /* The first page is SQLite's to write: its head is in sight. */
     if (end == 0) continue;
-    if (!seal(f->sealer, FOR_PAGE, (uint64_t)(end / PAGE), page, zeros, BODY)) return SQLITE_IOERR_WRITE;
+    if (!seal(f->sealer, FOR_PAGE, (uint64_t)(end / PAGE), page, zeros, (size_t)body_of(f->sealer))) return SQLITE_IOERR_WRITE;
     int rc = write_below(f, page, PAGE, end);
     if (rc != SQLITE_OK) return rc;
   }
@@ -195,12 +228,13 @@ static int write_database (struct sealed_file *f, const uint8_t *from, int amoun
   /* Bytes 16 and 17 are the size of a page, and byte 20 the room that every
    * page has at its end: with another size, or less room, as after a VACUUM
    * that changes them, the seal would take the place of content. */
-  if (at == 0 && (memcmp(from, plain_head, HEAD) != 0 || from[16] != PAGE >> 8 || from[17] != 0 || from[20] != SEAL))
+  if (at == 0 && (memcmp(from, plain_head, HEAD) != 0 || from[16] != PAGE >> 8 || from[17] != 0 || from[20] != f->sealer->seal))
     return SQLITE_IOERR_WRITE;
   int rc = fill_to(f, at);
   if (rc != SQLITE_OK) return rc;
   uint8_t *page = f->sealer->page;
-  if (!seal(f->sealer, FOR_PAGE, (uint64_t)(at / PAGE), page + clear, from + clear, BODY - clear))
+  if (!seal(f->sealer, FOR_PAGE, (uint64_t)(at / PAGE), page + clear, from + clear,
+            (size_t)body_of(f->sealer) - clear))
     return SQLITE_IOERR_WRITE;
   if (at == 0) memcpy(page, f->sealer->head, HEAD);
   rc = write_below(f, page, PAGE, at);
@@ -209,8 +243,8 @@ static int write_database (struct sealed_file *f, const uint8_t *from, int amoun
 }
 
 /* Where the frame that `at` is in begins on the disk. */
-static sqlite3_int64 frame_place (sqlite3_int64 at) {
-  return SEALED_LOG_HEAD + (at - LOG_HEAD) / FRAME * SEALED_FRAME;
+static sqlite3_int64 frame_place (const struct cosmic_sealer *s, sqlite3_int64 at) {
+  return LOG_HEAD + s->seal + (at - LOG_HEAD) / FRAME * (FRAME + s->seal);
 }
 
 /* Reads what is sealed at the place `at` of the log, and is `*length`
@@ -226,14 +260,14 @@ static int read_part (struct sealed_file *f, sqlite3_int64 at, int *from, int *l
   if (at >= LOG_HEAD) {
     int in_frame = (int)((at - LOG_HEAD) % FRAME);
     bool head = in_frame < FRAME_HEAD;
-    place = frame_place(at) + (head ? 0 : SEALED_FRAME_HEAD);
+    place = frame_place(f->sealer, at) + (head ? 0 : FRAME_HEAD + f->sealer->seal);
     use = head ? FOR_FRAME_HEAD : FOR_FRAME_PAGE;
     number = (uint64_t)((at - LOG_HEAD) / FRAME);
-    body = head ? FRAME_HEAD : BODY;
+    body = head ? FRAME_HEAD : body_of(f->sealer);
     *from = head ? in_frame : in_frame - FRAME_HEAD;
   }
   *length = (use == FOR_FRAME_PAGE ? PAGE : body) - *from;
-  int rc = read_below(f, page, body + SEAL, place);
+  int rc = read_below(f, page, body + f->sealer->seal, place);
   if (rc == SQLITE_OK && !unseal(f->sealer, use, number, page, (size_t)body)) rc = SQLITE_IOERR_DATA;
   return rc;
 }
@@ -262,22 +296,26 @@ static int write_log (struct sealed_file *f, const uint8_t *from, int amount, sq
   uint8_t *page = f->sealer->page;
   if (at == 0 && amount == LOG_HEAD) {
     if (!seal(f->sealer, FOR_LOG_HEAD, 0, page, from, LOG_HEAD)) return SQLITE_IOERR_WRITE;
-    return write_below(f, page, SEALED_LOG_HEAD, 0);
+    return write_below(f, page, LOG_HEAD + f->sealer->seal, 0);
   }
   if (at < LOG_HEAD) return SQLITE_IOERR_WRITE;
   uint64_t number = (uint64_t)((at - LOG_HEAD) / FRAME);
   int in_frame = (int)((at - LOG_HEAD) % FRAME);
   if (in_frame == 0 && amount == FRAME_HEAD) {
     if (!seal(f->sealer, FOR_FRAME_HEAD, number, page, from, FRAME_HEAD)) return SQLITE_IOERR_WRITE;
-    return write_below(f, page, SEALED_FRAME_HEAD, frame_place(at));
+    return write_below(f, page, FRAME_HEAD + f->sealer->seal, frame_place(f->sealer, at));
   }
   if (in_frame != FRAME_HEAD || amount != PAGE) return SQLITE_IOERR_WRITE;
-  if (!seal(f->sealer, FOR_FRAME_PAGE, number, page, from, BODY)) return SQLITE_IOERR_WRITE;
-  return write_below(f, page, PAGE, frame_place(at) + SEALED_FRAME_HEAD);
+  if (!seal(f->sealer, FOR_FRAME_PAGE, number, page, from, (size_t)body_of(f->sealer))) return SQLITE_IOERR_WRITE;
+  return write_below(f, page, PAGE, frame_place(f->sealer, at) + FRAME_HEAD + f->sealer->seal);
 }
 
-/* Takes note of a page of the journal that ends at `end`, by its nonce. */
-static bool journal_page (struct sealed_file *f, sqlite3_int64 end, const uint8_t nonce[NONCE]) {
+/* Takes note of the sealed page `page` of the journal, which ends at `end`,
+ * by its nonce. Without a key the checksum after it is in sight, as the page
+ * is. */
+static bool journal_page (struct sealed_file *f, sqlite3_int64 end, const uint8_t page[PAGE]) {
+  if (!f->sealer->keyed) return true;
+  const uint8_t *nonce = page + PAGE - NONCE;
   uint8_t digest[COSMIC_SHA256_LENGTH];
   unsigned length = 0;
   if (HMAC(EVP_sha256(), f->sealer->mask_key, sizeof f->sealer->mask_key, nonce, NONCE, digest, &length) == NULL)
@@ -307,10 +345,10 @@ static int read_journal (struct sealed_file *f, uint8_t *to, int amount, sqlite3
   int rc = read_below(f, to, amount, at);
   if (rc != SQLITE_OK) return rc;
   if (amount == PAGE) {
-    if (number_end != at || !journal_page(f, at + PAGE, to + BODY + TAG)) return SQLITE_IOERR_READ;
+    if (number_end != at || !journal_page(f, at + PAGE, to)) return SQLITE_IOERR_READ;
     /* A page that was not written to its end is the end of the journal, as
      * one whose checksum is wrong is to SQLite. */
-    return unseal(f->sealer, FOR_JOURNAL, f->number, to, BODY) ? SQLITE_OK : SQLITE_IOERR_SHORT_READ;
+    return unseal(f->sealer, FOR_JOURNAL, f->number, to, (size_t)body_of(f->sealer)) ? SQLITE_OK : SQLITE_IOERR_SHORT_READ;
   }
   if (amount == 4 && at == page_end) mask(f, to);
   else if (amount == 4) journal_number(f, to, at + 4);
@@ -322,8 +360,8 @@ static int write_journal (struct sealed_file *f, const uint8_t *from, int amount
   f->number_end = f->page_end = 0;
   if (amount == PAGE) {
     uint8_t *page = f->sealer->page;
-    if (number_end != at || !seal(f->sealer, FOR_JOURNAL, f->number, page, from, BODY) ||
-        !journal_page(f, at + PAGE, page + BODY + TAG))
+    if (number_end != at || !seal(f->sealer, FOR_JOURNAL, f->number, page, from, (size_t)body_of(f->sealer)) ||
+        !journal_page(f, at + PAGE, page))
       return SQLITE_IOERR_WRITE;
     return write_below(f, page, PAGE, at);
   }
@@ -396,7 +434,7 @@ static int sealed_truncate (sqlite3_file *file, sqlite3_int64 size) {
     return SQLITE_OK;
   }
   f->extent = -1;
-  if (f->kind == LOG) size = size < LOG_HEAD ? 0 : frame_place(size);
+  if (f->kind == LOG) size = size < LOG_HEAD ? 0 : frame_place(f->sealer, size);
   return f->below->pMethods->xTruncate(f->below, size);
 }
 
@@ -408,7 +446,8 @@ static int sealed_size (sqlite3_file *file, sqlite3_int64 *out) {
   }
   int rc = f->below->pMethods->xFileSize(f->below, out);
   if (rc == SQLITE_OK && f->kind == LOG)
-    *out = *out < SEALED_LOG_HEAD ? 0 : LOG_HEAD + (*out - SEALED_LOG_HEAD) / SEALED_FRAME * FRAME;
+    *out = *out < LOG_HEAD + f->sealer->seal ? 0
+      : LOG_HEAD + (*out - LOG_HEAD - f->sealer->seal) / (FRAME + f->sealer->seal) * FRAME;
   f->extent = rc == SQLITE_OK ? *out : -1;
   return rc;
 }
@@ -521,7 +560,8 @@ int cosmic_sealed_look (sqlite3_file *file, int flags) {
   if (by_key || (flags & SQLITE_OPEN_MAIN_DB) == 0) return SQLITE_OK;
   int rc = file->pMethods->xRead(file, head, HEAD, 0);
   /* What else a read meets is for SQLite's own first read. */
-  return rc == SQLITE_OK && memcmp(head, sealed_head, HEAD / 2) == 0 ? SQLITE_NOTADB : SQLITE_OK;
+  bool sealed = memcmp(head, sealed_head, HEAD / 2) == 0 || memcmp(head, checked_head, HEAD) == 0;
+  return rc == SQLITE_OK && sealed ? SQLITE_NOTADB : SQLITE_OK;
 }
 
 static int watched_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *file, int flags, int *out_flags) {
@@ -542,7 +582,7 @@ void cosmic_sealed_watch (void) {
   own->xOpen = watched_open;
 }
 
-/* SQLITE_OK where the database file `f` is one that this key opens, or has yet
+/* SQLITE_OK where the database file `f` is one that this sealer opens, or has yet
  * to be written. This comes before all else: where the key is another, the pages of
  * a journal that a crash left would pass for its end, and SQLite would remove
  * it. */
@@ -603,18 +643,24 @@ static bool derive (uint8_t out[COSMIC_SHA256_LENGTH], const uint8_t key[COSMIC_
   return HMAC(EVP_sha256(), key, COSMIC_SEAL_KEY, (const uint8_t *)use, strlen(use), out, &length) != NULL;
 }
 
-struct cosmic_sealer *cosmic_sealer_new (const uint8_t key[COSMIC_SEAL_KEY], const char *name) {
+struct cosmic_sealer *cosmic_sealer_new (const uint8_t *key, const char *name) {
   struct cosmic_sealer *s = sqlite3_malloc64(sizeof *s);
   if (s == NULL) return NULL;
   memset(s, 0, sizeof *s);
-  uint8_t own[COSMIC_SHA256_LENGTH];
-  bool made = derive(own, key, "cosmic sealed database 1: bytes") &&
-    EVP_AEAD_CTX_init(&s->cipher, EVP_aead_xchacha20_poly1305(), own, sizeof own, TAG, NULL) == 1 &&
-    derive(s->mask_key, key, "cosmic sealed database 1: checksums") &&
-    derive(own, key, "cosmic sealed database 1: name of the key");
-  memcpy(s->head, sealed_head, HEAD / 2);
-  memcpy(s->head + HEAD / 2, own, HEAD / 2);
-  OPENSSL_cleanse(own, sizeof own);
+  bool made = true;
+  s->keyed = key != NULL;
+  s->seal = s->keyed ? KEY_SEAL : CHECKSUM;
+  if (s->keyed) {
+    uint8_t own[COSMIC_SHA256_LENGTH];
+    made = derive(own, key, "cosmic sealed database 1: bytes") &&
+      EVP_AEAD_CTX_init(&s->cipher, EVP_aead_xchacha20_poly1305(), own, sizeof own, TAG, NULL) == 1 &&
+      derive(s->mask_key, key, "cosmic sealed database 1: checksums") &&
+      derive(own, key, "cosmic sealed database 1: name of the key");
+    memcpy(s->head, sealed_head, HEAD / 2);
+    memcpy(s->head + HEAD / 2, own, HEAD / 2);
+    OPENSSL_cleanse(own, sizeof own);
+  }
+  else memcpy(s->head, checked_head, HEAD);
   s->holders = 1;
   s->below = sqlite3_vfs_find(NULL);
   s->vfs = *s->below;
@@ -632,7 +678,7 @@ void cosmic_sealer_release (void *sealer) {
   struct cosmic_sealer *s = sealer;
   if (s == NULL || --s->holders > 0) return;
   sqlite3_vfs_unregister(&s->vfs);
-  EVP_AEAD_CTX_cleanup(&s->cipher);
+  if (s->keyed) EVP_AEAD_CTX_cleanup(&s->cipher);
   OPENSSL_cleanse(s, sizeof *s);
   sqlite3_free(s);
 }
@@ -641,7 +687,7 @@ const char *cosmic_sealer_name (const struct cosmic_sealer *sealer) { return sea
 
 enum cosmic_sealed_refusal cosmic_sealer_refusal (const struct cosmic_sealer *sealer) { return sealer->refusal; }
 
-int cosmic_sealed_room (sqlite3 *db, bool room) {
-  int bytes = room ? SEAL : 0;
+int cosmic_sealed_room (sqlite3 *db, const struct cosmic_sealer *sealer) {
+  int bytes = sealer != NULL ? sealer->seal : 0;
   return sqlite3_file_control(db, "main", SQLITE_FCNTL_RESERVE_BYTES, &bytes);
 }
