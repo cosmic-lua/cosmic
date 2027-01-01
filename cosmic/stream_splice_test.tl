@@ -2,6 +2,7 @@
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -9,7 +10,7 @@ local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
---- A stream that gives `reads` in turn, then what `last` says: the end, or the words of a failure.
+--- A stream that gives `reads` in turn, then what `last` says: the end, a wait without end, or the words of a failure.
 local class StandIn is Stream.Duplex
   reads: {string}
   last: string
@@ -18,23 +19,42 @@ local class StandIn is Stream.Duplex
   mut wrote: string
   mut ended: boolean
   mut closed: boolean
+  mut aborted: boolean
+
+  --- How long a write takes, and when from its making the first read has its data.
+  mut slow_ns: integer
+  mut answers_at: integer
+  mut timeout_ns?: integer
 
   function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
-    if self.closed then return nil, Failure.closed("closed here") end
+    local left = self.answers_at - Clock.monotonic_ns()
+    if left > 0 then
+      local timeout_ns = self.timeout_ns or left
+      local slept, why = Clock.sleep(math.min(left, timeout_ns))
+      if not slept then return nil, why end
+      if timeout_ns < left then return nil, Failure.timeout("no answer yet") end
+    end
+    if self.closed or self.aborted then return nil, Failure.closed("closed here") end
     self.at = self.at + 1
     local data = self.reads[self.at]
     if data ~= nil then return data end
     if self.last == "end" then return false end
+    if self.last == "waits" then
+      local _, why = Clock.sleep(self.timeout_ns or Clock.minutes(1))
+      return nil, why or Failure.timeout("no end")
+    end
     return nil, Failure.of_words(self.last)
   end
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.refuses then return nil, Failure.new("Broken pipe") end
+    if self.slow_ns > 0 then assert(Clock.sleep(self.slow_ns)) end
     self.wrote = self.wrote .. data
     return true
   end
 
-  function set_timeout(self, _wait_ns: integer?)
+  function set_timeout(self, wait_ns: integer?)
+    self.timeout_ns = wait_ns
   end
 
   function shutdown(self, _how: Stream.Shutdown): (true) | (nil, Failure)
@@ -48,12 +68,14 @@ local class StandIn is Stream.Duplex
   end
 
   function abort(self): (true) | (nil, Failure)
-    return self:close()
+    self.aborted = true
+    return true
   end
 end
 
 local function stream(reads: {string}, last: string, refuses?: boolean): StandIn
-  return { reads = reads, last = last, refuses = refuses == true, at = 0, wrote = "", ended = false, closed = false, skip = nil }
+  return { reads = reads, last = last, refuses = refuses == true, at = 0, wrote = "", ended = false, closed = false, aborted = false, skip = nil,
+    slow_ns = 0, answers_at = 0, timeout_ns = nil }
 end
 
 --- Calls `body` with a pair of connected loopback connections, twice: what a client holds, and what its server holds.
@@ -71,7 +93,7 @@ local function test_both_directions_are_carried_to_their_ends()
   local a, b = stream({ "a", "b" }, "end"), stream({ "1", "2" }, "end")
   assert(Stream.splice(a, b))
   assert(b.wrote == "ab" and a.wrote == "12", a.wrote .. " " .. b.wrote)
-  assert(a.ended and b.ended and a.closed and b.closed)
+  assert(a.ended and b.ended and a.closed and b.closed and not a.aborted and not b.aborted)
 end
 
 --- A refused write ends its own direction: the answer to an upload cut short is still carried back.
@@ -86,7 +108,7 @@ local function test_a_broken_read_ends_both()
   local a, b = stream({ "a" }, "Connection reset by peer"), stream({}, "end")
   local done, why = Stream.splice(a, b)
   assert(done == nil and why.message == "Connection reset by peer", why)
-  assert(b.wrote == "a" and a.closed and b.closed, b.wrote)
+  assert(b.wrote == "a" and a.aborted and b.aborted, b.wrote)
 end
 
 --- The answer to a request that ended comes after that end.
@@ -156,4 +178,68 @@ local function test_a_half_ended_splice_can_be_cancelled()
       assert(near:read() == false, "the splice closed its side")
     end)
   end)
+end
+
+--- A connection that waits as it closes cannot be closed in a killed task, so a splice that is killed aborts both.
+local function test_a_killed_splice_aborts_its_connections()
+  local a, b = stream({}, "waits"), stream({}, "waits")
+  Poll.run(function()
+    local splicing = Poll.spawn(function() local _, _ = Stream.splice(a, b) end)
+    assert(Clock.sleep(Clock.ms(1)))
+    splicing:kill()
+  end)
+  assert(a.aborted and b.aborted and not a.closed and not b.closed)
+end
+
+--- The server answers without reading the upload, and closes. The client, which reads only after it has sent all, gets
+--- the whole answer: closing on the unread upload would reset its connection.
+local function test_an_upload_cut_short_gets_its_whole_answer()
+  local dir = assert(Fs.mkdtemp("cosmic-stream-splice-"))
+  local front <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local server <close> = assert(Net.listen(Net.unix(dir .. "/s"), { timeout_ns = Clock.seconds(5) }))
+  local near <close> = assert(Net.connect(front.address, { timeout_ns = Clock.seconds(5) }))
+  local a <close> = assert(front:accept())
+  local b <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+  local far <close> = assert(server:accept())
+  Poll.run(function()
+    Poll.spawn(function() local _, _ = Stream.splice(a, b) end)
+    Poll.spawn(function()
+      assert(Test.chunk(far, 1000) ~= "")
+      assert(far:write(string.rep("A", 1000000)))
+      assert(far:close())
+    end)
+    assert(near:write(string.rep("u", 30000000)))
+    assert(near:shutdown("write"))
+    local answer = assert(Stream.read_all(near))
+    assert(#answer == 1000000, #answer)
+  end)
+  assert(Fs.remove_tree(dir))
+end
+
+--- A write that ends late is movement too, and the idle time runs from the last byte, not from the start of a read.
+local function test_idle_time_runs_from_the_last_byte()
+  with_pairs(function(near: Net.Conn, a: Net.Conn, b: Net.Conn, far: Net.Conn)
+    Poll.run(function()
+      local last = 0
+      Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(300)))
+        assert(far:write("x"))
+        last = Clock.monotonic_ns()
+      end)
+      local _, why = Stream.splice(a, b, Clock.ms(500))
+      assert(why ~= nil and why.kind == "timeout", why)
+      local idle = Clock.monotonic_ns() - last
+      assert(idle >= Clock.ms(450) and idle < Clock.ms(750), idle // Clock.ms(1))
+    end)
+    assert(near:read() == "x")
+  end)
+end
+
+--- The write of the request ends after 200 ms and its answer comes 400 ms later, within the idle time of 500 ms.
+local function test_a_slow_write_counts_as_movement()
+  local a, b = stream({ "request" }, "waits"), stream({ "answer" }, "waits")
+  b.slow_ns = Clock.ms(200)
+  b.answers_at = Clock.monotonic_ns() + Clock.ms(600)
+  local _, why = Stream.splice(a, b, Clock.ms(500))
+  assert(why ~= nil and why.kind == "timeout" and a.wrote == "answer", a.wrote)
 end
