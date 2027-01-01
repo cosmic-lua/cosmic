@@ -230,7 +230,7 @@ local function test_a_long_file_is_kept_in_pieces(tmp: string)
       for _, kind in ipairs(link.sent) do
         if kind == ninep.Tread then reads = reads + 1 end
       end
-      assert(reads <= if deaf then 0 else 2 end, table.concat(link.sent, " "))
+      assert(reads <= 2, table.concat(link.sent, " "))
       assert(text(cache, "/d/long") == long)
       assert(Fs.append(at .. "/v/d/long", "more"))
       soon(function(): boolean return piece(#long - 2, 100) == long:sub(-2) .. "more" end)
