@@ -1004,7 +1004,8 @@ local function test_lines_split_on_newlines_whatever_the_chunks()
     { text = "a\nb", lines = { "a", "b" } },
     { text = "", lines = {} },
     { text = "\n\n", lines = { "", "" } },
-    { text = "a\r\nb", lines = { "a\r", "b" } },
+    { text = "a\r\n\r\nb\r\n", lines = { "a", "", "b" } },
+    { text = "a\rb\r\r\nc\r", lines = { "a\rb\r", "c\r" } },
     { text = "one\n\nthree", lines = { "one", "", "three" } },
   }
   for _, case in ipairs(cases) do
@@ -1153,7 +1154,7 @@ end
 --- the limit (which ends the lines with why), and an empty one; and lines from `each`, `read` and `rest` taken in turn
 --- are the text in order.
 local function test_each_gives_the_lines_read_gives()
-  local text = "one\n\n" .. string.rep("x", 9) .. "\nfour\n123456\nafter"
+  local text = "one\n\n" .. string.rep("x", 9) .. "\nfour\r\n\r\n123456\nafter"
   local function in_threes(s: string): Stream.Reader return trickle(s, 3) end
   for _, make in ipairs({ Stream.from_string, trickle, in_threes }) do
     local by_read: mut {string} = {}
@@ -1170,7 +1171,7 @@ local function test_each_gives_the_lines_read_gives()
       by_each[#by_each + 1] = line
     end
     assert(table.concat(by_each, "|") == table.concat(by_read, "|"), table.concat(by_each, "|"))
-    assert(table.concat(by_each, "|") == "one||xxxxxxxxx|four|123456|after", table.concat(by_each, "|"))
+    assert(table.concat(by_each, "|") == "one||xxxxxxxxx|four||123456|after", table.concat(by_each, "|"))
     local long = Stream.lines(make("ab\n" .. string.rep("y", 6) .. "\nz\n"), 5)
     local got: mut {string} = {}
     for line in long:each() do

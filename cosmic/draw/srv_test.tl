@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Draw = require("cosmic.draw.srv")
+local Entries = require("cosmic.service.entries")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -29,7 +30,7 @@ end
 
 --- Opens a new id. Returns the id, its `ctl` and its `data`.
 local function new(at: string): string, integer, integer
-  local ctl = assert(sys.open(at .. "/new", sys.O_RDONLY))
+  local ctl = assert(sys.open(at .. "/clone", sys.O_RDONLY))
   local id = assert(sys.read(ctl, 100)):sub(1, 8)
   return id, ctl, assert(sys.open(at .. "/" .. id .. "/data", sys.O_RDWR))
 end
@@ -66,7 +67,7 @@ local function test_a_program_draws_and_reads_what_the_person_does(tmp: string)
       assert(Clock.sleep(Clock.ms(1)))
     end
     assert(told[3] == id .. " gone" and #told == 3)
-    assert(table.concat(assert(Fs.list(at)), " ") == "README new")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README clone")
   end)
 end
 
@@ -84,5 +85,11 @@ local function test_what_cannot_be_drawn(tmp: string)
     assert(sys.close(ctl))
     -- It drew nothing, so the screen does not hear of it.
     assert(#told == 0)
+  end)
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  served(tmp, function(at: string, _: Draw.Screen, _: mut {string})
+    Entries.check(at, {})
   end)
 end

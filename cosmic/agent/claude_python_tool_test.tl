@@ -4,6 +4,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Fs = require("cosmic.fs")
 local Image = require("cosmic.image")
 local Json = require("cosmic.json")
@@ -112,7 +113,7 @@ local function both(tmp: string, body: function(at: string, home: string))
 end
 
 local function begun(at: string): string
-  return at .. "/" .. assert(Fs.read(at .. "/clone")):match("^id (%l[%l%d]+)\nmodel\neffort\ntools own\ndir\n$")!
+  return at .. "/" .. assert(Fs.read(at .. "/clone")):match("^(%l[%l%d]+)\nmodel\neffort\ntools own\ndir\n$")!
 end
 
 local function name_of(talk: string): string
@@ -140,9 +141,9 @@ end
 local function test_a_text_a_call_and_a_question(tmp: string)
   both(tmp, function(at: string, home: string)
     assert(Fs.read(at .. "/README") == Readmes.SERVICE)
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event")
     local talk = begun(at)
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm", "nothing changed it yet")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event", "nothing changed it yet")
     local event <close> = assert(Fs.open_read(talk .. "/event"))
     local confirm <close> = assert(Fs.open_read(at .. "/confirm"))
     assert(Fs.append(talk .. "/as/ann", "look \u{1f600}"))
@@ -157,7 +158,7 @@ local function test_a_text_a_call_and_a_question(tmp: string)
     assert(grown is string and grown:find('^{"file":"log","size":%d+}\n') ~= nil)
     local log = log_of(talk)
     assert(log == [[
-{"line":1,"turn":1,"at":T,"kind":"ask","text":"look ]] .. "\u{1f600}" .. [[","from":"ann"}
+{"line":1,"turn":1,"at":T,"kind":"ask","text":"look ]] .. "\u{1f600}" .. [[","by":"ann"}
 {"line":2,"turn":1,"at":T,"kind":"reply","text":"I look."}
 {"line":3,"turn":1,"at":T,"kind":"call","id":"t1","name":"Bash","input":{"command":"ls"}}
 {"line":4,"turn":1,"at":T,"kind":"question","id":"t1","name":"Bash","input":{"command":"ls"}}
@@ -271,19 +272,19 @@ local function test_ctl(tmp: string)
     assert(Fs.append(talk .. "/ctl", "tools\tmachine own machine\n"))
     assert(assert(Fs.read(talk .. "/ctl")):find("\ntools machine own\n", 1, true) ~= nil)
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event")
     assert(Fs.read(at .. "/archive/" .. name_of(talk) .. "/log") == "")
     assert(Fs.append(talk .. "/ctl", "tools own\n"))
     assert(Fs.append(talk .. "/cons", "wait"))
     has("so far", function(): string return log_of(talk) end)
-    assert(#assert(Fs.list(at)) == 5 and #assert(Fs.list(at .. "/archive")) == 0, "a text brings it back")
+    assert(#assert(Fs.list(at)) == 6 and #assert(Fs.list(at .. "/archive")) == 0, "a text brings it back")
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
     local event <close> = assert(Fs.open_read(talk .. "/event"))
     assert(cons:read(100) == "so far")
-    assert(Fs.append(talk .. "/ctl", "delete\n"))
+    assert(Fs.remove_tree(talk))
     refused("was deleted", cons:read(100))
     assert(event:read(100) == false)
-    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 4)
+    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 5)
   end)
 end
 
@@ -372,7 +373,7 @@ local function test_each_goes_on_with_the_conversations_of_the_other(tmp: string
       local log = log_of(talk)
       assert(log == before .. [[
 {"line":13,"turn":2,"at":T,"kind":"end","why":"the service ended"}
-{"line":14,"turn":3,"at":T,"kind":"ask","text":"third","from":"bob"}
+{"line":14,"turn":3,"at":T,"kind":"ask","text":"third","by":"bob"}
 {"line":15,"turn":3,"at":T,"kind":"end","why":"the service ended"}
 ]], log)
       assert(Fs.append(talk .. "/cons", "/context"))
@@ -430,5 +431,11 @@ local function test_its_server_passes_every_case_of_9p(tmp: string)
     assert(process:stop(sys.SIGTERM))
     local ended = assert(process:wait())
     assert(failed == 0 and ended.ok and ended.stderr == "", "\n" .. table.concat(wrong, "\n") .. ended.stderr!)
+  end)
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  both(tmp, function(at: string, _: string)
+    Entries.check(at, { text = "model m\n", closes = "archive" })
   end)
 end
