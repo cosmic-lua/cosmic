@@ -85,8 +85,8 @@ local class Reader
       if ns == nil then self.command:stop(why.message) end
       time = ns
     else
-      local at = self.command:stat(word)
-      if at == nil then self.command:stop(word .. ": No such file or directory") end
+      local at, why = self.command:look(word)
+      if at == nil then self.command:stop(word .. ": " .. why) end
       time = When.of(at, "m")
     end
     return function(visit: Visit): boolean
@@ -437,10 +437,13 @@ local function find(command: Command): integer
     if reader.done then return end
     Flow.breathe()
     local at = if reader.follow or (follow_starts and depth == 0) then command:stat(path) else nil end
-    if at == nil then at = command:stat(path, true) end
     if at == nil then
-      command:fail(path .. ": No such file or directory")
-      return
+      local found, why = command:look(path, true)
+      if found == nil then
+        command:fail(path .. ": " .. why)
+        return
+      end
+      at = found
     end
     local here: Visit = { path = path, name = name, start = start, at = at, depth = depth, pruned = false }
     local function judge()
