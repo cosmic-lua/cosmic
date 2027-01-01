@@ -143,7 +143,7 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
   local name = "Bearer key:api.a.test"
   local get_it = "cosmic get.tl https://api.a.test/ Authorization '" .. name .. "'"
   local function sh(words: string): Machine.Request
-    return { id = "sh", start = { words = { "sh", "-c", words } } }
+    return { id = "sh", start = { words = { "sh", "-c", "mount /dev/machine/keys /mnt/factotum; " .. words } } }
   end
   local function add(host: string, secret: string): string
     return ([[echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(host, secret)
@@ -153,8 +153,8 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
     assert(said == "200 api.a.test " .. name .. "\n200 api.a.test Bearer " .. ("*"):rep(#KEY) ..
         '\nkey {"proto":"header","host":"api.a.test","!key":null}\n', said)
     assert(seen[#seen] == "Bearer " .. KEY)
-    -- Another program of this computer has the same files at the socket, and the variables in them.
-    local other = ask(sh("cmp /mnt/factotum/env /n/factotum/env; env -i PATH=\"$PATH\" XDG_CACHE_HOME=\"$XDG_CACHE_HOME\" cosmic sh -c 'set -a; . /n/factotum/env; cosmic get.tl https://api.a.test/ Authorization \"" .. name .. "\"'; echo \"[$no_proxy]\""))
+    -- A program without the variables of the machine has them in a file.
+    local other = ask(sh("env -i PATH=\"$PATH\" XDG_CACHE_HOME=\"$XDG_CACHE_HOME\" cosmic sh -c 'set -a; . /mnt/factotum/env; cosmic get.tl https://api.a.test/ Authorization \"" .. name .. "\"'; echo \"[$no_proxy]\""))
     assert(other == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n[]\n", other)
     -- A key of the client comes first.
     local own = "sk-of-the-client-0123456789"
@@ -202,8 +202,8 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     assert(keys:add("own.a.test", KEY))
     assert(keys:close())
     local added = ends(start({ "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
-      ([[echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
-        get_it .. "cat /mnt/factotum/ctl; ls /n/factotum 2>/dev/null" }, DISK .. KEYS))
+      ([[mount /dev/machine/keys /mnt/factotum; echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
+        get_it .. "cat /mnt/factotum/ctl; ls /n 2>/dev/null" }, DISK .. KEYS))
     assert(added.stderr == stars .. 'key {"proto":"header","host":"api.a.test","!key":null}\n', added.stderr)
     assert(seen[#seen] == "Bearer " .. KEY)
     assert(assert(Fs.read(tmp .. "/keys.db")):sub(1, 6) ~= "SQLite")
@@ -247,7 +247,7 @@ local function test_a_sign_in_by_the_files_is_spent(tmp: string)
   local token <const> = "ghu_0123456789abcdef"
   local renewed = 0
   local function sh(words: string): Machine.Request
-    return { id = "sh", start = { words = { "sh", "-c", words } } }
+    return { id = "sh", start = { words = { "sh", "-c", "mount /dev/machine/keys /mnt/factotum; " .. words } } }
   end
   local function github(req: Server.Request): Server.Reply?
     if req.path == "/login/device/code" then
@@ -415,7 +415,7 @@ local function test_a_service_leaves_the_key_of_the_person(tmp: string)
   with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
     local function add(host: string, secret: string): Machine.Request
       return { id = "sh", start = { words = { "sh", "-c",
-        ([[echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl]]):format(host, secret) } } }
+        ([[mount /dev/machine/keys /mnt/factotum; echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl]]):format(host, secret) } } }
     end
     assert(ask(add("api.a.test", KEY)) == "" and ask(add("id.a.test", "short")) == "")
     local sent = ask({ id = "", service = SERVICE }, { id = "post", start = { words = { "get.tl", "https://api.a.test/", "Authorization", SIGNED, "x" } } })

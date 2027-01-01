@@ -149,14 +149,17 @@ end))
 The socket is `~/.local/state/cosmic/srv/notes.sock`. Programs have the
 files there in these ways:
 
-- The programs of a `cosmic machine` on this computer have them at
-  `/n/notes`.
 - In `cosmic sh`, `mount ~/.local/state/cosmic/srv/notes.sock /n/notes`
   has them. [The shell's guide](shell.md#names-for-every-shell) says how
   to keep a mount.
 - A Teal program calls [`Directory.mount`]. With `connect_ns`, a dead
   address fails at the mount. A program that has a connection already,
   such as one through a proxy, calls [`Directory.mount_connection`].
+- If `notes.tl` runs in a `cosmic machine`, the socket is
+  `/dev/machine/notes`, for the programs of that machine. They mount it:
+  `mount /dev/machine/notes /n/notes`. Other programs of this computer
+  have it only if the machine has a name, as `cosmic machine --name lab`
+  starts: at `~/.local/state/cosmic/machines/lab/srv/notes`.
 - `cosmic machine --page 8100 --service notes` gives them to
   [the page](page.md), at `/n/notes`.
 
@@ -226,10 +229,8 @@ buy bread
 ```
 
 `cosmic machine --serve laptop home.db` serves all files of a machine in
-this way, as the service `laptop`: its disk, `/cmd`, `/prog`, `/n`,
-`/mnt/factotum` and the rest. Who can connect can run programs as you.
-Two machines that are both served in this way find each other in `/n`, so
-a walk through all of it does not end.
+this way, as the service `laptop`: its disk, `/cmd`, `/prog`
+and the rest. Who can connect can run programs as you.
 
 9front has them by ssh as above, and `-c` lets it make files:
 

@@ -4,7 +4,7 @@
 ---     cat /net/tailnet/README                     what each file is, and which commands `ctl` takes
 ---     cat /net/tailnet/status                     the state of this node
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet
----     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service at /srv/notes to the other machines
+---     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service notes of this machine to the others
 ---
 --- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
 --- of this computer:
@@ -73,7 +73,7 @@ Connections are not files: a program dials a machine by its name, as any other.
     logout         leaves, and deletes the keys
     exit NAME      sends what goes to the internet through that machine. `exit` alone no longer does
     serve NAME PORT
-                   offers the service NAME of this computer, which is at /srv/NAME, to the other machines at that port.
+                   offers the service NAME of this machine, which is at /dev/machine/NAME, to the other machines at that port.
                    The service gets the login name of each caller as the name of its user. `serve NAME` alone ends the
                    offer. So do `down`, `logout` and the end of the program that serves these files. If another program
                    moves this computer to another tailnet, end the offer and make it again. With tailscaled, Linux gives
