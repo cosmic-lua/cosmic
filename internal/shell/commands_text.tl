@@ -10,9 +10,6 @@ local Syntax = require("internal.shell.syntax")
 local type Regex = require("cosmic.regex")
 local type sys = require("cosmic.sys")
 
---- How many files of a directory `grep` asks for before it reads them.
-local AT_ONCE <const> = 16
-
 local type Command = Commands.Command
 local type Input = Commands.Input
 
@@ -975,19 +972,11 @@ function Grep.of(kind: string): function(Command): integer
           inner[#inner + 1] = one
         end
         local inside = command:names(name) or {}
-        local stats: {string: sys.Stat} = {}
+        local ahead = command:ahead(name, inside, not options:has("R"))
         for i, one in ipairs(inside) do
           if options:has("q") and found then return end
-          if i % AT_ONCE == 1 then
-            -- Not all at once: the first file can be enough.
-            local paths: mut {string} = {}
-            for next_one = i, math.min(i + AT_ONCE - 1, #inside) do
-              paths[#paths + 1] = command:join(name, inside[next_one]!)
-            end
-            stats = command:stats(paths, not options:has("R"))
-          end
           local path = command:join(name, one)
-          local at = stats[path]
+          local at = ahead(i) or command:stat(path, not options:has("R"))
           if at == nil then continue end
           if at.kind == "dir" then
             if not among("\3", one) then visit(path, inner, at) end
