@@ -195,12 +195,12 @@ local function run_read(read: verb_spec.Read, io: verb.Io): integer
   local name = words[1]
   -- The words are not in the message: one of them can be a key.
   if name == nil or #words > 1 or (Keys.HOSTS[name] == nil and name:find(".", 1, true) == nil) then
-    return refuser("expected one of " .. NAMES .. (if command == "add" then "; it prompts for the key" else "" end), command)
+    return refuser(command .. ": expected one of " .. NAMES .. (if command == "add" then "; it prompts for the key" else "" end), command)
   end
   local host = Keys.HOSTS[name]
   if host == nil then
     local whole, unnamed = Factotum.name_of(name)
-    if whole == nil then return refuser(tostring(unnamed), command) end
+    if whole == nil then return refuser(command .. ": " .. tostring(unnamed), command) end
     host = whole
   end
   if command == "delete" then
@@ -213,10 +213,10 @@ local function run_read(read: verb_spec.Read, io: verb.Io): integer
   end
   if app ~= nil then
     if name ~= Keys.GITHUB then
-      return refuser("--app is only for `cosmic keys add github`", command)
+      return refuser("add: --app is only for `cosmic keys add github`", command)
     end
     if #app < 8 or #app > 100 or app:find("[^%w.]") ~= nil then
-      return refuser("--app takes the client id of a GitHub App, such as Iv23li... " ..
+      return refuser("add: --app takes the client id of a GitHub App, such as Iv23li... " ..
           "(one of yours from https://github.com/settings/apps, with device flow enabled and write access to Contents and Pull requests)", command)
     end
   end

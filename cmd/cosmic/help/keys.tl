@@ -29,7 +29,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "list, add or delete the keys that the agent and your programs use",
+  about = "list, add or delete your API keys",
   usage = "[add [--app id] NAME | delete NAME]",
   examples = {
     { line = "", about = "list which keys are set" },
