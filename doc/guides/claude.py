@@ -14,7 +14,6 @@ import sys, time, urllib.parse
 from pathlib import Path
 
 GRACE = 2  # how many seconds a Claude Code has to end after a signal
-LEAVES = 5  # how many seconds it has to end by itself after its answer
 TAIL = 4096  # how much of its standard error is kept, in bytes
 MOST_IMAGE = 5 * 1024 * 1024 * 3 // 4  # the API takes 5 MiB of base64
 STOPPED, ENDED, DELETED = "stopped", "the service ended", "the conversation was deleted"
@@ -99,6 +98,10 @@ class Open:
         """Returns bytes, b"" at the end, or None if there is nothing yet."""
         raise refused(errno.EACCES)
 
+    def read_again(self, at, count):
+        """Is that read once more, after `news`."""
+        return self.read(at, count)
+
     def write(self, at, data):
         raise refused(errno.EACCES)
 
@@ -147,9 +150,9 @@ class Whole(Open):
             self.sync()
 
 
-def text_file(says):
+def text_file(says, size=lambda: 0):
     """Returns a file with the text that `says` returns at each open."""
-    return File(lambda reads, writes, empties: Whole(says().encode()), 0o444)
+    return File(lambda reads, writes, empties: Whole(says().encode()), 0o444, size)
 
 
 class Cursor:
@@ -186,9 +189,9 @@ class Control(Open):
     def write(self, at, data):
         self.text, self.cursor = None, Cursor()
         for line in data.decode("utf-8", "replace").split("\n"):
-            name, _, value = line.strip().partition(" ")
-            if name:
-                self.takes(name, value.strip())
+            words = line.split(None, 1)
+            if words:
+                self.takes(words[0], words[1].strip() if words[1:] else "")
 
 
 class Answer:
@@ -231,8 +234,10 @@ class Cons(Open):
     def read(self, at, count):
         self.ask()
         self.answer = self.answer or self.talk.last.get(self.name)
-        if not self.answer:
-            return b""
+        return self.read_again(at, count) if self.answer else b""
+
+    def read_again(self, at, count):
+        # What was written since can be a part of the next text.
         self.news = self.answer.grown
         start = self.cursor.start(at)
         data = self.answer.part(start, count)
@@ -399,6 +404,7 @@ CREATE TABLE files (entry TEXT NOT NULL REFERENCES entries (id), name TEXT NOT N
 
 
 def open_database(path):
+    path.touch(0o600)
     db = sqlite3.connect(path, isolation_level=None)
     db.execute("PRAGMA journal_mode = WAL")
     db.execute("PRAGMA synchronous = NORMAL")
@@ -426,7 +432,7 @@ class Talk:
         state, self.size, self.used, changed = row or ("", 0, now, now)
         self.changed = changed or self.used
         state = json.loads(state or "{}")
-        self.settings = {name: part(state.get("settings")).get(name) or ("own" if name == "tools" else "") for name in SETTINGS}
+        self.settings = {"model": "", "effort": "", "tools": "own", "dir": "", **part(state.get("settings"))}
         self.memory = state.get("memory") or ""
         self.grown, self.deleted = Bell(), False
         self.waiting, self.worker, self.task, self.halted = [], None, None, None
@@ -663,13 +669,39 @@ class Talk:
         }, modified=lambda: self.used)
 
 
+class Watcher:
+    """A process that ends each Claude Code if this one is killed. Make it before all else: it is a fork."""
+
+    def __init__(self):
+        reads, self.pipe = os.pipe()
+        if os.fork():
+            os.close(reads)
+            return
+        os.setsid()  # no signal of the terminal is for it
+        os.close(self.pipe)
+        running = set()
+        with open(reads) as lines:
+            for number in map(int, lines):  # until the other end is gone
+                running.add(number) if number > 0 else running.discard(-number)
+        for number in running:
+            with contextlib.suppress(OSError):
+                os.killpg(number, signal.SIGKILL)
+        os._exit(0)
+
+    def tell(self, number):
+        """Says that the group of processes `number` runs, or with a minus that it ended."""
+        with contextlib.suppress(OSError):  # someone ended the watcher
+            os.write(self.pipe, b"%d\n" % number)
+
+
 class Service:
     """All conversations."""
 
-    def __init__(self, path):
+    def __init__(self, path, watcher):
+        self.watcher = watcher
         self.db, self.talks, self.questions, self.asked, self.numbers, self.ending = open_database(path), {}, [], Bell(), 0, False
         self.root = folder({
-            "README": text_file(lambda: README),
+            "README": text_file(lambda: README, lambda: len(README.encode())),
             "archive": folder({}, lambda: self.names(1), lambda id: self.is_archived(id) and self.find(id)),
             "confirm": File(lambda reads, writes, empties: Confirm(self)),
             "new": folder({"ctl": File(lambda reads, writes, empties: self.begin().ctl().opens(reads, writes, empties))}),
@@ -777,7 +809,7 @@ class Turn:
         kept = json.loads(talk.memory or "{}")
         # The id of Claude Code's own conversation, and the `modelUsage` of its last answer.
         self.session, self.used = kept.get("session") or "", part(kept.get("used"))
-        self.replied, self.tasks, self.errors = False, {}, b""
+        self.process, self.replied, self.tasks, self.errors = None, False, {}, b""
 
     def has(self, kind):
         return kind in self.settings["tools"].split()
@@ -829,17 +861,15 @@ class Turn:
             raise Refused("Claude Code did not start: there is no claude in the PATH")
         if directory and not os.path.isdir(directory):
             raise Refused(f"Claude Code did not start: there is no directory {directory}")
-        # A session of its own, so that a signal also reaches the programs that it started. The limit is that of a line.
-        self.process = await to_its_end(self.start(program, directory))
-        errors = asyncio.ensure_future(self.keep_errors())
-        answered = False
+        errors = None
         try:
+            await to_its_end(self.start(program, directory))
+            errors = asyncio.ensure_future(self.keep_errors())
             if self.has("machine"):
                 self.send({"type": "control_request", "request_id": "start", "request": {"subtype": "initialize", "sdkMcpServers": ["machine"]}})
             self.send({"type": "user", "message": {"role": "user", "content": content}})
             async for line in self.process.stdout:
                 if self.take(line):
-                    answered = True
                     return
             await errors
             raise Refused("Claude Code ended: " + self.errors.decode("utf-8", "replace"))
@@ -847,17 +877,21 @@ class Turn:
             for task in self.tasks.values():
                 task.cancel()
             try:
-                await to_its_end(self.close(answered))
+                if self.process:
+                    await to_its_end(self.close())
             finally:
-                errors.cancel()
+                if errors:
+                    errors.cancel()
 
     async def start(self, program, directory):
+        # A session of its own, so that a signal also reaches the programs that it started. The limit is that of a line.
         try:
-            return await asyncio.create_subprocess_exec(
+            self.process = await asyncio.create_subprocess_exec(
                 program, *self.words(), cwd=directory, start_new_session=True, limit=1 << 30,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         except OSError as error:
             raise Refused(f"Claude Code did not start: {error}")
+        self.talk.service.watcher.tell(self.process.pid)
 
     async def keep_errors(self):
         while True:
@@ -874,21 +908,22 @@ class Turn:
         except OSError:
             return False
 
-    async def close(self, answered):
-        """Ends the process. After an answer, it first has time to store the conversation and to end by itself."""
+    async def close(self):
+        """Ends the process and what it started."""
         self.process.stdin.close()
         # Nobody reads the rest, and it must not wait for that.
         rest = asyncio.ensure_future(self.process.stdout.read())
-        if answered:
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self.process.wait(), LEAVES)
         self.signal(signal.SIGTERM)
         until = time.monotonic() + GRACE
         while self.signal(0) and time.monotonic() < until:
             await asyncio.sleep(0.02)
         self.signal(signal.SIGKILL)
-        await self.process.wait()
+        # Before Python 3.13, Process.wait also waits for each program that has the output open.
+        while self.process.returncode is None:
+            await asyncio.sleep(0.02)
+        self.talk.service.watcher.tell(-self.process.pid)
         rest.cancel()
+        self.process._transport.close()  # lets go of its output, which has no other way to be closed
 
     def send(self, line):
         # If Claude Code is gone, the next read says so.
@@ -954,10 +989,19 @@ class Turn:
             return content
         out = []
         for item in map(part, part(content, list)):
-            source = part(item.get("source"))
-            if item.get("type") == "image" and source.get("data"):
-                name = new_id() + "." + (source.get("media_type") or "image/png").rpartition("/")[2]
-                self.talk.write_file(name, base64.b64decode(source["data"]))
+            if item.get("type") == "image":
+                source = part(item.get("source"))
+                kind = re.fullmatch("image/([A-Za-z0-9]+)", str(source.get("media_type")))
+                try:
+                    data = base64.b64decode(str(source.get("data") or ""), validate=True)
+                except ValueError as error:
+                    out.append(f"[image: {error}]")
+                    continue
+                if not kind:
+                    out.append("[image: the block has no image]")
+                    continue
+                name = f"{new_id()}.{kind[1]}"
+                self.talk.write_file(name, data)
                 out.append(f"![](files/{name})")
             else:
                 out.append(item["text"] if isinstance(item.get("text"), str) else f"[{item.get('type') or 'something'}]")
@@ -1060,7 +1104,6 @@ class Fid:
     def __init__(self, path, root):
         self.path, self.root = path, root
         self.open, self.entries, self.reads, self.writes, self.appends, self.lacks = None, None, False, False, False, False
-        self.waiting = set()  # the tags of its reads that wait
 
 
 class Session:
@@ -1068,7 +1111,7 @@ class Session:
 
     def __init__(self, root, writer):
         self.root, self.writer, self.msize, self.version = root, writer, LEAST, None
-        self.fids, self.waiting = {}, {}  # the files by their fids, and the reads that wait by their tags
+        self.fids, self.waiting = {}, {}  # the files by their fids, and the reads that wait by their tags, each a fid and a task
 
     def reply(self, kind, tag, body=b""):
         self.writer.write(struct.pack("<IBH", len(body) + 7, kind, tag) + body)
@@ -1105,7 +1148,7 @@ class Session:
             elif kind == Tflush:
                 waits = self.waiting.pop(struct.unpack("<H", body)[0], None)
                 if waits:
-                    waits.cancel()
+                    waits[1].cancel()
                 self.reply(kind + 1, tag)
             elif kind == Tattach:
                 self.attach(tag, body)
@@ -1246,8 +1289,7 @@ class Session:
     def read(self, tag, fid, at, count):
         data = fid.open.read(at, count)
         if data is None:
-            fid.waiting.add(tag)
-            self.waiting[tag] = asyncio.ensure_future(self.wait(tag, fid, at, count, fid.open.news.wait()))
+            self.waiting[tag] = fid, asyncio.ensure_future(self.wait(tag, fid, at, count, fid.open.news.wait()))
         else:
             self.reply(Tread + 1, tag, struct.pack("<I", len(data)) + data)
 
@@ -1256,29 +1298,26 @@ class Session:
         try:
             while True:
                 await news
-                data = fid.open.read(at, count)
+                data = fid.open.read_again(at, count)
                 if data is not None:
                     self.reply(Tread + 1, tag, struct.pack("<I", len(data)) + data)
                     break
                 news = fid.open.news.wait()
         except (Refused, sqlite3.Error) as error:
             self.refuse(tag, error)
-        fid.waiting.discard(tag)
         self.waiting.pop(tag, None)
 
     def shut(self, fid, whole):
-        for tag in fid.waiting:
-            waits = self.waiting.pop(tag, None)
-            if waits:
-                waits.cancel()
-                self.refuse(tag, refused(errno.EBADF))
+        for tag in [tag for tag, waits in self.waiting.items() if waits[0] is fid]:
+            self.waiting.pop(tag)[1].cancel()
+            self.refuse(tag, refused(errno.EBADF))
         if fid.open:
             fid.open.close(whole and not fid.lacks)
 
     def release(self):
         """Lets go of all that is open, as the connection ends or begins again."""
-        for waits in self.waiting.values():
-            waits.cancel()
+        for _, task in self.waiting.values():
+            task.cancel()
         fids, self.fids, self.waiting = self.fids, {}, {}
         for fid in fids.values():
             with contextlib.suppress(Refused, sqlite3.Error):
@@ -1330,21 +1369,18 @@ async def serve(root, path, ready=lambda: None):
         path.unlink()
 
 
-async def main():
-    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
-    if not shutil.which("claude"):
-        raise SystemExit("there is no claude in the PATH: install Claude Code, and sign in")
+async def main(watcher):
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "cosmic"
-    for name in ("agent", "srv"):
+    for name in ("", "agent", "srv"):
         (state / name).mkdir(0o700, parents=True, exist_ok=True)
     path, host = state / "srv/claude.sock", socket.gethostname().partition(".")[0]
 
     def ready():
         print(f"Claude Code is served at {path}. To have it at /n/{host} of a cosmic machine on another computer, run there:\n\n"
-              f"    mkdir -p ~/.local/state/cosmic/srv\n"
+              "    mkdir -p ~/.local/state/cosmic/srv\n"
               f"    ssh -N -o StreamLocalBindUnlink=yes -L ~/.local/state/cosmic/srv/{host}.sock:{path} {host}\n", flush=True)
 
-    service = Service(state / "agent/claude.db")
+    service = Service(state / "agent/claude.db", watcher)
     try:
         await serve(service.root, path, ready)
     finally:
@@ -1439,4 +1475,5 @@ Follow a conversation without polling: open `event`, read `log` to its end, and 
 """
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+    asyncio.run(main(Watcher()))

@@ -77,7 +77,8 @@ The one in Python is simpler in two ways:
 
 - It speaks 9P2000.L and no plain 9P2000.
 - It does not make an image smaller. One of more than 3.75 MiB ends the
-  answer with an error.
+  answer with an error, and the API refuses one with a side of more than
+  8,000 pixels.
 
 [`cosmic.agent.claude_service`]: ../../cosmic/agent/claude_service.tl
 [`cosmic.agent.files`]: ../../cosmic/agent/files.tl

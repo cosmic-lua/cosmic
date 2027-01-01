@@ -27,6 +27,7 @@ Test.policy{
 --- Answers by a word in the text. It writes its arguments and what it reads in its home folder.
 local CLAUDE <const> = [[
 #!/bin/sh
+echo $$ >> "$HOME/pids"
 { pwd; printf '%s\n' "$@"; echo; } >> "$HOME/words"
 say() { printf '%s\n' "$1"; }
 piece() { say '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text","text":""}},"parent_tool_use_id":null}'
@@ -41,6 +42,7 @@ while IFS= read -r line; do
     *'"initialize"'*) ;;
     *'"behavior"'*|*mcp_response*'"content"'*) after ;;
     *mcp_response*) ;;
+    *garbled*) after ',{"type":"image","source":{"type":"base64","media_type":"image/png","data":"?"}}' ;;
     *picture*) after ',{"type":"image","source":{"type":"base64","media_type":"image/png","data":"UE5H"}}' ;;
     *broken*) say '{"type":"result","is_error":true,"errors":["No conversation found"]}' ;;
     *gone*) echo 'out of words' >&2; exit 1 ;;
@@ -202,7 +204,57 @@ local function test_an_answer_that_fails_and_one_that_is_stopped(tmp: string)
     assert(log_of(talk):find('"kind":"end","why":"stopped"}\n[^\n]*"turn":4[^\n]*"text":"second"}\n[^\n]*"why":"stopped"}\n$') ~= nil, log_of(talk))
     assert(Fs.append(talk .. "/ctl", "dir /none\n"))
     assert(Fs.append(talk .. "/cons", "look"))
-    refused("/none", Fs.read(talk .. "/cons"))
+    -- cosmic's service can say only "Broken pipe" here, if the program is gone before it has the text.
+    local answer = Fs.read(talk .. "/cons")
+    assert(answer == nil)
+  end)
+end
+
+--- Waits until no stand-in of `home` runs.
+local function none_runs(home: string)
+  for pid in assert(Fs.read(home .. "/pids")):gmatch("%d+") do
+    while true do
+      -- One that ended can stay as a zombie for as long as its parent likes.
+      local state = assert(Child.run({ "/bin/ps", "-o", "stat=", "-p", pid }, { stdout = "capture", timeout_ns = Clock.seconds(5) })).stdout
+      if state == "" or state!:find("^Z") ~= nil then break end
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+  end
+end
+
+local function test_a_stop_at_any_time_leaves_no_process(tmp: string)
+  both(tmp, function(at: string, home: string)
+    local talk = begun(at)
+    for n = 0, 9 do
+      assert(Fs.append(talk .. "/cons", "wait"))
+      assert(Clock.sleep(n * 500000))
+      assert(Fs.append(talk .. "/ctl", "stop\n"))
+    end
+    assert(Fs.append(talk .. "/cons", "/context"))
+    assert(Fs.read(talk .. "/cons") == "3 tokens")
+    none_runs(home)
+  end)
+end
+
+local function test_a_read_that_waits_does_not_take_a_part_of_the_next_text(tmp: string)
+  both(tmp, function(at: string)
+    local talk = begun(at)
+    local fd = assert(sys.open(talk .. "/cons", sys.O_RDWR))
+    assert(sys.write(fd, "wait"))
+    assert(sys.read(fd, 100) == "so far")
+    local refused_it: boolean = false
+    local reads = Poll.spawn(function()
+      local text, _ = sys.read(fd, 100)
+      refused_it = text == nil
+    end)
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(sys.write(fd, "/con"))
+    assert(Fs.append(talk .. "/ctl", "stop\n"))
+    assert(reads:join())
+    assert(refused_it, "the answer was stopped")
+    assert(sys.write(fd, "text"))
+    assert(sys.read(fd, 100) == "3 tokens")
+    assert(sys.close(fd))
   end)
 end
 
@@ -213,7 +265,7 @@ local function test_ctl(tmp: string)
         ["stop now"] = "takes no words" }) do
       refused(words, Fs.append(talk .. "/ctl", line .. "\n"))
     end
-    assert(Fs.append(talk .. "/ctl", "tools machine own machine\n"))
+    assert(Fs.append(talk .. "/ctl", "tools\tmachine own machine\n"))
     assert(assert(Fs.read(talk .. "/ctl")):find("\ntools machine own\n", 1, true) ~= nil)
     assert(Fs.append(talk .. "/ctl", "archive\n"))
     assert(table.concat(assert(Fs.list(at)), " ") == "README archive confirm new")
@@ -281,10 +333,13 @@ local function test_images_go_both_ways(tmp: string)
     assert(Json.object_of(Json.object_of(content[2])!["source"])!["media_type"] == "image/png")
     local name = log_of(talk):match('"text":"a b\\n!%[%]%(files/(%w+%.png)%)"')!
     assert(Fs.read(talk .. "/files/" .. name) == "PNG")
-    assert(Fs.write(talk .. "/files/no.png", "text"))
-    assert(table.concat(assert(Fs.list(talk .. "/files")), " "):find("my shot.png no.png", 1, true) ~= nil)
-    assert(Fs.append(talk .. "/cons", "![](files/no.png)"))
-    refused("files/no.png", Fs.read(talk .. "/cons"))
+    assert(Fs.append(talk .. "/cons", "garbled"))
+    assert(Fs.read(talk .. "/cons") == "Two files.")
+    assert(log_of(talk):find('"text":"a b\\n[image: ', 1, true) ~= nil)
+    assert(Fs.write(talk .. "/files/my text.png", "text"))
+    assert(table.concat(assert(Fs.list(talk .. "/files")), " "):find("my shot.png my text.png", 1, true) ~= nil)
+    assert(Fs.append(talk .. "/cons", "![](files/my%20text.png)"))
+    refused("files/my text.png", Fs.read(talk .. "/cons"))
     refused("files/other.png", Fs.read(talk .. "/files/other.png"))
   end)
 end
@@ -297,7 +352,7 @@ local function test_each_goes_on_with_the_conversations_of_the_other(tmp: string
     with(first, home, function(at: string)
       local talk = begun(at)
       id = name_of(talk)
-      assert(Fs.append(talk .. "/ctl", "model m\n"))
+      assert(Fs.append(talk .. "/ctl", "model m\ntools\n"))
       assert(Fs.append(talk .. "/cons", "look"))
       has('"asking"', function(): string return assert(Fs.read(talk .. "/status")) end)
       assert(Fs.append(at .. "/confirm", "allow " .. id .. " t1\n"))
@@ -307,9 +362,10 @@ local function test_each_goes_on_with_the_conversations_of_the_other(tmp: string
       assert(Fs.append(talk .. "/as/bob", "third"))
       before = log_of(talk)
     end, true)
+    none_runs(home)
     with(second, home, function(at: string)
       local talk = at .. "/" .. id
-      assert(assert(Fs.read(talk .. "/ctl")):find("\nmodel m\n", 1, true) ~= nil)
+      assert(assert(Fs.read(talk .. "/ctl")):find("\nmodel m\neffort\ntools\n", 1, true) ~= nil)
       local log = log_of(talk)
       assert(log == before .. [[
 {"line":13,"turn":2,"at":T,"kind":"end","why":"the service ended"}
