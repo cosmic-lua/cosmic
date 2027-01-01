@@ -4,13 +4,14 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Commands = require("cosmic.child.srv")
+local Directory = require("cosmic.directory")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
 local type Json = require("cosmic.json")
-local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
@@ -93,7 +94,7 @@ end
 --- `exec` reaches the machine through the node, or through the proxy of this machine that the environment names, and has
 --- the program's input, outputs and status.
 local function test_exec_runs_a_command_there()
-  Net.with_loopback(function(conn: Net.Conn) local _, _ = Machine.serve(conn, conn) end, function(far: integer)
+  Net.with_loopback(function(conn: Net.Conn) Directory.answer(conn, Commands.open()) end, function(far: integer)
     local out, err, said: mut {string}, mut {string}, mut {string} = {}, {}, {}
     local function complain(line: string) said[#said + 1] = line end
     local words = { "sh", "-c", "wc -c; sleep 0.3; echo err >&2; exit 3" }
@@ -123,19 +124,27 @@ local function test_exec_runs_a_command_there()
 end
 
 --- A signal is the program's, and input that cannot be read is told, not taken for its end.
-local function test_exec_passes_a_signal_and_tells_of_lost_input()
+local function test_exec_passes_a_signal_and_tells_of_lost_input(tmp: string)
   if sys.disposition(sys.SIGINT) == "ignore" then Test.skip("SIGINT is ignored here") end
-  -- A machine in this process would hear the signal too, so this one is played.
-  local function played(conn: Net.Conn)
-    if conn:write('{"id":"1","output":"b24K","fd":1}\n') == nil then return end
-    for line in Stream.lines(conn):each() do
-      if line:find('"signal":2', 1, true) ~= nil then
-        local _, _ = conn:write('{"id":"1","exit":130}\n')
-        return
-      end
-    end
-  end
-  Net.with_loopback(played, function(far: integer)
+  -- In a process of its own, as this one gets the signal too.
+  assert(Fs.write(tmp .. "/far.tl", [[
+local Commands = require("cosmic.child.srv")
+local Directory = require("cosmic.directory")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+Poll.run(function()
+  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local _ <close> = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At? return Commands.open() end)
+  print(tostring(listener.address.port))
+  assert(Poll.readable(0))
+end)
+]]))
+  local started = Test.cosmic({ "far.tl" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+  local there <close> = assert(Child.start(started.argv, started.options))
+  local port = Stream.lines(assert(there.stdout_stream)):next()
+  assert(port is string, "it ended before it listened")
+  local far = assert(math.tointeger(tonumber(port)))
+  Poll.run(function()
     local out, err, said: mut {string}, mut {string}, mut {string} = {}, {}, {}
     local function complain(line: string) said[#said + 1] = line end
     local of: shared.Node = { hostname = "laptop", ephemeral = true }
@@ -154,7 +163,24 @@ local function test_exec_passes_a_signal_and_tells_of_lost_input()
       read = function(): string?, string return nil, "Is a directory" end,
     }
     assert(shared.exec(of, "mack", 2676, { "sh", "-c", "cat; exit 0" }, complain, maker(far), broken, ends("", err)) == 5)
-    assert(#said == 1 and said[1]!:find("the program's input: Is a directory", 1, true) ~= nil, said[1])
+    assert(#said == 1 and said[1]!:find("the command's input: Is a directory", 1, true) ~= nil, said[1])
+  end)
+end
+
+--- A signal ends `exec` where the other end never answers.
+local function test_a_signal_ends_a_call_that_has_no_answer()
+  if sys.disposition(sys.SIGINT) == "ignore" then Test.skip("SIGINT is ignored here") end
+  Net.with_loopback(function(conn: Net.Conn)
+    local _, _ = conn:read()
+    assert(sys.kill(sys.getpid(), sys.SIGINT))
+    local _, _ = conn:read()
+  end, function(far: integer)
+    local said: mut {string} = {}
+    local of: shared.Node = { hostname = "laptop", ephemeral = true }
+    local status = shared.exec(of, "mack", 2676, { "true" }, function(line: string)
+      said[#said + 1] = line
+    end, maker(far), ends("", {}), ends("", {}))
+    assert(status == 130 and #said == 0, table.concat(said, "; "))
   end)
 end
 
@@ -181,7 +207,7 @@ local function test_a_machine_takes_whom_the_policy_grants()
   }
   local logged: mut {string} = {}
   Net.with_loopback(function(conn: Net.Conn)
-    tailnet.admit(node, conn, function(line: string) logged[#logged + 1] = line end)
+    tailnet.admit(node, conn, Commands.open(), function(line: string) logged[#logged + 1] = line end)
   end, function(far: integer)
     local out, err, said: mut {string}, mut {string}, mut {string} = {}, {}, {}
     local of: shared.Node = { hostname = "laptop", ephemeral = true }

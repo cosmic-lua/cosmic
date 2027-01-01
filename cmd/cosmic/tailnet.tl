@@ -25,12 +25,12 @@ local type Failure = require("cosmic.failure")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Commands = require("cosmic.child.srv")
+local Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
-local Json = require("cosmic.json")
-local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -474,11 +474,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   return bare.ok
 end
 
---- The time a refused client has to read the refusal.
+--- How long a refused client may stay, to hear why.
 local REFUSED_NS <const> = Clock.seconds(5)
 
 --- Returns the reason the peer of `conn` (a connection on `node`) may not run programs here, or nil if the tailnet's
---- policy grants the peer [`Machine.CAPABILITY`] at the address it reached.
+--- policy grants the peer [`shared.CAPABILITY`] at the address it reached.
 local function refusal(node: Router.Node, conn: Net.Conn): string?
   local peer, nobody = conn:peer()
   if peer == nil then return tostring(nobody) end
@@ -487,32 +487,24 @@ local function refusal(node: Router.Node, conn: Net.Conn): string?
   local who, unknown = node:whois(assert(peer.host), at.host)
   if who == nil then return tostring(unknown) end
   if who == false then return "no node of the tailnet has the address " .. peer.host! end
-  if who.caps[Machine.CAPABILITY] ~= nil then return nil end
-  return ("the tailnet's policy does not grant %s to %s (%s) here"):format(Machine.CAPABILITY, who.node.name, who.user.login_name)
+  if who.caps[shared.CAPABILITY] ~= nil then return nil end
+  return ("the tailnet's policy does not grant %s to %s (%s) here"):format(shared.CAPABILITY, who.node.name, who.user.login_name)
 end
 
---- Serves this machine to the peer of `conn` if the policy allows it. Otherwise, reports the refusal reason to the
---- peer and to `say`.
-function verb.admit(node: Router.Node, conn: Net.Conn, say: function(line: string))
+--- Gives the peer of `conn` the files `at` if the policy allows it. Otherwise, reports the refusal reason to the peer, as the
+--- answer to its first request, and to `say`.
+function verb.admit(node: Router.Node, conn: Net.Conn, at: Directory.At, say: function(line: string))
   local why = refusal(node, conn)
   if why == nil then
-    -- A lost connection has ended its programs and has no peer to notify.
-    local _, _ = Machine.serve(conn, conn)
+    Directory.answer(conn, at)
     return
   end
   say("refused: " .. why)
-  local deadline = Clock.monotonic_ns() + REFUSED_NS
-  conn:set_timeout(REFUSED_NS)
-  local event: Machine.Event = { id = "", error = why }
-  if conn:write(assert(Json.encode_any(event)) .. "\n") == nil then return end
-  -- A close with requests unread could lose what was written.
-  while true do
-    local left = deadline - Clock.monotonic_ns()
-    if left <= 0 then return end
-    conn:set_timeout(left)
-    local more = conn:read()
-    if more == nil or more == false then return end
-  end
+  local telling = Poll.spawn(function()
+    Directory.answer(conn, function(_: string, _: string): Directory.File? error(why, 0) end)
+  end)
+  local _, _ = telling:join(REFUSED_NS)
+  telling:cancel()
 end
 
 --- Joins the tailnet and serves this machine on `port`, calling [`verb.admit`] for each connection until a signal
@@ -525,12 +517,16 @@ local function machine(of: shared.Node, port: integer, err: function(line: strin
   for _, name in ipairs({ "TS_AUTHKEY", "TS_AUTH_KEY" }) do
     local _, _ = Env.set(name, nil)
   end
+  -- On Linux a program of the same user could otherwise open this process's memory by /proc, and take the node's keys.
+  local _, _ = sys.dumpable(0)
   local listening = verb.doors(of.state, assert(node:listen(port)), err)
   if listening == nil then
     node:close()
     return bare.undone
   end
   local dial = Router.new({ Router.tailnet{ node = node } }):dialer()
+  -- One for all connections: a program that mounts the files has a connection for each of its processes.
+  local commands = Commands.open()
   local ok, why = Net.serve{
     listeners = {},
     listening = listening,
@@ -546,13 +542,13 @@ local function machine(of: shared.Node, port: integer, err: function(line: strin
     on_ready = function(_: {Net.Address}, _: Net.Server)
       if of.kept == true then shared.remember(of.hostname) end
       say(("%s is on the tailnet as %s; whoever its policy grants %s runs programs here, by port %d"):format(
-        of.hostname, table.concat(node:addresses(), " "), Machine.CAPABILITY, port))
+        of.hostname, table.concat(node:addresses(), " "), shared.CAPABILITY, port))
     end,
     serve = function(conn: Net.Conn)
       if shared.is_own(conn) then
         NetProxy.serve(conn, { dial = dial, timeouts = { idle_ns = shared.idle_ns } })
       else
-        verb.admit(node, conn, say)
+        verb.admit(node, conn, commands, say)
       end
     end,
     -- The signal that stops the server ends the running programs too. Each wait for a program reads the server's
