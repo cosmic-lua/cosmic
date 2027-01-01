@@ -85,10 +85,12 @@ class DiskBytes {
   flush() {
     if (!this.changed) return;
     this.settle();
-    if (this.place > this.size) { this.handle.truncate(this.size); this.place = this.size; }
+    this.trim();
     this.handle.flush();
     this.changed = false;
   }
+  /** Gives back the place that the bytes do not take. */
+  trim() { if (this.place > this.size) { this.handle.truncate(this.size); this.place = this.size; } }
 }
 
 /** Those of the log. It keeps its place in the storage, as it grows again and a log may end with anything. */
@@ -109,12 +111,7 @@ class LogBytes extends DiskBytes {
     this.hole = fills ? null : at > to ? {at: to, end: at} : this.hole;
     return wrote;
   }
-  flush() {
-    if (!this.changed) return;
-    this.settle();
-    this.handle.flush();
-    this.changed = false;
-  }
+  trim() {}
 }
 
 /** A store of files for a `Host`, as `PrivateFiles` is, that has the database `/disk.db` and what SQLite has beside it. A program opens it with
