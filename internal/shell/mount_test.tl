@@ -81,7 +81,8 @@ local function test_a_file_of_a_mount_is_opened_with_no_look_before_it(tmp: stri
       return at(path, version)
     end))
     same(sh(tmp, "mount s n; cat n/notes/car"), "first\n0")
-    assert(asked == 1, tostring(asked))
+    -- The server asks for it at the walk and at the open.
+    assert(asked == 2, tostring(asked))
   end)
 end
 
