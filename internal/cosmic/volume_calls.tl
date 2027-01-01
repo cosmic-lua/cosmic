@@ -863,7 +863,8 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
   return open_node(files, at.path, at.node, flags, mode)
 end
 
---- Reads a file as [`Mounts.Mounted`]'s `whole` says.
+--- Returns what [`Mounts.Mounted`] says of `whole`: nil and "" for a file that no other program serves as a disk, or that a link
+--- leads to.
 local function whole_of(path: string, most: integer): (string) | (nil, string, integer)
   local files, inner, _ = straight_to(path)
   if files == nil or files.whole == nil then return nil, "", 0 end

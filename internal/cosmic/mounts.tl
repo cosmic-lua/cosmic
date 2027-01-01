@@ -52,8 +52,8 @@ local record Mounted
   within: function(cwd?: string): boolean
   --- Whether what is at `path` is a file that another program serves.
   elsewhere: function(path: string): boolean
-  --- All bytes of the file at `path`, or the first `most`, where that takes fewer waits than an open and reads; nil and ""
-  --- for any other file.
+  --- Returns all bytes of the file at `path`, or the first `most`. Returns nil and "" if the caller must open and read the file
+  --- itself, and nil, why and an errno if the file cannot be read.
   whole: function(path: string, most: integer): (string) | (nil, string, integer)
   --- What a program that is started in the directory `cwd`, or in this process's where that is nil, needs to have the
   --- same volumes at the same places.

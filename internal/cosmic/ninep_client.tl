@@ -1283,14 +1283,15 @@ local class Client is FileTree.Disk
     return false, why, errno
   end
 
-  --- Asks for the open, the size and the beginning together, so that a small file takes one wait and any other two.
+  --- Returns all bytes of the file at `path`, or the first `most`. It asks for the open, the size and the beginning together, so
+  --- a small file takes one wait, and a longer file two. Returns nil and why if the file cannot be read to its end.
   function whole(self, path: string, most: integer): (string) | (nil, string, integer)
     local asked = 0
     local replies, session, fid = self:walked_again(path, true, false, function(tag: integer, fid: integer): string
       return ninep.encode(ninep.Tlopen, tag, { fid, 0 })
     end, asks, function(tag: integer, fid: integer): string
       local its = self:its_session()
-      asked = math.min(most, if its ~= nil then ahead_of(its) else ninep.LEAST - ninep.HEAD end)
+      asked = math.min(math.max(most, 0), if its ~= nil then ahead_of(its) else ninep.LEAST - ninep.HEAD end)
       return ninep.encode(ninep.Tread, tag, { fid, 0, asked })
     end)
     if replies == nil then return nil, session, fid end
@@ -1311,7 +1312,9 @@ local class Client is FileTree.Disk
       if more == nil then return nil, why, errno end
       parts[#parts + 1] = more
       at = at + #more
-      if #more < count then break end
+      -- A read that gives less than that did not always find the end: the connection can be lost, or the task cancelled. The
+      -- next read says so.
+      if more == "" or (at == size and #more < count) then break end
     end
     return table.concat(parts)
   end
