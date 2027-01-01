@@ -4,12 +4,14 @@
 --- in it.
 
 local FileTree = require("internal.cosmic.file_tree")
+local Mounts = require("internal.cosmic.mounts")
 local ninep_client = require("internal.cosmic.ninep_client")
 local sys = require("cosmic.sys")
 
 local ROOT <const>: FileTree.Look = { kind = "dir", mode = 0x16d, size = 0, steady = false, modified = nil }
 
 local class Services is FileTree.Tree
+  --- The path that the system has for it ([`Mounts.first_name`]).
   folder: string
   --- The clients by the paths of the sockets.
   clients: mut {string: FileTree.Tree}
@@ -19,7 +21,7 @@ local class Services is FileTree.Tree
     local name, rest = path:match("^/([^/]+)(.*)$")
     for _, ending in ipairs({ ".sock", "" }) do
       local socket = self.folder .. "/" .. (name or "") .. ending
-      local there, _ = sys.stat(socket)
+      local there, _ = sys.stat(Mounts.first(socket))
       if there ~= nil then
         local client = self.clients[socket] or ninep_client.new({ kind = "unix", path = socket }, 0)
         self.clients[socket] = client
@@ -44,7 +46,7 @@ local class Services is FileTree.Tree
       if tree == nil then return nil, there, errno end
       return tree:list(there)
     end
-    local entries, why, errno = sys.readdir(self.folder)
+    local entries, why, errno = sys.readdir(Mounts.first(self.folder))
     if entries == nil then return nil, why, errno end
     local names: mut {string: FileTree.Kind} = {}
     for name in pairs(entries) do

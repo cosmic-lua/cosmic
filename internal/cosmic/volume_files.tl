@@ -6,7 +6,9 @@
 --- [`cosmic.sys`]: why, and an errno.
 
 local Failure = require("cosmic.failure")
+local Measured = require("internal.cosmic.measured")
 local MountedFiles = require("internal.cosmic.mounted_files")
+local Mounts = require("internal.cosmic.mounts")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
@@ -439,7 +441,7 @@ local class VolumeFiles is MountedFiles.Files
       return why, errno
     end
     if node.path ~= nil then return nil end
-    local fd, open_why, open_errno = sys.open(locks .. tostring(id) .. "-open", sys.O_RDWR | sys.O_CREAT, 0x180)
+    local fd, open_why, open_errno = sys.open(Mounts.first(locks .. tostring(id) .. "-open"), sys.O_RDWR | sys.O_CREAT, 0x180)
     if fd == nil then return open_why, open_errno end
     self.claims[id] = fd
     local locked, lock_why, lock_errno = sys.flock(fd, "shared", 0)
@@ -451,7 +453,7 @@ local class VolumeFiles is MountedFiles.Files
   function claimed(self, id: integer): boolean
     local locks = self.locks
     if locks == nil then return false end
-    local fd, _, _ = sys.open(locks .. tostring(id) .. "-open", sys.O_RDWR)
+    local fd, _, _ = sys.open(Mounts.first(locks .. tostring(id) .. "-open"), sys.O_RDWR)
     if fd == nil then return false end
     local alone, _, _ = sys.flock(fd, "exclusive", 0)
     local _, _ = sys.close(fd)
@@ -507,7 +509,7 @@ local class VolumeFiles is MountedFiles.Files
     if self.locks ~= nil then
       for _, id in ipairs(deleted) do
         for _, suffix in ipairs({ "", "-open", "-db", "-db-shm" }) do
-          local _, _ = sys.unlink(self.locks .. tostring(id) .. suffix)
+          local _, _ = sys.unlink(Mounts.first(self.locks .. tostring(id) .. suffix))
         end
       end
     end
@@ -853,13 +855,6 @@ function Module.locked(source: string, snapshot?: integer): VolumeFiles
   return files
 end
 
---- A directory that nothing is in, of `db`, which has no files: it refuses a change, as what is written there would be lost.
-function Module.placeholder(db: Files, device: integer): VolumeFiles
-  local files = Module.new(db, device, nil, nil, 0)
-  files.placeholder = true
-  return files
-end
-
 --- Makes the root of a new volume. One that has its root is only read: a program opens its volumes as it starts, and a
 --- write would wait for every other one.
 function Module.begin(files: VolumeFiles): (true) | (nil, Failure)
@@ -869,6 +864,24 @@ function Module.begin(files: VolumeFiles): (true) | (nil, Failure)
   local at = now()
   return files.db:run("INSERT INTO file (path, kind, mode, modified, changed) SELECT '/', 'dir', 493, ?1, ?1 " ..
       "WHERE NOT EXISTS (SELECT 1 FROM file WHERE path = '/')", { at })
+end
+
+--- The database of every [`Module.placeholder`], and how many there were.
+local nothing: Files? = nil
+local placeholders = 0
+
+--- Returns a directory that nothing is in. It refuses a change, because what is written there would be lost.
+function Module.placeholder(): VolumeFiles
+  placeholders = placeholders + 1
+  local db = nothing or assert(Sqlite.memory({ schema = Files }))
+  local files = Module.new(db, (1 << 61) | (1 << 40) | placeholders, nil, nil, 0)
+  if nothing == nil then
+    Measured.silent[db.connection] = true
+    assert(Module.begin(files))
+    nothing = db
+  end
+  files.placeholder = true
+  return files
 end
 
 return Module
