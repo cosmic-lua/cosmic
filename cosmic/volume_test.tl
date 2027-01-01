@@ -57,6 +57,80 @@ local function test_files_are_written_read_and_listed(tmp: string)
   assert(names(tmp) == "")
 end
 
+--- More than one transaction of files, new ones and ones that exist.
+local function test_many_files_are_written_at_once(tmp: string)
+  local home = tmp .. "/home"
+  local _ <close> = mounted(home)
+  assert(Fs.write(home .. "/long", ("x"):rep(50000), 0x180))
+  local old <close> = assert(Fs.open_read(home .. "/long"))
+  assert(Fs.symlink("deep", home .. "/link"))
+  assert(Fs.mkdirs(home .. "/deep"))
+  local texts: mut {string: string} = { long = "short", ["link/a/b"] = "by a link", empty = "" }
+  for i = 1, 300 do
+    texts[("many/%d/%d"):format(i % 7, i)] = ("%d "):format(i):rep(1000)
+  end
+  assert(Volume.write_files(home, texts))
+  for name, text in pairs(texts) do
+    assert(read(home .. "/" .. name) == text, name)
+  end
+  assert(read(home .. "/deep/a/b") == "by a link")
+  -- As Fs.write does: a new file, so a program that has the old one open reads its bytes.
+  assert(old:read(100) == ("x"):rep(100))
+  assert(assert(Fs.stat(home .. "/long")).mode == assert(Fs.stat(home .. "/empty")).mode)
+  local here, there = assert(Fs.stat(home .. "/empty")), assert(Fs.stat(home .. "/deep/a"))
+  assert(Fs.write(home .. "/plain", ""))
+  assert(Fs.mkdirs(home .. "/folder"))
+  assert(here.mode == assert(Fs.stat(home .. "/plain")).mode and there.mode == assert(Fs.stat(home .. "/folder")).mode)
+end
+
+--- A second mount of the same volume, by another connection, would wait for the lock of the first.
+local function test_files_are_written_through_links_out_of_the_volume(tmp: string)
+  local home, second = tmp .. "/home", tmp .. "/second"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local other <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  assert(other:mount(second))
+  assert(Fs.mkdirs(home .. "/deep"))
+  assert(Fs.symlink(tmp, home .. "/disk"))
+  assert(Fs.symlink(second .. "/deep", home .. "/same"))
+  assert(Volume.write_files(home, { a = "1", ["disk/new/b"] = "2", ["same/new/c"] = "3", z = "4" }))
+  assert(read(home .. "/a") == "1" and read(tmp .. "/new/b") == "2")
+  assert(read(home .. "/deep/new/c") == "3" and read(home .. "/z") == "4")
+end
+
+--- A full disk ends the transaction, and is a failure as any other.
+local function test_a_full_volume_refuses_files(tmp: string)
+  local home = tmp .. "/home"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  local pages = assert(volume.files.db:one("PRAGMA page_count")):integer(1)
+  assert(volume.files.db:exec(("PRAGMA max_page_count = %d"):format(pages + 20)))
+  local done, why = Volume.write_files(home, { a = "small", big = ("x"):rep(1 << 20) })
+  assert(done == nil and why.errno == 28, tostring(why))
+  assert(names(home) == "")
+  assert(Volume.write_files(home, { a = "small" }))
+end
+
+local function test_files_that_cannot_be_written_are_named(tmp: string)
+  local home = tmp .. "/home"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  assert(Fs.mkdirs(home .. "/folder"))
+  local function refused(directory: string, name: string): string
+    local done, why = Volume.write_files(directory, { a = "first", [name] = "text" })
+    assert(done == nil, name)
+    return tostring(why)
+  end
+  assert(refused(home, "folder"):find(home .. "/folder", 1, true) ~= nil)
+  assert(refused(home, "folder/../a/b"):find("/a/b", 1, true) ~= nil)
+  assert(Fs.stat(home .. "/a") == nil)
+  assert(refused(tmp, "b"):find("no volume is mounted here", 1, true) ~= nil)
+  local past <close> = assert(volume:at(assert(volume:snapshot()).id))
+  assert(past:mount(tmp .. "/past"))
+  local _ = refused(tmp .. "/past", "b")
+  assert(Volume.write_files(home, {}))
+end
+
 --- A file and its marks have their new names at once, or both keep the old ones.
 local function test_a_file_moves_with_its_marks_in_one_change(tmp: string)
   local home = tmp .. "/home"
