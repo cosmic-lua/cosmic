@@ -55,7 +55,7 @@ local function service(fault: Fault): Service.At
         else
           talk.said[#talk.said + 1] = words
         end
-        tell(talk, "said")
+        if words ~= "three" or fault ~= "no event for >" then tell(talk, "said") end
         return true
       end),
       ctl = Service.control(function(): string
@@ -85,15 +85,28 @@ local function service(fault: Fault): Service.At
     end }),
     new = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
       local draft, why = Json.decode_object(text)
-      if draft == nil and fault ~= "new takes all" then return nil, why end
+      if draft == nil and fault ~= "new takes all" and fault ~= "refused is kept" then
+        return nil, why
+      end
+      for _, talk in ipairs(talks) do
+        -- As GitHub does for two pull requests of one branch.
+        if talk.state == "open" and fault ~= "refused is kept" then
+          return nil, Failure.new("there is one already")
+        end
+      end
       local talk: Talk = { id = tostring(#talks + 7285), state = "open", said = {} }
-      talks[#talks + 1] = talk
+      if #talks == 0 or fault ~= "second is lost" then talks[#talks + 1] = talk end
+      if draft == nil and fault == "refused is kept" then return nil, why end
       tell(talk, "new")
       local answer = Service.log()
-      -- An answer can come in pieces.
+      if fault == "no answer" then return answer end
       answer:append(talk.id)
-      if fault ~= "id without end" then answer:append("\n") end
-      answer:finish()
+      -- The answer comes in two pieces.
+      local _ = Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(20)))
+        if fault ~= "id without end" then answer:append("\n") end
+        answer:finish()
+      end)
       return answer
     end, function(): Service.Log? return nil end),
     event = Service.file({ mode = 0x124, open = function(_: Directory.How): Directory.Open
@@ -128,8 +141,8 @@ end
 local function said_of(tmp: string, fault: Fault): string?
   local why: string? = nil
   Poll.run(function()
-    local _files <close> = assert(Directory.serve(tmp .. "/" .. fault:gsub(" ", "-") .. "-files", service(fault)))
-    local ok, raised = pcall(Conversations.check, tmp .. "/" .. fault:gsub(" ", "-") .. "-files", '{"text":"hello"}', if fault:find("^no event") ~= nil then Clock.ms(300) else nil end)
+    local _files <close> = assert(Directory.serve(tmp .. "/" .. fault:gsub("[^%w]", "-") .. "-files", service(fault)))
+    local ok, raised = pcall(Conversations.check, tmp .. "/" .. fault:gsub("[^%w]", "-") .. "-files", '{"text":"hello"}', if fault:find("^no ") ~= nil then Clock.seconds(1) else nil end)
     if not ok then why = tostring(raised) end
   end)
   return why
@@ -152,10 +165,14 @@ local function test_each_fault_is_found(tmp: string)
       { "index has closed", "index: 7285 is listed and its `state` is not open" },
       { "id is a number", "index: the `id` of a line is not a string" },
       { "new takes all", 'new: takes "this is no JSON"' },
+      { "refused is kept", "new: has made a conversation that it refused" },
+      { "second is lost", "new: makes no conversation for a program that reads no id" },
+      { "no answer", "new: timed out" },
       { "id without end", 'new: the answer "7285" is not an id on a line' },
       { "old events", "event: has `new` of 7285 before `closed` of 7285" },
       { "no event new", "event: has no line `new` for 7285" },
       { "no event said", "event: has no line `said` for 7285" },
+      { "no event for >", "event: has no line `said` for 7285" },
       { "closed is listed", "7285: is closed and in the listing" },
       { "closed is gone", "7285/ctl: " },
   }) do

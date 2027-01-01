@@ -14,7 +14,7 @@
 --- - `ID/`: a folder for each conversation. The listing leaves out the closed ones, but their files are still there.
 --- - `ID/said`: what was said, a line of JSON for each text, with `at` and `text`. What a program writes until it closes the
 ---   file is one more text, with `>` and with `>>`. White space alone is no text. A text for a closed conversation can open
----   it again, be added to it or be refused, and `event` says what happened.
+---   it again or be added to it, and `event` says which. A service can also refuse it.
 --- - `ID/ctl`: a read gives the line `state open` or `state closed`, and a write takes it. A service can refuse to open some
 ---   conversations again, such as a merged pull request.
 ---
@@ -224,6 +224,7 @@ local function begin(at: string, draft: string, most: integer): string
   local ended, late = asker:join(most)
   if ended == nil then
     asker:cancel()
+    local _, _ = asker:join()
     why = tostring(late)
   end
   local closed, unclosed = sys.close(fd)
@@ -261,10 +262,11 @@ local function is_all(at: string, id: string, state: string)
 end
 
 --- Tests the service whose folder is at `at`, and raises an error that names the file which is not as it must be. `draft`
---- is the JSON of a conversation that `new` takes twice. The test speaks in one, closes it and opens it again. Both stay
---- there. So use a service that is only for the test, and for one that speaks to another server, a fake of that server. No
---- other program may change a conversation meanwhile. `timeout_ns` is how long a change may take until `event` has it, 10
---- seconds if nil. Call this in a task of [`Poll.run`].
+--- is the JSON of a conversation that `new` takes. The test speaks in it, closes it, opens it again and closes it, and then
+--- makes another one from the same `draft`. Both stay there. So use a service that is only for the test, and for one that
+--- speaks to another server, a fake of that server. No other program may change a conversation meanwhile. `timeout_ns` is
+--- how long `new` may take to answer, and how long a change may take until `event` has it: 10 seconds if nil. Call this in a
+--- task of [`Poll.run`].
 function Conversations.check(at: string, draft: string, timeout_ns?: integer)
   local most = timeout_ns or LONG
   for _, name in ipairs({ "index", "new", "event" }) do
@@ -299,7 +301,7 @@ function Conversations.check(at: string, draft: string, timeout_ns?: integer)
   -- Who opens `event` now gets nothing of what was before.
   local later = watch(at, most)
   local _later_file <close> = later.file
-  for _, state in ipairs({ "closed", "open" }) do
+  for _, state in ipairs({ "closed", "open", "closed" }) do
     put(at, id .. "/ctl", "state " .. state .. "\n")
     events:expect(id, state)
     later:expect(id, state)
@@ -307,7 +309,8 @@ function Conversations.check(at: string, draft: string, timeout_ns?: integer)
     has_texts(at, id, said, "`state " .. state .. "`")
   end
 
-  -- A program that does not want the id only writes.
+  -- A program that does not want the id only writes. The first conversation is closed now, because a service can refuse two
+  -- that are the same.
   local lines = #objects(at, "index")
   put(at, "new", draft)
   if #objects(at, "index") ~= lines + 1 then
