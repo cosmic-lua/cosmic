@@ -493,9 +493,11 @@ local function test_a_write_far_out_is_refused(tmp: string)
     assert(not done and why == "File too large", tostring(why))
     local resized, _, _ = open:resize(1 << 50)
     assert(not resized)
+    -- The close is refused too, and the program gets no part.
     assert(open:write(6, "more"))
-    assert(open:close(true))
-    assert(read_whole(tree, "/body") == "hello\nmore")
+    local closed, close_why = open:close(true)
+    assert(not closed and close_why == "File too large", tostring(close_why))
+    assert(read_whole(tree, "/body") == "hello\n")
   end)
 end
 

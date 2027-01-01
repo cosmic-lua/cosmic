@@ -142,7 +142,7 @@ local class Open
       return nil, Failure.new("a volume in memory, or opened with `exclusive`, is not shown as it was: restore the snapshot")
     end
     local key = self.files.key
-    local db, why = Sqlite.open(source, { writable = true, schema = volume_files.Files, key = key })
+    local db, why = Sqlite.open(Mounts.first(source), { writable = true, schema = volume_files.Files, key = key })
     if db == nil then return nil, why end
     local back, back_why = volume_history.go_back(db, id)
     if not back then
@@ -228,21 +228,22 @@ function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (
   local st, stat_why, stat_errno = sys.stat(real)
   if st == nil then return refused(Failure.of_errno(stat_errno, stat_why, path)) end
   -- Commits stay whole if the program stops, and `sync` on a file in the volume flushes it to disk.
-  local log = real
+  local named = Mounts.first_name(real)
+  local log = named
   if Wasm.here and not alone then
     -- A page has no shared memory for a write-ahead log. Storage updates all at once when the program waits or syncs,
     -- so the journal only guards against stopping mid-transaction. It is empty between changes, so reads do not open it.
     local set, set_why = db:exec("PRAGMA journal_mode = TRUNCATE; PRAGMA synchronous = OFF")
     if not set then return refused(set_why) end
   else
-    log = real .. "-wal"
+    log = named .. "-wal"
     local set, set_why = db:wal()
     if not set then return refused(set_why) end
     local eased, eased_why = db:exec("PRAGMA synchronous = NORMAL")
     if not eased then return refused(eased_why) end
   end
   -- A program that could not open it is not told of its file, and no file beside it holds a lock.
-  return volume_of(db, if alone then nil else real end, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff), key)
+  return volume_of(db, if alone then nil else named end, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff), key)
 end
 
 --- Returns a new in-memory volume that is discarded when closed.
@@ -289,27 +290,37 @@ local function inherit(text: string)
   local keys = keys_in(pipe or "")
   local at = 1
   local locked = false
-  for i = 2, #fields - 4, 5 do
-    local directory, resolved, path, snapshot, sealed = fields[i], fields[i + 1], fields[i + 2], fields[i + 3], fields[i + 4]
-    if directory == nil or resolved == nil or path == nil or snapshot == nil then break end
-    if sealed == "served" then
-      volume_calls.adopt(served_files.at(path), directory, resolved)
+  for i = 2, #fields - 5, 6 do
+    local directory, resolved, path = fields[i]!, fields[i + 1]!, fields[i + 2]!
+    local snapshot, kind, base = fields[i + 3]!, fields[i + 4]!, fields[i + 5]!
+    if kind == "first" then
+      -- The volumes so far are only where the databases of the others lie.
+      volume_calls.begin_anew()
+      continue
+    elseif kind == "served" then
+      volume_calls.adopt(served_files.at(path), directory, resolved, base)
+      continue
+    elseif kind == "system" then
+      volume_calls.adopt(nil, directory, resolved, path)
+      continue
+    elseif kind == "empty" then
+      volume_calls.adopt(volume_files.placeholder(), directory, resolved)
       continue
     end
     local key: string? = nil
-    if sealed == "key" then
+    if kind == "key" then
       key = keys:sub(at, at + 31)
       at = at + 32
     end
     local volume = inherited[path .. ":" .. snapshot]
     local id = math.tointeger(tonumber(snapshot))
-    local bare = sealed == "locked" or (key ~= nil and #key < 32)
+    local bare = kind == "locked" or (key ~= nil and #key < 32)
     -- A volume mounted twice can be locked at one mount point alone if the program that passed it on opened it
     -- itself.
     if volume ~= nil and volume.files.locked and not bare then volume = nil end
     if volume == nil then
       local opened, why = nil, nil
-      if not bare then opened, why = Volume.open(path, { key = key }) end
+      if not bare then opened, why = Volume.open(Mounts.first(path), { key = key }) end
       -- A volume's file can lie inside another volume that is locked.
       if opened == nil and not bare and not locked then error(why) end
       locked = locked or opened == nil
@@ -321,17 +332,11 @@ local function inherit(text: string)
       end
       inherited[path .. ":" .. snapshot] = volume
     end
-    volume_calls.adopt(volume.files, directory, resolved)
+    volume_calls.adopt(volume.files, directory, resolved, base)
   end
-  local empty: Volume.Open? = nil
-  volume_calls.lead(function(): volume_files.VolumeFiles
-    local with_nothing = empty or assert(Volume.memory())
-    empty = with_nothing
-    in_memory = in_memory + 1
-    return volume_files.placeholder(with_nothing.files.db, (1 << 61) | in_memory)
-  end)
+  volume_calls.lead()
   local directory = fields[1]
-  if directory ~= nil and directory ~= "" then
+  if directory ~= nil then
     local there, why, errno = volume_calls.begin_in(directory)
     -- In a locked volume, the process stays in the directory where the system started it, where no files can be
     -- created.

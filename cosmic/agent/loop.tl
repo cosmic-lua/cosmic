@@ -63,6 +63,9 @@ local record Loop
     tools?: {Tools.Tool}
     --- Returns a new worker that runs the snippets of the conversation, which the loop closes: [`Worker.new`] if nil.
     worker?: function(): Worker.Set
+    --- What the snippets of an agent that answers elsewhere can load code from ([`Worker.Options`] `modules`). `api` returns
+    --- its own.
+    modules?: {string}
   end
 
   --- The two ways of the messages, each as the text of a JSON object.
@@ -202,7 +205,8 @@ function Loop.serve(link: Loop.Link, files: Loop.FilesOf, options: Loop.Options)
               return if one is string then one else nil end
             end,
             send = function(said: string, number: Json.Value) send({ mcp = said, id = number }) end,
-          }, { tools = options.tools or Tools.all(), worker = makes(), cwd = options.cwd, db = options.db, session = options.id })
+          }, { tools = options.tools or Tools.all(), worker = makes(), cwd = options.cwd, db = options.db, session = options.id,
+            modules = options.modules })
         end)
       end
       local _, _ = mcp!:send(line)
