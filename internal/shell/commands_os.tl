@@ -1,4 +1,4 @@
---- `os`, which runs a command on the computer whose commands are files ([`cosmic.service.commands`]), as in Inferno.
+--- `os`, which runs a command on the computer whose commands are files ([`cosmic.child.srv`]), as in Inferno.
 
 local Commands = require("internal.shell.command")
 local Defer = require("cosmic.defer")

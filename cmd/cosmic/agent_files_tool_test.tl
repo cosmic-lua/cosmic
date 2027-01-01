@@ -1,4 +1,4 @@
---- The tool `run` for the conversations of [`cosmic.agent.files`], in a real worker: for an agent that answers outside of this
+--- The tool `run` for the conversations of [`cosmic.agent.srv`], in a real worker: for an agent that answers outside of this
 --- program ([`cosmic.agent.tools_server`]), and for the API of a model.
 
 local type Agent = require("cosmic.agent")
@@ -7,7 +7,7 @@ local AgentService = require("cosmic.agent.service")
 local AgentWorkerFixture = require("internal.build.agent_worker_fixture")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
-local Files = require("cosmic.agent.files")
+local Files = require("cosmic.agent.srv")
 local Fs = require("cosmic.fs")
 local type Http = require("cosmic.http")
 local Json = require("cosmic.json")

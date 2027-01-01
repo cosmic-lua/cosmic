@@ -19,7 +19,7 @@
 local Anthropic = require("cosmic.agent.anthropic")
 local type Auth = require("cosmic.agent.auth")
 local ClaudeCode = require("cosmic.agent.claude_code")
-local Factotum = require("cosmic.service.factotum")
+local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")

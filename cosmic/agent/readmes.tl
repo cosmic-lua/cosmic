@@ -1,8 +1,8 @@
---- The files `README` of the conversations with agents ([`Service.readme`]): that of [`cosmic.agent.files`], and that of an
+--- The files `README` of the conversations with agents ([`Service.readme`]): that of [`cosmic.agent.srv`], and that of an
 --- agent service ([`cosmic.agent.service`]). The two have most of their files in common, and so most of their text.
 
 local record Readmes
-  --- The README of [`cosmic.agent.files`].
+  --- The README of [`cosmic.agent.srv`].
   CONVERSATIONS: string
   --- The README of an agent service.
   SERVICE: string
@@ -81,7 +81,7 @@ Follow a conversation without polling: open `event`, read `log` to its end, and 
 `event`.
 ]]
 
---- Who can answer in [`cosmic.agent.files`].
+--- Who can answer in [`cosmic.agent.srv`].
 local MODELS <const> = [[
 
 # The model

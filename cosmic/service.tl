@@ -33,11 +33,16 @@
 --- - [`Service.files`] is a folder of files that programs write.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
 --- - [`cosmic.service.conversations`] says which files a service with conversations has, and tests them.
---- - [`cosmic.service.programs`] has the programs that run here as files.
---- - [`cosmic.service.commands`] has the commands of this computer as files.
---- - [`cosmic.service.unix`] has the Unix sockets of this computer as files.
---- - [`cosmic.service.factotum`] keeps the keys of a person, which programs can add and not read.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
+---
+--- A module that serves files has the name `cosmic.X.srv`, where `cosmic.X` is the library for the same subject, if there is one:
+---
+--- - [`cosmic.proc.srv`] has the programs that run here as files.
+--- - [`cosmic.child.srv`] has the commands of this computer as files.
+--- - [`cosmic.net.unix.srv`] has the Unix sockets of this computer as files.
+--- - [`cosmic.factotum.srv`] keeps the keys of a person, which programs can add and not read.
+--- - [`cosmic.agent.srv`] has conversations with agents as files.
+--- - [`cosmic.tailscale.srv`] has a tailnet as files.
 
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")

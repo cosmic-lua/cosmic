@@ -8,7 +8,7 @@
 --- for served files the socket, the address or the URL. One with a slash at its end is a folder of sockets
 --- ([`Directory.mount_services`]).
 ---
---- To start a program and wait for its end, see [`cosmic.service.commands`].
+--- To start a program and wait for its end, see [`cosmic.child.srv`].
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")

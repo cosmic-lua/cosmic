@@ -81,11 +81,11 @@ cosmic machine --page 8100 --service notes --service /cmd
 - A path with a `/`, such as `./notes.sock`, is the socket of any program that
   speaks 9P2000.L there. The page has it by the name of the file without
   `.sock`.
-- `/cmd` is the commands of your computer ([`cosmic.service.commands`]),
+- `/cmd` is the commands of your computer ([`cosmic.child.srv`]),
   at `/n/cmd` in the page. The page can then run any program with your
   rights. `/cmd` in the page starts programs in the page.
 - `/net/unix` is the Unix sockets of your computer
-  ([`cosmic.service.unix`]), at `/n/unix` in the page. The page can then
+  ([`cosmic.net.unix.srv`]), at `/n/unix` in the page. The page can then
   connect to each socket that you can connect to, such as the one of an
   agent for SSH keys. This is for sockets that do not speak 9P.
 
@@ -93,7 +93,7 @@ A program of the page that can only connect to a Unix socket needs a
 relay, which runs in the page:
 
 ```lua
-local Unix = require("cosmic.service.unix")
+local Unix = require("cosmic.net.unix.srv")
 assert(Unix.relay("/run/cert.sock", "/n/unix", "/Users/ann/cert.sock"))
 ```
 
@@ -120,8 +120,8 @@ you sign in again after each start.
 so you can write another one: [host.md](host.md) describes it, and
 [host.py](host.py) is a complete host in Python.
 
+[`cosmic.child.srv`]: ../../cosmic/child/srv.tl
 [`cosmic.machine`]: ../../cosmic/machine.tl
-[`cosmic.service.commands`]: ../../cosmic/service/commands.tl
-[`cosmic.service.unix`]: ../../cosmic/service/unix.tl
+[`cosmic.net.unix.srv`]: ../../cosmic/net/unix/srv.tl
 [`Directory.At`]: ../../cosmic/directory.tl
 [`Service.run`]: ../../cosmic/service.tl

@@ -1,5 +1,5 @@
 --- Internal: a stream that several programs read as one file, each byte of it going to one of them
---- ([`cosmic.service.commands`], [`cosmic.service.unix`]).
+--- ([`cosmic.child.srv`], [`cosmic.net.unix.srv`]).
 
 local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")

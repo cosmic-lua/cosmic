@@ -1,8 +1,8 @@
---- The commands of a computer as files ([`cosmic.service.commands`]).
+--- The commands of a computer as files ([`cosmic.child.srv`]).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Commands = require("cosmic.service.commands")
+local Commands = require("cosmic.child.srv")
 local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
