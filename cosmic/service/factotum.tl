@@ -16,7 +16,7 @@
 ---
 ---       key {"proto":"header","host":"api.openai.com","!key":"sk-..."}
 ---
---- - `env`: the variables that a program needs to send `key:HOST` in place of a key, as `NAME=value` lines, once
+--- - `env`: the variables that a program needs to send `key:HOST` in place of a key, as a shell reads them, once
 ---   [`Keys.proxy`] has started the proxy that puts the keys in. It is empty before.
 --- - `needkey`: a read waits for the next key that is missing, and gives it as a JSON object on a line:
 ---   `{"proto":"header","host":"api.openai.com"}`. Each program that has the file open gets each line.
@@ -62,9 +62,10 @@ To use a key, send key:HOST in place of it, over https, to that host alone:
   curl -H 'Authorization: Bearer key:api.openai.com' https://api.openai.com/v1/models
 
 It can also be in the headers X-Api-Key and X-Goog-Api-Key, or the user or password of a Basic header.
+The host is one at port 443, and the key has 16 or more visible ASCII characters and no space.
 A program that cosmic machine started has the variables of env. Start another one with them:
 
-  env $(cat env) curl ...
+  (set -a; . ./env; curl ...)
 
 In a web page, a request that needs a missing key waits while a program has needkey open. It goes on
 when the key is added, and fails when the last program closes needkey. On a computer, such a request
@@ -344,7 +345,7 @@ function Factotum.open(path: string): (Factotum.Keys) | (nil, Failure)
   local function variables(): string
     local lines: mut {string} = {}
     for name, value in pairs(env) do
-      lines[#lines + 1] = name .. "=" .. value .. "\n"
+      lines[#lines + 1] = name .. "='" .. value:gsub("'", "'\\''") .. "'\n"
     end
     table.sort(lines)
     return table.concat(lines)

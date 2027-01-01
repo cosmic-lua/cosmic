@@ -48,6 +48,12 @@ local IDLE_NS <const> = Clock.hours(1)
 --- The variables that name the proxy to a program.
 local PROXY <const>: {string} = { "https_proxy", "HTTPS_PROXY" }
 
+--- The variables with the hosts that a program reaches without a proxy. The machine's proxy heeds those of its own environment.
+local PAST <const>: {string} = { "no_proxy", "NO_PROXY" }
+
+--- The variables that name a proxy for plain HTTP, which the machine does not replace.
+local PLAIN <const>: {string} = { "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY" }
+
 --- Connects to `host` as a program with the environment `env` does for https: through the proxy that it names, if it names one.
 local function direct(env: {string: string}, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
   local proxy, unread = Environment.of("https", host, function(name: string): string?
@@ -132,13 +138,11 @@ local record Way
   dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
 end
 
---- Returns what answers a request that asks for the key of `name`, which no header carries because it is `unfit`.
-local function without(name: string, unfit: string): function(asked: Credential.Asked): Credential.Answer?
-  return function(asked: Credential.Asked): Credential.Answer?
-    local put = Credential.put_in(asked.headers, { { name = name, host = name, given = "key:" .. name, value = "", placeholder = "\0" } }, math.maxinteger)
-    if #put.names == 0 then return nil end
-    return { status = 502, body = assert(Json.encode({ message = "the key for " .. name .. " is " .. unfit })) }
-  end
+--- Returns the answer to `asked` if it asks for the key of `name`, which no header carries because it is `unfit`.
+local function without(name: string, unfit: string, asked: Credential.Asked): Credential.Answer?
+  local put = Credential.put_in(asked.headers, { { name = name, host = name, given = "key:" .. name, value = "", placeholder = "\0" } }, math.maxinteger)
+  if #put.names == 0 then return nil end
+  return { status = 502, body = assert(Json.encode({ message = "the key for " .. name .. " is " .. unfit })) }
 end
 
 local class Keys
@@ -205,12 +209,12 @@ local class Keys
     end
     self.hosts[name] = { host = name, held = held, trust = way.trust, pair = pair, certs = if before ~= nil then before.certs else nil end,
       dial = way.dial, head_ns = HEAD_NS, idle_ns = IDLE_NS,
-      first = if unfit ~= "" then without(name, unfit) elseif #served == 0 then nil else function(asked: Credential.Asked): Credential.Answer?
+      first = if unfit == "" and #served == 0 then nil else function(asked: Credential.Asked): Credential.Answer?
         for _, one in ipairs(served) do
-          local answer = one:first(name, asked)
+          local answer = one:first(name, asked, self.values[name] == nil and value ~= nil)
           if answer ~= nil then return answer end
         end
-        return nil
+        return if unfit ~= "" then without(name, unfit, asked) else nil end
       end end }
     return true
   end
@@ -220,6 +224,7 @@ local class Keys
     local way = self.way
     local made, why = SignIns.new(service, {
       trust = if way ~= nil then way.trust else nil end,
+      dial = if way ~= nil then way.dial else nil end,
       key = function(host: string): string? return self.values[host] end,
       keep = function(host: string, state: string, key?: string): (true) | (nil, Failure)
         local kept, unkept = self:keep(host, key)
@@ -295,9 +300,9 @@ local class Keys
     local way = assert(self.way)
     local lower = host:lower()
     if port == 443 and nameable(lower) then
-      local value, unread = self.find(lower)
-      if value == nil then return nil, unread end
-      local now = if value ~= false then value else nil end
+      local value, _ = self.find(lower)
+      -- If the store cannot be read, the last key of the host stays, and the other hosts need none.
+      local now = if value == nil then self.found[lower] elseif value == false then nil else value end
       if now ~= self.found[lower] then
         if now ~= nil then self.found[lower] = now else self.found[lower] = nil end
         local settled, unsettled = self:settle(lower)
@@ -390,6 +395,17 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
   local env: mut {string: string} = {}
   for _, name in ipairs(PROXY) do
     env[name] = ("http://machine:%s@127.0.0.1:%d"):format(password, assert(listener.address.port))
+  end
+  local plain = false
+  for _, name in ipairs(PLAIN) do
+    plain = plain or (own[name] or "") ~= ""
+  end
+  -- A host in these would get the name in place of its key.
+  -- TODO: do this beside a proxy for plain HTTP too, once the machine's proxy stands in for that one.
+  if not plain then
+    for _, name in ipairs(PAST) do
+      env[name] = ""
+    end
   end
   for _, name in ipairs(Certificate.VARIABLES) do
     env[name] = dir .. "/" .. RelayStart.TRUSTED

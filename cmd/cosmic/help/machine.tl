@@ -10,8 +10,9 @@
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
 --- On a computer, the programs can also use your own keys in the same way, and add one for a host that has none
---- ([`cosmic.service.factotum`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The requests of all
---- programs go through the proxy that puts the keys in.
+--- ([`cosmic.service.factotum`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The https requests of all
+--- programs go through the proxy that puts the keys in. If this computer has a proxy for plain HTTP too, a host in `no_proxy`
+--- gets no key.
 ---
 --- With `--encrypted`, only the key opens the disk, and a new disk is created with that key. The key is 32 random
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
@@ -29,7 +30,7 @@
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.service.unix`]), but not in a page.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, but not in a page: `cat /mnt/factotum/README` tells how to use them.
----   Other programs of this computer have them as the service `factotum`.
+---   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.
 --- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.files`]): `cat /net/tailnet/status` tells its state. In
 ---   a page it is the tailnet of the page.
 ---
