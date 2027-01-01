@@ -88,8 +88,6 @@ local type WebSocket = require("cosmic.http.websocket")
 local class Served
   --- The files at a path of this program; nil for those of [`Directory.listen`]. Leave them to the calls of this class.
   files?: MountedFiles.Files
-  --- The same files, where they are of a service and not of a disk.
-  service?: served_files.ServedFiles
   --- What answers the programs that have the files; nil for a mount without a cache. Leave it to `close`.
   server?: ninep_server.Served
   --- The socket, if [`Directory.serve`] or a mount with a cache made one.
@@ -106,7 +104,6 @@ local class Served
     self.closed = true
     local files, server = self.files, self.server
     if files ~= nil then
-      if self.service ~= nil then self.service!.ended = true end
       volume_calls.close(files)
       local _ = volume_calls.unmount(files)
     end
@@ -184,6 +181,10 @@ local record Directory
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
     --- seen, not what is allowed: a program that can connect to the address can have the rest. A program under a new root in a web page or its app cannot ([`Directory.bind`]). The whole if nil. An empty one is an error.
     part?: string
+    --- Whether the server gives a disk, as [`cosmic.fs.srv`] does. Then programs here can make files, and have links, permission
+    --- bits, times and locks. Each file is as it is there at that moment: a write is there once the call returns. With
+    --- another server, no file can be made. true if `cache` is.
+    disk?: boolean
     --- Whether this program keeps what it reads there in memory, for itself and for the programs that it starts. Use it for a
     --- server that is far away: most calls then wait for no network, and a program that reads many files is asked ahead for.
     --- The mount must be made in a task of [`Poll.run`], and it ends with the program. false if nil.
@@ -192,7 +193,7 @@ local record Directory
     --- - What a program writes goes to the server at once, and every program here sees it.
     --- - What others change is seen once the server tells of it, half a round trip later. If the connection is lost with no sign
     ---   of that, it can take 10 seconds. A server that does not tell of changes is asked at each look and open instead.
-    --- - Files of up to 4 MiB are kept, and at most 256 MiB of them together.
+    --- - At most 256 MiB of files are kept.
     cache?: boolean
   end
 
@@ -625,7 +626,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
     socket:close()
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
-  return { files = files, service = files, server = serve_all(at, listener), socket = socket, cache = nil, closed = false }
+  return { files = files, server = serve_all(at, listener), socket = socket, cache = nil, closed = false }
 end
 
 --- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
@@ -636,7 +637,7 @@ function Directory.listen(address: Net.Address, at: Directory.At, options?: Net.
   if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  return { files = nil, service = nil, server = serve_all(at, listener), socket = nil, cache = nil, closed = false }
+  return { files = nil, server = serve_all(at, listener), socket = nil, cache = nil, closed = false }
 end
 
 --- Serves files to each connection of `listener`, as [`Directory.listen`] has it, in tasks of [`Poll.run`]. `at_of` is called
@@ -666,7 +667,7 @@ function Directory.serve_connections(listener: Net.Acceptor, at_of: function(con
       local _, _ = Fs.stderr:write("directory: " .. trouble .. "\n")
     end,
   })
-  return { files = nil, service = nil, server = server, socket = nil, cache = nil, closed = false }
+  return { files = nil, server = server, socket = nil, cache = nil, closed = false }
 end
 
 --- Serves the files of `at` to the other end of `conn` until it ends, in a task of [`Poll.run`], for a program that accepts
@@ -719,10 +720,10 @@ local function system_path(path: string): string
 end
 
 --- Mounts `files`, which other programs serve, at `directory`.
-local function mounted(files: served_files.ServedFiles, directory: string): (Directory.Served) | (nil, Failure)
+local function mounted(files: MountedFiles.Files, directory: string): (Directory.Served) | (nil, Failure)
   local done, why, errno = volume_calls.mount(files, directory, true)
   if not done then return nil, Failure.of_errno(errno, why, directory) end
-  return { files = files, service = files, server = nil, socket = nil, cache = nil, closed = false }
+  return { files = files, server = nil, socket = nil, cache = nil, closed = false }
 end
 
 --- Mounts the disk at `address` at `directory` through a cache. The programs that this one starts ask the cache.
@@ -743,7 +744,7 @@ local function mounted_through_cache(directory: string, address: Net.Address | s
   local server = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf?
     return function(_: string): FileTree.Tree return cache end
   end, listener, { on_error = function(_: string) end })
-  return { files = files, service = nil, server = server, socket = socket, cache = cache, closed = false }
+  return { files = files, server = server, socket = socket, cache = cache, closed = false }
 end
 
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
@@ -786,6 +787,8 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
   end
   if options ~= nil and options.cache == true then
     return mounted_through_cache(directory, named, part)
+  elseif options ~= nil and options.disk == true then
+    return mounted(served_files.at(served_files.of_disk(named, 0, part)), directory)
   end
   return mounted(served_files.away(named, 0, part), directory)
 end

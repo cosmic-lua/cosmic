@@ -2337,6 +2337,32 @@ local function test_lock_holder_names_another_process_holding_a_lock(tmp: string
   assert(sys.close(fd))
 end
 
+--- `lock_bytes` takes a lock for one open file: another open of it in this process is refused the same bytes, and the close of another
+--- one releases nothing.
+local function test_lock_bytes_is_of_one_open_file(tmp: string)
+  local path = tmp .. "/bytes"
+  assert(Fs.write(path, "x"))
+  local one, two = assert(sys.open(path, sys.O_RDWR, 0)), assert(sys.open(path, sys.O_RDWR, 0))
+  assert(sys.lock_bytes(one, "exclusive", 10, 5))
+  local got, _, errno = sys.lock_bytes(two, "shared", 14, 1)
+  assert(not got and errno == sys.EAGAIN)
+  assert(sys.lock_bytes(two, "shared", 15, 1))
+  assert(sys.close(assert(sys.open(path, sys.O_RDONLY, 0))))
+  local still, _, _ = sys.lock_bytes(two, "shared", 10, 1)
+  assert(not still, "the close of another open file released the lock")
+  assert(sys.lock_holder(two, 10, 1) ~= 0, "the lock is not seen by an fcntl lock")
+  assert(sys.lock_bytes(one, "unlock", 10, 5))
+  assert(sys.lock_bytes(two, "exclusive", 10, 5))
+  local reads = assert(sys.open(path, sys.O_RDONLY, 0))
+  local wrote, _, no_write = sys.lock_bytes(reads, "exclusive", 100, 1)
+  assert(not wrote and no_write == sys.EBADF)
+  local below, _, no_range = sys.lock_bytes(reads, "shared", -1, 1)
+  assert(not below and no_range == sys.EINVAL)
+  for _, fd in ipairs({ one, two, reads }) do
+    assert(sys.close(fd))
+  end
+end
+
 --- `epoll_closed` notes a number closed while a set holds it, and nothing closed after its "del" or never added: a turn
 --- that closes many files no wait is on reads none of them.
 local function test_epoll_closed_notes_only_numbers_a_set_holds()

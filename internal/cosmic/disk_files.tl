@@ -1,8 +1,10 @@
 --- Internal: the files of a disk that another program serves ([`FileTree.Disk`]), for
 --- [`./internal/cosmic/volume_calls.tl`]. They do all that a volume's own files do
 --- ([`./internal/cosmic/volume_files.tl`]). Nothing of a file is kept here: others change it too. The server keeps the
---- locks, and tells of changes.
+--- locks, and tells of changes. A disk can have files of a service among its own, such as those that a program of [`cosmic.fs.srv`] has
+--- mounted.
 
+local drafts = require("internal.cosmic.drafts")
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Socket = require("internal.cosmic.socket")
@@ -47,13 +49,16 @@ local record Handle
   --- writes meanwhile; "" without one.
   mut ahead: string
   mut ahead_at: integer
+  --- Whether what was written is only a part.
+  mut cut: boolean
 end
 
 local function node_of(path: string, look: FileTree.Look): Node
   local modified = look.modified or 0
   return {
-    id = look.id or 0, path = if look.nameless == true then nil else path end, kind = look.kind, mode = look.mode,
+    id = look.id or FileTree.number_of(path), path = if look.nameless == true then nil else path end, kind = look.kind, mode = look.mode,
     size = look.size, modified = modified, changed = look.changed or modified, target = look.target or "",
+    on_disk = look.on_disk == true,
   }
 end
 
@@ -73,8 +78,16 @@ local class DiskFiles is MountedFiles.Files
   --- The open files. Their numbers are below 0, and so differ from those of the files themselves.
   handles: mut {integer: Handle}
   mut last: integer
+  --- The new files in a directory of a service, by path.
+  drafts: mut {string: drafts.Draft}
 
   function find(self, path: string): (Node) | (nil, string, integer, boolean?)
+    local draft = self.drafts[path]
+    if draft ~= nil then
+      local its, draft_why, draft_errno = draft:look()
+      if its == nil then return nil, draft_why, draft_errno, nil end
+      return node_of(path, its)
+    end
     local look, why, errno, in_dir = self.disk:look(path)
     if look ~= nil then return node_of(path, look) end
     -- Nothing has a path through a link. Who asks then follows it.
@@ -169,13 +182,21 @@ local class DiskFiles is MountedFiles.Files
   end
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
-    return self:make(path, "file", mode)
+    if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
+    local made, why, errno = self:make(path, "file", mode)
+    if made ~= nil then return made end
+    -- A service says which files there are. If the directory itself is not there, the rename tells that.
+    if errno ~= sys.ENOENT and errno ~= sys.EOPNOTSUPP then return nil, why, errno end
+    self.drafts[path] = drafts.new(mode)
+    local node, find_why, find_errno = self:find(path)
+    if node == nil then return nil, find_why, find_errno end
+    return node
   end
 
   --- Counts `open`, the file at `path`, as a new open file.
   function hold(self, path: string, open: FileTree.Open?, reads: boolean): integer
     self.last = self.last - 1
-    self.handles[self.last] = { path = path, open = open, starts = open == nil, reads = reads, users = 0, locked = false, level = 0, ahead = "", ahead_at = 0 }
+    self.handles[self.last] = { path = path, open = open, starts = open == nil, reads = reads, users = 0, locked = false, level = 0, ahead = "", ahead_at = 0, cut = false }
     return self.last
   end
 
@@ -188,8 +209,14 @@ local class DiskFiles is MountedFiles.Files
   function open_path(self, path: string, how: Opening, makes?: integer): (integer, boolean) | (nil, string, integer)
     local open, why, errno: FileTree.Open?, string?, integer? = nil, nil, nil
     if makes ~= nil and path == "/" then return nil, refused(sys.EISDIR) end
-    if makes ~= nil then
+    if self.drafts[path] ~= nil then
+      open = self.drafts[path]
+    elseif makes ~= nil then
       open, why, errno = self.disk:create(path, how, makes, false)
+      -- A service makes no file, but one that it has can be written.
+      if open == nil and errno == sys.EOPNOTSUPP then
+        open, why, errno = self.disk:open(path, how)
+      end
     else
       open, why, errno = self.disk:open(path, how)
     end
@@ -206,6 +233,16 @@ local class DiskFiles is MountedFiles.Files
     return self:hold(path, nil, false)
   end
 
+  function given(self, id: integer): FileTree.Open?
+    local handle = self.handles[id]
+    return if handle ~= nil then handle.open else nil end
+  end
+
+  function cut(self, id: integer)
+    local handle = self.handles[id]
+    if handle ~= nil then handle.cut = true end
+  end
+
   function settle(self, id: integer): (true) | (false, string, integer)
     local handle = self.handles[id]
     if handle == nil or handle.open == nil then return true end
@@ -219,7 +256,7 @@ local class DiskFiles is MountedFiles.Files
     if handle.users > 0 then return true end
     self.handles[id] = nil
     if handle.open == nil then return true end
-    return handle.open!:close(true)
+    return handle.open!:close(not handle.cut)
   end
 
   --- The open file `id`, to read or change it.
@@ -301,6 +338,10 @@ local class DiskFiles is MountedFiles.Files
 
   function unlink(self, path: string): (true) | (false, string, integer)
     if path == "/" then return false, refused(sys.EISDIR) end
+    if self.drafts[path] ~= nil then
+      self.drafts[path] = nil
+      return true
+    end
     return self.disk:take_away(path, "file")
   end
 
@@ -318,6 +359,13 @@ local class DiskFiles is MountedFiles.Files
 
   function rename(self, from: string, to: string, new: boolean): (true) | (false, string, integer)
     if from == "/" or to == "/" then return false, refused(EBUSY) end
+    local draft = self.drafts[from]
+    if draft ~= nil then
+      local given, give_why, give_errno = drafts.give(draft, self.disk, to)
+      if not given then return false, give_why, give_errno end
+      self.drafts[from] = nil
+      return true
+    end
     if new then return self.disk:rename_new(from, to) end
     local done, why, errno = self.disk:rename(from, to)
     if not done then return false, why, errno end
@@ -328,6 +376,8 @@ local class DiskFiles is MountedFiles.Files
     if path ~= nil then return self.disk:set(path, mode, modified) end
     local open, why, errno = self:opened(id)
     if open == nil then return false, why, errno end
+    -- The mode of a new file goes with its name.
+    if open == self.drafts[self.handles[id]!.path] then return true end
     if open.set == nil then return false, refused(sys.EPERM) end
     return open:set(mode, modified)
   end
@@ -387,7 +437,7 @@ function disk_files.new(disk: FileTree.Disk, served: string, here: boolean): Mou
   local made: DiskFiles = {
     disk = disk, served = served, here = here, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
     log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = {},
-    handles = {}, last = 0,
+    handles = {}, last = 0, drafts = {},
   }
   return made
 end

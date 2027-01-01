@@ -68,6 +68,8 @@ local record Lane
   --- The numbers of both files on a disk, where the fid stays with its file as that is moved; nil for any other tree.
   mut id?: integer
   mut root_id?: integer
+  --- Whether its last walk ended at a link.
+  mut is_link: boolean
   --- The files for the user that its attach named; nil before that.
   mut tree?: Tree
   --- The name of that user.
@@ -319,13 +321,18 @@ local class Session
       return
     end
     local qids: mut {ninep.Qid} = {}
-    local id = from.id
+    local id, is_link = from.id, from.is_link
     for _, name in ipairs(message.names) do
       -- A file that was moved out of the root has no directory above it here.
       local top = name == ".." and not lies_below(path, from.root)
       local step = if top then path else stepped(path, name) end
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
-      if step ~= nil then look, why, errno = tree:look(step) end
+      if step ~= nil and is_link and name ~= ".." then
+        -- The client follows a link by itself.
+        why, errno = sys.errno_message(sys.ENOENT), sys.ENOENT
+      elseif step ~= nil then
+        look, why, errno = tree:look(step)
+      end
       if look == nil then
         -- The names that are there say how far it came. A client that hears words hears why instead, but where nothing is
         -- there: then the names tell it if the directory is, also where there are none.
@@ -337,10 +344,10 @@ local class Session
         return
       end
       local qid = self:qid_of(step!, look)
-      qids[#qids + 1], path, id = qid, step!, look.id
+      qids[#qids + 1], path, id, is_link = qid, step!, look.id, look.kind == "link"
     end
     lane.path, lane.root, lane.tree, lane.user = path, from.root, tree, from.user
-    lane.id, lane.root_id = id, from.root_id
+    lane.id, lane.root_id, lane.is_link = id, from.root_id, is_link
     self:say(ninep.walked(message.tag, qids))
   end
 
@@ -1183,7 +1190,7 @@ local class Session
         self:refuse(message.tag, EBADF)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, seen = -1, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, is_link = false, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, seen = -1, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }

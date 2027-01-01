@@ -556,7 +556,7 @@ local class Remote is FileTree.Lockable
   --- Whether it changes only by who has it open ([`FileTree.Look`]).
   steady: boolean
   --- Whether it is of a disk. Then others change it too, so that nothing of it is kept here, and each write is done once it is
-  --- answered.
+  --- answered. A disk can have files of a service among its own, which are not.
   on_disk: boolean
   session: Session
   fid: integer
@@ -1338,20 +1338,24 @@ local class Client is FileTree.Disk
     if replies == nil then return nil, session, fid end
     local open = self:opened(session, fid, { reads = true, writes = false, appends = false, empties = false }, replies[1]!, replies[2]!, replies[3])
     local look = look_of(replies[2]!)
-    if look.on_disk ~= true or look.kind ~= "file" or look.size > most then return { look = look, data = nil, open = open } end
+    if look.on_disk ~= true or look.kind ~= "file" or look.size > most then
+      return { look = look, data = nil, open = open }
+    end
     local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
     local beginning = replies[3]
     local first = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else "" end
     -- Less than was asked for is all that there was at that moment.
-    if first ~= "" and #first < ahead_of(session) then return { look = look, data = first, open = nil } end
-    local data, why, errno = self:rest(open, first, look.size, ahead_of(session), math.maxinteger)
+    if first ~= "" and #first < ahead_of(session) then
+      return { look = look, data = first, open = nil }
+    end
+    local data, why, errno = self:rest(open, first, look.size, ahead_of(session), math.maxinteger, true)
     if data == nil then return nil, why, errno end
     return { look = look, data = data, open = nil }
   end
 
   --- Returns `first`, the beginning of a file with about `size` bytes, and what comes after it in `open`, to the end or to `most`
-  --- bytes. It asks for `least` bytes at least.
-  function rest(self, open: FileTree.Open, first: string, size: integer, least: integer, most: integer): (string) | (nil, string, integer)
+  --- bytes. It asks for `least` bytes at least. `all_given` says that the file gives all that it has up to its end.
+  function rest(self, open: FileTree.Open, first: string, size: integer, least: integer, most: integer, all_given: boolean): (string) | (nil, string, integer)
     local parts: mut {string} = { first }
     local at = #first
     while at < most do
@@ -1363,7 +1367,7 @@ local class Client is FileTree.Disk
       at = at + #more
       -- A read that gives less than that did not always find the end: the connection can be lost, or the task cancelled. The
       -- next read says so.
-      if more == "" or (at == size and #more < count) then break end
+      if more == "" or (all_given and at == size and #more < count) then break end
     end
     return table.concat(parts)
   end
@@ -1407,22 +1411,23 @@ local class Client is FileTree.Disk
     end)
     if replies == nil then return nil, session, fid end
     local data = replies[3]!:str(1)
-    -- A disk gives all that it has up to the end.
-    if #data < asked or #data >= most then
+    -- A disk gives all that it has up to the end. A file that a service gives among those of the disk can have more.
+    local all_given = replies[2]!:int(21) == ninep.ON_DISK or is_steady(replies[2]!)
+    if data == "" or (all_given and #data < asked) or #data >= most then
       session:clunk(fid, true)
       return data
     end
     local open = self:opened(session, fid, { reads = true, writes = false, appends = false, empties = false }, replies[1]!, replies[2]!)
     local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
-    return self:rest(open, data, replies[2]!:int(10), asked, most)
+    return self:rest(open, data, replies[2]!:int(10), asked, most, all_given)
   end
 
   --- Returns what the server opened, by its reply to the open and to a Tgetattr after that.
   function opened(self, session: Session, fid: integer, how: FileTree.How, opened: Message, attr: Message, beginning?: Message): FileTree.Open
     local steady = opened:int(2) ~= 0
-    local on_disk = self.on_disk or attr:int(21) == ninep.ON_DISK
+    local on_disk = attr:int(21) == ninep.ON_DISK
     local open: Remote = {
-      steady = steady, on_disk = on_disk,
+      steady = steady, on_disk = self.on_disk and on_disk,
       is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),
       ahead = if not on_disk and beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,

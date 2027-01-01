@@ -22,14 +22,17 @@ local ninep_client = require("internal.cosmic.ninep_client")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 
---- The largest file that is kept. Who reads a longer one should not wait until it is here as a whole.
-local LARGEST <const> = 4 << 20
+--- The largest file that is read as a whole. Of a longer one, only the pieces of this size are kept that were read.
+local LARGEST <const>, PIECE <const> = 1 << 20, 128 << 10
+
+--- The most pieces that one read asks for, as a program reads on from where it ended.
+local MOST_PIECES <const> = 8
 
 --- The most bytes of files that are kept, and the most names. Once there are more, all of them are forgotten.
 local MOST_BYTES <const>, MOST_NAMES <const> = 256 << 20, 500000
 
 --- The largest file that is asked for ahead, and the most bytes of such files after one miss.
-local SMALL <const>, MOST_AHEAD <const> = 64 << 10, 1 << 20
+local SMALL <const>, MOST_AHEAD <const> = 256 << 10, 2 << 20
 
 --- The most names in a folder for which each is looked at ahead, and the most folders that one miss asks for.
 local MOST_LOOKS <const>, MOST_FOLDERS <const> = 2000, 1000
@@ -40,6 +43,9 @@ local SOON <const> = Clock.seconds(2)
 --- After so long without a word of the server, it is asked if it is there. A connection can end with no sign of it, as
 --- a computer goes to sleep, and then no change is told.
 local QUIET <const> = Clock.seconds(10)
+
+--- Its number on each system.
+local EIO <const> = 5
 
 local READS <const>: FileTree.How = { reads = true, writes = false, appends = false, empties = false }
 
@@ -52,6 +58,9 @@ local class Node
   mut look?: FileTree.Look
   mut names?: {string: FileTree.Kind}
   mut data?: string
+  --- The pieces of a long file, the first one at 0, and how many bytes they have.
+  mut pieces: mut {integer: string}
+  mut in_pieces: integer
   mut children: mut {string: Node}
   --- How many times something of it was forgotten.
   mut turn: integer
@@ -68,11 +77,11 @@ end
 
 local function new_node(): Node
   return {
-    look = nil, names = nil, data = nil, children = {}, turn = 0, passes = false, filled = false, walked = false, filling = nil, reading = nil,
+    look = nil, names = nil, data = nil, pieces = {}, in_pieces = 0, children = {}, turn = 0, passes = false, filled = false, walked = false, filling = nil, reading = nil,
   }
 end
 
---- How many folders a walk can still ask for.
+--- How many folders, or how many bytes, can still be asked for.
 local record Budget
   mut left: integer
 end
@@ -95,18 +104,27 @@ local function same(one: FileTree.Look, other: FileTree.Look): boolean
     one.mode == other.mode and one.kind == other.kind
 end
 
---- A file or folder that is open to be read, of which all is here. It asks the server only once it may have changed.
+--- A file or folder that is open to be read, of which all that was read is here. It asks the server for the rest, and for all once
+--- it may have changed.
 local class Kept is FileTree.Lockable
   is_dir: boolean
   cache: Cache
   path: string
   node: Node
+  --- The turn of `node` at the open. Another one says that the file may have changed.
+  turn: integer
   number: integer
   its: FileTree.Look
-  data: string
+  --- All bytes; nil for a file that is kept in pieces.
+  data?: string
   mut locks?: FileTree.Lockable
-  --- The same file as the server has it open, from its first change on.
+  --- The same file as the server has it open, once that was needed.
   mut live?: FileTree.Open
+  --- Whether it may have changed since, so that `live` answers.
+  mut moved: boolean
+  --- The piece that a program reads next if it reads on, and how many it then gets.
+  mut next_piece: integer
+  mut stride: integer
   --- Whether another file has its name since, or none. What was read then stays what it has.
   mut nameless: boolean
 
@@ -153,35 +171,87 @@ local class Kept is FileTree.Lockable
 
   --- Opens the file at the server if it may have changed. `asks` is whether to ask one that does not tell of changes.
   function settle(self, asks: boolean): (true) | (false, string, integer)
-    if self.live ~= nil or self.nameless then return true end
-    local node = self.node
+    if self.moved or self.nameless then return true end
     if self.cache.hearing then
-      if if self.is_dir then node.look == self.its else node.data == self.data end then
-        return true
-      end
+      if self.node.turn == self.turn then return true end
     elseif self.cache.deaf and not asks then
       return true
     elseif self.cache.deaf then
       local look, _, _ = self.cache.far:look(self.path)
       if look ~= nil and same(look, self.its) then return true end
     end
-    return self:opens()
+    local opened, why, errno = self:opens()
+    if not opened then return false, why, errno end
+    self.moved = true
+    return true
   end
 
   function look(self): (FileTree.Look) | (nil, string, integer)
     local settled, why, errno = self:settle(true)
     if not settled then return nil, why, errno end
-    if self.live ~= nil then return self.live!:look() end
+    if self.moved and self.live ~= nil then return self.live!:look() end
     return if self.nameless then { ...self.its, nameless = true } else self.its end
   end
 
   function read(self, at: integer, count: integer): (string) | (nil, string, integer)
     if self.is_dir then return nil, refused(sys.EISDIR) end
-    local settled, why, errno = self:settle(at >= #self.data)
+    local size = if self.data ~= nil then #self.data! else self.its.size end
+    local settled, why, errno = self:settle(at >= size)
     if not settled then return nil, why, errno end
-    if self.live ~= nil then return self.live!:read(at, count) end
+    if self.moved and self.live ~= nil then return self.live!:read(at, count) end
     local data = self.data
-    return if at == 0 and count >= #data then data elseif at >= #data then "" else data:sub(at + 1, at + math.min(count, #data - at)) end
+    if at >= size then return "" end
+    if data == nil then return self:read_pieces(at, math.min(count, size - at)) end
+    return if at == 0 and count >= size then data else data:sub(at + 1, at + math.min(count, size - at)) end
+  end
+
+  --- Returns `count` bytes at `at`, all of which are before the end, and keeps each piece that they are in.
+  function read_pieces(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local parts: mut {string} = {}
+    local first, last = at // PIECE, (at + count - 1) // PIECE
+    local number = first
+    while number <= last do
+      local piece = if self.node.turn == self.turn then self.node.pieces[number] else nil end
+      if piece == nil then
+        local found, why, errno = self:ask_pieces(number, last)
+        if found == nil then return nil, why, errno end
+        piece = found
+      end
+      local from, to = math.max(at - number * PIECE, 0), at + count - number * PIECE
+      parts[#parts + 1] = if from == 0 and to >= #piece then piece else piece:sub(from + 1, to) end
+      -- The file was made shorter meanwhile.
+      if #piece < math.min(PIECE, self.its.size - number * PIECE) then break end
+      number = number + 1
+    end
+    return if #parts == 1 then parts[1]! else table.concat(parts) end
+  end
+
+  --- Asks for the piece `number` and those after it that are not here, up to `last` at least if they fit in one answer. Returns
+  --- the first of them.
+  function ask_pieces(self, number: integer, last: integer): (string) | (nil, string, integer)
+    local node = self.node
+    self.stride = if number == self.next_piece then math.min(self.stride * 2, MOST_PIECES) else 1 end
+    local most = math.min(math.max(self.stride, last - number + 1), MOST_PIECES, (self.its.size - 1) // PIECE - number + 1)
+    local many = 1
+    while many < most and node.pieces[number + many] == nil do
+      many = many + 1
+    end
+    self.next_piece = number + many
+    local opened, why, errno = self:opens()
+    if not opened then return nil, why, errno end
+    local live = self.live
+    if live == nil then return nil, refused(EIO) end
+    local parts: mut {string} = {}
+    local got, wants = 0, many * PIECE
+    while got < wants do
+      local data, read_why, read_errno = live:read(number * PIECE + got, wants - got)
+      if data == nil then return nil, read_why, read_errno end
+      if data == "" then break end
+      parts[#parts + 1], got = data, got + #data
+    end
+    local data = table.concat(parts)
+    self.cache:keep_pieces(node, self.turn, number, data, self.its.size)
+    return data:sub(1, PIECE)
   end
 
   function write(self, _: integer, _: string): (true) | (false, string, integer)
@@ -228,6 +298,7 @@ local class Kept is FileTree.Lockable
     if not opened then return nil, why, errno end
     local live = self.live
     if live == nil then return nil, refused(sys.ENOENT) end
+    self.moved = true
     local locks = live.locks
     if locks == nil then return nil, refused(sys.EOPNOTSUPP) end
     return locks
@@ -322,7 +393,8 @@ local class Cache is FileTree.Disk
   mut missed?: string
   mut missed_at: integer
   mut folders: integer
-  --- When the bytes of a file were missed last, and how many bytes the next such miss asks for.
+  --- The last file of which the bytes were missed, when, and how many bytes the next such miss asks for.
+  mut read_last?: string
   mut read_at: integer
   mut ahead: integer
   tasks: mut {Poll.Task: boolean}
@@ -384,6 +456,10 @@ local class Cache is FileTree.Disk
     if node.data ~= nil then
       self.bytes = self.bytes - #node.data!
       node.data = nil
+    end
+    if node.in_pieces > 0 then
+      self.bytes = self.bytes - node.in_pieces
+      node.pieces, node.in_pieces = {}, 0
     end
   end
 
@@ -502,22 +578,43 @@ local class Cache is FileTree.Disk
     return self.far:fetch(path, LARGEST)
   end
 
-  --- Keeps `look`, and `data` if given, which were asked for in the turn `turn` of `node`.
-  function keep(self, node: Node, turn: integer, look: FileTree.Look, data?: string)
+  --- Keeps `look`, and `data` if given, which were asked for in the turn `turn` of `node`. Returns the turn that they are of.
+  function keep(self, node: Node, turn: integer, look: FileTree.Look, data?: string): integer
     self.heard_at = Clock.monotonic_ns()
     if look.on_disk ~= true then
       if look.kind == "dir" then node.passes = true end
-      return
+      return turn
     end
-    if node.turn ~= turn or not (self.hearing or self.deaf) then return end
+    if node.turn ~= turn or not (self.hearing or self.deaf) then return turn end
+    if self.deaf and node.look ~= nil and not same(look, node.look!) then self:clear(node) end
     if self.count > MOST_NAMES or self.bytes + #(data or "") > MOST_BYTES then
       self:wipe(self.root)
-      return
+      return turn
     end
     node.look = look
     if data ~= nil then
       self.bytes = self.bytes + #data - #(node.data or "")
       node.data = data
+    end
+    return node.turn
+  end
+
+  --- Keeps `data`, the pieces from `number` on of a file with `size` bytes, which were asked for in the turn `turn` of `node`.
+  function keep_pieces(self, node: Node, turn: integer, number: integer, data: string, size: integer)
+    self.heard_at = Clock.monotonic_ns()
+    if node.turn ~= turn or not (self.hearing or self.deaf) then return end
+    if self.bytes + #data > MOST_BYTES then
+      self:wipe(self.root)
+      return
+    end
+    for from = 0, #data - 1, PIECE do
+      local piece = data:sub(from + 1, from + PIECE)
+      local at = number + from // PIECE
+      if node.pieces[at] == nil and #piece == math.min(PIECE, size - at * PIECE) then
+        node.pieces[at] = piece
+        node.in_pieces = node.in_pieces + #piece
+        self.bytes = self.bytes + #piece
+      end
     end
   end
 
@@ -539,7 +636,7 @@ local class Cache is FileTree.Disk
     local turn = node.turn
     local look, why, errno, in_dir = self.far:look(path)
     if look == nil then return nil, why, errno, in_dir end
-    self:keep(node, turn, look)
+    local _ = self:keep(node, turn, look)
     return look
   end
 
@@ -690,51 +787,66 @@ local class Cache is FileTree.Disk
       local turn = node.turn
       local fetched, _, _ = self:fetch_far(path)
       if fetched ~= nil then
-        self:keep(node, turn, fetched.look, fetched.data)
+        local _ = self:keep(node, turn, fetched.look, fetched.data)
         if fetched.open ~= nil then local _, _ = fetched.open!:close(true) end
       end
       node.reading = nil
     end)
   end
 
-  --- Asks for small files beside `path`, as a program asked for its bytes, which are not here. Those after it come first.
-  function read_beside(self, path: string)
-    local now = Clock.monotonic_ns()
-    local most = if now - self.read_at > SOON then 0 else self.ahead end
-    self.read_at = now
-    self.ahead = math.min(math.max(most * 2, MOST_AHEAD // 4), MOST_AHEAD)
-    local folder, its_name = FileTree.parent_of(path), FileTree.name_of(path)
-    local parent = self:node(folder)
-    local names = parent.names
-    if names == nil or most == 0 then return end
-    local before, after: mut {string}, mut {string} = {}, {}
-    for name, kind in pairs(names) do
-      if kind == "file" and name ~= its_name then
-        local part = if name > its_name then after else before end
-        part[#part + 1] = name
-      end
+  --- Asks for the small files in the folder `path` and below it whose names come after `after`, in the order of a walk, for as
+  --- many bytes as `budget` has. It asks for no names.
+  function read_below(self, path: string, after: string, budget: Budget)
+    local node = self:known(path)
+    if node == nil or node.names == nil or node.passes then return end
+    local names: mut {string} = {}
+    for name in pairs(node.names!) do
+      if name > after then names[#names + 1] = name end
     end
-    table.sort(before)
-    table.sort(after)
-    for _, part in ipairs({ after, before }) do
-      for _, name in ipairs(part) do
-        local node = parent.children[name]
-        local look = if node ~= nil then node.look else nil end
-        if node == nil or look == nil or node.data ~= nil or node.reading ~= nil or look.size > SMALL then
-          continue
-        end
-        most = most - look.size
-        if most < 0 then return end
-        self:read_ahead(joined(folder, name), node)
+    table.sort(names)
+    for _, name in ipairs(names) do
+      local child = node.children[name]
+      local look = if child ~= nil then child.look else nil end
+      if child == nil or look == nil then
+        continue
+      elseif look.kind == "dir" then
+        self:read_below(joined(path, name), "", budget)
+      elseif look.kind == "file" and child.data == nil and child.reading == nil and look.size <= SMALL then
+        budget.left = budget.left - look.size
+        if budget.left >= 0 then self:read_ahead(joined(path, name), child) end
       end
+      if budget.left <= 0 then return end
     end
   end
 
-  --- Returns what is kept of `path`, open.
-  function opened(self, path: string, node: Node, look: FileTree.Look, data: string): FileTree.Open
+  --- Asks for small files that a walk comes to after `path`, as a program asked for its bytes, which are not here.
+  function read_beside(self, path: string)
+    local now = Clock.monotonic_ns()
+    local last = self.read_last
+    if now - self.read_at > SOON then last = nil end
+    self.read_last, self.read_at = path, now
+    if last == nil then
+      self.ahead = MOST_AHEAD // 4
+      return
+    end
+    local budget: Budget = { left = self.ahead }
+    self.ahead = math.min(self.ahead * 2, MOST_AHEAD)
+    local folder = FileTree.parent_of(path)
+    local top = above_both(folder, FileTree.parent_of(last))
+    local at, name = folder, FileTree.name_of(path)
+    while true do
+      self:read_below(at, name, budget)
+      if at == top or budget.left <= 0 then break end
+      at, name = FileTree.parent_of(at), FileTree.name_of(at)
+    end
+    if budget.left > 0 then self:read_below(folder, "", budget) end
+  end
+
+  --- Returns what was found of `path` in the turn `turn`, open. `live` is the same file as the server has it open, if it has.
+  function opened(self, path: string, node: Node, turn: integer, look: FileTree.Look, data: string?, live: FileTree.Open?): FileTree.Open
     local open: Kept = {
-      is_dir = look.kind == "dir", cache = self, path = path, node = node, number = look.id or 0, its = look, data = data, locks = nil,
-      live = nil, nameless = false,
+      is_dir = look.kind == "dir", cache = self, path = path, node = node, turn = turn, number = look.id or 0, its = look,
+      data = data, locks = nil, live = live, moved = false, nameless = false, next_piece = 0, stride = 1,
     }
     open.locks = open
     self.kept[open] = true
@@ -752,10 +864,9 @@ local class Cache is FileTree.Disk
       end
       local look = node.look
       if look ~= nil and look.kind == "link" then return nil, refused(sys.ELOOP) end
-      if look ~= nil and (look.kind == "dir" or node.data ~= nil) then
-        return self:opened(path, node, look, node.data or "")
+      if look ~= nil and (look.kind == "dir" or node.data ~= nil or look.size > LARGEST) then
+        return self:opened(path, node, node.turn, look, node.data, nil)
       end
-      if look ~= nil and look.size > LARGEST then return self.far:open(path, READS) end
       if look == nil then
         self:wait_for(path)
         if self:absent(path) then return nil, refused(sys.ENOENT) end
@@ -764,20 +875,24 @@ local class Cache is FileTree.Disk
         node = self:node(path)
       end
       if not self:node(FileTree.parent_of(path)).passes then self:read_beside(path) end
-    elseif node.data ~= nil then
+    elseif node.data ~= nil or (node.look ~= nil and node.look!.size > LARGEST) then
       local look, why, errno = self.far:look(path)
       if look == nil then return nil, why, errno end
-      if node.data ~= nil and node.look ~= nil and same(look, node.look!) then
-        return self:opened(path, node, look, node.data!)
+      if node.look ~= nil and same(look, node.look!) and (node.data ~= nil or look.size > LARGEST) then
+        return self:opened(path, node, node.turn, look, node.data, nil)
       end
       self:clear(node)
     end
     local turn = node.turn
     local fetched, why, errno = self:fetch_far(path)
     if fetched == nil then return nil, why, errno end
-    self:keep(node, turn, fetched.look, fetched.data)
-    if fetched.open ~= nil then return fetched.open! end
-    return self:opened(path, node, fetched.look, fetched.data or "")
+    local look = fetched.look
+    if look.on_disk ~= true and fetched.open ~= nil then
+      local _ = self:keep(node, turn, look)
+      return fetched.open!
+    end
+    turn = self:keep(node, turn, look, fetched.data)
+    return self:opened(path, node, turn, look, fetched.data, fetched.open)
   end
 
   --- Returns `open`, the file at `path` that is open to be written, as one that this hears of.
@@ -927,7 +1042,7 @@ function cache_tree.new(far: FileTree.Disk): Cache
   local made: Cache = {
     far = far, disk = nil, root = new_node(), bytes = 0, count = 0, changes = changes.new(), hearing = false, deaf = false, listening = nil,
     started = Poll.notifier(), heard_at = 0, checking = Poll.flight("the files of this mount cannot be used here while a task asks for them"),
-    missed = nil, missed_at = 0, folders = 0, read_at = 0, ahead = 0, tasks = {}, kept = {}, closed = false, path_of = nil, hear = nil, fetch = nil,
+    missed = nil, missed_at = 0, folders = 0, read_last = nil, read_at = 0, ahead = 0, tasks = {}, kept = {}, closed = false, path_of = nil, hear = nil, fetch = nil,
   }
   made.disk = made
   return made

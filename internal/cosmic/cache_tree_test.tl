@@ -198,6 +198,44 @@ local function test_an_open_file_follows_changes(tmp: string)
   end)
 end
 
+--- Of a long file, the pieces that were read are kept.
+local function test_a_long_file_is_kept_in_pieces(tmp: string)
+  for _, deaf in ipairs({ false, true }) do
+    local at = tmp .. "/" .. tostring(deaf)
+    assert(Fs.mkdirs(at))
+    cached(at, function(cache: cache_tree.Cache, link: Link)
+      local parts: mut {string} = {}
+      for i = 1, 300000 do
+        parts[i] = ("%08d"):format(i)
+      end
+      local long = table.concat(parts)
+      assert(Fs.write(at .. "/v/d/long", long))
+      soon(function(): boolean return cache:look("/d/long") ~= nil end)
+      local function piece(from: integer, count: integer): string
+        local open <const> = assert(cache:open("/d/long", READS))
+        local got = assert(open:read(from, count))
+        assert(open:close(true))
+        return got
+      end
+      assert(piece(1000003, 20) == long:sub(1000004, 1000023))
+      -- From the last piece but one to the end.
+      assert(piece(#long - 200000, 300000) == long:sub(-200000))
+      assert(piece(#long, 10) == "")
+      rest(link)
+      link.sent = {}
+      assert(piece(1000003, 20) == long:sub(1000004, 1000023))
+      assert(piece(#long - 200000, 300000) == long:sub(-200000))
+      for _, kind in ipairs(link.sent) do
+        assert(deaf and kind ~= ninep.Tread, table.concat(link.sent, " "))
+      end
+      assert(text(cache, "/d/long") == long)
+      assert(Fs.append(at .. "/v/d/long", "more"))
+      soon(function(): boolean return piece(#long - 2, 100) == long:sub(-2) .. "more" end)
+      assert(text(cache, "/d/long") == long .. "more")
+    end, deaf)
+  end
+end
+
 --- A file that another program gives a new name stays the same one for who has it open.
 local function test_an_open_file_follows_its_name(tmp: string)
   cached(tmp, function(cache: cache_tree.Cache, _: Link)

@@ -711,7 +711,9 @@ local function test_a_cache_keeps_no_file_of_a_service(tmp: string)
     held.body = "two"
     assert(Fs.read(tmp .. "/w/1/body") == "two")
     assert(Fs.append(tmp .. "/w/1/body", " three"))
-    assert(held.body == "two three" and held.done[#held.done] == "append" and not service.closed and not mount.closed)
+    assert(held.body == "two three" and held.done[#held.done] == "append")
+    assert(Fs.write(tmp .. "/w/1/body", "four"))
+    assert(held.body == "four" and not service.closed and not mount.closed)
   end)
 end
 
