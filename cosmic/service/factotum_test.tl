@@ -85,10 +85,11 @@ local function test_ctl_replaces_and_deletes_no_key(tmp: string)
     assert(keys:delete("A.example") == true)
     assert(keys:delete("a.example") == false)
     assert(assert(Fs.read(at .. "/ctl")) == "")
+    -- Another key would take the place of its bytes.
+    assert(assert(Fs.read(tmp .. "/deep/keys.db")):find("sk-first", 1, true) == nil)
     assert(Fs.write(at .. "/ctl", line("a.example", "sk-second")))
     assert(assert(keys:need("a.example")) == "sk-second")
   end)
-  assert(assert(Fs.read(tmp .. "/deep/keys.db")):find("sk-first", 1, true) == nil)
 end
 
 local function test_a_wrong_line_is_refused_without_its_text(tmp: string)
@@ -146,7 +147,12 @@ local function test_a_request_fails_when_the_last_reader_closes_needkey(tmp: str
     local request = asks(keys, "a.example", got)
     assert(told(second) == WANTS)
     assert(first:close())
-    assert(#got == 0)
+    -- The request runs before the one that is started after it.
+    local later = asks(keys, "b.example", {})
+    assert(told(second) == '{"proto":"header","host":"b.example"}\n')
+    assert(#got == 0 and keys.missing["a.example"] ~= nil)
+    later:cancel()
+    local _, _ = later:join()
     assert(second:close())
     -- The one that opens it next does not keep the request waiting.
     local third <close> = assert(Fs.open_read(at .. "/needkey"))
@@ -164,5 +170,36 @@ local function test_needkey_is_only_read(tmp: string)
     local done, why = Fs.write(at .. "/needkey", "x")
     assert(done == nil and why.errno == sys.EACCES, why!.message)
     assert(next(keys.readers) == nil)
+  end)
+end
+
+local function test_a_close_fails_the_requests_that_wait(tmp: string)
+  served(tmp, function(keys: Factotum.Keys, at: string)
+    local reader <close> = assert(Fs.open_read(at .. "/needkey"))
+    local got: mut {string} = {}
+    local request = asks(keys, "a.example", got)
+    assert(told(reader) == WANTS)
+    assert(keys:close())
+    assert(request:join())
+    assert(got[1] == "failed: the database of the keys is closed")
+    assert(unmet(keys, "a.example") == "the database of the keys is closed")
+    local gone, why = keys:delete("a.example")
+    assert(gone == nil and why!.message == "the database of the keys is closed")
+    assert(refusal(at, line("a.example", "hush")):find("hush", 1, true) == nil)
+  end)
+end
+
+local function test_a_key_of_another_process_is_found(tmp: string)
+  served(tmp, function(keys: Factotum.Keys, at: string)
+    local reader <close> = assert(Fs.open_read(at .. "/needkey"))
+    local got: mut {string} = {}
+    local request = asks(keys, "a.example", got)
+    assert(told(reader) == WANTS)
+    local other = assert(Factotum.open(tmp .. "/deep/keys.db"))
+    assert(assert(other.at("ctl", "")).open!({ reads = false, writes = true, appends = false, empties = true })!.write!(line("a.example", "sk-other")))
+    assert(other:close())
+    assert(refusal(at, line("a.example", "sk-mine")):find("has a key already", 1, true) ~= nil)
+    assert(request:join())
+    assert(got[1] == "sk-other")
   end)
 end

@@ -2,8 +2,11 @@
 --- The keys of a person as a service, as `factotum` is in Plan 9: a program can add a key and see which ones there are, and
 --- no file gives the secret back.
 ---
----     local keys = assert(Factotum.open(path))
----     assert(Service.run("factotum", function(): Service.At return keys.at end))
+---     assert(Service.run("factotum", function(): (Service.At) | (nil, Failure)
+---       local keys, why = Factotum.open(path)
+---       if keys == nil then return nil, why end
+---       return keys.at
+---     end))
 ---
 --- The folder has:
 ---
@@ -34,24 +37,21 @@ local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
 local type Directory = require("cosmic.directory")
 
+--- TODO: say how a program sends `key:HOST` in place of a key, once `cosmic machine` serves these files.
 local README <const> = [[
 factotum holds your API keys and passwords. A program can use a key, but no file here gives the secret back.
 
   cat ctl       list the keys, without the secrets
   cat needkey   wait for keys that are missing, one JSON object on each line
 
-To add a key, write a line to ctl:
+To add a key, write a whole line to ctl:
 
   echo 'key {"proto":"header","host":"api.openai.com","!key":"sk-..."}' > ctl
 
 A host has one key. ctl does not replace or delete a key.
 
-To use a key, send key:HOST in its place in a request to that host:
-
-  Authorization: Bearer key:api.openai.com
-
-If the host has no key, the request waits while a program has needkey open. It goes on when the key is added. It fails when
-the last program closes needkey.
+If a request needs a key that is missing, the request waits while a program has needkey open. It goes
+on when the key is added, and fails when the last program closes needkey.
 ]]
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]).
@@ -59,6 +59,7 @@ local STEPS <const>: {Sqlite.Migration} = {
   "CREATE TABLE keys (host TEXT PRIMARY KEY, proto TEXT NOT NULL, secret TEXT NOT NULL) STRICT, WITHOUT ROWID;",
 }
 
+local CLOSED <const> = "the database of the keys is closed"
 local FORM <const> = [[key {"proto":"header","host":"HOST","!key":"SECRET"}]]
 
 --- A host whose key is missing, while requests wait for it.
@@ -102,7 +103,7 @@ local function read_key(text: string): (string, string) | (nil, Failure)
     return nil, Failure.new("the key has no secret in !key: write " .. FORM)
   end
   if secret:find("%c") ~= nil then
-    return nil, Failure.new("the secret has a control character, which no header can have")
+    return nil, Failure.new("the secret has a control character, such as a line break: write it without that")
   end
   local name, unnamed = name_of(host)
   if name == nil then return nil, unnamed end
@@ -112,6 +113,15 @@ end
 --- Returns what `needkey` and `ctl` say of the key for `host`, without the last brace.
 local function shown(host: string): string
   return '{"proto":"header","host":' .. Json.quote(host)
+end
+
+--- Fails each request that waits for a key of `missing`.
+local function refuse(missing: mut {string: Missing}, changed: Poll.Notifier)
+  for host, one in pairs(missing) do
+    one.refused = true
+    missing[host] = nil
+  end
+  changed:notify_all()
 end
 
 --- The keys, in an open database.
@@ -126,6 +136,8 @@ local class Keys
   readers: mut {Service.Log: boolean}
   --- Wakes the requests that wait for a key.
   changed: Poll.Notifier
+  --- Whether the database is closed.
+  mut closed: boolean
 
   --- Returns the secret for `host`, a name with a port if that is not 443. If there is none, it waits until `ctl` takes one,
   --- while a program has `needkey` open. Returns nil and a Failure if no program has it open, if the last one closes it, if
@@ -143,6 +155,7 @@ local class Keys
       if mine.waits == 0 and self.missing[name] == mine then self.missing[name] = nil end
     end)
     while true do
+      if self.closed then return nil, Failure.new(CLOSED) end
       local row, unread = self.db:one("SELECT secret FROM keys WHERE host = ?1", { name })
       if row ~= nil then return row:text(1) end
       if unread ~= nil then return nil, unread end
@@ -170,6 +183,7 @@ local class Keys
   --- Deletes the key for `host`, and returns whether there was one. Nothing of it stays in the database file. A program can
   --- then add another.
   function delete(self, host: string): (boolean) | (nil, Failure)
+    if self.closed then return nil, Failure.new(CLOSED) end
     local name, unnamed = name_of(host)
     if name == nil then return nil, unnamed end
     local gone, why = self.db:run("DELETE FROM keys WHERE host = ?1", { name })
@@ -177,8 +191,11 @@ local class Keys
     return self.db:changes() > 0
   end
 
-  --- Closes the database. The files and functions fail after that.
+  --- Closes the database. Each request that waits fails, and so does each later use of a key. A second close does nothing.
   function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    refuse(self.missing, self.changed)
     return self.db:close()
   end
 end
@@ -191,7 +208,7 @@ local record Factotum
 end
 
 --- Opens the keys in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are missing.
---- Returns nil and a Failure if the database cannot be opened, or if it is not one of this module.
+--- Returns nil and a Failure if the database cannot be opened, or if its schema cannot be brought up to date.
 function Factotum.open(path: string): (Factotum.Keys) | (nil, Failure)
   local made, unmade = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, unmade end
@@ -230,10 +247,12 @@ function Factotum.open(path: string): (Factotum.Keys) | (nil, Failure)
     if host == nil then return nil, secret end
     local added, unadded = db:run("INSERT INTO keys (host, proto, secret) VALUES (?1, 'header', ?2) ON CONFLICT (host) DO NOTHING", { host, secret })
     if added == nil then return nil, unadded end
-    if db:changes() == 0 then
+    -- A request can wait for a key that another process added.
+    local is_new = db:changes() > 0
+    changed:notify_all()
+    if not is_new then
       return nil, Failure.new(host .. " has a key already, and ctl does not replace or delete a key")
     end
-    changed:notify_all()
     return true
   end
 
@@ -250,13 +269,7 @@ function Factotum.open(path: string): (Factotum.Keys) | (nil, Failure)
       end,
       close = function(_: boolean): true
         readers[log] = nil
-        if next(readers) == nil then
-          for host, one in pairs(missing) do
-            one.refused = true
-            missing[host] = nil
-          end
-          changed:notify_all()
-        end
+        if next(readers) == nil then refuse(missing, changed) end
         return true
       end,
     }
@@ -268,7 +281,7 @@ function Factotum.open(path: string): (Factotum.Keys) | (nil, Failure)
       ctl = Service.control(listed, takes),
       needkey = Service.file({ mode = 0x100, open = follow }),
     }),
-    db = db, missing = missing, readers = readers, changed = changed,
+    db = db, missing = missing, readers = readers, changed = changed, closed = false,
   }
   return keys
 end
