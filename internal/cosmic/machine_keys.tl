@@ -59,24 +59,12 @@ local function direct(env: {string: string}, host: string, port: integer, timeou
   end)
   if proxy == nil then
     if unread ~= "" then return nil, Failure.new(unread) end
-    return Net.dial(host, port, { timeout_ns = timeout_ns })
+    return Net.dial(host, port, { timeout_ns = timeout_ns, proxy = false })
   end
-  local deadline = Clock.monotonic_ns() + timeout_ns
-  local client: Tls.Client? = nil
-  if proxy.scheme == "https" then
-    local made, unmade = Tls.client({ alpn = { "http/1.1" } })
-    if made == nil then return nil, unmade end
-    client = made
-  end
-  local conn, why = Net.dial(proxy.host, proxy.port, { timeout_ns = timeout_ns, tls = client })
-  if conn == nil then
-    return nil, Failure.within(why, "the proxy that " .. proxy.variable .. " names")
-  end
-  local open, shut = Environment.tunnel(conn, proxy, host, port, deadline)
-  if not open then
-    local _, _ = conn:close()
-    return nil, Failure.within(shut, "the proxy that " .. proxy.variable .. " names")
-  end
+  local conn, why = Environment.reach(proxy, host, port, function(to: string, at: integer, client?: Tls.Client, by?: integer): (Net.Conn) | (nil, Failure)
+    return Net.dial(to, at, { timeout_ns = Clock.left(by), tls = client, proxy = false })
+  end, Clock.monotonic_ns() + timeout_ns)
+  if conn == nil then return nil, why end
   conn:set_timeout(nil)
   return conn
 end

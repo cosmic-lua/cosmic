@@ -64,6 +64,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 -- Only the type: the DNS codec loads where a program looks a record up.
 local type Dns = require("cosmic.dns")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
@@ -593,6 +594,8 @@ local record Net
     --- When true, connects by the system's own network, even if another program serves the files of `/net`
     --- ([`cosmic.net.srv`]). False by default.
     direct?: boolean
+    --- When false, connects through no proxy, even if the environment names one. True by default.
+    proxy?: boolean
   end
 
   --- What [`Net.serve`] serves, and how. A value out of range (no
@@ -1353,6 +1356,10 @@ local ATTEMPT_DELAY_MOST_NS <const> = Clock.seconds(2)
 --- RFC 8305's Resolution Delay: how long IPv4 addresses wait for IPv6 addresses from an ongoing lookup.
 local RESOLUTION_DELAY_NS <const> = Clock.ms(50)
 
+--- The variables that can name the proxy of a dial, as [`cosmic.http.proxy`] reads them for https. That module is loaded only
+--- if one is set.
+local PROXY_VARIABLES <const>: {string} = { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
+
 --- Maximum concurrent attempts for one dial, capping the descriptors held when many addresses do not respond. At this
 --- limit, the next attempt starts once the oldest has waited [`ATTEMPT_LEAST_NS`] and replaces it.
 local ATTEMPTS_MOST <const> = 8
@@ -1799,6 +1806,28 @@ local function secured_as_asked(conn: Net.Conn, host: string, port: integer, opt
   return conn
 end
 
+--- Returns the first connection that `reach` makes to one of the addresses of `opts`, or to `host` if it has none, each in its
+--- share of the time left, under the TLS of `opts`. Returns false once `reach` does.
+local function dialing_in_turn(host: string, port: integer, opts: Net.DialOptions,
+                               reach: function(address: string, within_ns: integer?): (Net.Conn | false) | (nil, Failure)): (Net.Conn | false) | (nil, Failure)
+  local deadline = Clock.deadline(opts.connect_ns or opts.timeout_ns)
+  local lost: Failure? = nil
+  local addresses = opts.addresses or { host }
+  for i, address in ipairs(addresses) do
+    -- One that does not answer leaves time for those after it.
+    local left = Clock.left(deadline)
+    local conn, why = reach(address, if left ~= nil then left // (#addresses - i + 1) else nil end)
+    if conn == false then return false end
+    if conn ~= nil then
+      conn:set_timeout(opts.timeout_ns)
+      return secured_as_asked(conn, host, port, opts, deadline)
+    end
+    lost = why
+    if why.kind == "cancelled" or Clock.left(deadline) == 0 then break end
+  end
+  return nil, Failure.within(lost!, Ip.authority(host, port))
+end
+
 --- [`Net.dial`] by the files that another program serves at `/net`. Returns false if there are none, if this program makes
 --- such files itself, or if this computer or its link owns `host`, so that no network of that program takes it.
 local function dialing_by_files(host: string, port: integer, opts: Net.DialOptions): (Net.Conn | false) | (nil, Failure)
@@ -1809,25 +1838,41 @@ local function dialing_by_files(host: string, port: integer, opts: Net.DialOptio
   -- Few programs need these.
   local MountedNet = require("internal.cosmic.mounted_net")
   if MountedNet.is_own(host) then return false end
-  local where = Ip.authority(host, port)
   if opts.public_only == true then
-    return nil, Failure.new(where .. ": opts.public_only does not work with the files of /net, where another program looks names up")
+    return nil, Failure.new(Ip.authority(host, port) .. ": opts.public_only does not work with the files of /net, where another program looks names up")
   end
-  local timeout_ns = opts.timeout_ns
-  local deadline = Clock.deadline(opts.connect_ns or timeout_ns)
-  local lost: Failure? = nil
-  local addresses = opts.addresses or { host }
-  for i, address in ipairs(addresses) do
-    -- One that does not answer leaves time for those after it.
-    local left = Clock.left(deadline)
-    local within = if left ~= nil then left // (#addresses - i + 1) else nil end
-    local conn, why = MountedNet.dial(Net.connect, address, port, within, timeout_ns)
-    if conn == false then return false end
-    if conn ~= nil then return secured_as_asked(conn, host, port, opts, deadline) end
-    lost = why
-    if why.kind == "cancelled" or Clock.left(deadline) == 0 then break end
+  return dialing_in_turn(host, port, opts, function(address: string, within_ns: integer?): (Net.Conn | false) | (nil, Failure)
+    return MountedNet.dial(Net.connect, address, port, within_ns, opts.timeout_ns)
+  end)
+end
+
+--- [`Net.dial`] through the proxy that the environment names for an https request to `host`. Returns false if it names none,
+--- or if this computer or its link owns `host`.
+local function dialing_by_proxy(host: string, port: integer, opts: Net.DialOptions): (Net.Conn | false) | (nil, Failure)
+  if opts.proxy == false then return false end
+  local is_set = false
+  for _, name in ipairs(PROXY_VARIABLES) do
+    is_set = is_set or (Env.get(name) or "") ~= ""
   end
-  return nil, Failure.within(lost!, where)
+  if not is_set then return false end
+  -- Few programs need these.
+  if require("internal.cosmic.mounted_net").is_own(host) then return false end
+  local Proxy = require("cosmic.http.proxy")
+  local proxy, unread = Proxy.of("https", host)
+  if proxy == nil then
+    if unread == "" then return false end
+    return nil, Failure.new(Ip.authority(host, port) .. ": " .. unread)
+  end
+  if opts.public_only == true then
+    return nil, Failure.new(("%s: opts.public_only does not work through the proxy that %s names, which looks names up itself: name the host in no_proxy to go to it directly"):format(
+      Ip.authority(host, port), proxy.variable))
+  end
+  local function dial(to: string, at: integer, client?: Tls.Client, by?: integer): (Net.Conn) | (nil, Failure)
+    return Net.dial(to, at, { connect_ns = Clock.left(by), tls = client, direct = opts.direct, proxy = false })
+  end
+  return dialing_in_turn(host, port, opts, function(address: string, within_ns: integer?): (Net.Conn | false) | (nil, Failure)
+    return Proxy.reach(proxy, address, port, dial, Clock.deadline(within_ns))
+  end)
 end
 
 --- [`Net.dial`] in a program that runs in a web page, which looks names up itself.
@@ -1886,6 +1931,12 @@ end
 --- address are this computer's own, and are dialed directly. `opts.direct` dials each host so, and so does a
 --- program that makes such files itself.
 ---
+--- Otherwise, if the environment names a proxy for https (`https_proxy` or `all_proxy`, unless `no_proxy` has `host`), the
+--- connection goes through that proxy, by CONNECT or SOCKS5, as [`cosmic.http`] does for an https URL. The proxy looks up
+--- `host`. `opts.resolve`, `opts.attempt_delay_ns`, `opts.addresses` and `opts.public_only` are as with `/net`, and so are this
+--- computer's own addresses. [`Net.Conn.peer`] is the proxy. A failure names the proxy and the variable. `opts.proxy = false`
+--- goes past it.
+---
 ---     local conn = assert(Net.dial("example.com", 443,
 ---       { tls = assert(Tls.client()), timeout_ns = Clock.seconds(10) }))
 function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Conn) | (nil, Failure)
@@ -1898,6 +1949,7 @@ function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Con
     error("net: opts.server_name requires opts.tls", 2)
   end
   local made, why = dialing_by_files(host, port, o)
+  if made == false then made, why = dialing_by_proxy(host, port, o) end
   if made == nil then return nil, why end
   if made ~= false then return made end
   if Wasm.here then return dialing_in_page(host, port, o) end

@@ -462,7 +462,8 @@ local function test_bytes_a_proxy_sends_after_its_answer_are_not_the_origins()
     asked.refusal = "HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil"
     with({ https_proxy = "http://127.0.0.1:" .. tostring(clear) }, function()
       local got, why = get("https://node.a.test/")
-      assert(got == nil and tostring(why):find("bytes after its answer", 1, true) ~= nil, tostring(why))
+      -- They are no TLS.
+      assert(got == nil and tostring(why):find("node.a.test port 443 failed", 1, true) ~= nil, tostring(why))
     end)
     asked.refusal = ("HTTP/1.1 103 Early Hints\r\n\r\n"):rep(200)
     with({ https_proxy = "http://127.0.0.1:" .. tostring(clear) }, function()

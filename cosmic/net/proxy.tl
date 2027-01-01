@@ -1,7 +1,8 @@
 --- A proxy port that accepts HTTP CONNECT, plain HTTP to an absolute `http://` URL, and SOCKS5. It reaches each
 --- target through a [`Proxy.Dial`] function, such as over a tailnet, a WireGuard tunnel, or both
 --- ([`cosmic.net.router`]). A browser uses the proxy through its proxy settings or the PAC file the proxy serves. A
---- command line uses `curl -x`, `ssh -o ProxyCommand`, or `ALL_PROXY`, and a program uses [`Proxy.through`].
+--- command line uses `curl -x`, `ssh -o ProxyCommand`, or `ALL_PROXY`, and a program uses
+--- [`Proxy.through`], or [`Net.dial`] if its environment names the proxy.
 ---
 ---     local function dial(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
 ---       return Net.dial(host, port, { timeout_ns = timeout_ns })
@@ -361,11 +362,13 @@ function Proxy.carries_out(dial: Proxy.Dial, timeout_ns: integer): (boolean) | (
 end
 
 --- Returns a dialer that tries `dial` first and falls back to the machine's own network when `dial` fails with
---- [`Proxy.outside`], for programs that send every connection through one proxy. `direct` replaces [`Net.dial`] in
+--- [`Proxy.outside`], for programs that send every connection through one proxy. It uses no proxy that the environment
+--- names. `direct` replaces [`Net.dial`] in
 --- tests.
 function Proxy.or_direct(dial: Proxy.Dial, direct?: Proxy.Dial): Proxy.Dial
   local beside = direct or function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    return Net.dial(host, port, { timeout_ns = timeout_ns })
+    -- The environment can name the very proxy that dials here.
+    return Net.dial(host, port, { timeout_ns = timeout_ns, proxy = false })
   end
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local conn, why = dial(host, port, timeout_ns)

@@ -571,9 +571,9 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
 end
 
 --- The sandbox's [`Connect`]: [`Net.dial`] of `addresses` alone, with no
---- lookup.
+--- lookup. The relay goes through a proxy itself ([`upstream_connect`]), where its policy lets it.
 function Relay.dial(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
-  local conn, why = Net.dial(host, port, { addresses = addresses, timeout_ns = timeout_ns })
+  local conn, why = Net.dial(host, port, { addresses = addresses, timeout_ns = timeout_ns, proxy = false })
   if conn == nil then return nil, why.message end
   return conn, ""
 end
