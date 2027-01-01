@@ -311,7 +311,11 @@ COSMIC_SYSCALL(process_about, 1) {
   errno = 0;
   /* The 1 asks for one that has ended too. */
   if (proc_pidinfo((int)pid, PROC_PIDT_SHORTBSDINFO, 1, &info, (int)sizeof info) < (int)sizeof info) return cosmic_fail(L, errno != 0 ? errno : ESRCH);
-  lua_createtable(L, 0, 5);
+  lua_createtable(L, 0, 6);
+  lua_pushlstring(L, info.pbsi_comm, strnlen(info.pbsi_comm, sizeof info.pbsi_comm));
+  lua_setfield(L, -2, "name");
+  lua_pushinteger(L, (lua_Integer)info.pbsi_uid);
+  lua_setfield(L, -2, "uid");
   lua_pushinteger(L, (lua_Integer)info.pbsi_ppid);
   lua_setfield(L, -2, "parent");
   lua_pushinteger(L, (lua_Integer)info.pbsi_pgid);

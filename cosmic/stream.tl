@@ -125,10 +125,10 @@ local record Stream
 
   --- The lines of a Reader, one at a time: see [`Stream.lines`].
   interface Lines
-    --- Returns the next line without its "\n", `false` after the last line, or nil and a [`Failure`] if the Reader
-    --- fails or a line exceeds the limit. Later reads return the same failure. If the Reader fails with kind
-    --- "timeout" or "cancelled", `next` returns nil and that failure and leaves the lines usable. Any partial line
-    --- read so far is kept for the next read.
+    --- Returns the next line without its "\n" or "\r\n", `false` after the last line, or nil and a [`Failure`] if
+    --- the Reader fails or a line exceeds the limit. Later reads return the same failure. If the Reader fails with
+    --- kind "timeout" or "cancelled", `next` returns nil and that failure and leaves the lines usable. Any partial
+    --- line read so far is kept for the next read.
     next: function(Lines): (string | false) | (nil, Failure)
     --- Returns an iterator for a `for` loop over the remaining lines. The loop ends at the last line, a failure, a
     --- timeout, or a cancellation. Call `failure` afterward to check why it ended.
@@ -908,6 +908,9 @@ local class SpentReader is Stream.Reader
   end
 end
 
+--- The byte "\r", which a line that ends in "\r\n" does not keep.
+local CR <const> = 13
+
 local function too_long(self: LineReader): Failure
   return Failure.new("stream: a line is longer than " .. String.counted(self.limit, "byte"))
 end
@@ -926,6 +929,8 @@ local class LineReader is Stream.Lines
   -- arrived yet (`held` bytes total); joining them once "\n" arrives keeps multi-chunk lines linear.
   mut chunk: string
   mut at: integer
+  -- Whether `chunk` has a "\r". Without this, a check of each line's last byte makes `each` a fifth slower.
+  mut returns: boolean
   mut parts: mut {string}
   mut held: integer
   mut ended: boolean
@@ -954,6 +959,8 @@ local class LineReader is Stream.Lines
           line = table.concat(self.parts)
           self.parts, self.held = {}, 0
         end
+        -- Checked on the joined line, because a chunk may end between the "\r" and the "\n".
+        if line:byte(-1) == CR then line = line:sub(1, -2) end
         return line
       end
       if at <= #chunk then
@@ -983,6 +990,7 @@ local class LineReader is Stream.Lines
         self.ended = true
       else
         self.chunk = read
+        self.returns = read:find("\r", 1, true) ~= nil
       end
     end
   end
@@ -998,7 +1006,9 @@ local class LineReader is Stream.Lines
         if newline ~= nil and newline - at <= self.limit then
           self.at = newline + 1
           self.paused = nil
-          return chunk:sub(at, newline - 1)
+          local last = newline - 1
+          if self.returns and last >= at and chunk:byte(last) == CR then last = last - 1 end
+          return chunk:sub(at, last)
         end
       end
       local line, _ = self:next()
@@ -1027,11 +1037,12 @@ local class LineReader is Stream.Lines
   end
 end
 
---- Returns the lines of `reader`, read a chunk at a time. Each line ends at "\n" (with "\n" stripped), and a
---- non-empty trailing piece after the last "\n" is also a line, so "a\nb\n" and "a\nb" both yield two lines. A "\r"
---- before "\n" stays on the line, as in [`String.lines`]. Unlike [`String.lines`], text ending in "\n" has no empty
---- last line, and "" has no lines. A line longer than `max_bytes` bytes (1 MiB by default) fails rather than growing
---- without bound. A `max_bytes` under 1 raises. Does not close `reader`.
+--- Returns the lines of `reader`, read a chunk at a time. Each line ends at "\n" or "\r\n", which the line
+--- does not include, so the blank line that ends an HTTP head is "". Any other "\r" stays on its line. A non-empty
+--- trailing piece after the last "\n" is also a line, so "a\nb\n" and "a\nb" both yield two lines. Unlike
+--- [`String.lines`], which splits a text so that it can be joined again, text ending in "\n" has no empty last line,
+--- and "" has no lines. A line longer than `max_bytes` bytes (1 MiB by default, counting a "\r" before its "\n")
+--- fails rather than growing without bound. A `max_bytes` under 1 raises. Does not close `reader`.
 ---
 --- The line reader reads `reader` ahead a chunk at a time and holds bytes past the last line returned, so `reader`
 --- has already moved past them. A protocol that switches from lines to bytes (such as headers followed by a body of
@@ -1049,7 +1060,7 @@ function Stream.lines(reader: Stream.Reader, max_bytes?: integer): Stream.Lines
     error("stream: max_bytes must be at least 1", 2)
   end
   local lines: LineReader = { source = reader, limit = limit,
-    chunk = "", at = 1, parts = {}, held = 0, ended = false, failed = nil, paused = nil,
+    chunk = "", at = 1, returns = false, parts = {}, held = 0, ended = false, failed = nil, paused = nil,
     rested = false }
   return lines
 end
