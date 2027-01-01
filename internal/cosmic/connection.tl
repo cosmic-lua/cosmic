@@ -78,6 +78,7 @@ local type Duplex = Stream.Duplex
 local interface Carrier is Duplex
   peer: function(Carrier): (raw_socket.Address) | (nil, Failure)
   peer_user: function(Carrier): (integer) | (nil, Failure)
+  peer_process: function(Carrier): (integer) | (nil, Failure)
   gone: function(Carrier): boolean
   wait_gone: function(Carrier, timeout_ns?: integer): (true) | (nil, Failure)
   address: function(Carrier): (raw_socket.Address) | (nil, Failure)
@@ -766,6 +767,23 @@ local class SocketConn is Duplex
       return nil, Failure.within(Failure.of_errno(errno, why), "net: peer_user")
     end
     return uid
+  end
+
+  --- The id of the process at the far end of a unix socket, as this
+  --- process sees it, where the kernel says. Another pid namespace has
+  --- other ids. A program that passes a connection on is the far end
+  --- itself. Nil and a Failure where it cannot be told: any other
+  --- connection, a process that is not in this one's pid namespace
+  --- (ESRCH), or a connection closed.
+  function peer_process(self): (integer) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:peer_process() end
+    if not self.open then return nil, Failure.new("net: the connection is closed") end
+    local pid, why, errno = raw.peer_process(self.fd)
+    if pid == nil then
+      return nil, Failure.within(Failure.of_errno(errno, why), "net: peer_process")
+    end
+    return pid
   end
 
   --- Whether the peer has gone: it has closed the connection, ended

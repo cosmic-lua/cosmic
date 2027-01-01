@@ -183,6 +183,42 @@ To serve other computers, choose what checks the caller:
 Outside a tailnet, a server at a plain `tcp://` address checks nobody,
 and others on the path can read and change the data.
 
+## serve the files you have
+
+[`cosmic.fs.srv`] serves all files that a program has by a path, with what
+is mounted there. Another program mounts them as a disk, with links, times
+and locks:
+
+```teal
+local Directory = require("cosmic.directory")
+local Fs = require("cosmic.fs")
+local FsSrv = require("cosmic.fs.srv")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+
+Poll.run(function()
+  local own = assert(Fs.mkdtemp("names-"))
+  local socket = Net.unix(own .. "/names.sock")
+  local served <close> = assert(FsSrv.listen(socket))
+  -- Another program does this, also on another computer that ssh
+  -- forwards the socket to.
+  local far <close> = assert(Directory.mount("/n/laptop", served.address, { disk = true }))
+  assert(Fs.write("/n/laptop" .. own .. "/plan", "buy bread\n"))
+  print(assert(Fs.read(own .. "/plan")))
+  far:close()
+  served:close()
+  assert(Fs.remove_tree(own))
+end)
+```
+
+```output
+buy bread
+
+```
+
+Who connects can do all that the program can do with files, so choose the
+socket with care.
+
 ## when files come and go
 
 - [`cosmic.service.collection`] keeps entries with an id each, such as
@@ -193,6 +229,7 @@ and others on the path can read and change the data.
 - For a file that no part makes, write a [`Directory.File`] with an
   `open` of its own.
 
+[`cosmic.fs.srv`]: ../../cosmic/fs/srv.tl
 [`cosmic.fs`]: ../../cosmic/fs.tl
 [`cosmic.service.collection`]: ../../cosmic/service/collection.tl
 [`cosmic.service`]: ../../cosmic/service.tl

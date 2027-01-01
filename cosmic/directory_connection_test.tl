@@ -9,6 +9,7 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
+local FsSrv = require("cosmic.fs.srv")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
@@ -43,6 +44,7 @@ local class Wrapped is Connection.Carrier
   function peer(self): (Net.Address) | (nil, Failure) return self.conn:peer() end
   function address(self): (Net.Address) | (nil, Failure) return self.conn:address() end
   function peer_user(self): (integer) | (nil, Failure) return self.conn:peer_user() end
+  function peer_process(self): (integer) | (nil, Failure) return self.conn:peer_process() end
   function gone(self): boolean return self.conn:gone() end
   function wait_gone(self, limit?: integer): (true) | (nil, Failure)
     return self.conn:wait_gone(limit)
@@ -490,6 +492,20 @@ local function test_a_mount_that_closes_ends_what_waits(tmp: string)
     mount:close()
     assert(task:join(Clock.seconds(10)))
     assert(opens == 1, "it asked again")
+    server:close()
+  end)
+end
+
+local function test_a_disk_connects_at_once_too(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/s.sock")
+    local none, why = Directory.mount(tmp .. "/w", address, { disk = true, connect_ns = LONG })
+    assert(none == nil and why.errno == sys.ECONNREFUSED, tostring(why))
+    local server <close> = assert(FsSrv.listen(address))
+    local mount <close> = assert(Directory.mount(tmp .. "/w", address, { disk = true, connect_ns = LONG }))
+    assert(Fs.write(tmp .. "/w" .. tmp .. "/new", "made there"))
+    assert(Fs.read(tmp .. "/new") == "made there")
+    mount:close()
     server:close()
   end)
 end
