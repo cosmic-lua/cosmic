@@ -1,0 +1,355 @@
+--- Files at the other end of a connection that the program has ([`Directory.mount_connection`], [`Directory.mount_websocket`]),
+--- and mounts that connect at once ([`Directory.MountOptions.connect_ns`]).
+
+local Channel = require("cosmic.channel")
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Connection = require("internal.cosmic.connection")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Fake = require("cosmic.fake")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
+local type Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
+local WebSocket = require("cosmic.http.websocket")
+local _ = require("internal.build.directory_child_fake")
+
+Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls/", letters = "r" } } }
+
+local LONG <const> = Clock.seconds(30)
+
+--- A connection that is no socket, as those of a tailnet are.
+local class Wrapped is Connection.Carrier
+  conn: Net.Conn
+  skip?: function(Wrapped, n: integer): (true) | (nil, Failure)
+
+  function read(self, most?: integer): (string | false) | (nil, Failure)
+    return self.conn:read(most)
+  end
+  function write(self, data: string): (true) | (nil, Failure) return self.conn:write(data) end
+  function close(self): (true) | (nil, Failure) return self.conn:close() end
+  function abort(self): (true) | (nil, Failure) return self.conn:abort() end
+  function shutdown(self, how: Stream.Shutdown): (true) | (nil, Failure)
+    return self.conn:shutdown(how)
+  end
+  function set_timeout(self, limit: integer?) self.conn:set_timeout(limit) end
+  function peer(self): (Net.Address) | (nil, Failure) return self.conn:peer() end
+  function address(self): (Net.Address) | (nil, Failure) return self.conn:address() end
+  function peer_user(self): (integer) | (nil, Failure) return self.conn:peer_user() end
+  function gone(self): boolean return self.conn:gone() end
+  function wait_gone(self, limit?: integer): (true) | (nil, Failure)
+    return self.conn:wait_gone(limit)
+  end
+end
+
+local function wrapped(conn: Net.Conn): Net.Conn
+  local carrier: Wrapped = { conn = conn, skip = nil }
+  return Connection.over(carrier)
+end
+
+local record Held
+  mut body: string
+  events: Channel.Queue<string>
+  --- How many have `event` open.
+  mut open: integer
+  --- How many connections the server has.
+  mut conns: integer
+end
+
+local function new_held(): Held
+  return { body = "hello\n", events = Channel.new({ capacity = 8 }), open = 0, conns = 0 }
+end
+
+local function files(held: Held): Directory.At
+  return function(path: string, _: string): Directory.File?
+    if path == "" then
+      return { names = function(): {string} return { "body", "event", "folder" } end }
+    elseif path == "folder" then
+      return { names = function(): {string} return { "inner" } end }
+    elseif path == "folder/inner" then
+      return { read = function(): string return "in a folder" end }
+    elseif path == "body" then
+      return {
+        read = function(): string return held.body end,
+        write = function(data: string): (true) | (nil, Failure)
+          if data == "spam" then return nil, Failure.new("nobody wants spam") end
+          held.body = data
+          return true
+        end,
+      }
+    elseif path == "event" then
+      return {
+        open = function(_: Directory.How): Directory.Open
+          held.open = held.open + 1
+          return {
+            read = function(_: integer, _: integer): (string) | (nil, Failure)
+              local event, why = held.events:receive()
+              if event == nil then return nil, why end
+              return if event == false then "" else event .. "\n" end
+            end,
+            close = function(_: boolean): true
+              held.open = held.open - 1
+              return true
+            end,
+          }
+        end,
+      }
+    end
+    return nil
+  end
+end
+
+--- Waits until `is` returns true.
+local function wait_for(is: function(): boolean)
+  local ends = Clock.monotonic_ns() + LONG
+  while not is() do
+    assert(Clock.monotonic_ns() < ends, "it took too long")
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
+--- Runs `does` with a connection to a server of the files, which speaks TLS if `certs` is given.
+local function connected(does: function(conn: Net.Conn, held: Held), certs?: Tls.Certs)
+  Poll.run(function()
+    local held = new_held()
+    Net.with_loopback(function(conn: Net.Conn)
+      if certs ~= nil then assert(conn:serve_tls(certs)) end
+      held.conns = held.conns + 1
+      Directory.answer(conn, files(held))
+      held.conns = held.conns - 1
+    end, function(port: integer)
+      does(assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.ms(50) })), held)
+    end)
+  end)
+end
+
+--- Runs `does` with a connection to a web server that has the files at `/files`.
+local function beside_a_web_server(does: function(conn: Net.Conn, held: Held), options?: WebSocket.AcceptOptions)
+  local held: Held? = nil
+  local troubles = assert(Server.serving({
+    handle = function(request: Server.Request): Server.Reply
+      return Directory.accept(request, files(held!), options)
+    end,
+  }, function(address: Net.Address)
+    local its = new_held()
+    held = its
+    does(assert(Net.connect(address)), its)
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- Uses the files of `mount`, which are at `at`, in each way, and then closes it.
+local function use(tmp: string, at: string, mount: Directory.Served, held: Held)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  assert(table.concat(assert(Fs.list(at)), " ") == "body event folder")
+  assert(Fs.read(at .. "/body") == "hello\n")
+  local large = ("0123456789abcdef"):rep(100000)
+  assert(Fs.write(at .. "/body", large))
+  assert(held.body == large)
+  assert(Fs.read(at .. "/body") == large)
+  local sent, why = Fs.write(at .. "/body", "spam")
+  assert(sent == nil and why.message:find("nobody wants spam", 1, true) ~= nil, tostring(why))
+
+  -- A program that this one starts reads, writes and waits through this one.
+  local function child(verb: string, file: string, data?: string): string
+    local ran = assert(Child.run({ program, verb, at .. file, data or "" }, { stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+    assert(ran.ok, ran.stderr)
+    return ran.stdout!
+  end
+  assert(child("read", "/body") == large .. "\n")
+  assert(child("write", "/body", "of a child") == "")
+  assert(held.body == "of a child")
+  assert(child("write", "/body", "spam"):find("nobody wants spam", 1, true) ~= nil)
+  local followed = ""
+  local follows = Poll.spawn(function() followed = child("follow", "/event", "two") end)
+  wait_for(function(): boolean return held.open == 1 end)
+  assert(held.events:send("one"))
+  assert(held.events:send("two"))
+  assert(follows:join())
+  assert(followed == "one\ntwo\n", followed)
+  wait_for(function(): boolean return held.open == 0 end)
+
+  -- A read that waits holds up no other, and a quiet connection stays.
+  local waits = Poll.spawn(function()
+    local event <close> = assert(Fs.open_read(at .. "/event"))
+    assert(event:read(100) == "late\n")
+  end)
+  assert(Clock.sleep(Clock.ms(120)))
+  assert(Fs.read(at .. "/body") == "of a child")
+  assert(held.events:send("late"))
+  assert(waits:join())
+
+  -- What a task has open is closed when it is killed, by the next call at the latest.
+  local task = Poll.spawn(function()
+    local event <close> = assert(Fs.open_read(at .. "/event"))
+    local _, _ = event:read(100)
+  end)
+  wait_for(function(): boolean return held.open == 1 end)
+  assert(Clock.sleep(Clock.ms(5)))
+  task:kill()
+  assert(Fs.read(at .. "/body") == "of a child")
+  wait_for(function(): boolean return held.open == 0 end)
+
+  mount:close()
+  assert(Fs.stat(at) == nil)
+end
+
+local function test_files_are_mounted_over_a_socket(tmp: string)
+  connected(function(conn: Net.Conn, held: Held)
+    local mount <close> = assert(Directory.mount_connection(tmp .. "/w", conn))
+    use(tmp, tmp .. "/w", mount, held)
+    assert(conn:read() == nil, "the connection is still open")
+    wait_for(function(): boolean return held.conns == 0 end)
+  end)
+end
+
+local function test_files_are_mounted_over_a_connection_that_is_no_socket(tmp: string)
+  connected(function(conn: Net.Conn, held: Held)
+    local mount <close> = assert(Directory.mount_connection(tmp .. "/w", wrapped(conn)))
+    -- Nothing would bring the answer to code that holds all tasks.
+    local text, why: string?, Failure? = nil, nil
+    coroutine.wrap(function() text, why = Fs.read(tmp .. "/w/body") end)()
+    assert(text == nil and tostring(why):find("only by a task of Poll.run", 1, true) ~= nil, tostring(why))
+    use(tmp, tmp .. "/w", mount, held)
+    wait_for(function(): boolean return held.conns == 0 end)
+  end)
+end
+
+local function test_files_are_mounted_over_tls(tmp: string)
+  local certs = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
+  local client = assert(Tls.client({ ca = assert(Fs.read("testdata/tls/ca.pem")) }))
+  for _, wraps in ipairs({ false, true }) do
+    connected(function(conn: Net.Conn, held: Held)
+      local its = if wraps then wrapped(conn) else conn end
+      assert(its:start_tls(client, "localhost"))
+      local at = tmp .. (if wraps then "/wrapped" else "/w" end)
+      local mount <close> = assert(Directory.mount_connection(at, its))
+      use(tmp, at, mount, held)
+    end, certs)
+  end
+end
+
+local function test_files_are_mounted_over_a_websocket(tmp: string)
+  for _, way in ipairs({ "socket", "wrapped", "compressed" }) do
+    beside_a_web_server(function(conn: Net.Conn, held: Held)
+      local its = if way == "wrapped" then wrapped(conn) else conn end
+      local socket = assert(WebSocket.client(its, "127.0.0.1", "/files", { compress = if way == "compressed" then "shared" else nil end }))
+      assert((socket.codec ~= nil) == (way == "compressed"))
+      local mount <close> = assert(Directory.mount_websocket(tmp .. "/" .. way, socket))
+      use(tmp, tmp .. "/" .. way, mount, held)
+    end, { compress = "shared" })
+  end
+end
+
+local function test_a_part_of_a_connection_is_mounted(tmp: string)
+  connected(function(conn: Net.Conn, _: Held)
+    local mount <close> = assert(Directory.mount_connection(tmp .. "/w", conn, { part = "folder" }))
+    assert(Fs.read(tmp .. "/w/inner") == "in a folder")
+    assert(not mount.closed)
+  end)
+  connected(function(conn: Net.Conn, held: Held)
+    local mount, why = Directory.mount_connection(tmp .. "/w", conn, { part = "none" })
+    assert(mount == nil and why.errno == sys.ENOENT, tostring(why))
+    assert(Fs.stat(tmp .. "/w") == nil)
+    wait_for(function(): boolean return held.conns == 0 end)
+  end)
+end
+
+--- A server that is silent, one that says something else and one that has gone fail the mount, which closes the connection.
+local function test_a_connection_without_files_fails_the_mount(tmp: string)
+  for _, says in ipairs({ "nothing", "words", "end" }) do
+    local ended = false
+    Net.with_loopback(function(conn: Net.Conn)
+      if says == "end" then return end
+      if says == "words" then assert(conn:write("HTTP/1.1 400 Bad Request\r\n\r\n")) end
+      while true do
+        local data = conn:read()
+        if data == nil or data == false then break end
+      end
+      ended = true
+    end, function(port: integer)
+      local conn = assert(Net.connect(Net.tcp("127.0.0.1", port)))
+      local mount, why = Directory.mount_connection(tmp .. "/w", conn, { connect_ns = if says == "nothing" then Clock.ms(50) else LONG end })
+      assert(mount == nil)
+      if says == "nothing" then
+        assert(why.kind == "timeout" and why.message:find("did not answer in time", 1, true) ~= nil, tostring(why))
+      else
+        assert(why.errno == sys.ECONNREFUSED, tostring(why))
+      end
+      assert(conn:read() == nil, "the connection is still open")
+      assert(Fs.stat(tmp .. "/w") == nil)
+      if says ~= "end" then wait_for(function(): boolean return ended end) end
+    end)
+  end
+end
+
+local function test_a_connection_that_ends_fails_each_call(tmp: string)
+  Poll.run(function()
+    local held = new_held()
+    for _, wraps in ipairs({ false, true }) do
+      Net.with_loopback(function(conn: Net.Conn)
+        local _ = Poll.spawn(function() Directory.answer(conn, files(held)) end)
+        assert(held.events:receive() == "end")
+      end, function(port: integer)
+        local conn = assert(Net.connect(Net.tcp("127.0.0.1", port)))
+        local mount <close> = assert(Directory.mount_connection(tmp .. "/w", if wraps then wrapped(conn) else conn end))
+        assert(Fs.read(tmp .. "/w/body") == "hello\n")
+        assert(held.events:send("end"))
+        wait_for(function(): boolean return Fs.read(tmp .. "/w/body") == nil end)
+        local text, why = Fs.read(tmp .. "/w/body")
+        assert(text == nil and why.errno == sys.ECONNREFUSED, tostring(why))
+        assert(not mount.closed)
+      end)
+    end
+  end)
+end
+
+local function test_a_mount_can_connect_at_once(tmp: string)
+  local address = Net.unix(tmp .. "/s.sock")
+  -- Without the option nothing is asked. With it, nothing stays mounted, in a task and outside.
+  local later = assert(Directory.mount(tmp .. "/w", address))
+  later:close()
+  local function fails(to: Net.Address | string)
+    local mount, why = Directory.mount(tmp .. "/w", to, { connect_ns = LONG })
+    assert(mount == nil and tostring(why):find("/w", 1, true) ~= nil, tostring(why))
+    assert(Fs.stat(tmp .. "/w") == nil)
+  end
+  fails(address)
+  Poll.run(function()
+    fails(address)
+    local free = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local port = tostring(free.address.port)
+    assert(free:close())
+    fails("tcp://127.0.0.1:" .. port)
+    fails("ws://127.0.0.1:" .. port .. "/")
+
+    local held = new_held()
+    local server <close> = assert(Directory.listen(address, files(held)))
+    local mount <close> = assert(Directory.mount(tmp .. "/w", address, { connect_ns = LONG }))
+    assert(Fs.read(tmp .. "/w/body") == "hello\n")
+    mount:close()
+    local part, why = Directory.mount(tmp .. "/w", address, { part = "none", connect_ns = LONG })
+    assert(part == nil and why.errno == sys.ENOENT, tostring(why))
+    server:close()
+
+    -- A listener that accepts nothing.
+    local silent <close> = assert(Net.listen(Net.unix(tmp .. "/silent.sock")))
+    local late, late_why = Directory.mount(tmp .. "/w", silent.address, { connect_ns = Clock.ms(50) })
+    assert(late == nil and late_why.kind == "timeout", tostring(late_why))
+  end)
+end
+
+local function test_a_mount_of_a_connection_needs_a_task(tmp: string)
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local conn <close> = assert(Net.connect(listener.address))
+  local ran, raised = pcall(function()
+    local _, _ = Directory.mount_connection(tmp .. "/w", conn)
+  end)
+  assert(not ran and tostring(raised):find("outside a task of Poll.run", 1, true) ~= nil, tostring(raised))
+end

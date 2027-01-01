@@ -47,8 +47,9 @@ local class Bytes is ninep_server.Both
     return send(self.socket, data)
   end
 
+  --- Closes the connection at once. A close frame would have to wait.
   function close(self): (true) | (nil, Failure)
-    return self.socket:close()
+    return self:abort()
   end
 
   function abort(self): (true) | (nil, Failure)
@@ -64,6 +65,7 @@ local BINARY <const>, CLOSE <const>, PING <const> = 0x2, 0x8, 0x9
 local class Client is ninep.Wire
   socket: WebSocket.Socket
   fd: integer
+  carried: boolean
   --- Bytes that came and are not taken apart yet.
   mut rest: string
   --- How many bytes of the current frame are still to come.
@@ -141,13 +143,27 @@ local record ninep_websocket
   type Client = Client
 end
 
+--- Returns the client's end of `socket` if it has a descriptor and no message in `socket` is compressed or came in part.
+--- Returns nil otherwise: then [`ninep_websocket.bytes`] reads it.
+function ninep_websocket.client(socket: WebSocket.Socket): Client?
+  local fd = Connection.descriptor(socket.conn)
+  if fd == nil or not socket.client or socket.codec ~= nil or socket.kind ~= nil then return nil end
+  local rest = socket.buf:sub(socket.at) .. table.concat(socket.more)
+  return { socket = socket, fd = fd, carried = false, rest = rest, left = 0, ended = false }
+end
+
+--- Returns the bytes of `socket`, read by [`WebSocket.Socket.receive`].
+function ninep_websocket.bytes(socket: WebSocket.Socket): ninep_server.Both
+  local bytes: Bytes = { socket = socket, skip = nil }
+  return bytes
+end
+
 --- Connects to `url`, a `ws://` or `wss://` URL. In a web page the browser does this ([`Pages.connect`]).
 function ninep_websocket.connect(url: string): (Client) | (nil, Failure)
   -- The files that this connection is for can be those of `/net`.
   local socket, why = WebSocket.connect(url, { timeout_ns = WITHIN, direct = true })
   if socket == nil then return nil, why end
-  local rest = socket.buf:sub(socket.at) .. table.concat(socket.more)
-  return { socket = socket, fd = assert(Connection.descriptor(socket.conn)), rest = rest, left = 0, ended = false }
+  return assert(ninep_websocket.client(socket))
 end
 
 --- Accepts the WebSocket that `request` asks for, and calls `serve` with its bytes. The connection ends when `serve` returns.

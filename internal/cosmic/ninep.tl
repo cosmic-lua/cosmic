@@ -21,6 +21,8 @@ local sys = require("cosmic.sys")
 local interface Wire
   --- The descriptor to wait on when nothing has come.
   fd: integer
+  --- Whether another task brings what comes, so that only a task can wait for it.
+  carried: boolean
   --- Returns bytes that have come, "" if there are none yet, or false at the end.
   take: function(self: Wire): string | false
   write: function(self: Wire, data: string): (true) | (nil, Failure)
