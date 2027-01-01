@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Fake = require("cosmic.fake")
 local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local type MountedFiles = require("internal.cosmic.mounted_files")
 local ninep = require("internal.cosmic.ninep")
 local ninep_limiter = require("internal.build.ninep_limiter")
@@ -346,6 +347,28 @@ local function test_times_offsets_and_links_at_their_limits(tmp: string)
       assert(not made and long_errno == Socket.ENAMETOOLONG)
     end
     assert(#assert(sys.readlink(tmp .. "/w/v")) == 4095)
+  end)
+end
+
+--- Git reads a file of a served disk with one question, and follows no link there.
+local function test_git_adds_files_and_no_link(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    assert(Fs.write(tmp .. "/secret", "outside"))
+    local repo = assert(Git.init(tmp .. "/w/d"))
+    assert(Fs.mkdirs(tmp .. "/v/d/in"))
+    assert(Fs.write(tmp .. "/v/d/in/file", "text\n"))
+    assert(Fs.write(tmp .. "/v/d/empty", ""))
+    assert(Fs.symlink("in/file", tmp .. "/v/d/link"))
+    assert(Fs.symlink("in", tmp .. "/v/d/by"))
+    -- It would refuse each file, if it were read.
+    assert(Fs.write(tmp .. "/v/rules", "* filter=lfs\n"))
+    assert(Fs.symlink("../rules", tmp .. "/v/d/.gitattributes"))
+    assert(repo:add({ "in/file", "empty", "link" }))
+    local status = assert(repo:status())
+    assert(#status.staged == 3 and #status.unstaged == 0)
+    local done, why = repo:add({ "by/file" })
+    assert(done == nil and why.message:find("symbolic link", 1, true) ~= nil)
   end)
 end
 
