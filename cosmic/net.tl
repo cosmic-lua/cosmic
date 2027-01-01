@@ -1933,9 +1933,9 @@ end
 ---
 --- Otherwise, if the environment names a proxy for https (`https_proxy` or `all_proxy`, unless `no_proxy` has `host`), the
 --- connection goes through that proxy, by CONNECT or SOCKS5, as [`cosmic.http`] does for an https URL. The proxy looks up
---- `host`, so `opts.resolve` and `opts.attempt_delay_ns` are ignored and `opts.public_only` fails. It is asked for each of
---- `opts.addresses` in order, where 127.0.0.1 is the proxy's own computer. The `host` of `localhost` and of a loopback, link-local
---- or unspecified address is dialed directly. The `peer` of the connection is the proxy. If the proxy is not reached or refuses,
+--- `host`, so `opts.resolve` and `opts.attempt_delay_ns` are ignored and `opts.public_only` fails. The proxy is asked for each
+--- of `opts.addresses` in order, where 127.0.0.1 is the proxy's own computer. If `host` is `localhost` or a loopback, link-local
+--- or unspecified address, it is dialed directly. The `peer` of the connection is the proxy. If the proxy is not reached or refuses,
 --- the failure names it and its variable. `opts.proxy = false` uses no proxy.
 ---
 ---     local conn = assert(Net.dial("example.com", 443,

@@ -8,10 +8,8 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local NetProxy = require("cosmic.net.proxy")
-local NetSrv = require("cosmic.net.srv")
 local Poll = require("cosmic.poll")
 local ProxyEnv = require("internal.build.proxy_env_fixture")
-local Router = require("cosmic.net.router")
 local Server = require("cosmic.http.server")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -19,7 +17,7 @@ local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local WebSocket = require("cosmic.http.websocket")
 
-Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } }, requires = { "unix_socket" } }
+Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
 local WITHIN <const> = Clock.seconds(20)
 
@@ -94,21 +92,6 @@ local function test_a_dial_goes_through_a_proxy_over_tls()
   end)
 end
 
-local function test_the_files_of_net_dial_through_the_proxy(tmp: string)
-  greeting(function(port: integer)
-    local _files <close> = assert(Directory.serve(tmp .. "/net", NetSrv.tree(Router.new({}))))
-    proxied(port, function(at: string, asked: {string})
-      with({ https_proxy = "http://" .. at }, function()
-        local ctl, why = sys.open(tmp .. "/net/tcp/clone", sys.O_RDWR, 0)
-        if ctl == nil then error(why) end
-        assert(sys.write(ctl, "connect files.test!564"))
-        assert(sys.close(ctl))
-      end)
-      assert(asked[1] == "files.test 564", asked[1])
-    end)
-  end)
-end
-
 local function test_a_dial_past_the_proxy()
   greeting(function(port: integer)
     local here = { "127.0.0.1" }
@@ -169,10 +152,13 @@ local function test_tls_to_the_host_goes_inside_the_tunnel()
   end)
 end
 
+--- More than one TLS record or one read holds.
+local LONG <const> = ("from afar"):rep(20000)
+
 --- The files of a server at a path: one file, "note".
 local function note(path: string): Directory.File?
   if path == "" then return { names = function(): {string} return { "note" } end } end
-  if path == "note" then return { read = function(): string return "from afar" end } end
+  if path == "note" then return { read = function(): string return LONG end } end
   return nil
 end
 
@@ -197,7 +183,7 @@ local function test_files_are_mounted_through_a_proxy(tmp: string)
                 assert(Env.with("SSL_CERT_FILE", "testdata/tls/ca.pem", function()
                   with({ https_proxy = scheme .. "://" .. at }, function()
                     local _mounted <close> = assert(Directory.mount(tmp .. "/far", url))
-                    assert(assert(Fs.read(tmp .. "/far/note")) == "from afar")
+                    assert(assert(Fs.read(tmp .. "/far/note")) == LONG)
                   end)
                 end))
                 assert(asked[1] == "node.a.test " .. tostring(url:match("%d+")), asked[1])

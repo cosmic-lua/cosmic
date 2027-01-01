@@ -13,7 +13,7 @@
 local Clock = require("cosmic.clock")
 local Connection = require("internal.cosmic.connection")
 local Defer = require("cosmic.defer")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local Mounts = require("internal.cosmic.mounts")
@@ -100,8 +100,15 @@ local class Plain is Wire
   end
 end
 
-local function plain(conn: Net.Conn): Wire
-  local wire: Plain = { conn = conn, fd = assert(Connection.descriptor(conn)) }
+--- Returns the bytes of `conn`. Returns nil and a [`Failure`], and closes `conn`, if it has no descriptor.
+local function plain(conn: Net.Conn): (Wire) | (nil, Failure)
+  local fd = Connection.descriptor(conn)
+  if fd == nil then
+    local _, _ = conn:close()
+    -- TODO: take the bytes as [`piped`] does, once the task of a mount does not hold its run open.
+    return nil, Failure.new("files cannot be mounted over a connection that another computer makes with its /net")
+  end
+  local wire: Plain = { conn = conn, fd = fd }
   return wire
 end
 
@@ -160,10 +167,10 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
       local host, port = require("internal.cosmic.ninep_address").tcp(address)
       if host == nil then return nil, port, 0 end
       local conn, why = require("cosmic.net").dial(host, port, { connect_ns = Clock.seconds(30) })
-      if conn ~= nil then wire = plain(conn) else failed = why end
+      if conn ~= nil then wire, failed = plain(conn) else failed = why end
     elseif Pages.browser then
       local conn, why = Pages.connect(address, Clock.seconds(30))
-      if conn ~= nil then wire = plain(conn) else failed = why end
+      if conn ~= nil then wire, failed = plain(conn) else failed = why end
     else
       local client, why = require("internal.cosmic.ninep_websocket").connect(address)
       if client ~= nil then wire = client else failed = why end
@@ -183,7 +190,7 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
   end
   while true do
     local conn, why = Connects.connect(address)
-    if conn ~= nil then return plain(conn) end
+    if conn ~= nil then return plain(conn)! end
     if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
     if why.errno == sys.EMFILE then return nil, why.message, why.errno end
     if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or not is_busy(server)) then
