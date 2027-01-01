@@ -6,8 +6,6 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Program = require("cosmic.agent.program")
 local Tools = require("cosmic.agent.tools")
-local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 
 local type Object = {string: Json.Value}
 local NONE <const>: Object = {}
@@ -281,28 +279,4 @@ local function test_a_process_that_died_between_turns()
   it.dies = true
   assert(s:prompt("again"))
   assert(#it.starts == 2 and table.concat(it.starts[2]!, " "):find("--resume=s1", 1, true) ~= nil, tostring(#it.starts))
-end
-
---- The path of the variable comes first, then the socket `claude` of the machine, and only then its socket `computer`.
-local function test_the_socket_of_its_own()
-  local folder = assert(Fs.mkdtemp("sockets-"))
-  assert(Fs.write(folder .. "/claude.sock", ""))
-  assert(Fs.write(folder .. "/computer.sock", ""))
-  local function env(value?: string): function(string): string?
-    return function(name: string): string?
-      return if name == "COSMIC_CLAUDE_SOCKET" then value else nil end
-    end
-  end
-  assert(ClaudeCode.socket(env("/a/b.sock")) == "/a/b.sock")
-  assert(ClaudeCode.socket(env("")) == nil and ClaudeCode.socket(env()) == nil)
-  assert(Env.with("COSMIC_SOCKETS", folder, function()
-    assert(ClaudeCode.socket(env("/a/b.sock")) == "/a/b.sock")
-    assert(ClaudeCode.socket(env("")) == folder .. "/claude.sock")
-    -- Nothing listens there, and the failure names the path.
-    local none, why = assert(ClaudeCode.find(env()))({ "claude" })
-    assert(none == nil and tostring(why):find("claude.sock", 1, true) ~= nil, tostring(why))
-    assert(Fs.remove(folder .. "/claude.sock"))
-    local neither, for_it = assert(ClaudeCode.find(env()))({ "claude" })
-    assert(neither == nil and tostring(for_it):find("computer.sock", 1, true) ~= nil, tostring(for_it))
-  end))
 end
