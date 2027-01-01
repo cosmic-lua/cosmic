@@ -531,6 +531,7 @@ local function run(read: verb_spec.Read): integer
     end
     -- Also if there is one already: a machine in a machine has a client of its own.
     local screen = Draw.screen()
+    shares:hides(SCREEN)
     local drawn, undrawn = Directory.serve(SCREEN, screen:files())
     if drawn == nil then lacks(SCREEN, undrawn) end
     local _ <close> = Defer.new(function()

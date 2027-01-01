@@ -362,6 +362,13 @@ end))
         "until [ -e /dev/machine/own ]; do sleep 0.05; done; ls /n /mnt/factotum 2>/dev/null; mount /dev/machine/own /o; cat /o/it" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
       assert(client.said["sh:1"] == "its own\n", client.said["sh:1"])
+      if words[2] == nil then
+        -- A machine with a disk in this one has commands and services of its own.
+        client.said["sh:2"] = ""
+        client:ask({ id = "sh", start = { words = { "machine", "in.db", "sh", "-c",
+          "{ read id; echo 'exec cosmic sh -c \"ls /dev/machine\"' >&0; cat /cmd/$id/data; } <> /cmd/clone" } } })
+        assert(client:status("sh") == 0 and client.said["sh:2"] == "dump\nkeys\n", client.said["sh:2"])
+      end
       -- By the end of its input, or by a signal.
       if words[2] == nil then
         assert(assert(client.child.stdin_stream):close())

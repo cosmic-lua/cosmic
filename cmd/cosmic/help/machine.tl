@@ -67,7 +67,7 @@
 --- No file of that service deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
 --- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
 ---
---- The programs also have these files, unless this computer has something at the path itself:
+--- The programs also have these files. `/prog` and `/net/unix` are not there if this computer has something at the path itself:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
