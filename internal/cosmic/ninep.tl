@@ -54,6 +54,10 @@ local record ninep
   Rreaddir: integer
   Tfsync: integer
   Rfsync: integer
+  Tlock: integer
+  Rlock: integer
+  Tgetlock: integer
+  Rgetlock: integer
   Tmkdir: integer
   Rmkdir: integer
   Trenameat: integer
@@ -117,6 +121,23 @@ local record ninep
   GETATTR_BASIC: integer
   STEADY: integer
   BEGINNING: integer
+  LOCK_SHARED: integer
+  LOCK_EXCLUSIVE: integer
+  LOCK_NONE: integer
+  LOCK_DONE: integer
+  LOCK_BLOCKED: integer
+
+  --- Bytes of a file, and what a lock of them is: LOCK_SHARED, LOCK_EXCLUSIVE or LOCK_NONE. All of the file is from 0 on
+  --- with the length 0.
+  record Range
+    kind: integer
+    start: integer
+    length: integer
+  end
+
+  --- What SQLite locks in a database for each of its lock levels. To go to a level is one Tlock of its range, also down from a
+  --- higher one. There is none for PENDING (3), which SQLite never asks for.
+  DATABASE: {integer: Range}
 
   --- One value of a message.
   type Value = integer | string
@@ -212,6 +233,10 @@ ninep.Treaddir = 40
 ninep.Rreaddir = 41
 ninep.Tfsync = 50
 ninep.Rfsync = 51
+ninep.Tlock = 52
+ninep.Rlock = 53
+ninep.Tgetlock = 54
+ninep.Rgetlock = 55
 ninep.Tmkdir = 72
 ninep.Rmkdir = 73
 ninep.Trenameat = 74
@@ -294,6 +319,22 @@ ninep.STEADY = 1
 --- the open, before it knows if the file is steady.
 ninep.BEGINNING = -1
 
+--- The kinds of a lock, and two of the answers to a Tlock.
+ninep.LOCK_SHARED = 0
+ninep.LOCK_EXCLUSIVE = 1
+ninep.LOCK_NONE = 2
+ninep.LOCK_DONE = 0
+ninep.LOCK_BLOCKED = 1
+
+--- The first of the bytes that SQLite locks. The next one is for RESERVED, and 510 more are for who reads.
+local PENDING <const> = 0x40000000
+ninep.DATABASE = {
+  [0] = { kind = ninep.LOCK_NONE, start = PENDING, length = 512 },
+  [1] = { kind = ninep.LOCK_SHARED, start = PENDING + 2, length = 510 },
+  [2] = { kind = ninep.LOCK_EXCLUSIVE, start = PENDING + 1, length = 1 },
+  [4] = { kind = ninep.LOCK_EXCLUSIVE, start = PENDING + 2, length = 510 },
+}
+
 --- The fields of each type, as string.pack has them, after the size, the type and the tag. A qid is "BI4I8". Twalk and
 --- Rwalk have lists, which [`ninep.walk`], [`ninep.walked`] and [`ninep.decode`] make apart.
 local FORMATS <const>: {integer: string} = {
@@ -306,6 +347,8 @@ local FORMATS <const>: {integer: string} = {
   [26] = "<I4I4I4I4I4I8I8I8I8I8", [27] = "<",
   [40] = "<I4I8I4", [41] = "<s4",
   [50] = "<I4", [51] = "<",
+  [52] = "<I4BI4I8I8I4s2", [53] = "<B",
+  [54] = "<I4BI8I8I4s2", [55] = "<BI8I8I4s2",
   [72] = "<I4s2I4I4", [73] = "<BI4I8",
   [74] = "<I4s2I4s2", [75] = "<",
   [76] = "<I4s2I4", [77] = "<",

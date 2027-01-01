@@ -179,7 +179,7 @@ local class ServedFiles is MountedFiles.Files
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
     if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
-    self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil, where = nil }
+    self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil, where = nil, locks = nil }
     return self:found(path)
   end
 
@@ -202,7 +202,7 @@ local class ServedFiles is MountedFiles.Files
   end
 
   function begin_in(self, path: string): integer
-    local start: Start = { is_dir = true, set = nil, where = nil }
+    local start: Start = { is_dir = true, set = nil, where = nil, locks = nil }
     self.last = self.last + 1
     self.handles[self.last] = { path = path, open = start, reads = false, users = 0, lost = nil }
     return self.last
@@ -318,12 +318,20 @@ local class ServedFiles is MountedFiles.Files
     return false, refused(sys.EPERM)
   end
 
-  function lock(self, _: integer, _: MountedFiles.Holder, _: string): boolean
-    return false
+  function number_of(self, id: integer): integer
+    return id
   end
 
-  function lock_database(self, _: integer, _: integer, _: integer): boolean
-    return false
+  function lock(self, _: integer, _: MountedFiles.Holder, _: string): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
+  function lock_database(self, _: integer, _: integer, _: integer): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
+  function reserved(self, _: integer): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
   end
 end
 
@@ -347,7 +355,6 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
     locked = false,
     placeholder = false,
     told = nil,
-    database_locks = {},
     drafts = {},
     handles = {},
     ended = false,

@@ -56,10 +56,8 @@ local interface Files
   mut served: string?
   --- Whether functions of this process answer for these files.
   here: boolean
-  --- Whether a file here can be locked, and can be a database: not where another program serves it.
+  --- Whether a file here can be locked, and can be a database: one of a volume or of a served disk.
   takes_locks: boolean
-  --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
-  database_locks: mut {integer: mut {integer: integer}}
 
   --- Called after each change of files that nobody but this process has. [`./internal/cosmic/volume_calls.tl`] sets it, for
   --- those who watch.
@@ -111,10 +109,14 @@ local interface Files
   write: function(Files, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
   --- Makes the file `id` `size` bytes long, with zeros where it grows.
   resize: function(Files, id: integer, size: integer): (true) | (false, string, integer)
-  --- Whether `owner` gets the lock `how` of the file `id`, where nobody but this process has it.
-  lock: function(Files, id: integer, owner: Holder, how: string): boolean
+  --- The number in [`Node`] of the open file `id`.
+  number_of: function(Files, id: integer): integer
+  --- Whether `owner` gets the lock `how` of the open file `id`. This and the next two are for files with no `locks`.
+  lock: function(Files, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
   --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id`, or goes down to it.
-  lock_database: function(Files, id: integer, fd: integer, level: integer): boolean
+  lock_database: function(Files, id: integer, fd: integer, level: integer): (boolean) | (nil, string, integer)
+  --- Whether some descriptor has SQLite's lock RESERVED or above on the database `id`.
+  reserved: function(Files, id: integer): (boolean) | (nil, string, integer)
 end
 
 local record MountedFiles

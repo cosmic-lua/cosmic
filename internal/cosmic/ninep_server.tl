@@ -809,6 +809,52 @@ local class Session
     end
   end
 
+  --- Takes or leaves a lock of `open`. The lock is its own, and not that of the process that the message names.
+  function lock(self, open: FileTree.Open, message: Message)
+    local tag, locks = message.tag, open.locks
+    if locks == nil then
+      self:refuse(tag, EOPNOTSUPP)
+      return
+    end
+    local kind, start, length = message:int(2), message:int(4), message:int(5)
+    local level: integer? = nil
+    for one, range in pairs(ninep.DATABASE) do
+      if range.kind == kind and range.start == start and range.length == length then level = one end
+    end
+    local got, why, errno: boolean?, string?, integer? = nil, nil, nil
+    if start == 0 and length == 0 and kind <= ninep.LOCK_NONE then
+      got, why, errno = locks:lock(if kind == ninep.LOCK_SHARED then "shared" elseif kind == ninep.LOCK_EXCLUSIVE then "exclusive" else "unlock" end)
+    elseif level ~= nil then
+      got, why, errno = locks:lock_database(level)
+    else
+      self:refuse(tag, EINVAL, "only a whole file is locked, or the bytes that SQLite locks in a database")
+      return
+    end
+    if got == nil then
+      self:failed(tag, why!, errno!)
+    else
+      self:reply(ninep.Rlock, tag, { if got then ninep.LOCK_DONE else ninep.LOCK_BLOCKED end })
+    end
+  end
+
+  --- Says if another has SQLite's lock RESERVED on `open`, the only lock that is told of.
+  function getlock(self, open: FileTree.Open, message: Message)
+    local tag, locks, reserved = message.tag, open.locks, ninep.DATABASE[2]!
+    if locks == nil then
+      self:refuse(tag, EOPNOTSUPP)
+      return
+    elseif message:int(2) ~= reserved.kind or message:int(3) ~= reserved.start or message:int(4) ~= reserved.length then
+      self:refuse(tag, EINVAL, "only SQLite's lock RESERVED is told of")
+      return
+    end
+    local got, why, errno = locks:reserved()
+    if got == nil then
+      self:failed(tag, why, errno)
+    else
+      self:reply(ninep.Rgetlock, tag, { if got then reserved.kind else ninep.LOCK_NONE end, reserved.start, reserved.length, 0, "" })
+    end
+  end
+
   function read_now(self, open: FileTree.Open, message: Message, at: integer)
     local got, why, errno = open:read(at, math.min(message:int(3), self.msize - ninep.HEAD))
     if got == nil then
@@ -835,7 +881,7 @@ local class Session
     local open = lane.open
     -- An open file can have no path any more, and these are for its bytes. A plain client reads a directory by a Tread.
     local of_open = kind == ninep.Tclunk or kind == ninep.Twrite or kind == ninep.Tfsync or
-      (kind == ninep.Tread and not (self.plain and open ~= nil and open.is_dir)) or
+      (kind == ninep.Tread and not (self.plain and open ~= nil and open.is_dir)) or kind == ninep.Tlock or kind == ninep.Tgetlock or
       (open ~= nil and (kind == ninep.Tgetattr or kind == ninep.Tsetattr))
     if not of_open then
       local located, why, errno = self:locate(lane)
@@ -909,6 +955,14 @@ local class Session
         self:reply(ninep.Rwrite, tag, { #data })
       else
         self:failed(tag, why, errno)
+      end
+    elseif kind == ninep.Tlock or kind == ninep.Tgetlock then
+      if open == nil then
+        self:refuse(tag, EBADF)
+      elseif kind == ninep.Tlock then
+        self:lock(open, message)
+      else
+        self:getlock(open, message)
       end
     elseif kind == ninep.Tfsync then
       local done, why, errno: boolean, string?, integer? = true, nil, nil

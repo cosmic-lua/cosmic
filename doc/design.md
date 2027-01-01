@@ -278,8 +278,17 @@ A program can serve a whole volume in the same way
 open no database and need no key: they make, link and change files by
 asking ([`internal/cosmic/disk_files.tl`]). Nothing of a file is kept in
 them, as others change it too. The server gives a link as it is, and the
-client follows it by its own names. Locks and databases in such a volume
-are for the program that serves it alone.
+client follows it by its own names.
+
+The server also keeps the locks of files and those that SQLite takes of a
+database, by a Tlock. So all programs that have the volume, and the one
+that serves it, can share a database there. A lock belongs to an open
+file, and goes with it or with its program. While SQLite holds a lock, the
+client reads a database ahead, because nobody else can write it. SQLite's
+calls cannot wait for a task, so they have a connection of their own. Only
+a program that opens a database there with `exclusive` can have a
+write-ahead log for it. No other program can have the volume's file open:
+the server would not see its locks.
 
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach

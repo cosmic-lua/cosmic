@@ -13,10 +13,13 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local served_files = require("internal.cosmic.served_files")
 local Socket = require("internal.cosmic.socket")
+local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.volume_child_fake")
+local _ = require("internal.build.volume_database_fake")
+local volume_database_play = require("internal.build.volume_database_play")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_server = require("internal.cosmic.volume_server")
 local volume_tree = require("internal.cosmic.volume_tree")
@@ -210,7 +213,7 @@ local function test_plain_fids_of_moved_and_removed_files(tmp: string)
     assert(Fs.mkdirs(tmp .. "/v/secret/sub"))
     assert(Fs.write(tmp .. "/v/d/its", "a"))
     assert(Fs.write(tmp .. "/v/d/two", "b"))
-    local conn <close> = assert(Net.connect(server.socket.listener.address))
+    local conn <close> = assert(Net.connect(server.socket!.listener.address))
     local frames = ninep.frames()
     local function ask(message: string): ninep.Message
       assert(conn:write(message))
@@ -292,18 +295,115 @@ local function test_times_offsets_and_links_at_their_limits(tmp: string)
   end)
 end
 
---- A lock that holds for one program alone is none, so it is refused.
-local function test_a_lock_is_refused(tmp: string)
+--- A lock that one program takes is there for each other one, and goes as its program ends.
+local function test_programs_lock_files(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
   served(tmp, function(volume: Volume.Open, _: volume_server.Served)
     away(volume, tmp .. "/w")
-    local fd = assert(sys.open(tmp .. "/w/lock", sys.O_RDWR | sys.O_CREAT, 0x180))
-    local locked, _, errno = sys.flock(fd, "exclusive", 0)
-    assert(not locked and errno == sys.EOPNOTSUPP)
-    assert(sys.close(fd))
-    -- The program that serves it has locks.
-    local own = assert(sys.open(tmp .. "/v/lock", sys.O_RDWR))
-    assert(sys.flock(own, "exclusive", 0))
+    local path = tmp .. "/v/d/lock"
+    assert(Fs.write(path, ""))
+    local own, other = assert(sys.open(path, sys.O_RDWR)), assert(sys.open(tmp .. "/w/d/lock", sys.O_RDWR))
+    local function tries(fd: integer, how: string): boolean
+      local got, _, errno = sys.flock(fd, how, 0)
+      assert(got or errno == sys.ETIMEDOUT)
+      return got
+    end
+    for _, pair in ipairs({ { own, other }, { other, own } }) do
+      local one, two = pair[1]!, pair[2]!
+      assert(tries(one, "shared") and tries(two, "shared") and not tries(two, "exclusive"))
+      assert(tries(one, "unlock") and tries(two, "exclusive") and not tries(one, "shared"))
+      assert(tries(two, "shared") and tries(one, "shared"))
+      assert(tries(one, "unlock") and tries(two, "unlock"))
+    end
+    -- Descriptors that share an open file share its lock.
+    local same = assert(sys.dup(other))
+    assert(tries(same, "exclusive") and tries(other, "exclusive"))
+    assert(sys.close(same))
+    assert(not tries(own, "shared"))
+    assert(sys.close(other))
+    assert(tries(own, "exclusive"))
+
+    local function waits(ms: integer): string
+      return run({ program, "waits", path, tostring(ms) }, tmp .. "/v/d", "")
+    end
+    assert(waits(0) == "ETIMEDOUT" and waits(40) == "ETIMEDOUT")
+    local freeing = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(50)))
+      assert(sys.flock(own, "unlock"))
+    end)
+    assert(waits(-1) == "got")
+    assert(freeing:join())
+    for _, how in ipairs({ "ends", "is killed" }) do
+      local holder <close> = assert(Child.start({ program, "hold", "lock" },
+        { cwd = tmp .. "/v/d", stdin = "stream", stdout = "stream", timeout_ns = LONG }))
+      assert(holder.stdout_stream!:read() == "held\n")
+      assert(not tries(own, "shared") and waits(0) == "ETIMEDOUT")
+      if how == "ends" then
+        assert(holder.stdin_stream!:close())
+      else
+        assert(sys.kill(holder.pid, sys.SIGKILL))
+      end
+      assert(holder:wait())
+      -- The one who serves is this program, which waits here as another would: its tasks run meanwhile.
+      assert(sys.flock(own, "exclusive", 10000))
+      assert(sys.flock(own, "unlock"))
+    end
     assert(sys.close(own))
+  end)
+end
+
+--- A program that waited for the end of another one has its lock at once.
+local function test_a_lock_of_a_program_that_ended_is_free(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+    assert(Fs.write(tmp .. "/v/d/lock", ""))
+    local _ = run({ program, "after", program, "lock" }, tmp .. "/v/d", "")
+  end)
+end
+
+--- Programs that write one database at a time lose nothing, and one that is killed leaves nothing half done.
+local function test_programs_share_a_database(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+    local path = tmp .. "/v/d/x.db"
+    local db <close> = assert(Sqlite.open(path, { writable = true }))
+    assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0); CREATE TABLE line (text TEXT);" ..
+        "INSERT INTO line SELECT printf('%0200d', value) FROM generate_series(1, 500)"))
+    local running: mut {Child.Handle} = {}
+    for _ = 1, 3 do
+      running[#running + 1] = assert(Child.start({ program, "add", path, "20" },
+        { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
+    end
+    for _ = 1, 20 do
+      assert(db:run("UPDATE counted SET n = n + 1"))
+    end
+    for _, process in ipairs(running) do
+      assert(assert(process:wait()).ok)
+    end
+    local stopped = assert(Child.run({ program, "stop", path }, { stdout = "null", stderr = "inherit", timeout_ns = LONG }))
+    assert(not stopped.ok and assert(Fs.status(path .. "-journal")).exists)
+    -- Another program finds what it left.
+    assert(assert(Child.run({ program, "add", path, "1" }, { stdout = "null", stderr = "inherit", timeout_ns = LONG })).ok)
+    assert(not assert(Fs.status(path .. "-journal")).exists)
+    local answer = volume_database_play.answer
+    assert(answer(db, "SELECT n AS t FROM counted") == "81", answer(db, "SELECT n AS t FROM counted"))
+    assert(answer(db, "SELECT count(*) AS t FROM line WHERE text = 'lost'") == "0")
+  end)
+end
+
+--- A write-ahead log needs memory that programs share, which a served database has not: only a program alone has one.
+local function test_a_log_is_for_one_program_alone(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+    local _ = run({ program, "log", "x.db" }, tmp .. "/v/d", "")
+  end)
+end
+
+--- SQLite's calls wait for no task, so they do not go by the connection on which a task can be part way through a message.
+local function test_a_database_is_used_while_tasks_write_long_files(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+    local _ = run({ program, "beside", "x.db" }, tmp .. "/v/d", "")
   end)
 end
 
@@ -311,7 +411,7 @@ end
 local function test_the_messages_of_9p2000_l(tmp: string)
   served(tmp, function(_: Volume.Open, server: volume_server.Served)
     assert(Fs.symlink("d", tmp .. "/v/link"))
-    local conn <close> = assert(Net.connect(server.socket.listener.address))
+    local conn <close> = assert(Net.connect(server.socket!.listener.address))
     local frames = ninep.frames()
     local function ask(message: string): ninep.Message
       assert(conn:write(message))
@@ -358,6 +458,30 @@ local function test_the_messages_of_9p2000_l(tmp: string)
     refused(1, ninep.Tsetattr, { 3, ninep.SET_UID, 0, sys.geteuid() + 1, 0, 0, 0, 0, 0, 0 })
     local _ = does(ninep.Tsetattr, { 3, ninep.SET_MODE | ninep.SET_SIZE | ninep.SET_MTIME | ninep.SET_MTIME_GIVEN, 0x1a4, 0, 0, 2, 0, 0, 5, 6 })
     local _ = does(ninep.Tfsync, { 3 })
+    -- The lock is that of the open file, whoever the message names, and only whole files and SQLite's bytes have one.
+    assert(#ask(ninep.walk(1, 0, 5, { "new" })).qids == 1)
+    refused(9, ninep.Tlock, { 5, ninep.LOCK_SHARED, 0, 0, 0, 1, "" })
+    local _ = does(ninep.Tlopen, { 5, ninep.O_RDWR })
+    assert(does(ninep.Tlock, { 3, ninep.LOCK_EXCLUSIVE, 0, 0, 0, 1, "" }):int(1) == ninep.LOCK_DONE)
+    assert(does(ninep.Tlock, { 5, ninep.LOCK_SHARED, 0, 0, 0, 1, "" }):int(1) == ninep.LOCK_BLOCKED)
+    refused(22, ninep.Tlock, { 5, ninep.LOCK_SHARED, 0, 1, 1, 1, "" })
+    refused(22, ninep.Tlock, { 5, 9, 0, 0, 0, 1, "" })
+    local function goes(fid: integer, level: integer): integer
+      local range = ninep.DATABASE[level]!
+      return does(ninep.Tlock, { fid, range.kind, 0, range.start, range.length, 1, "" }):int(1)
+    end
+    local reserved = ninep.DATABASE[2]!
+    local function told(): integer
+      return does(ninep.Tgetlock, { 5, reserved.kind, reserved.start, reserved.length, 1, "" }):int(1)
+    end
+    assert(goes(5, 1) == ninep.LOCK_DONE and goes(3, 1) == ninep.LOCK_DONE and told() == ninep.LOCK_NONE)
+    assert(goes(3, 2) == ninep.LOCK_DONE and goes(5, 2) == ninep.LOCK_BLOCKED and told() == ninep.LOCK_EXCLUSIVE)
+    assert(goes(3, 4) == ninep.LOCK_BLOCKED and goes(5, 0) == ninep.LOCK_DONE)
+    -- No reader comes in before the one that waits.
+    assert(goes(5, 1) == ninep.LOCK_BLOCKED and goes(3, 4) == ninep.LOCK_DONE and goes(3, 1) == ninep.LOCK_DONE)
+    assert(goes(5, 1) == ninep.LOCK_DONE and told() == ninep.LOCK_NONE)
+    local _ = does(ninep.Tclunk, { 5 })
+    assert(goes(3, 4) == ninep.LOCK_DONE)
     local st = assert(sys.stat(tmp .. "/v/new"))
     assert(Fs.read(tmp .. "/v/new") == "te" and (st.mode & 0xfff) == 0x1a4 and st.mtime == 5 and st.mtime_ns == 6)
     -- Linux truncates by a path so, and keeps the fid of a file that it moves.

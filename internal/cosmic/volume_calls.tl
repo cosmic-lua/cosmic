@@ -7,12 +7,14 @@
 ---
 --- A descriptor of a volume's file is a number that the system gave for its root directory, so no other file takes it.
 
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local FileTree = require("internal.cosmic.file_tree")
 local layout = require("internal.cosmic.artifact_layout")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
+local ninep_client = require("internal.cosmic.ninep_client")
 local Packed = require("internal.cosmic.packed")
 local process = require("internal.cosmic.process")
 local Raw = require("internal.cosmic.sqlite")
@@ -53,6 +55,9 @@ local record Space
   --- Whether a directory had a second name here, so that a link of the system can lead to a mount.
   mut bound: boolean
 end
+
+--- The longest time between two tries to get a lock that another program has.
+local LONGEST_PAUSE <const> = Clock.ms(20)
 
 --- How often a volume was mounted.
 local turns = 0
@@ -647,7 +652,7 @@ local function release(open: Open): (true) | (false, string, integer)
   if open.users > 0 then return true end
   if open.holder.lock >= 0 then local _, _ = real.close(open.holder.lock) end
   open.holder.lock = -1
-  local _ = open.files:lock(open.id, open.holder, "unlock")
+  local _, _, _ = open.files:lock(open.id, open.holder, "unlock")
   return open.files:count(open.id, -1)
 end
 
@@ -1437,15 +1442,32 @@ local function calls_ftruncate(fd: integer, length: integer): (true) | (false, s
   return open.files:resize(open.id, length)
 end
 
+--- Takes the lock `how` of `open`, or lets go of it, where no file beside a database stands for the lock. Waits
+--- `timeout_ms` for it, -1 for as long as it takes.
+local function locked_there(open: Open, how: string, timeout_ms: integer): (true) | (false, string, integer)
+  local ends = Clock.monotonic_ns() + Clock.ms(timeout_ms)
+  local pause = Clock.ms(1)
+  while true do
+    local got, why, errno = open.files:lock(open.id, open.holder, how)
+    if got == nil then return false, why, errno end
+    if got then return true end
+    local left = if timeout_ms < 0 then pause else ends - Clock.monotonic_ns() end
+    -- A program that has the only hold of a volume cannot let go of a lock while it waits for one. One that serves the volume
+    -- must let its tasks run for that.
+    local alone = open.files.here and (open.files.served == nil or not ninep_client.parks())
+    if left <= 0 or alone then return false, refused(sys.ETIMEDOUT) end
+    if Clock.sleep(math.min(pause, left)) == nil then return false, refused(sys.EINTR) end
+    pause = math.min(pause * 2, LONGEST_PAUSE)
+  end
+end
+
 local function calls_flock(fd: integer, how: string, timeout_ms?: integer): (true) | (false, string, integer)
   local open = opened[fd]
   if open == nil then return real.flock(fd, how, timeout_ms) end
   if not open.files.takes_locks then return false, refused(sys.EOPNOTSUPP) end
   local locks = open.files.locks
   if locks == nil then
-    -- Nobody but this process has the volume, and it cannot let go of a lock while it waits for one.
-    if open.files:lock(open.id, open.holder, how) then return true end
-    return false, refused(sys.ETIMEDOUT)
+    return locked_there(open, how, timeout_ms or 0)
   end
   if open.holder.lock < 0 then
     if how == "unlock" then return true end
@@ -1649,7 +1671,7 @@ local ELSEWHERE <const> = -1
 --- And for one that is to be made in a volume of then.
 local NOWHERE <const> = -2
 
---- The file that SQLite closed last, where nothing was opened since. It closes a journal or a log and then deletes it by name,
+--- The file that SQLite closed last, by its number in [`Node`], where nothing was opened since. It closes a journal or a log and then deletes it by name,
 --- which may by then be the name of another file.
 local closed: {files: Files, id: integer, path: string}? = nil
 --- The path by which SQLite opened each descriptor that it has.
@@ -1671,11 +1693,12 @@ end
 --- what `path` answered.
 local databases: Raw.FileCalls = {
   open = function(_: integer, flags: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local at, _, _ = place(shown(first, path), "follow")
     if at == nil then return nil end
     local files = at.files
     if files == nil then return ELSEWHERE end
-    -- A database is written in place, and a served file whole.
+    -- A database is written in place, and a file of a service whole.
     if not files.takes_locks then return nil end
     local still = files.snapshot ~= nil
     if at.node == nil and (flags & SQLITE_MAKES) ~= 0 and still then
@@ -1699,9 +1722,9 @@ local databases: Raw.FileCalls = {
   end,
   close = function(fd: integer): boolean
     local open = opened[fd]
-    if open ~= nil then local _ = open.files:lock_database(open.id, fd, 0) end
+    if open ~= nil then local _, _, _ = open.files:lock_database(open.id, fd, 0) end
     local name = names[fd]
-    closed = if open ~= nil and name ~= nil then { files = open.files, id = open.id, path = name } else nil end
+    closed = if open ~= nil and name ~= nil then { files = open.files, id = open.files:number_of(open.id), path = name } else nil end
     names[fd] = nil
     local done, _, _ = calls_close(fd)
     return done
@@ -1732,24 +1755,26 @@ local databases: Raw.FileCalls = {
     local open = opened[fd]
     if open == nil then return nil end
     -- What a snapshot holds changes for nobody.
-    return if open.files.snapshot ~= nil or open.files:lock_database(open.id, fd, level) then 1 else 0 end
+    if open.files.snapshot ~= nil then return 1 end
+    local got, _, _ = open.files:lock_database(open.id, fd, level)
+    return if got == nil then nil elseif got then 1 else 0 end
   end,
   reserved = function(fd: integer): integer?
     local open = opened[fd]
     if open == nil then return nil end
-    for _, level in pairs(open.files.database_locks[open.id] or {}) do
-      if level > 1 then return 1 end
-    end
-    return 0
+    local reserved, _, _ = open.files:reserved(open.id)
+    return if reserved == nil then nil elseif reserved then 1 else 0 end
   end,
   moved = function(fd: integer, _: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local open = opened[fd]
     if open == nil then return nil end
     local at, _, _ = place(shown(first, path), "follow")
     local node = if at ~= nil then at.node else nil end
-    return if at ~= nil and at.files == open.files and node ~= nil and node.id == open.id then 0 else 1 end
+    return if at ~= nil and at.files == open.files and node ~= nil and node.id == open.files:number_of(open.id) then 0 else 1 end
   end,
   delete = function(_: integer, _: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local at, _, _ = place(shown(first, path), "follow")
     if at == nil then return nil end
     local files = at.files
@@ -1764,6 +1789,7 @@ local databases: Raw.FileCalls = {
     return if errno == sys.ENOENT then 0 else nil end
   end,
   access = function(_: integer, _: integer, _: integer, path: string): integer?
+    local _ <close> = ninep_client.apart()
     local at, _, errno = place(shown(first, path), "follow")
     if at == nil then return if errno == sys.ENOENT then 0 else nil end end
     if at.files == nil then return ELSEWHERE end
@@ -1772,6 +1798,7 @@ local databases: Raw.FileCalls = {
     return if node ~= nil and (node.kind ~= "file" or node.size > 0) then 1 else 0 end
   end,
   path = function(_: integer, _: integer, _: integer, path: string): string?
+    local _ <close> = ninep_client.apart()
     local at, _, _ = place(path, "follow")
     if at == nil then return nil end
     return if at.files == nil then "s" .. at.path else "v" .. first_name(at) end

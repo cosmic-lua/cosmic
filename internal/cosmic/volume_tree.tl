@@ -30,12 +30,20 @@ local function path_of(files: VolumeFiles, id: integer): (string) | (nil, string
   return path
 end
 
+--- The last number below 0 by which an open file has SQLite's locks. The descriptors of this process are not below 0.
+local last_key = 0
+
 --- An open file or directory, which stays the same one if it gets another name or loses it.
-local class Opened is FileTree.Open
+local class Opened is FileTree.Lockable
   is_dir: boolean
   files: VolumeFiles
   id: integer
   how: FileTree.How
+  number: integer
+  holder: volume_files.Holder
+  key: integer
+  --- This file itself.
+  mut locks?: FileTree.Lockable
 
   function look(self): (FileTree.Look) | (nil, string, integer)
     local node, why, errno = self.files:held(self.id)
@@ -78,11 +86,25 @@ local class Opened is FileTree.Open
   end
 
   function close(self, _: boolean): (true) | (false, string, integer)
+    local _, _, _ = self.files:lock(self.id, self.holder, "unlock")
+    local _, _, _ = self.files:lock_database(self.id, self.key, 0)
     return self.files:count(self.id, -1)
   end
 
   function set(self, mode: integer?, modified: integer?): (true) | (false, string, integer)
     return self.files:set(self.id, mode, modified)
+  end
+
+  function lock(self, how: string): (boolean) | (nil, string, integer)
+    return self.files:lock(self.id, self.holder, how)
+  end
+
+  function lock_database(self, level: integer): (boolean) | (nil, string, integer)
+    return self.files:lock_database(self.id, self.key, level)
+  end
+
+  function reserved(self): (boolean) | (nil, string, integer)
+    return self.files:reserved(self.id)
   end
 end
 
@@ -115,7 +137,11 @@ local class VolumeTree is FileTree.Disk
     if id == nil then return nil, why, errno end
     local counted, count_why, count_errno = self.files:count(id, 1)
     if not counted then return nil, count_why, count_errno end
-    local opened: Opened = { is_dir = node.kind == "dir", files = self.files, id = id, how = how }
+    last_key = last_key - 1
+    local opened: Opened = {
+      is_dir = node.kind == "dir", files = self.files, id = id, how = how, number = id, holder = { lock = -1 }, key = last_key, locks = nil,
+    }
+    opened.locks = opened
     return opened
   end
 

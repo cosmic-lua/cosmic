@@ -226,7 +226,8 @@ local class VolumeFiles is MountedFiles.Files
   mut locked: boolean
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
-  --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
+  --- SQLite's lock levels of each database that is a file here, by descriptor, or by a number below 0 of who
+  --- has it open in another program ([`./internal/cosmic/volume_tree.tl`]), where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
   --- Whether the change that is made found files with no name for [`sweep`].
   mut unswept: boolean
@@ -758,8 +759,11 @@ local class VolumeFiles is MountedFiles.Files
     end)
   end
 
-  --- Whether `owner` gets the lock `how` of the file `id` of a volume in memory.
-  function lock(self, id: integer, owner: Holder, how: string): boolean
+  function number_of(self, id: integer): integer
+    return id
+  end
+
+  function lock(self, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
     local holders = self.held_locks[id] or {}
     if how ~= "unlock" then
       for other, exclusive in pairs(holders) do
@@ -776,8 +780,7 @@ local class VolumeFiles is MountedFiles.Files
     return true
   end
 
-  --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id` of a volume in memory, or goes down to it.
-  function lock_database(self, id: integer, fd: integer, level: integer): boolean
+  function lock_database(self, id: integer, fd: integer, level: integer): (boolean) | (nil, string, integer)
     local levels = self.database_locks[id] or {}
     self.database_locks[id] = levels
     local highest = 0
@@ -800,6 +803,13 @@ local class VolumeFiles is MountedFiles.Files
     end
     if next(levels) == nil then self.database_locks[id] = nil end
     return true
+  end
+
+  function reserved(self, id: integer): (boolean) | (nil, string, integer)
+    for _, level in pairs(self.database_locks[id] or {}) do
+      if level >= RESERVED then return true end
+    end
+    return false
   end
 
   --- Counts a descriptor of the file `id` more, or less where `by` is -1. The last of a file with no name deletes it.

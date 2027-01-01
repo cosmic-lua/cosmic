@@ -67,6 +67,21 @@ local interface Open
   --- The path that the file has now, which another program can change; ENOENT once it has none. nil where a path stands
   --- for a file.
   where?: function(Open): (string) | (nil, string, integer)
+  --- The same file with its locks; nil for one that cannot be locked.
+  mut locks?: Lockable
+end
+
+--- An open file of a disk. Its locks go with its close. A call for one returns false if another open file has a lock that is in the
+--- way.
+local interface Lockable is Open
+  --- The number of the file, as [`Look`] has it.
+  number: integer
+  --- Takes the lock that a flock is: "shared" or "exclusive", or "unlock" to let go of it.
+  lock: function(Lockable, how: string): (boolean) | (nil, string, integer)
+  --- Goes to SQLite's lock level `level`, up or down.
+  lock_database: function(Lockable, level: integer): (boolean) | (nil, string, integer)
+  --- Whether the database is locked at SQLite's level RESERVED or above.
+  reserved: function(Lockable): (boolean) | (nil, string, integer)
 end
 
 local interface Tree
@@ -205,6 +220,7 @@ local record FileTree
   type Look = Look
   type How = How
   type Open = Open
+  type Lockable = Lockable
   type Tree = Tree
   type Disk = Disk
   type Removal = Removal
@@ -212,7 +228,7 @@ end
 
 --- An open directory, of which `look` is known.
 function FileTree.directory(look: Look): Open
-  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, where = nil }
+  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, where = nil, locks = nil }
   return open
 end
 

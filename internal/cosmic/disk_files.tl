@@ -1,9 +1,8 @@
 --- Internal: the files of a disk that another program serves ([`FileTree.Disk`]), for
 --- [`./internal/cosmic/volume_calls.tl`]. They do all that a volume's own files do
---- ([`./internal/cosmic/volume_files.tl`]), but for locks, databases and watches. Nothing of a file is kept here: others
---- change it too.
---- TODO: have the server keep the locks of files and of SQLite, and tell of changes, before the programs of a machine use
---- this in place of a volume.
+--- ([`./internal/cosmic/volume_files.tl`]), but for watches. Nothing of a file is kept here: others change it too. The
+--- server keeps the locks.
+--- TODO: have the server tell of changes, before the programs of a machine use this in place of a volume.
 
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
@@ -18,6 +17,9 @@ local LONGEST <const> = 4095
 
 --- How much of a program is read at once to start it.
 local CHUNK <const> = 1 << 20
+
+--- The most that is read of a database before it is asked for.
+local AHEAD <const> = 1 << 18
 
 --- Its number is the same on each system that cosmic runs on.
 local EBUSY <const> = 16
@@ -39,6 +41,13 @@ local record Handle
   starts: boolean
   reads: boolean
   mut users: integer
+  --- Whether it has a lock, and the level of SQLite's.
+  mut locked: boolean
+  mut level: integer
+  --- What was read of a database last, and where it begins. It is right for as long as SQLite's lock is held, as nobody else
+  --- writes meanwhile; "" without one.
+  mut ahead: string
+  mut ahead_at: integer
 end
 
 local function node_of(path: string, look: FileTree.Look): Node
@@ -167,7 +176,7 @@ local class DiskFiles is MountedFiles.Files
   --- Counts `open`, the file at `path`, as a new open file.
   function hold(self, path: string, open: FileTree.Open?, reads: boolean): integer
     self.last = self.last - 1
-    self.handles[self.last] = { path = path, open = open, starts = open == nil, reads = reads, users = 0 }
+    self.handles[self.last] = { path = path, open = open, starts = open == nil, reads = reads, users = 0, locked = false, level = 0, ahead = "", ahead_at = 0 }
     return self.last
   end
 
@@ -219,7 +228,16 @@ local class DiskFiles is MountedFiles.Files
   function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
     local open, why, errno = self:opened(id)
     if open == nil then return nil, why, errno end
-    return open:read(at, count)
+    local handle = self.handles[id]!
+    if handle.level == 0 then return open:read(at, count) end
+    local from, ends = at - handle.ahead_at, handle.ahead_at + #handle.ahead
+    if from >= 0 and at + count <= ends then return handle.ahead:sub(from + 1, from + count) end
+    -- Who reads on from where the last read ended gets twice as much as that, so that a long scan takes few waits.
+    local more = if at == ends then math.min(2 * #handle.ahead, AHEAD) else 0 end
+    local data, read_why, read_errno = open:read(at, math.max(count, more))
+    if data == nil then return nil, read_why, read_errno end
+    handle.ahead, handle.ahead_at = data, at
+    return if #data <= count then data else data:sub(1, count) end
   end
 
   function copy(self, node: Node, to: integer): (true) | (nil, string, integer)
@@ -250,6 +268,7 @@ local class DiskFiles is MountedFiles.Files
     local open, why, errno = self:opened(id)
     if open == nil then return nil, why, errno end
     local reads = self.handles[id]!.reads
+    self.handles[id]!.ahead = ""
     local done, write_why, write_errno = open:write(at or 0, data)
     if not done then return nil, write_why, write_errno end
     if at == nil and reads then
@@ -263,6 +282,7 @@ local class DiskFiles is MountedFiles.Files
   function resize(self, id: integer, size: integer): (true) | (false, string, integer)
     local open, why, errno = self:opened(id)
     if open == nil then return false, why, errno end
+    self.handles[id]!.ahead = ""
     return open:resize(size)
   end
 
@@ -304,12 +324,49 @@ local class DiskFiles is MountedFiles.Files
     return open:set(mode, modified)
   end
 
-  function lock(self, _: integer, _: MountedFiles.Holder, _: string): boolean
-    return false
+  function number_of(self, id: integer): integer
+    local handle = self.handles[id]
+    local open = if handle ~= nil then handle.open else nil end
+    return if open ~= nil and open.locks ~= nil then open.locks!.number else id end
   end
 
-  function lock_database(self, _: integer, _: integer, _: integer): boolean
-    return false
+  --- The locks of the open file `id`.
+  function locks_of(self, id: integer): (FileTree.Lockable) | (nil, string, integer)
+    local open, why, errno = self:opened(id)
+    if open == nil then return nil, why, errno end
+    local locks = open.locks
+    if locks == nil then return nil, refused(sys.EOPNOTSUPP) end
+    return locks
+  end
+
+  --- Each open file has one lock there, whatever `owner` is: the descriptors that share it share the lock.
+  function lock(self, id: integer, _: MountedFiles.Holder, how: string): (boolean) | (nil, string, integer)
+    local handle = self.handles[id]
+    if how == "unlock" and (handle == nil or not handle.locked) then return true end
+    local locks, why, errno = self:locks_of(id)
+    if locks == nil then return nil, why, errno end
+    local got, lock_why, lock_errno = locks:lock(how)
+    if got == nil then return nil, lock_why, lock_errno end
+    if got then handle!.locked = how ~= "unlock" end
+    return got
+  end
+
+  function lock_database(self, id: integer, _: integer, level: integer): (boolean) | (nil, string, integer)
+    local handle = self.handles[id]
+    if level == 0 and (handle == nil or handle.level == 0) then return true end
+    local locks, why, errno = self:locks_of(id)
+    if locks == nil then return nil, why, errno end
+    local got, lock_why, lock_errno = locks:lock_database(level)
+    if got == nil then return nil, lock_why, lock_errno end
+    if got then handle!.level = level end
+    if level == 0 then handle!.ahead = "" end
+    return got
+  end
+
+  function reserved(self, id: integer): (boolean) | (nil, string, integer)
+    local locks, why, errno = self:locks_of(id)
+    if locks == nil then return nil, why, errno end
+    return locks:reserved()
   end
 end
 
@@ -319,8 +376,8 @@ end
 --- Returns the files of `disk`, which the text `served` names for another process.
 function disk_files.new(disk: FileTree.Disk, served: string): MountedFiles.Files
   local made: DiskFiles = {
-    disk = disk, served = served, here = false, takes_locks = false, device = (3 << 60) | FileTree.number_of(served), locks = nil,
-    log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = nil, database_locks = {},
+    disk = disk, served = served, here = false, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
+    log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = nil,
     handles = {}, last = 0,
   }
   return made
