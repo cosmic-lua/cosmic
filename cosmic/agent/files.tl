@@ -243,9 +243,8 @@ local record Held
   close: function()
   --- Whether it is there only while an answer is to come.
   mut started: boolean
-  --- The requests of an agent that answers elsewhere that it has not answered, by their ids, with the task that
-  --- got each one.
-  calls: mut {string: Poll.Task}
+  --- The requests of an agent that answers elsewhere that it has not answered, by their ids.
+  calls: mut {string: boolean}
   --- Why each answer ended, or "".
   ended: Channel.Queue<string>
 end
@@ -925,7 +924,7 @@ local class Talk
       if held == nil then break end
       local message, _ = Json.decode_object(line)
       if message ~= nil and message["id"] ~= nil then
-        held.calls[tostring(message["id"])] = assert(self.server)
+        held.calls[tostring(message["id"])] = true
       elseif message ~= nil and message["method"] == "notifications/cancelled" then
         held.calls[tostring((Json.object_of(message["params"]) or {})["requestId"])] = nil
       end
@@ -966,7 +965,13 @@ local class Talk
       return self.closed or self:owed() or (has_machine(self.settings["tools"]) and not self.archived)
     end
     local runs = self.held
-    if runs ~= nil and runs.started and not self:owed() then self:drop_loop() end
+    if runs ~= nil and not self:owed() then
+      -- No answer waits for a call any more. A loop that ends late must not close the file, which the next answer uses.
+      for id in pairs(runs.calls) do
+        runs.calls[id] = nil
+      end
+      if runs.started then self:drop_loop() end
+    end
     if self.tools == nil or needed() then return end
     self:spawn(function()
       local held, _ = self.opening:acquire()
@@ -1050,14 +1055,9 @@ local class Talk
       end
       held.ended:close()
       if self.held == held then self.held = nil end
-      -- The calls that it was at have no answer. The service is told so by the end of the file. If the file was opened again
-      -- after them, the service knows it already, and the file is for other calls.
+      -- The calls that it was at have no answer. The service is told so by the end of the file.
       local server = self.server
-      local waits = false
-      for _, got in pairs(held.calls) do
-        waits = waits or got == server
-      end
-      if waits and server ~= nil then
+      if next(held.calls) ~= nil and server ~= nil then
         server:cancel()
         local _, _ = server:join()
         self:reopen_tools()
