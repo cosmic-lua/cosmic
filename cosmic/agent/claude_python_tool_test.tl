@@ -36,6 +36,8 @@ piece() { say '{"type":"stream_event","event":{"type":"content_block_start","con
 call() { say '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"'"$1"'","input":{"command":"ls"}}]},"parent_tool_use_id":null,"session_id":"s1"}'; }
 after() { say '{"type":"user","message":{"content":[{"tool_use_id":"t1","type":"tool_result","content":[{"type":"text","text":"a b"}'"$1"'],"is_error":false}]},"parent_tool_use_id":null,"session_id":"s1"}'
   piece 'Two files.'
+  say '{"type":"assistant","message":{"model":"claude-x","content":[],"usage":{"input_tokens":2,"cache_read_input_tokens":21000,"cache_creation_input_tokens":300,"output_tokens":1}},"parent_tool_use_id":null,"session_id":"s1"}'
+  say '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":98}},"parent_tool_use_id":null}'
   say '{"type":"result","is_error":false,"result":"Two files.","session_id":"s1","modelUsage":{"claude-x":{"inputTokens":4,"outputTokens":121,"cacheReadInputTokens":35085,"cacheCreationInputTokens":8069,"costUSD":0.002,"contextWindow":1000000}}}'; }
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$HOME/said"
@@ -166,7 +168,7 @@ local function test_a_text_a_call_and_a_question(tmp: string)
 {"line":6,"turn":1,"at":T,"kind":"result","id":"t1","text":"a b","is_error":false}
 {"line":7,"turn":1,"at":T,"kind":"reply","text":"\n\n"}
 {"line":8,"turn":1,"at":T,"kind":"reply","text":"Two files."}
-{"line":9,"turn":1,"at":T,"kind":"usage","model":"claude-x","input":4,"output":121,"cache_read":35085,"cache_write":8069,"cost_usd":0.002,"context":1000000}
+{"line":9,"turn":1,"at":T,"kind":"usage","model":"claude-x","input":4,"output":121,"cache_read":35085,"cache_write":8069,"cost_usd":0.002,"context":1000000,"held":21400}
 {"line":10,"turn":1,"at":T,"kind":"end"}
 ]], log)
     assert(assert(Fs.stat(talk .. "/log")).size == #assert(Fs.read(talk .. "/log")))

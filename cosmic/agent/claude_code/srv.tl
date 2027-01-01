@@ -188,10 +188,36 @@ local function count_of(used: Object, name: string): number
   return if count is number then count else 0 end
 end
 
+--- What the last request of an answer used, as the messages of Claude Code say it.
+local record Last
+  mut model: string
+  counts: mut {string: number}
+end
+
+local READS <const>: {string} = { "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens" }
+
+--- Takes the counts of `usage`. A later piece of a message can have only some of them.
+local function takes(last: Last, usage: Json.Value?)
+  local its = object(usage)
+  for _, name in ipairs(READS) do
+    local number = its[name]
+    if number is number then last.counts[name] = number end
+  end
+end
+
+--- Returns the number of tokens that the conversation has after the last request, or nil if no message said it.
+local function held_by(last: Last): integer?
+  local all = 0.0
+  for _, number in pairs(last.counts) do
+    all = all + number
+  end
+  return if all > 0 then math.tointeger(all) else nil end
+end
+
 --- Puts what the answer used in the log, a line for each model. `models` is the `modelUsage` of Claude Code. It counts from
 --- the start of the conversation, so the answer used what is more than in `before`. A Claude Code that was killed did not
 --- store its counts, and the next one starts lower: these are then the counts of the answer.
-local function tell_usage(turn: AgentService.Turn, models: Object, before: Object): (true) | (nil, Failure)
+local function tell_usage(turn: AgentService.Turn, models: Object, before: Object, last: Last): (true) | (nil, Failure)
   local names: mut {string} = {}
   for name in pairs(models) do
     names[#names + 1] = name
@@ -216,7 +242,9 @@ local function tell_usage(turn: AgentService.Turn, models: Object, before: Objec
     local told, why = turn:usage({ model = name, input = tokens("inputTokens"), output = tokens("outputTokens"),
       cache_read = tokens("cacheReadInputTokens"), cache_write = tokens("cacheCreationInputTokens"),
       -- A difference of floats has digits that mean nothing.
-      cost_usd = math.floor((more["costUSD"] or 0) * 1e8 + 0.5) / 1e8, context = Json.integer_of(now["contextWindow"]) })
+      cost_usd = math.floor((more["costUSD"] or 0) * 1e8 + 0.5) / 1e8, context = Json.integer_of(now["contextWindow"]),
+      -- The name can say how large the context is, as in `claude-x[1m]`. A message has only the name.
+      held = if name:gsub("%[.*$", "") == last.model:gsub("%[.*$", "") then held_by(last) else nil end })
     if told == nil then return nil, why end
   end
   return true
@@ -232,6 +260,7 @@ local function follow(turn: AgentService.Turn, program: Program.Running, turns: 
     end
   end)
   local replied = false
+  local last: Last = { model = "", counts = {} }
   local kept = kept_of(turn.memory)
   while true do
     local text, why = lines:next()
@@ -256,15 +285,21 @@ local function follow(turn: AgentService.Turn, program: Program.Running, turns: 
       elseif event["type"] == "content_block_delta" and piece ~= nil then
         replied = true
         told, untold = turn:reply(piece)
+      elseif event["type"] == "message_delta" then
+        -- The line of the message comes before its last words, so only this has all of its output.
+        takes(last, event["usage"])
       end
     elseif kind == "assistant" then
+      local message = object(line["message"])
+      last.model = Json.string_of(message["model"]) or last.model
+      takes(last, message["usage"])
       -- Claude Code stores the conversation from here on.
       local session = Json.string_of(line["session_id"])
       if session ~= nil and session ~= kept.session then
         kept.session = session
         told, untold = keep(turn, kept)
       end
-      if told ~= nil then told, untold = tell(turn, object(line["message"])["content"]) end
+      if told ~= nil then told, untold = tell(turn, message["content"]) end
     elseif kind == "user" then
       told, untold = tell(turn, object(line["message"])["content"])
     elseif kind == "control_request" and object(line["request"])["subtype"] == "can_use_tool" then
@@ -282,7 +317,7 @@ local function follow(turn: AgentService.Turn, program: Program.Running, turns: 
     elseif kind == "result" then
       local said = Json.string_of(line["result"]) or ""
       local models = object(line["modelUsage"])
-      local counted, uncounted = tell_usage(turn, models, kept.used)
+      local counted, uncounted = tell_usage(turn, models, kept.used, last)
       if counted ~= nil then
         kept.used = models
         counted, uncounted = keep(turn, kept)

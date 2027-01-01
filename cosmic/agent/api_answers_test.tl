@@ -86,7 +86,7 @@ local function log_of(talk: string): string
     assert(line["line"] == #out + 1 and line["turn"] == turn, text)
     local says = Json.string_of(line["text"]) or Json.string_of(line["name"]) or Json.string_of(line["why"]) or ""
     if line["kind"] == "usage" then
-      says = tostring(line["input"]) .. " " .. tostring(line["output"])
+      says = tostring(line["input"]) .. " " .. tostring(line["output"]) .. " " .. tostring(line["held"])
     end
     out[#out + 1] = (Json.string_of(line["kind"])! .. " " .. says):gsub(" $", "")
   end
@@ -117,7 +117,7 @@ local function test_an_api_answers_with_the_tools_of_the_machine(tmp: string)
       local talk = begin(m.at, "model opus\ntools machine\neffort high\n")
       assert(Fs.write(talk .. "/cons", "how many?"))
       same(assert(Fs.read(talk .. "/cons")), "Let me see.\n\nTwo.")
-      same(log_of(talk), 'ask how many?\nreply Le\nreply t me see.\ncall say\nresult two files\nreply \n\n\nreply Tw\nreply o.\nusage 30 6\nend')
+      same(log_of(talk), 'ask how many?\nreply Le\nreply t me see.\ncall say\nresult two files\nreply \n\n\nreply Tw\nreply o.\nusage 30 6 21\nend')
       same(body_of(talk), "> how many?\n\nLet me see.\n\n```call\nsay {\"text\":\"two files\",\"wait\":false}\n```\n\n```result\ntwo files\n```\n\nTwo.\n")
       local sent = agent_fixture.sent(m.api, 1)
       assert(sent["model"] == "opus" and m.asked[1] == "opus")
@@ -128,7 +128,7 @@ local function test_an_api_answers_with_the_tools_of_the_machine(tmp: string)
       assert(Fs.write(talk .. "/ctl", "model sonnet\ntools none\n"))
       assert(Fs.write(talk .. "/cons", "and now?"))
       same(assert(Fs.read(talk .. "/cons")), "Again.")
-      assert(String.ends_with(log_of(talk), "ask and now?\nreply Ag\nreply ain.\nusage 0 0\nend"), log_of(talk))
+      assert(String.ends_with(log_of(talk), "ask and now?\nreply Ag\nreply ain.\nusage 0 0 nil\nend"), log_of(talk))
       local again = agent_fixture.sent(m.api, 3)
       assert(again["model"] == "sonnet" and #Json.array_of(again["messages"])! == 5 and #Json.array_of(again["tools"])! == 0)
     end)

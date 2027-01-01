@@ -822,6 +822,8 @@ NONE = ["--tools=", "--strict-mcp-config", "--disable-slash-commands"]
 MACHINE = ["--allowedTools=mcp__machine__*", '--mcp-config={"mcpServers":{"machine":{"type":"sdk","name":"machine"}}}']
 TOOL = "mcp__machine__"  # what Claude Code puts before the name of a tool of the machine
 COUNTS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "costUSD")
+# What one request read and wrote, in the `usage` of a message.
+READS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 IMAGE_LINK = re.compile(r"""!\[[^\]\n]*\]\((?:<files/([^>\n]+)>|files/((?:[^\s()]|\([^\s()]*\))+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)""")
 IMAGES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"))
 
@@ -861,6 +863,7 @@ class Turn:
         # The id of Claude Code's own conversation, and the `modelUsage` of its last answer.
         self.session, self.used = kept.get("session") or "", part(kept.get("used"))
         self.process, self.replied, self.tasks, self.errors = None, False, {}, b""
+        self.model, self.last = "", {}  # the model of the last request, and its counts
 
     def has(self, kind):
         return kind in self.settings["tools"].split()
@@ -1001,7 +1004,13 @@ class Turn:
             elif event.get("type") == "content_block_delta" and part(event.get("delta")).get("text"):
                 self.replied = True
                 self.reply(event["delta"]["text"])
+            elif event.get("type") == "message_delta":
+                # The line of the message comes before its last words, so only this has all of its output.
+                self.count(event.get("usage"))
         elif kind in ("assistant", "user"):
+            if kind == "assistant":
+                self.model = part(line.get("message")).get("model") or self.model
+                self.count(part(line.get("message")).get("usage"))
             # Claude Code stores the conversation from its first `assistant` on.
             if kind == "assistant" and line.get("session_id") and line["session_id"] != self.session:
                 self.session = line["session_id"]
@@ -1058,6 +1067,10 @@ class Turn:
                 out.append(item["text"] if isinstance(item.get("text"), str) else f"[{item.get('type') or 'something'}]")
         return "\n".join(out)
 
+    def count(self, usage):
+        """Takes the counts of a request. A later piece of a message can have only some of them."""
+        self.last.update({name: number for name, number in part(usage).items() if name in READS and isinstance(number, int)})
+
     def tell_usage(self, models):
         """Puts what the answer used in the log, a line for each model. Claude Code counts from the start of the conversation. One that
         was killed did not store its counts, and the next one starts lower: these are then the counts of the answer."""
@@ -1072,6 +1085,9 @@ class Turn:
             fields["cost_usd"] = round(fields["cost_usd"], 8)  # a difference of floats has digits that mean nothing
             if now.get("contextWindow"):
                 fields["context"] = now["contextWindow"]
+            # The name can say how large the context is, as in `claude-x[1m]`. A message has only the name.
+            if name.split("[")[0] == self.model.split("[")[0] and sum(self.last.values()) > 0:
+                fields["held"] = sum(self.last.values())
             self.talk.put("usage", model=name, **fields)
         self.used = models
         self.remember()
@@ -1526,9 +1542,10 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
     question {id, name, input}       the call `id` waits for `allow` or `deny`
     decision {id, allowed}           someone wrote `allow` or `deny` for it
     result {id, text, is_error}      what the tool gave
-    usage {model, input, output, cache_read, cache_write, cost_usd, context}
+    usage {model, input, output, cache_read, cache_write, cost_usd, context, held}
                                      what the answer used of one model, in tokens and in dollars at the list price,
-                                     and how many tokens the model can hold. What is not known is left out. An
+                                     and how many tokens the model can hold. `held` is how many the conversation has
+                                     after the last request. What is not known is left out. An
                                      answer that used more models has a line for each. One that ended early can
                                      have none
     end {why}                        the answer is over. `why` is there only if it failed or was stopped
