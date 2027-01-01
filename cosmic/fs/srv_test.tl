@@ -18,6 +18,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.fs_srv_fake")
+local ninep_parts = require("internal.cosmic.ninep_parts")
 local served_files = require("internal.cosmic.served_files")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_server = require("internal.cosmic.volume_server")
@@ -34,6 +35,42 @@ local function served(tmp: string, does: function(far: string, address: Net.Addr
       local mounted <close> = assert(Directory.mount(tmp .. "/far", server.address, { disk = true, cache = cache }))
       does(tmp .. "/far" .. tmp, server.address)
       mounted:close()
+    end
+    server:close()
+  end)
+end
+
+--- With a folder, a client has what is in it, by paths that begin there, and no name leads above it. A limit begins there too.
+local function test_a_folder_alone(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/its/in"))
+  assert(Fs.write(tmp .. "/its/in/a", "one\n"))
+  assert(Fs.write(tmp .. "/beside", "no\n"))
+  Poll.run(function()
+    local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0), nil, tmp .. "//its/"))
+    local address = server.address
+    for _, cache in ipairs({ false, true }) do
+      local _ <close> = assert(Directory.mount(tmp .. "/far", address, { disk = true, cache = cache }))
+      assert(assert(sys.readdir(tmp .. "/far"))["in"] == "dir")
+      assert(Fs.read(tmp .. "/far/in/a") == "one\n")
+      assert(Fs.stat(tmp .. "/far" .. tmp) == nil)
+      assert(Fs.write(tmp .. "/far/b", "two\n"))
+      assert(Fs.read(tmp .. "/its/b") == "two\n")
+    end
+    -- The client asks for a part, and the words are its own.
+    local above = ninep_client.disk(address, 0, "../../its/..")
+    assert(above:look("/beside") == nil and above:look("/in") ~= nil)
+    ninep_client.hang_up(above)
+    local conn = assert(Net.connect(address))
+    assert(conn:write(ninep_parts.limit({ "/in" })))
+    local part <close> = assert(Directory.mount_connection(tmp .. "/part", conn))
+    assert(Fs.read(tmp .. "/part/in/a") == "one\n")
+    assert(Fs.stat(tmp .. "/part/b") == nil)
+    part:close()
+    for _, folder in ipairs({ "", "its", "/its/../its" }) do
+      local ran, why = pcall(function()
+        local _, _ = FsSrv.listen(Net.tcp("127.0.0.1", 0), nil, folder)
+      end)
+      assert(not ran and tostring(why):find("absolute path", 1, true) ~= nil)
     end
     server:close()
   end)
@@ -237,6 +274,34 @@ local function test_locks_of_who_reads_a_served_volume(given: string)
     assert(volume_calls.unmount(away))
     server:close()
     disk:close()
+  end)
+end
+
+--- The program that has a volume alone serves its files itself. A client has a lock before SQLite opens the database here, which finds it.
+local function test_locks_of_a_volume_that_one_program_has(given: string)
+  local tmp = assert(Fs.absolute(given))
+  Poll.run(function()
+    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/t.db", ""))
+    local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0), nil, tmp .. "/v"))
+    local tree = ninep_client.disk(server.address, 0)
+    local file = assert(tree:open("/t.db", { reads = true, writes = true, appends = false, empties = false }))
+    local locks = file.locks!
+    assert(locks:lock_database(1) == true and locks:lock_database(2) == true and locks:lock_database(4) == true)
+    local here <close> = assert(Sqlite.open(tmp .. "/v/t.db", { writable = true, busy_timeout_ns = 0 }))
+    assert(not runs(here, "CREATE TABLE t (x)"))
+    assert(locks:lock_database(0) == true and runs(here, "CREATE TABLE t (x)"))
+    assert(here:exec("BEGIN; SELECT * FROM t"))
+    assert(locks:lock_database(1) == true and locks:lock_database(2) == true and locks:lock_database(4) == false)
+    assert(here:exec("COMMIT"))
+    assert(locks:lock_database(4) == true and locks:reserved() == true)
+    assert(file:close(true))
+    while not runs(here, "BEGIN IMMEDIATE") do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(here:exec("COMMIT"))
+    server:close()
   end)
 end
 

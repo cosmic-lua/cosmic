@@ -7,6 +7,7 @@ local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local FsSrv = require("cosmic.fs.srv")
 local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
@@ -14,6 +15,7 @@ local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
+local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
@@ -367,7 +369,7 @@ end))
         client.said["sh:1"] = ""
         client:ask({ id = "sh", start = { words = { "machine", "in.db", "sh", "-c",
           "{ read id; echo 'exec [\"cosmic\",\"sh\",\"-c\",\"ls /dev/machine\"]' >&0; cat /cmd/$id/data; } <> /cmd/clone" } } })
-        assert(client:status("sh") == 0 and client.said["sh:1"] == "dump\nkeys\n", client.said["sh:2"])
+        assert(client:status("sh") == 0 and client.said["sh:1"] == "disk\ndump\nkeys\n", client.said["sh:1"])
       end
       -- By the end of its input, or by a signal.
       if words[2] == nil then
@@ -402,13 +404,98 @@ local function test_all_files_at_one_socket(tmp: string)
       assert(Fs.write(far .. "/machine/b", "yours\n"))
       client:ask({ id = "sh", start = { words = { "sh", "-c", "cat b; ls /n /mnt/factotum 2>/dev/null; ls /dev/machine" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      assert(client.said["sh:1"] == "yours\ndump\nkeys\n", client.said["sh:1"])
+      assert(client.said["sh:1"] == "yours\ndisk\ndump\nkeys\n", client.said["sh:1"])
       for _, name in ipairs({ "/cmd/clone", "/prog/self/status", "/net/unix/clone", "/dev/draw" }) do
         assert(Fs.stat(far .. name) ~= nil, name)
       end
       assert(assert(sys.readdir(far))["net"] == "dir" and assert(sys.readdir(far .. "/net"))["unix"] == "dir")
     end
   end)
+end
+
+--- A machine runs here with a disk that another program serves over the network. It starts, and goes on once the server is back after it was away.
+local function test_a_machine_has_a_disk_by_an_address(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  assert(Fs.mkdirs(tmp .. "/there/bin"))
+  assert(Fs.write(tmp .. "/there/bin/hello.tl", "print('hello')\n"))
+  Poll.run(function()
+    local server = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0), nil, tmp .. "/there"))
+    local port = server.address.port!
+    local client <close> = machine(tmp, ("tcp://127.0.0.1:%d"):format(port))
+    local function says(script: string): string
+      client.said["sh:1"], client.said["sh:2"] = "", ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c", script } } })
+      local status = client:status("sh")
+      return client.said["sh:1"]! .. tostring(status)
+    end
+    local first = says("pwd; echo $HOME; cosmic bin/hello.tl; echo mine > a; cat /prog/self/status >/dev/null && ls; ls /dev/machine")
+    assert(first == "/machine\n/machine\nhello\na\nbin\nkeys\n0", first .. client.said["sh:2"]!)
+    assert(Fs.read(tmp .. "/there/a") == "mine\n")
+    assert(Fs.write(tmp .. "/there/a", "theirs\n"))
+    assert(says("until grep -q theirs a; do sleep 0.01; done") == "0", client.said["sh:2"]!)
+    server:close()
+    -- It does not begin in the directory of this computer.
+    client:ask({ id = "away", start = { words = { "sh", "-c", "pwd" } } })
+    assert(client:status("away") ~= 0 and client.said["away:1"] == nil)
+    local _ <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", port), nil, tmp .. "/there"))
+    assert(says("cat a; echo again > a; cat a") == "theirs\nagain\n0", client.said["sh:2"]!)
+  end)
+  for words, wanted in pairs({ ["tcp://mack"] = "a port", ["http://mack:1"] = "tcp://", ["--encrypted tcp://mack:1"] = "its key" }) do
+    local started = Test.cosmic({ "machine", table.unpack(String.split(words, " ")) }, { cwd = tmp, stdin = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
+    local refused = assert(Child.run(started.argv, started.options))
+    assert(refused.code == 2 and refused.stderr!:find(wanted, 1, true) ~= nil, refused.stderr)
+  end
+  local started = Test.cosmic({ "machine", "unix:none.sock" }, { cwd = tmp, stdin = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local nobody = assert(Child.run(started.argv, started.options))
+  assert(nobody.code == 5 and nobody.stderr!:find("the disk", 1, true) ~= nil, nobody.stderr)
+end
+
+--- Two machines have one disk at the same time: the one with its file, and another one by the service `disk` of that, or by all its files. They
+--- share a database there.
+local function test_two_machines_on_one_disk(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Env.all()
+  env["HOME"], env["XDG_STATE_HOME"], env["XDG_CONFIG_HOME"] = tmp .. "/home", tmp .. "/home/.local/state", tmp .. "/home/.config"
+  local function start(words: {string}): Client
+    local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, env = env, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+    local child = assert(Child.start(started.argv, started.options))
+    return { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
+  end
+  local function runs(client: Client, words: {string}): string
+    client.said["p:1"], client.said["p:2"] = "", ""
+    client:ask({ id = "p", start = { words = words } })
+    assert(client:status("p") == 0, client.said["p:2"]!)
+    return client.said["p:1"]!
+  end
+  assert(Fs.write(tmp .. "/add.tl", [[
+local Sqlite = require("cosmic.sqlite")
+local function main(args: {string}): integer
+  local db <close> = assert(Sqlite.open("/machine/both.db", { writable = true, create = true }))
+  assert(db:run("CREATE TABLE IF NOT EXISTS t (n INTEGER)"))
+  for _ = 1, 20 do assert(db:run("INSERT INTO t SELECT count(*) FROM t")) end
+  print(args[1]!)
+  return 0
+end
+return main
+]]))
+  local owner <close> = start({ "--serve", "./all.sock", "--name", "lab" })
+  assert(runs(owner, { "sh", "-c", "echo plan > plan; ls /dev/machine" }) == "disk\ndump\nkeys\n")
+  for _, address in ipairs({ "unix:home/.local/state/cosmic/machines/lab/srv/disk", "unix:all.sock" }) do
+    local guest <close> = start({ address })
+    assert(runs(guest, { "sh", "-c", "pwd; cat plan; ls /dev/machine" }) == "/machine\nplan\nkeys\n")
+    for _, client in ipairs({ owner, guest }) do
+      client:ask({ id = "add", start = { words = { tmp .. "/add.tl", "added" } } })
+    end
+    for _, client in ipairs({ owner, guest }) do
+      assert(client:status("add") == 0, client.said["add:2"])
+    end
+  end
+  assert(Fs.write(tmp .. "/count.tl", [[
+local Sqlite = require("cosmic.sqlite")
+local db <close> = assert(Sqlite.open("/machine/both.db"))
+print(assert(db:one("SELECT count(DISTINCT n) FROM t")):integer(1))
+]]))
+  assert(runs(owner, { tmp .. "/count.tl" }) == "80\n", owner.said["p:1"])
 end
 
 --- Two machines with names run a service of one name at the same time. Each has its own at /dev/machine, mounts it itself, and keeps its files and
@@ -449,7 +536,7 @@ return main
       client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl", name } } })
       says(client, "until [ -e /dev/machine/notes ]; do sleep 0.05; done; pwd; ls /dev/machine; ls /n /mnt/factotum 2>/dev/null; " ..
           "mount /dev/machine/notes /n/notes; cat /n/notes/who; echo " .. name .. " > file",
-        "/machine\ndump\nkeys\nnotes\n" .. name .. "\n")
+        "/machine\ndisk\ndump\nkeys\nnotes\n" .. name .. "\n")
       assert(Fs.symlink(state .. "/srv/host.sock", state .. "/machines/" .. name .. "/srv/host"))
       says(client, "mount /dev/machine/host /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
         "the computer\n" .. name .. "\n" .. name .. "\n")

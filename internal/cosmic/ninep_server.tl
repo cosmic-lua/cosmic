@@ -186,6 +186,8 @@ local type TreeOf = function(user: string): Tree
 --- What one connection has open.
 local class Session
   tree_of: TreeOf
+  --- The directory of those files that is the root of the connection.
+  folder: string
   --- What it gave, by user.
   trees: mut {string: Tree}
   mut msize: integer
@@ -360,9 +362,10 @@ local class Session
       self:refuse(message.tag, EBADF)
       return
     end
-    local path = "/"
+    local path = self.folder
     for name in message:str(4):gmatch("[^/]+") do
-      local step = stepped(path, name)
+      -- As in a walk, nothing is above the root.
+      local step = if name == ".." and path == self.folder then path else stepped(path, name) end
       if step == nil then
         self:refuse(message.tag, EINVAL)
         return
@@ -1303,8 +1306,9 @@ local function sends(session: Session, conn: Stream.Writer)
 end
 
 --- Reads the limits that `conn` begins with ([`./internal/cosmic/ninep_parts.tl`]). Returns what gives the files that they
---- leave of those of `tree_of`, and the bytes that came after them; nil if the connection ends first.
-local function limited(tree_of: TreeOf, conn: Both): (TreeOf, string) | (nil)
+--- leave of those of `tree_of`, and the bytes that came after them; nil if the connection ends first. The paths of a limit
+--- begin at `folder`, the root of the connection.
+local function limited(tree_of: TreeOf, conn: Both, folder: string): (TreeOf, string) | (nil)
   local held = ""
   local limits: mut {string} = {}
   local total = 0
@@ -1328,18 +1332,19 @@ local function limited(tree_of: TreeOf, conn: Both): (TreeOf, string) | (nil)
   return function(user: string): Tree
     local tree = tree_of(user)
     for _, limit in ipairs(limits) do
-      tree = ninep_parts.limited(tree, limit)
+      tree = ninep_parts.limited(tree, limit, folder)
     end
     return tree
   end, held
 end
 
 --- Serves the files that `all_of` gives to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
-local function converse(all_of: TreeOf, conn: Both)
-  local tree_of, begun = limited(all_of, conn)
+--- If `folder` is given, only those in that directory, an absolute path, which is then the root.
+local function converse(all_of: TreeOf, conn: Both, folder?: string)
+  local tree_of, begun = limited(all_of, conn, folder or "/")
   if tree_of == nil then return end
   local session: Session = {
-    tree_of = tree_of, trees = {}, msize = ninep.LEAST, agreed = false, worded = false, plain = false, lanes = {}, pending = {}, out = {},
+    tree_of = tree_of, folder = folder or "/", trees = {}, msize = ninep.LEAST, agreed = false, worded = false, plain = false, lanes = {}, pending = {}, out = {},
     news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
   }
   local _ <close> = Defer.new(function()
@@ -1369,14 +1374,15 @@ local record ninep_server
   type Served = connections.Served
   type Both = Both
   type TreeOf = TreeOf
-  answer: function(tree_of: TreeOf, conn: Both)
+  answer: function(tree_of: TreeOf, conn: Both, folder?: string)
 end
 
 ninep_server.answer = converse
 
 --- Serves to each connection of `listener` the files that `trees_of` gives for it, in tasks of [`Poll.run`], until it is
 --- closed. If `trees_of` returns nil or raises, the connection is closed, and `on_error` of `options` gets the error.
-function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options): connections.Served
+--- `folder` is as [`ninep_server.answer`] has it.
+function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options, folder?: string): connections.Served
   local served: connections.Served? = nil
   local made = connections.serve(listener, function(conn: Net.Conn)
     local tree_of: TreeOf? = nil
@@ -1386,7 +1392,7 @@ function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listene
       -- A close cancels the waits of `trees_of`, which is no trouble.
       if not served!.closed then options.on_error(tostring(raised)) end
     elseif its_files ~= nil then
-      converse(its_files, conn)
+      converse(its_files, conn, folder)
     end
   end, options)
   served = made
