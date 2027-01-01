@@ -73,7 +73,7 @@ local class Ahead is Stream.Reader
     else
       local all = table.concat(self.pieces):sub(self.from + 1)
       got = all:sub(1, most)
-      local rest = all:sub(most + 1)
+      local rest = all:sub(#got + 1)
       self.pieces, self.from = if rest == "" then {} else { rest } end, 0
     end
     self.size = self.size - #got

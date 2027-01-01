@@ -808,10 +808,10 @@ function shared.exec(of: shared.Node?, host: string, port: integer, words: {stri
       local conn <close> = made
       -- Clear the dial timeout: a program may be quiet for longer.
       conn:set_timeout(nil)
-      runs = true
       local typed: Typed = { io = here, skip = nil }
       local ended, why = command_call.run(conn, {
         words = { "cosmic", table.unpack(words) }, input = if out ~= nil or can_read(0) then typed else nil end, signals = signals,
+        started = function() runs = true end,
         output = function(fd: integer, bytes: string): (true) | (nil, Failure)
           local put, unput = (if fd == 2 then beside else here end).write(bytes)
           if not put then return nil, Failure.new(unput) end
@@ -819,7 +819,7 @@ function shared.exec(of: shared.Node?, host: string, port: integer, words: {stri
         end,
       })
       if ended == nil then
-        say(where .. ": " .. tostring(why))
+        if runs or guard:count() == 0 then say(where .. ": " .. tostring(why)) end
       else
         status = ended
       end

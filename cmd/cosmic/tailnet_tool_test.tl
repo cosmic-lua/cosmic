@@ -167,6 +167,23 @@ end)
   end)
 end
 
+--- A signal ends `exec` where the other end never answers.
+local function test_a_signal_ends_a_call_that_has_no_answer()
+  if sys.disposition(sys.SIGINT) == "ignore" then Test.skip("SIGINT is ignored here") end
+  Net.with_loopback(function(conn: Net.Conn)
+    local _, _ = conn:read()
+    assert(sys.kill(sys.getpid(), sys.SIGINT))
+    local _, _ = conn:read()
+  end, function(far: integer)
+    local said: mut {string} = {}
+    local of: shared.Node = { hostname = "laptop", ephemeral = true }
+    local status = shared.exec(of, "mack", 2676, { "true" }, function(line: string)
+      said[#said + 1] = line
+    end, maker(far), ends("", {}), ends("", {}))
+    assert(status == 130 and #said == 0, table.concat(said, "; "))
+  end)
+end
+
 --- A machine takes a peer that the policy grants it, and tells one it does not, and one that no node has, why.
 local function test_a_machine_takes_whom_the_policy_grants()
   local caps: {string: {Json.Value}} = {}

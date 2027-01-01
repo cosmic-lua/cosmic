@@ -40,6 +40,8 @@ local record command_call
     output: function(fd: integer, bytes: string): (true) | (nil, Failure)
     --- Signals to send the command, by number.
     signals: Channel.Queue<integer>
+    --- Called once the command runs, from when on it gets the signals.
+    started?: function()
   end
 end
 
@@ -116,6 +118,8 @@ function command_call.run(conn: Net.Conn, call: command_call.Call): (integer) | 
   local errors, typed, output, waits = files["errors"]!, files["typed"]!, files["output"]!, files["waits"]!
   local started, unstarted, start_errno = control:write(0, start)
   if not started then return nil, failed(unstarted, start_errno) end
+  local begun = call.started
+  if begun ~= nil then begun() end
 
   local function follow(fd: integer, file: FileTree.Open)
     local from = 0
