@@ -31,11 +31,14 @@
 --- - [`Service.readme`] is the file `README`, which says what a service is for and how to use it.
 --- - [`Service.log`] is a text that only grows. Its file ends as any file does.
 --- - [`Service.event`] is the file that waits until such a text has grown. No other file of a log waits.
+--- - [`Service.changes`] has the file that waits for the next change of the entries in a folder.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.posts`] is a file to which each program adds one text, such as a comment.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
 --- - [`Service.files`] is a folder of files that programs write.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
+--- - [`cosmic.service.entries`] says how a program makes, deletes and watches the entries of a folder, and tests it. It is
+---   the same in each service.
 --- - [`cosmic.service.conversations`] says which files a service with conversations has, and tests them.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
 ---
@@ -221,6 +224,59 @@ local function new_cursor(): Cursor
   return { given = 0, at = nil, size = 0, text = 0 }
 end
 
+--- One line of a file `event`, and the one after it. A reader holds the last line that it had, so the lines that all readers
+--- have had are let go.
+local record Change
+  --- The line, with its end.
+  line: string
+  --- The change after it, or nil if there is none yet.
+  mut next?: Change
+end
+
+--- What happened to the entries of a folder, for the file `event` beside them.
+local class Changes
+  --- The newest change. It has an empty line before the first one.
+  mut last: Change
+  --- Wakes the reads that wait for the next change.
+  happened: Poll.Notifier
+
+  --- Says that `op` was done to the entry `id`. The names of `op` are in [`cosmic.service.entries`]. `more` has more fields
+  --- for the line.
+  function tell(self, id: string, op: string, more?: {string: Json.Value})
+    local rest = if more ~= nil and next(more) ~= nil then "," .. assert(Json.encode(more)):sub(2) else "}" end
+    local change: Change = { line = ('{"id":%s,"op":%s%s\n'):format(Json.quote(id), Json.quote(op), rest), next = nil }
+    self.last.next = change
+    self.last = change
+    self.happened:notify_all()
+  end
+
+  --- Returns the file `event`. Each program that opens it gets the changes from then on, and a read waits for the next one.
+  function event(self): Directory.File
+    return { mode = 0x124, open = function(_: Directory.How): Directory.Open
+      local seen = self.last
+      -- What is still to be given, and what the last read gave, at which offset.
+      local left, gave, gave_at = "", "", -1
+      return { read = function(at: integer, count: integer): (string) | (nil, Failure)
+        -- A read that was cancelled as the reply came did not get it, and its offset did not move.
+        if at == gave_at then left = gave .. left end
+        gave, gave_at = "", -1
+        while left == "" do
+          local after = seen.next
+          if after ~= nil then
+            seen, left = after, after.line
+          else
+            local woken, why = self.happened:wait()
+            if woken == nil then return nil, why end
+          end
+        end
+        gave, gave_at = left:sub(1, count), at
+        left = left:sub(count + 1)
+        return gave
+      end }
+    end }
+  end
+end
+
 local record Service
   --- Says what is at a path within a part, "" for the part itself, for the caller `user` ([`Directory.At`]). Returns nil if
   --- nothing is there.
@@ -228,6 +284,12 @@ local record Service
 
   --- A text that only grows, as [`Service.log`] makes it.
   type Log = Log
+
+  --- What happened to the entries of a folder, as [`Service.changes`] makes it.
+  type Changes = Changes
+
+  --- One change of them.
+  type Change = Change
 
   --- Does one line of a file of commands ([`Service.control`]). `value` is the rest of the line, with no blanks around it, and
   --- `name` is its first word. A Failure says how to write the line, such as `use: dir PATH`.
@@ -239,6 +301,8 @@ local record Service
     names: function(): ({string}) | (nil, Failure)
     --- Returns the entry `name`, or nil if there is none. It can find one that `names` leaves out.
     find: function(name: string): At?
+    --- Deletes the entry `name`, as `rm -r` asks for. Without it, no entry can be deleted.
+    remove?: function(name: string): (true) | (nil, Failure)
   end
 
   --- Where the files of [`Service.files`] are kept.
@@ -280,7 +344,11 @@ function Service.folder(entries: {string: Service.At}, others?: Service.Others):
     fixed[#fixed + 1] = name
   end
   table.sort(fixed)
-  local folder: Directory.File = { names = function(): ({string}) | (nil, Failure)
+  local remove = if others ~= nil then others.remove else nil end
+  local folder: Directory.File = { remove = if remove ~= nil then function(name: string): (true) | (nil, Failure)
+    if entries[name] ~= nil then return nil, Failure.system(sys.EPERM, name) end
+    return remove(name)
+  end else nil end, names = function(): ({string}) | (nil, Failure)
     local names = table.move(fixed, 1, #fixed, 1, {})
     if others ~= nil then
       local more, why = others.names()
@@ -323,6 +391,12 @@ end
 function Service.log(): Service.Log
   local log: Log = { pieces = {}, starts = {}, size = 0, over = false, why = nil, grown = Poll.notifier() }
   return log
+end
+
+--- Returns the changes of the entries in a folder, with none in them, in a task of [`Poll.run`].
+function Service.changes(): Service.Changes
+  local changes: Changes = { last = { line = "", next = nil }, happened = Poll.notifier() }
+  return changes
 end
 
 --- Returns the file `event` that says when the file `file` beside it has grown. That file only grows, and never waits. A
