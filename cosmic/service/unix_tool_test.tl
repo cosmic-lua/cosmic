@@ -91,29 +91,94 @@ local function test_refuses_what_it_cannot_do(tmp: string)
   end)
 end
 
+--- Runs `does` with a relay program from a new socket to `at`, which a signal then ends. Returns what it wrote to standard
+--- error.
+local function relayed(tmp: string, unix: string, at: string, does: function(near: Net.Conn)): string
+  local near_at = tmp .. "/near.sock"
+  assert(Fs.write(tmp .. "/relay.tl", 'local Unix = require("cosmic.service.unix")\n' ..
+      ("assert(Unix.relay(%q, %q, %q))\n"):format(near_at, unix, at)))
+  local started = Test.cosmic({ tmp .. "/relay.tl" }, { cwd = tmp, stderr = "capture", timeout_ns = PATIENCE })
+  local relay = assert(Child.start(started.argv, started.options))
+  local last = Clock.monotonic_ns() + Clock.seconds(8)
+  while Fs.stat(near_at) == nil and Clock.monotonic_ns() < last do
+    assert(Clock.sleep(Clock.ms(5)))
+  end
+  local near, why = Net.connect(Net.unix(near_at))
+  if near ~= nil then
+    local _ <close> = near
+    near:set_timeout(PATIENCE)
+    does(near)
+    -- The connection is still open here: the signal ends it too.
+    assert(sys.kill(relay.pid, sys.SIGTERM))
+  else
+    local _, _ = sys.kill(relay.pid, sys.SIGTERM)
+  end
+  local ended = assert(relay:wait())
+  assert(near ~= nil, tostring(why) .. ": " .. tostring(ended.stderr))
+  assert(ended.ok, ended.stderr)
+  return ended.stderr or ""
+end
+
 local function test_a_relay_is_a_socket_again(tmp: string)
   served(tmp, function(unix: string, listener: Net.Listener, at: string)
-    local near_at = tmp .. "/near.sock"
-    assert(Fs.write(tmp .. "/relay.tl", 'local Unix = require("cosmic.service.unix")\n' ..
-        ("assert(Unix.relay(%q, %q, %q))\n"):format(near_at, unix, at)))
-    local started = Test.cosmic({ tmp .. "/relay.tl" }, { cwd = tmp, timeout_ns = PATIENCE })
-    local relay = assert(Child.start(started.argv, started.options))
-    while Fs.stat(near_at) == nil do
-      assert(Clock.sleep(Clock.ms(5)))
-    end
-    local near <close> = assert(Net.connect(Net.unix(near_at)))
-    assert(near:write("one"))
+    local said = relayed(tmp, unix, at, function(near: Net.Conn)
+      assert(near:write("one"))
+      local far <close> = assert(listener:accept(PATIENCE))
+      assert(far:read() == "one")
+      assert(far:write("two"))
+      assert(near:read() == "two")
+      assert(near:shutdown("write"))
+      assert(far:read() == false)
+      assert(far:write("three"))
+      assert(far:close())
+      assert(assert(Stream.read_all(near)) == "three")
+    end)
+    assert(said == "", said)
+  end)
+end
+
+--- The far end can say that it has no more and still take what comes, and a signal ends a relay with an open connection.
+local function test_a_relay_goes_on_after_the_far_end_is_silent(tmp: string)
+  served(tmp, function(unix: string, listener: Net.Listener, at: string)
+    local far: Net.Conn? = nil
+    local said = relayed(tmp, unix, at, function(near: Net.Conn)
+      local other = assert(listener:accept(PATIENCE))
+      far = other
+      other:set_timeout(PATIENCE)
+      assert(other:shutdown("write"))
+      assert(near:read() == false)
+      assert(near:write("late"))
+      assert(other:read() == "late")
+    end)
+    assert(said == "", said)
+    assert(assert(far):read() == false)
+    assert(assert(far):close())
+  end)
+end
+
+local function test_a_relay_says_why_nobody_answers(tmp: string)
+  served(tmp, function(unix: string, _: Net.Listener, _: string)
+    local said = relayed(tmp, unix, tmp .. "/none.sock", function(near: Net.Conn)
+      assert(near:read() == false)
+    end)
+    assert(said:find("none.sock", 1, true) ~= nil, said)
+  end)
+end
+
+local function test_the_last_writer_ends_the_direction(tmp: string)
+  served(tmp, function(unix: string, listener: Net.Listener, at: string)
+    local ctl, one = clone(unix)
+    assert(sys.write(ctl, "connect " .. at .. "\n"))
     local far <close> = assert(listener:accept(PATIENCE))
-    assert(far:read() == "one")
-    assert(far:write("two"))
-    assert(near:read() == "two")
-    assert(near:shutdown("write"))
+    far:set_timeout(PATIENCE)
+    local first, second = assert(sys.open(one .. "/data", sys.O_WRONLY)), assert(sys.open(one .. "/data", sys.O_WRONLY))
+    assert(sys.close(first))
+    assert(sys.write(second, "more"))
+    assert(far:read() == "more")
+    assert(sys.close(second))
     assert(far:read() == false)
-    assert(far:write("three"))
-    assert(far:close())
-    assert(assert(Stream.read_all(near)) == "three")
-    assert(sys.kill(relay.pid, sys.SIGTERM))
-    local ended = assert(relay:wait())
-    assert(ended.ok, ended.stderr)
+    local late, _ = sys.open(one .. "/data", sys.O_WRONLY)
+    assert(late == nil, "data opens to write after its end")
+    assert(sys.close(ctl))
   end)
 end

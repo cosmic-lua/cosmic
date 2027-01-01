@@ -10,10 +10,11 @@
 ---
 --- - `clone`: each open of it takes a new id, and opens the `ctl` of that id.
 --- - `ID/ctl`: a read gives the id. A write of `connect PATH` connects to the socket at that path, which begins with `/`, and
----   fails if nobody listens there.
---- - `ID/data`: a read gives what the other end says, and a write goes to it. The other end sees that no more comes when the
----   last program that had `data` open to write closes it.
---- - `ID/status`: one JSON object on a line: `id`, `state` ("open" or "connected"), and `path`.
+---   fails if nobody listens there. An id connects once: open `clone` again for another connection.
+--- - `ID/data`: opens after `connect`. A read gives what the other end says, and a write goes to it. The other end sees that
+---   no more comes when the last program that had `data` open to write closes it, and nobody can open it to write after that.
+---   So a shell that writes more than once keeps it open: `exec 3> data`.
+--- - `ID/status`: one JSON object on a line: `id`, `state` ("open" or "connected", also after the other end has closed), and `path`.
 ---
 --- Once no program has a file of an id open, its connection ends and the id is gone. `status` does not count for that. This
 --- asks a server from a shell:
@@ -51,8 +52,9 @@ local class Link
   mut path?: string
   --- Held during a connect, and during a write.
   turn: Poll.Lock
-  --- The number of opens of `data` that write.
+  --- The number of opens of `data` that write, and whether the last one has closed.
   mut writers: integer
+  mut told: boolean
   mut over: boolean
 
   function connect(self, path: string): (true) | (nil, Failure)
@@ -83,7 +85,12 @@ local class Link
   function open(self, writes: boolean): (Directory.Open) | (nil, Failure)
     local conn, said = self.conn, self.said
     if conn == nil or said == nil then return nil, Failure.new("connect PATH comes first") end
-    if writes then self.writers = self.writers + 1 end
+    if writes then
+      if self.told then
+        return nil, Failure.new("the last writer of data has closed it, so no more can be written")
+      end
+      self.writers = self.writers + 1
+    end
     return {
       read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
         return said
@@ -97,7 +104,10 @@ local class Link
       close = function(_: boolean): true
         if not writes then return true end
         self.writers = self.writers - 1
-        if self.writers == 0 then local _, _ = conn:shutdown("write") end
+        if self.writers == 0 then
+          self.told = true
+          local _, _ = conn:shutdown("write")
+        end
         return true
       end,
     }
@@ -125,7 +135,7 @@ end
 function Unix.open(): Service.At
   return clones.folder(function(id: string, keeps: clones.Keeps): clones.One
     local link: Link = {
-      id = id, conn = nil, said = nil, path = nil, turn = Poll.lock("unix: outside a task"), writers = 0, over = false,
+      id = id, conn = nil, said = nil, path = nil, turn = Poll.lock("unix: outside a task"), writers = 0, told = false, over = false,
     }
     local control = Service.control(function(): string return id .. "\n" end,
       function(name: string, value: string): (true) | (nil, Failure)
@@ -151,8 +161,8 @@ function Unix.run(name: string): (true) | (nil, Failure)
   return Service.run(name, Unix.open)
 end
 
---- Carries the connection `near` to the socket `path` over the files in `folder`, until both directions have ended or the far
---- end has.
+--- Carries the connection `near` to the socket `path` over the files in `folder`, until both directions have ended. As with any
+--- relay, one end that has gone is seen by the other only when that one writes or closes.
 local function carry(near: Net.Conn, folder: string, path: string): (true) | (nil, Failure)
   local function open(name: string, flags: integer): (integer) | (nil, Failure)
     local whole = folder .. "/" .. name
@@ -179,11 +189,16 @@ local function carry(near: Net.Conn, folder: string, path: string): (true) | (ni
     local _to <close> = Defer.new(function() close(to) end)
     local _, _ = Stream.copy(near, Stream.to_fd(to))
   end)
-  local _asks <close> = Defer.new(function()
-    asks:cancel()
-    local _, _ = asks:join()
-  end)
-  local _, _ = Stream.copy(Stream.from_fd(from), near)
+  -- This does not wait for the task, because nothing can in a task that is killed.
+  local _asks <close> = Defer.new(function() asks:cancel() end)
+  local answered, why = Stream.copy(Stream.from_fd(from), near)
+  if answered == nil then
+    -- The near program may leave before it has the whole answer.
+    if why.errno == sys.EPIPE or why.errno == sys.ECONNRESET then return true end
+    return nil, why
+  end
+  local _, _ = near:shutdown("write")
+  local _, _ = asks:join()
   return true
 end
 
@@ -193,15 +208,17 @@ end
 ---
 ---     assert(Unix.relay("/run/cert.sock", "/n/unix", "/Users/ann/cert.sock"))
 ---
---- A connection that cannot be carried ends, and standard error says why.
+--- Each direction ends on its own, as at the socket itself. The signal ends the open connections too. A connection that cannot
+--- be carried ends, and standard error says why.
 --- @entry a program that gives one socket of another computer
 function Unix.relay(at: string, folder: string, path: string): (true) | (nil, Failure)
   return Net.serve{
     listeners = { Net.unix(at) },
     listen = { mode = 0x180, stale = "replace" },
+    grace_ns = 0,
     serve = function(near: Net.Conn)
       local carried, why = carry(near, folder, path)
-      if carried == nil then local _, _ = Fs.stderr:write("unix: " .. why.message .. "\n") end
+      if carried == nil then local _, _ = Fs.stderr:write("unix: " .. tostring(why) .. "\n") end
     end,
   }
 end
