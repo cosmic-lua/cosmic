@@ -575,7 +575,8 @@ local function test_a_side_that_stops_reading_answers_and_a_broken_one_ends()
     assert(Poll.readable(client.fd, Clock.seconds(5)))
     assert(client:close())
     local held = next(gate.serving)!
-    local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+    -- The splice reads what the child still sends for five seconds first.
+    local deadline = Clock.monotonic_ns() + Clock.seconds(15)
     while held.busy > 0 and Clock.monotonic_ns() < deadline do
       assert(Clock.sleep(Clock.ms(10)))
     end
