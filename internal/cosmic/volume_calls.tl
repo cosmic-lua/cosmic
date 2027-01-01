@@ -863,6 +863,17 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
   return open_node(files, at.path, at.node, flags, mode)
 end
 
+--- Reads a file as [`Mounts.Mounted`]'s `whole` says.
+local function whole_of(path: string, most: integer): (string) | (nil, string, integer)
+  local files, inner, _ = straight_to(path)
+  if files == nil or files.whole == nil then return nil, "", 0 end
+  local data, why, errno = files:whole(inner, most)
+  if data ~= nil then return data end
+  -- A link is on the way, or at the end.
+  if errno == sys.ELOOP then return nil, "", 0 end
+  return nil, why, errno
+end
+
 local function calls_open_temporary(path: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
@@ -2328,7 +2339,7 @@ local function begin()
   outside = system_directory()
   install()
   Mounts.now = {
-    holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program,
+    holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, whole = whole_of,
     first = function(path: string): string return shown(first, path) end,
     elsewhere = function(path: string): boolean
       -- This asks the other program nothing.
