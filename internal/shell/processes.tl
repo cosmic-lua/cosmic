@@ -114,7 +114,7 @@ end
 function Processes.signal(command: Command, id: integer, number: integer): (true) | (nil, Failure)
   local own = sys.getpid()
   -- These numbers come from this process, not from a listing, so they are never those of another computer.
-  if id == own or id == -1 then return send(id, number) end
+  if id == own or id == -own or id == -1 then return send(id, number) end
   if id <= 0 then
     local about, unknown = programs.about(own)
     if about == nil then return nil, unknown end
