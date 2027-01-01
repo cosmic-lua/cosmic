@@ -450,8 +450,8 @@ local function run(read: verb_spec.Read): integer
   local guard <close> = assert(Signal.guard({ ends_waits = not server }))
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
-  -- Whether the first program of a server ended by itself, and not of a signal that was passed to it.
-  local own_end = false
+  -- How the first program of a server ended.
+  local ended: Child.Result? = nil
   Poll.run(function()
     local _ <close> = Defer.new(function() shares:close() end)
     local opened, unopened = shares:open()
@@ -468,8 +468,7 @@ local function run(read: verb_spec.Read): integer
         return
       end
       status = Child.shell_status(result)
-      local signal = result.signal
-      own_end = guard:count() == 0 or (signal ~= sys.SIGHUP and signal ~= sys.SIGINT and signal ~= sys.SIGTERM)
+      ended = result
       return
     end
     -- Also if there is one already: a machine in a machine has a client of its own.
@@ -506,9 +505,14 @@ local function run(read: verb_spec.Read): integer
       Poll.closing(1)
     end
   end)
-  if own_end then
-    -- The program has done what the signal asked, and its status says how.
+  local result = ended
+  if result ~= nil then
+    -- What the guard caught went to the program, and the machine ends as that did: by its status, or by the same signal.
     local _, _ = guard:release()
+    local signal = result.signal
+    if signal == sys.SIGHUP or signal == sys.SIGINT or signal == sys.SIGTERM then
+      local _, _ = sys.kill(sys.getpid(), signal!)
+    end
   end
   local why = troubles[1]
   if why == nil then return status end
