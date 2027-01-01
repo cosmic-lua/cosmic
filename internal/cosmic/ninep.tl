@@ -155,6 +155,10 @@ local record ninep
   --- What SQLite locks in a database for each of its lock levels. To go to a level is one Tlock of its range, also down from a
   --- higher one. There is none for PENDING (3), which SQLite never asks for.
   DATABASE: {integer: Range}
+  --- The first byte of the locks of a database's write-ahead log, as SQLite has them in the memory that programs share: the
+  --- one to write the log, and after it the one to write the log back to the database. Each is one byte, with LOCK_EXCLUSIVE
+  --- or LOCK_NONE.
+  LOG: integer
 
   --- One value of a message.
   type Value = integer | string
@@ -373,6 +377,8 @@ ninep.DATABASE = {
   [2] = { kind = ninep.LOCK_EXCLUSIVE, start = PENDING + 1, length = 1 },
   [4] = { kind = ninep.LOCK_EXCLUSIVE, start = PENDING + 2, length = 510 },
 }
+
+ninep.LOG = 120
 
 --- The fields of each type, as string.pack has them, after the size, the type and the tag. A qid is "BI4I8". Twalk and
 --- Rwalk have lists, which [`ninep.walk`], [`ninep.walked`] and [`ninep.decode`] make apart.

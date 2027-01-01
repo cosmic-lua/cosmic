@@ -422,13 +422,13 @@ local function only(found: {rules.Finding}, rule: string): {rules.Finding}
   return out
 end
 
---- An effect fails with false and a value with nil: execve is declared
+--- An effect fails with false and a value with nil: unlink is declared
 --- `boolean` in core/syscalls.h, entropy `string|nil`.
 local function test_a_failure_in_the_other_shape_is_found(tmp: string)
   local found = findings(tmp, header .. [[
 #include "syscalls.h"
 #include "fail.h"
-COSMIC_SYSCALL(execve, 3) {
+COSMIC_SYSCALL(unlink, 1) {
   return cosmic_fail(L, ENOENT);
 }
 
@@ -467,7 +467,7 @@ local function test_a_failure_through_a_helper_is_found(tmp: string)
 static int bad (lua_State *L, int e) { return cosmic_fail(L, e); }
 static int worse (lua_State *L, int e) { return bad(L, e); }
 
-COSMIC_SYSCALL(execve, 3) {
+COSMIC_SYSCALL(unlink, 1) {
   if (lua_gettop(L) == 0) return bad(L, EINVAL);
   return worse(L, ENOENT);
 }
@@ -486,7 +486,7 @@ local function test_a_failure_in_its_own_shape_is_not(tmp: string)
 #include "fail.h"
 static int good (lua_State *L, int e) { return cosmic_fail_effect(L, e); }
 
-COSMIC_SYSCALL(execve, 3) {
+COSMIC_SYSCALL(unlink, 1) {
   if (lua_gettop(L) == 0) return good(L, EINVAL);
   return cosmic_fail_effect(L, ENOENT);
 }

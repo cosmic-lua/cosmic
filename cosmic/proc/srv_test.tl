@@ -125,7 +125,7 @@ local function test_the_mounts_of_an_environment()
     "", "", "", "", "first", "", "",
     "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served", "/", "c",
     "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served", "/", "c",
-    "/s", "/s", Packed.pack({ "disk", Packed.pack({ "tcp", "127.0.0.1", "564", "7", "" }) }), "", "served", "/", "c",
+    "/s", "/s", Packed.pack({ "volume", Packed.pack({ "tcp", "127.0.0.1", "564", "7", "" }) }), "", "served", "/", "c",
     "/v", "/v", "/v.db", "3", "", "/", "",
     "/m", "/m", "/v.db", "", "", "/c", "c",
     "/d", "/d", "/home", "", "system", "/", "c" })

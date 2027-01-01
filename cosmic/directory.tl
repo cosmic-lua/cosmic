@@ -810,7 +810,7 @@ local function mounted_through_cache(directory: string, address: Net.Address | s
   end
   local cache = cache_tree.new(far)
   local listener = socket.listener
-  local files = disk_files.new(cache, served_files.of_disk(listener.address, sys.getpid()), true)
+  local files = disk_files.new(cache, served_files.of_disk(listener.address, sys.getpid(), ""), true, "")
   local done, mount_why, errno = volume_calls.mount(files, directory, true)
   if not done then
     socket:close()
