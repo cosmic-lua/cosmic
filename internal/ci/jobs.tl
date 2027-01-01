@@ -43,8 +43,8 @@ local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target
 --- Returns one job of the platform matrix as JSON. `leg` is the host (its caches, its verdicts, COSMIC_WORKER).
 --- `part` selects what the job runs: `all`, `suite` (the native suite), `check` (the format check), or `product`
 --- (assemble, the regressions, a pull request's `changed-core`, and on macOS the attestation and the product).
---- `shard` (`I/N`) is the share of the native suite
---- to run, or "" for all of it. The job is named for its leg, its part, or both on macOS.
+--- `shard` (`I/N`) is the share of the native suite to run, or "" for all of it. The job is named for its leg, its part,
+--- or both on macOS.
 local function part_of(leg: Leg, part: string, shard: string): string
   local name = if part == "all" or part == "suite" then leg.name
     elseif leg.name == MACOS.name then leg.name .. "-" .. part

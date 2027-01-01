@@ -173,7 +173,7 @@ end
 
 --- `env`, the portable suite's, with `portable` among the requirements its
 --- leg promises (COSMIC_TEST_PROMISES), where it promises any
---- ([`promise`]): that suite runs a portable artifact on every leg, so the
+--- ([`promise`]): that suite runs a portable artifact on every Linux leg, so the
 --- leg's run fails a module that requires one and finds it n/a, rather
 --- than count it so. No leg promises it in internal/ci/capabilities.json, which
 --- every suite of the leg is given: the tree's tool, which the native
@@ -327,7 +327,7 @@ end
 --- content-addressed (internal/build/caches.tl), so sharing it changes no verdict. It does change what the portable suite's
 --- start meets: the native tool's launcher has extracted the same cores there first, so the portable artifact verifies
 --- an entry and the portable phase's read-only run reads it; a cold extraction is the launcher fixtures'
---- (phase_fixtures).
+--- (phase_fixtures), and the portable phase's where it skips its suite (COSMIC_CI_PORTABLE_SUITE).
 function Orchestration.suite_cores(work: string): string
   return work .. "/suite-cores"
 end

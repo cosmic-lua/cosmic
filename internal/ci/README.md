@@ -429,8 +429,8 @@ leg-teardown reads the job's status from an input (`job.status`).
 ### what runs where
 
 A train gates what lands. A push to main fills the caches that later
-runs restore. The daily run and a manual run of main test all four legs
-whole, including macOS, for the prerelease. A push to any other branch
+runs restore. The daily run and a manual run of main test all four legs,
+including macOS, for the prerelease. A push to any other branch
 runs nothing.
 
 - **a push to a branch** that is not a train runs no CI. A train tests
@@ -498,7 +498,7 @@ runs nothing.
     request leaves out.
   - Both phases of the checked job.
 
-  Some checks run only on a whole leg, on the daily run or a manual run,
+  Some checks run only on the daily run or a manual run,
   and hold up the prerelease: the portable suite, the comparison of the
   products, and the regressions on linux-aarch64 and alpine-x86_64. The
   assemble step for linux-aarch64 and alpine-x86_64 runs first on main's
@@ -593,14 +593,13 @@ runs nothing.
   did not is assemble for `linux-aarch64` and `alpine-x86_64`. It
   publishes nothing.
 - **the daily scheduled run** and **a manual run** of main (or a manual
-  run with `macos`) run all four legs whole (the native suite,
-  credential proofs, assemble, regressions, portable suite, attestation
-  and product) and both phases of the `checked` job whole. macOS's leg
-  skips the portable suite (`COSMIC_CI_PORTABLE_SUITE=skip`), which runs
-  the native suite's tests again on the product, and runs the rest as two
-  parallel jobs. A prerelease waits longest for macOS: the leg took 53 minutes
-  as one job with that suite, and the Linux legs 13 to 19. Only the job
-  with the native suite saves the leg's verdicts and compiles. The gate
+  run with `macos`) run all four legs (the native suite, credential
+  proofs, assemble, regressions, attestation and product) and both phases
+  of the `checked` job whole. The Linux legs also run the portable suite:
+  the native suite's tests again, on the product. A prerelease waits
+  longest for macOS, so that leg skips the portable suite
+  (`COSMIC_CI_PORTABLE_SUITE=skip`) and runs as two parallel jobs. Only
+  the job with the native suite saves its verdicts and compiles. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes. A prerelease is tested on all four legs and
   is some hours behind main (`prerelease-next`).

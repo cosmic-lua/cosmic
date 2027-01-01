@@ -2228,7 +2228,7 @@ local function test_a_train_runs_each_part_in_a_job()
     local ran = table.concat(phases_run(steps, leg, "workflow_dispatch", "refs/heads/main", named), " "):gsub(" format", "")
     assert(ran == whole_want[assert(leg["part"])], name .. " runs " .. ran)
     assert(evaluate(portable_suite, leg, "workflow_dispatch", "refs/heads/main") ==
-      (if leg["leg"] == "macos-aarch64" then "skip" else "run" end), name .. "'s portable suite")
+        (if leg["leg"] == "macos-aarch64" then "skip" else "run" end), name .. "'s portable suite")
   end
   local suite = step_named(steps, "run release Cosmic's native suite")
   assert(suite["if"] == SUITE_PART,
