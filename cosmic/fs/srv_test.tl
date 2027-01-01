@@ -12,6 +12,7 @@ local Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
 local ninep_client = require("internal.cosmic.ninep_client")
 local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -32,6 +33,34 @@ local function served(tmp: string, does: function(far: string, address: Net.Addr
     for _, cache in ipairs({ false, true }) do
       local mounted <close> = assert(Directory.mount(tmp .. "/far", server.address, { disk = true, cache = cache }))
       does(tmp .. "/far" .. tmp, server.address)
+      mounted:close()
+    end
+    server:close()
+  end)
+end
+
+--- While the server of the current directory is away, no program starts, as it would begin in another directory. Once the server is
+--- back, this program is still in it.
+local function test_no_program_begins_elsewhere(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/its"))
+  local before = assert(sys.getcwd())
+  Poll.run(function()
+    local server = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0)))
+    local address = server.address
+    for _, cache in ipairs({ false, true }) do
+      local mounted <close> = assert(Directory.mount(tmp .. "/far", address, { disk = true, cache = cache }))
+      assert(sys.chdir(tmp .. "/far" .. tmp .. "/its"))
+      server:close()
+      -- A cache finds out a little later.
+      while sys.getcwd() ~= nil do assert(Clock.sleep(Clock.ms(1))) end
+      local started, why = Child.start({ "/nonexistent/program" }, { timeout_ns = Clock.seconds(5) })
+      assert(started == nil and why.message:find("cwd: ", 1, true) ~= nil, tostring(why))
+      assert(Proc.exec({ "/nonexistent/program" }).message:find("cwd: ", 1, true) ~= nil)
+      server = assert(FsSrv.listen(address))
+      assert(assert(sys.getcwd()):find("/far/.*/its$") ~= nil)
+      assert(Fs.write("new", "here\n"))
+      assert(Fs.read(tmp .. "/its/new") == "here\n")
+      assert(sys.chdir(before))
       mounted:close()
     end
     server:close()

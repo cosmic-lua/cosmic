@@ -1378,9 +1378,18 @@ local function calls_chdir(path: string): (true) | (false, string, integer)
   if node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
   local mount = at.mount
   if mount == nil then return false, refused(sys.ENOENT) end
-  local id, open_why, open_errno = at.files:open(node, { reads = false, writes = false, appends = false, empties = false })
+  local files = at.files
+  if files.begin_in ~= nil and files.takes_locks then
+    -- It is asked for again by its path once its connection was lost, as the one that a program starts in.
+    local id = files:begin_in(at.path)
+    enter({ mount = mount, files = files, id = id })
+    -- This opens it, so that it stays the current one if it gets another name.
+    local _, _, _ = path_now(files, id)
+    return true
+  end
+  local id, open_why, open_errno = files:open(node, { reads = false, writes = false, appends = false, empties = false })
   if id == nil then return false, open_why, open_errno end
-  enter({ mount = mount, files = at.files, id = id })
+  enter({ mount = mount, files = files, id = id })
   return true
 end
 
@@ -2318,7 +2327,9 @@ local function handed(cwd?: string): Mounts.Handed
       if at.mount ~= nil then directory, lasting = at.whole, true end
     end
   elseif inside ~= nil then
-    local current, _, _ = here()
+    local current, why, errno = here()
+    -- The program must not begin in the system's directory instead, which its person did not choose.
+    if current == nil and errno ~= sys.ENOENT then return { text = "", refused = why } end
     directory = current
     local at, _, _ = place(".", "follow")
     lasting = at ~= nil and at.files ~= nil and lasts(at.files!)
@@ -2329,7 +2340,7 @@ local function handed(cwd?: string): Mounts.Handed
   end
   -- The directory is the volume's, and the system has another beneath its name, or none. A program that knows of no volume
   -- finds itself in one where nothing can be made, rather than in one that it was not to touch.
-  if directory ~= nil and system == nil and (cwd ~= nil or inside ~= nil) then
+  if system == nil and (cwd ~= nil or inside ~= nil) then
     local empty, _, _ = real.stat("/dev/fd/.")
     system = if empty ~= nil then "/dev/fd" else "/" end
   end
