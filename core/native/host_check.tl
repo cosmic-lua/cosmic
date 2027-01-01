@@ -32,6 +32,16 @@ local DISK_KEY <const>, KEYS_KEY <const>, KEY <const> = ("k"):rep(32), ("f"):rep
 --- Why a host does not go on from an image that its key does not open.
 local UNOPENED <const> = "the image is of another key, or not whole"
 
+--- A program that does something else while it connects.
+local ASKS <const> = [[local Clock, Net, Poll = require("cosmic.clock"), require("cosmic.net"), require("cosmic.poll")
+Poll.run(function()
+  local dials = Poll.spawn(function() assert(assert(Net.dial("slow.example", 7)):close()) end)
+  assert(Clock.sleep(Clock.ms(200)))
+  print("goes on")
+  assert(dials:join())
+  print("connected")
+end)]]
+
 local EVENT <const> = Shape.record_of("cosmic.machine.Event")
 
 --- One run of the program, while it lasts.
@@ -231,6 +241,14 @@ local function main(words: {string}): integer
     local spare = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local forwarded = tostring(spare.address.port)
     assert(spare:close())
+    -- A listener with no room, so that a connection to it waits until this accepts one.
+    local full <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { backlog = 1 }))
+    local waiting: mut {Net.Conn} = {}
+    while true do
+      local one = Net.dial("127.0.0.1", full.address.port!, { timeout_ns = Clock.ms(200) })
+      if one == nil then break end
+      waiting[#waiting + 1] = one
+    end
     local echoes = "=127.0.0.1:" .. tostring(echo.address.port)
     local secure = "https://localhost:" .. tostring(address.port) .. "/over"
     local cases: {Case} = {
@@ -238,6 +256,14 @@ local function main(words: {string}): integer
       { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" }, { name = "waits held" },
       { name = "held", options = { "--url", "tcp:echo.example:7" .. echoes, "--url", "tcp:ECHO.example:7" .. echoes } },
       { name = "linked", prints = "a link leads there, none ENOENT, in no folder ENOENT\n", options = { "--url", "unix:/run/far/my build.sock" .. echoes } },
+      { name = "goes on while the app asks", tool = true, words = { "-e", ASKS }, prints = "goes on\nconnected\n", options = { "--url", "tcp:slow.example:7=127.0.0.1:" .. tostring(full.address.port) },
+        beside = function(run: Running)
+          until_said(run, "goes on")
+          -- The dials that fill the listener, and then that of the program.
+          for _ = 1, #waiting + 1 do
+            assert(assert(full:accept()):close())
+          end
+        end },
       { name = "watches", beside = function(run: Running)
         assert(Fs.mkdirs(run.root .. "/shared"))
         assert(Fs.write(run.root .. "/shared/shared.db", ""))

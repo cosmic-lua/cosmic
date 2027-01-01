@@ -138,6 +138,32 @@ Everyone who can connect, by the policy of the tailnet, then uses your
 Claude account, and can let Claude Code run programs on your computer
 with your rights.
 
+To have conversations with `cosmic agent` of this computer from another
+one, with the keys that are here, offer these:
+
+```text
+cosmic agent serve agent --port 5641
+```
+
+On the other computer, start one that works in a folder of this
+computer:
+
+```text
+mount tcp://mack:5641 /n/mack
+cd /n/mack
+{ read _ id; echo model opus >&0; echo tools machine >&0; echo dir /home/ann/src >&0; } <> clone
+echo 'What is in this folder?' > $id/cons
+cat $id/cons
+```
+
+Each conversation is a session of this computer, which
+`cosmic agent show` prints and `cosmic agent chat --session` continues.
+Sessions that the command line started are not in `/n/mack`. The tools have the
+sandbox of `cosmic agent ask`, and the command takes its options, such as
+`--commands`. Each caller chooses the folder. While
+`cosmic agent serve` runs too, `model claude/opus` has Claude Code
+answer. The sandbox does not hold that one. MCP servers and GitHub are not there.
+
 A computer without cosmic or a tailnet can offer its Claude Code over ssh:
 see [claude.md](claude.md).
 

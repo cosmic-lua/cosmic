@@ -24,6 +24,9 @@
 --- - `ping <address|name>` prints the round trip and the path it took
 ---   (`--kind disco|ICMP|TSMP|peerapi`).
 ---
+--- To join or leave a tailnet with this node, or to offer a service there, write `up`, `down`, `logout` or `serve` to
+--- `/net/tailnet/ctl` in a `cosmic machine` ([`cosmic.tailscale.srv`]).
+---
 --- Taildrop (`file`):
 ---
 --- - `file targets` lists the nodes that a file can go to.
@@ -235,7 +238,6 @@ local port: Flags.Option = { value = "port", about = "the machine's port on the 
 
 local command: Flags.Command = {
   about = "control Tailscale or run a tailnet proxy",
-  usage = "<browse|cert|connect|down|exec|file|forward|logout|machine|ping|proxy|run|serve|status|up|whois> ...",
   examples = {
     { line = "status", about = "show this node and its peers" },
     { line = "whois 100.101.102.103", about = "show the node for an address" },
@@ -282,7 +284,6 @@ local command: Flags.Command = {
     },
     file = {
       about = "send and get files with Taildrop",
-      usage = "<get|list|send|targets> ...",
       subcommands = {
         targets = {
           about = "list the nodes that can receive a file",
