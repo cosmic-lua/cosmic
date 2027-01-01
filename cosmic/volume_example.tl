@@ -31,6 +31,14 @@ function Example.memory()
   assert(table.concat(assert(Fs.list("/scratch")), " ") == "draft")
 end
 
+--- Many files written with few transactions.
+function Example.write_files()
+  local home <close> = assert(Volume.memory())
+  assert(home:mount("/home"))
+  assert(Volume.write_files("/home", { ["notes/today.txt"] = "hello", ["plan.txt"] = "" }))
+  assert(Fs.read("/home/notes/today.txt") == "hello")
+end
+
 --- Taking a snapshot before a change, listing the changes, and restoring the snapshot.
 function Example.snapshot()
   local home <close> = assert(Volume.memory())

@@ -427,7 +427,7 @@ next page. A program that waits has nothing on the stack of wasm, since
 its Lua coroutine has yielded, so its linear memory is all of it. The
 host adds what it holds for the programs: descriptors, pipes, locks,
 connections within the page, and files in memory. A program that comes
-to no wait within 500 ms after the others is ended: one that computes,
+to no wait within 2 s after the others is ended: one that computes,
 or waits in another coroutine or under a call of C. A connection that
 leaves the page is reset. An image is used once, only by the same cosmic
 in a page that grants the same, and is gone as soon as a file of a
