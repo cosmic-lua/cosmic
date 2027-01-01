@@ -27,15 +27,6 @@ local record Holder
   mut lock: integer
 end
 
---- What a file was at one moment, for a watch to compare.
-local record Mark
-  --- Its path; "" once it has none.
-  name: string
-  --- What stands for its bytes and its mode, or for the names in a directory and the files there. Each change makes
-  --- another of it.
-  state: string
-end
-
 local interface Files
   --- What the names of the files that stand for locks begin with, beside the database; nil for one in memory, which
   --- nobody but this process has.
@@ -53,24 +44,27 @@ local interface Files
   --- Whether these only stand for a directory that leads to a volume.
   mut placeholder: boolean
   --- Where the program that serves these files is asked, for another process that is to have them; nil for a volume's.
-  served: string?
+  mut served: string?
   --- Whether functions of this process answer for these files.
   here: boolean
-  --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
-  database_locks: mut {integer: mut {integer: integer}}
+  --- Whether a file here can be locked, and can be a database: one of a volume or of a served disk.
+  takes_locks: boolean
 
-  --- Called after each change of files that nobody but this process has. [`./internal/cosmic/volume_calls.tl`] sets it, for
-  --- those who watch.
-  mut told?: function()
+  --- Each is called after a change of files that nobody but this process has, for those who watch.
+  told: mut {function()}
+  --- Makes a connection that tells of each change; nil for files that no other program serves as a disk.
+  listen?: function(Files): (FileTree.News) | (nil, string, integer)
 
   --- The mark of each file in `ids`, all of one moment, and of what a directory holds where it is true there. One that
   --- cannot be watched is refused.
-  marks: function(Files, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
+  marks: function(Files, ids: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
   --- What is at `path`, or nil and ENOENT. After ENOENT, a last value says if the directory that `path` would be in is
   --- there; nil where that is not known.
   find: function(Files, path: string): (Node) | (nil, string, integer, boolean?)
   --- The open file `id`, which may have lost its name; ENOENT where it is gone for good.
   held: function(Files, id: integer): (Node) | (nil, string, integer)
+  --- The path that the open file `id` has now, where `held` gives the one that it was opened by; nil where it does not.
+  where?: function(Files, id: integer): (string) | (nil, string, integer)
   stat: function(Files, node: Node): sys.Stat
   --- The names in the directory `path` and what each is.
   list: function(Files, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
@@ -80,9 +74,10 @@ local interface Files
   make_temporary: function(Files, path: string, mode: integer): (Node) | (nil, string, integer)
   --- The number that `node` has while it is open, for each call that takes an `id`.
   open: function(Files, node: Node, how: FileTree.How): (integer) | (nil, string, integer)
-  --- Opens what is at `path`, a file or a directory, as `open` does what `find` found: with no question before it. Nil
-  --- where a path can have links, which must be followed first.
-  open_path?: function(Files, path: string, how: FileTree.How): (integer, boolean) | (nil, string, integer)
+  --- Opens what is at `path`, a file or a directory, as `open` does what `find` found: with no question before it. Where
+  --- nothing is there, makes a file with the permission bits `makes`, if that is given and a program can make files here.
+  --- ELOOP where a link is on the way or at `path`, which must be followed first. Nil where `find` is as fast.
+  open_path?: function(Files, path: string, how: FileTree.How, makes?: integer): (integer, boolean) | (nil, string, integer)
   --- Has the directory at `path` open as the one that this program starts in, where to ask what is there would be a wait:
   --- the program is not ready for one yet.
   begin_in?: function(Files, path: string): integer
@@ -95,25 +90,30 @@ local interface Files
   remove_tree: function(Files, path: string): (true) | (false, string, integer)
   --- Moves `from` to `to`, in place of what is there unless `new`.
   rename: function(Files, from: string, to: string, new: boolean): (true) | (false, string, integer)
-  --- Sets what is given of the file `id`: its permission bits, and its time of change in nanoseconds.
-  set: function(Files, id: integer, mode: integer?, modified: integer?): (true) | (false, string, integer)
+  --- Sets what is given of the file `id`: its permission bits, and its time of change in nanoseconds. `path` is that of a
+  --- [`Node`] which was found and not opened.
+  set: function(Files, id: integer, mode: integer?, modified: integer?, path?: string): (true) | (false, string, integer)
   --- At most `count` bytes of the file `id` from `at` on; "" at its end.
   read: function(Files, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
-  --- Copies the file `id`, a program, to the descriptor `to` of the system.
-  copy: function(Files, id: integer, to: integer): (true) | (nil, string, integer)
+  --- Copies the file `node`, a program, to the descriptor `to` of the system.
+  copy: function(Files, node: Node, to: integer): (true) | (nil, string, integer)
   --- Writes `data` at `at`, or at the end where that is nil, and returns where it ends.
   write: function(Files, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
   --- Makes the file `id` `size` bytes long, with zeros where it grows.
   resize: function(Files, id: integer, size: integer): (true) | (false, string, integer)
-  --- Whether `owner` gets the lock `how` of the file `id`, where nobody but this process has it.
-  lock: function(Files, id: integer, owner: Holder, how: string): boolean
+  --- The number in [`Node`] of the open file `id`.
+  number_of: function(Files, id: integer): integer
+  --- Whether `owner` gets the lock `how` of the open file `id`. This and the next two are for files with no `locks`.
+  lock: function(Files, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
   --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id`, or goes down to it.
-  lock_database: function(Files, id: integer, fd: integer, level: integer): boolean
+  lock_database: function(Files, id: integer, fd: integer, level: integer): (boolean) | (nil, string, integer)
+  --- Whether some descriptor has SQLite's lock RESERVED or above on the database `id`.
+  reserved: function(Files, id: integer): (boolean) | (nil, string, integer)
 end
 
 local record MountedFiles
   type Node = Node
-  type Mark = Mark
+  type Mark = FileTree.Mark
   type Holder = Holder
   type Opening = FileTree.How
   type Files = Files

@@ -9,6 +9,7 @@ local Failure = require("cosmic.failure")
 local Measured = require("internal.cosmic.measured")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
+local Socket = require("internal.cosmic.socket")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
@@ -128,6 +129,9 @@ local GOING <const> = -1
 --- Errnos that Linux, macOS and WASI's libc agree on, or that [`cosmic.sys`] does not name.
 local EIO <const> = 5
 local EBUSY <const> = 16
+
+--- The maximum number of bytes in the target of a link.
+local LONGEST <const> = 4095
 local EFBIG <const> = 27
 local EROFS <const> = 30
 
@@ -222,7 +226,8 @@ local class VolumeFiles is MountedFiles.Files
   mut locked: boolean
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
-  --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
+  --- SQLite's lock levels of each database that is a file here, by descriptor, or by a number below 0 of who
+  --- has it open in another program ([`./internal/cosmic/volume_tree.tl`]), where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
   --- Whether the change that is made found files with no name for [`sweep`].
   mut unswept: boolean
@@ -243,13 +248,19 @@ local class VolumeFiles is MountedFiles.Files
       return nil, Failure.new(said)
     end)
     if done then
-      local told = self.told
-      if told ~= nil then told() end
+      self:tell()
       if self.unswept then self:sweep() end
       return true
     end
     if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
     return false, broken(why)
+  end
+
+  --- Has those who watch know of a change.
+  function tell(self)
+    for _, told in ipairs(self.told) do
+      told()
+    end
   end
 
   function marks(self, ids: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
@@ -358,6 +369,8 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Makes `path` a new, empty `kind`; EEXIST where something is there.
   function make(self, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
+    -- As Linux has it. 9P has no place for one of 64 KiB.
+    if target ~= nil and #target > LONGEST then return nil, refused(Socket.ENAMETOOLONG) end
     local made: Node? = nil
     local done, said, code = self:change(function(db: Files): (string, integer) | (nil)
       local there, find_why, find_errno = self:find(path)
@@ -624,7 +637,7 @@ local class VolumeFiles is MountedFiles.Files
   end
 
   --- Sets what is given of the file `id`: its permission bits, and its time of change in nanoseconds.
-  function set(self, id: integer, mode: integer?, modified: integer?): (true) | (false, string, integer)
+  function set(self, id: integer, mode: integer?, modified: integer?, _?: string): (true) | (false, string, integer)
     return self:change(function(db: Files): (string, integer) | (nil)
       local values: {Sqlite.Param} = { id, mode or Sqlite.NULL, modified or Sqlite.NULL, now() }
       local done, why = db:run(
@@ -675,8 +688,9 @@ local class VolumeFiles is MountedFiles.Files
     return table.concat(parts)
   end
 
-  --- Writes all of the file `id` to the empty file `fd` of the system.
-  function copy(self, id: integer, fd: integer): (true) | (nil, string, integer)
+  --- Writes all of the file `node` to the empty file `fd` of the system.
+  function copy(self, node: Node, fd: integer): (true) | (nil, string, integer)
+    local id = node.id
     local base = id << PIECE_BITS
     -- One statement, so what it reads is of one moment. A zero as the last byte comes first, as SQLite runs the parts of a
     -- UNION ALL in order, and gives the file its size: the pieces go over it, and one that is missing is a hole.
@@ -695,8 +709,8 @@ local class VolumeFiles is MountedFiles.Files
       local node, held_why, held_errno = self:held(id)
       if node == nil then return held_why, held_errno end
       local start = at or node.size
+      if start > (PIECE << PIECE_BITS) - #data then return refused(EFBIG) end
       ends = start + #data
-      if ends > (PIECE << PIECE_BITS) then return refused(EFBIG) end
       local base = id << PIECE_BITS
       local place = start
       while place < ends do
@@ -751,8 +765,11 @@ local class VolumeFiles is MountedFiles.Files
     end)
   end
 
-  --- Whether `owner` gets the lock `how` of the file `id` of a volume in memory.
-  function lock(self, id: integer, owner: Holder, how: string): boolean
+  function number_of(self, id: integer): integer
+    return id
+  end
+
+  function lock(self, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
     local holders = self.held_locks[id] or {}
     if how ~= "unlock" then
       for other, exclusive in pairs(holders) do
@@ -769,8 +786,7 @@ local class VolumeFiles is MountedFiles.Files
     return true
   end
 
-  --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id` of a volume in memory, or goes down to it.
-  function lock_database(self, id: integer, fd: integer, level: integer): boolean
+  function lock_database(self, id: integer, fd: integer, level: integer): (boolean) | (nil, string, integer)
     local levels = self.database_locks[id] or {}
     self.database_locks[id] = levels
     local highest = 0
@@ -793,6 +809,13 @@ local class VolumeFiles is MountedFiles.Files
     end
     if next(levels) == nil then self.database_locks[id] = nil end
     return true
+  end
+
+  function reserved(self, id: integer): (boolean) | (nil, string, integer)
+    for _, level in pairs(self.database_locks[id] or {}) do
+      if level >= RESERVED then return true end
+    end
+    return false
   end
 
   --- Counts a descriptor of the file `id` more, or less where `by` is -1. The last of a file with no name deletes it.
@@ -829,7 +852,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

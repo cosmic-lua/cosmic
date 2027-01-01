@@ -40,6 +40,12 @@ local record ninep
   Rlerror: integer
   Tlopen: integer
   Rlopen: integer
+  Tlcreate: integer
+  Rlcreate: integer
+  Tsymlink: integer
+  Rsymlink: integer
+  Treadlink: integer
+  Rreadlink: integer
   Tgetattr: integer
   Rgetattr: integer
   Tsetattr: integer
@@ -48,12 +54,22 @@ local record ninep
   Rreaddir: integer
   Tfsync: integer
   Rfsync: integer
+  Tlock: integer
+  Rlock: integer
+  Tgetlock: integer
+  Rgetlock: integer
   Tmkdir: integer
   Rmkdir: integer
   Trenameat: integer
   Rrenameat: integer
   Tunlinkat: integer
   Runlinkat: integer
+  Trenamenew: integer
+  Rrenamenew: integer
+  Tnews: integer
+  Rnews: integer
+  Tmarks: integer
+  Rmarks: integer
   Tversion: integer
   Rversion: integer
   Tattach: integer
@@ -81,6 +97,7 @@ local record ninep
   Rwstat: integer
   WALKS: integer
   QTDIR: integer
+  QTSYMLINK: integer
   QTAPPEND: integer
   OTRUNC: integer
   ORCLOSE: integer
@@ -91,14 +108,42 @@ local record ninep
   O_TRUNC: integer
   O_APPEND: integer
   O_DIRECTORY: integer
+  O_EXCL: integer
+  S_IFMT: integer
   S_IFDIR: integer
   S_IFREG: integer
+  S_IFLNK: integer
   DT_DIR: integer
   DT_REG: integer
+  DT_LNK: integer
+  SET_MODE: integer
+  SET_UID: integer
+  SET_GID: integer
   SET_SIZE: integer
+  SET_MTIME: integer
+  SET_MTIME_GIVEN: integer
+  REMOVE_DIR: integer
+  REMOVE_TREE: integer
   GETATTR_BASIC: integer
   STEADY: integer
   BEGINNING: integer
+  LOCK_SHARED: integer
+  LOCK_EXCLUSIVE: integer
+  LOCK_NONE: integer
+  LOCK_DONE: integer
+  LOCK_BLOCKED: integer
+
+  --- Bytes of a file, and what a lock of them is: LOCK_SHARED, LOCK_EXCLUSIVE or LOCK_NONE. All of the file is from 0 on
+  --- with the length 0.
+  record Range
+    kind: integer
+    start: integer
+    length: integer
+  end
+
+  --- What SQLite locks in a database for each of its lock levels. To go to a level is one Tlock of its range, also down from a
+  --- higher one. There is none for PENDING (3), which SQLite never asks for.
+  DATABASE: {integer: Range}
 
   --- One value of a message.
   type Value = integer | string
@@ -179,6 +224,13 @@ ninep.HEAD = 24
 ninep.Rlerror = 7
 ninep.Tlopen = 12
 ninep.Rlopen = 13
+--- Opens a file that it makes. The fid of the directory then stands for the file.
+ninep.Tlcreate = 14
+ninep.Rlcreate = 15
+ninep.Tsymlink = 16
+ninep.Rsymlink = 17
+ninep.Treadlink = 22
+ninep.Rreadlink = 23
 ninep.Tgetattr = 24
 ninep.Rgetattr = 25
 ninep.Tsetattr = 26
@@ -187,12 +239,26 @@ ninep.Treaddir = 40
 ninep.Rreaddir = 41
 ninep.Tfsync = 50
 ninep.Rfsync = 51
+ninep.Tlock = 52
+ninep.Rlock = 53
+ninep.Tgetlock = 54
+ninep.Rgetlock = 55
 ninep.Tmkdir = 72
 ninep.Rmkdir = 73
 ninep.Trenameat = 74
 ninep.Rrenameat = 75
 ninep.Tunlinkat = 76
 ninep.Runlinkat = 77
+--- These three are cosmic's own, for a tree that is a disk: a Trenameat that takes the place of
+--- nothing, a wait for a change of the disk since the last Rnews on the same fid, which the first one does not wait for, and the
+--- [`FileTree.Mark`] of each file that is asked for, by a fid of the whole disk. ENAMETOOLONG says to ask for fewer at once. A Tmarks has "<i8B" for each file, its number and 1 for all that a directory
+--- holds, and an Rmarks "<s4s4", its name and its state.
+ninep.Trenamenew = 78
+ninep.Rrenamenew = 79
+ninep.Tnews = 80
+ninep.Rnews = 81
+ninep.Tmarks = 82
+ninep.Rmarks = 83
 ninep.Tversion = 100
 ninep.Rversion = 101
 ninep.Tattach = 104
@@ -224,6 +290,7 @@ ninep.Rwstat = 127
 ninep.WALKS = 16
 --- The kind of a directory's qid.
 ninep.QTDIR = 0x80
+ninep.QTSYMLINK = 0x02
 --- The bit in the kind of a qid, and in the mode of a [`ninep.Stat`], of a file whose writes all go to its end.
 ninep.QTAPPEND = 0x40
 ninep.DMAPPEND = 0x40000000
@@ -238,14 +305,28 @@ ninep.O_RDWR = 0x2
 ninep.O_TRUNC = 0x200
 ninep.O_APPEND = 0x400
 ninep.O_DIRECTORY = 0x10000
+ninep.O_EXCL = 0x80
 --- The kinds of a file in a mode, and in an entry of a directory.
+ninep.S_IFMT = 0xf000
 ninep.S_IFDIR = 0x4000
 ninep.S_IFREG = 0x8000
+ninep.S_IFLNK = 0xa000
 ninep.DT_DIR = 4
 ninep.DT_REG = 8
+ninep.DT_LNK = 10
 --- What a Tsetattr sets, and what a Tgetattr asks for.
+ninep.SET_MODE = 0x1
+ninep.SET_UID = 0x2
+ninep.SET_GID = 0x4
 ninep.SET_SIZE = 0x8
+ninep.SET_MTIME = 0x20
+--- Without this one, the time is that of the change.
+ninep.SET_MTIME_GIVEN = 0x100
 ninep.GETATTR_BASIC = 0x7ff
+--- What a Tunlinkat takes away: an empty directory, or whatever is there with all in it. Without either, a file or a link.
+--- The second is a word of cosmic's own.
+ninep.REMOVE_DIR = 0x200
+ninep.REMOVE_TREE = 0x40000000
 --- What a server of the version [`ninep.WORDED`] has as the field `gen` of an Rgetattr for a file that, once it is open,
 --- changes only by who has it open. GETATTR_BASIC does not hold `gen`, so that another client passes it over.
 ninep.STEADY = 1
@@ -254,15 +335,39 @@ ninep.STEADY = 1
 --- the open, before it knows if the file is steady.
 ninep.BEGINNING = -1
 
+--- The kinds of a lock, and two of the answers to a Tlock.
+ninep.LOCK_SHARED = 0
+ninep.LOCK_EXCLUSIVE = 1
+ninep.LOCK_NONE = 2
+ninep.LOCK_DONE = 0
+ninep.LOCK_BLOCKED = 1
+
+--- The first of the bytes that SQLite locks. The next one is for RESERVED, and 510 more are for who reads.
+local PENDING <const> = 0x40000000
+ninep.DATABASE = {
+  [0] = { kind = ninep.LOCK_NONE, start = PENDING, length = 512 },
+  [1] = { kind = ninep.LOCK_SHARED, start = PENDING + 2, length = 510 },
+  [2] = { kind = ninep.LOCK_EXCLUSIVE, start = PENDING + 1, length = 1 },
+  [4] = { kind = ninep.LOCK_EXCLUSIVE, start = PENDING + 2, length = 510 },
+}
+
 --- The fields of each type, as string.pack has them, after the size, the type and the tag. A qid is "BI4I8". Twalk and
 --- Rwalk have lists, which [`ninep.walk`], [`ninep.walked`] and [`ninep.decode`] make apart.
 local FORMATS <const>: {integer: string} = {
   [7] = "<I4",
   [12] = "<I4I4", [13] = "<BI4I8I4",
+  [14] = "<I4s2I4I4I4", [15] = "<BI4I8I4",
+  [16] = "<I4s2s2I4", [17] = "<BI4I8",
+  [22] = "<I4", [23] = "<s2",
   [24] = "<I4I8", [25] = "<I8BI4I8I4I4I4I8I8I8I8I8I8I8I8I8I8I8I8I8I8I8",
   [26] = "<I4I4I4I4I4I8I8I8I8I8", [27] = "<",
   [40] = "<I4I8I4", [41] = "<s4",
   [50] = "<I4", [51] = "<",
+  [52] = "<I4BI4I8I8I4s2", [53] = "<B",
+  [54] = "<I4BI8I8I4s2", [55] = "<BI8I8I4s2",
+  [78] = "<I4s2I4s2", [79] = "<",
+  [80] = "<I4", [81] = "<",
+  [82] = "<I4s4", [83] = "<s4",
   [72] = "<I4s2I4I4", [73] = "<BI4I8",
   [74] = "<I4s2I4s2", [75] = "<",
   [76] = "<I4s2I4", [77] = "<",

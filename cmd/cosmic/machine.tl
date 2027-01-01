@@ -253,7 +253,11 @@ local class Offered
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
       local offers = if sockets ~= nil then Offers.new(Offers.daemon(Tailscale.connect), sockets) else nil end
       self.offers = offers
-      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect), offers))
+      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect, function(server: string): (string | false) | (nil, Failure)
+        local keys = self.keys
+        if keys == nil then return false end
+        return keys:auth_key(server)
+      end), offers))
     end)
   end
 

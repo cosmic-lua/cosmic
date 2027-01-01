@@ -22,7 +22,10 @@
 local Clock = require("cosmic.clock")
 local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
+local Defer = require("cosmic.defer")
 local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local String = require("cosmic.string")
 local type Offers = require("cosmic.tailscale.offers")
 local Service = require("cosmic.service")
 local type Tailscale = require("cosmic.tailscale")
@@ -58,7 +61,10 @@ Connections are not files: a program dials a machine by its name, as any other.
     up             joins, and returns once the node runs, `login` has an address, or `state` is `NeedsMachineAuth`, when an
                    admin of the tailnet needs to approve the machine. It takes any of these words:
                      name=NAME        the name that the node asks for
-                     authkey=KEY      joins without a person
+                     authkey=KEY      joins without a person. Without this word, a node that needs to sign in uses the auth
+                                      key that factotum has for the server: `cat /mnt/factotum/README` tells how to add
+                                      it. If the server refuses that one, `status` says so, and `login` has an address.
+                                      `authkey=` with nothing after it uses no key
                      server=URL       another control server
                      serverkey=KEY    the public key of that server. tailscaled refuses it, because it asks the
                                       server itself
@@ -94,7 +100,7 @@ local record Files
   record Up
     --- The name that the node asks for.
     name?: string
-    --- A key that joins without a person.
+    --- A key that joins without a person. "" is for none, and nil for the one that is stored.
     authkey?: string
     --- The address of the control server.
     server?: string
@@ -153,6 +159,9 @@ local record Files
     --- Its first address.
     address: string
   end
+
+  --- Returns the auth key that is stored for the control server with that address, or false if there is none.
+  type Stored = function(server: string): (string | false) | (nil, Failure)
 
   --- What controls a node.
   interface Control is Types.Source
@@ -283,7 +292,10 @@ end
 local function up_of(words: string): (Files.Up) | (nil, Failure)
   local taken: mut {string: string} = {}
   for word in words:gmatch("%S+") do
-    local name, value = word:match("^(%l+)=(.+)$")
+    local name, value = word:match("^(%l+)=(.*)$")
+    if value == "" and name ~= "authkey" then
+      return nil, Failure.new("up needs a value in each word, such as name=desk")
+    end
     if name ~= "name" and name ~= "authkey" and name ~= "server" and name ~= "serverkey" then
       -- A word without "=" can be a key, which nobody else should read.
       return nil, Failure.new("up takes name=, authkey=, server= and serverkey=, not " .. (word:match("^([^=]*)=") or "a word without ="))
@@ -464,11 +476,47 @@ end
 --- The tailscaled of this computer. It is looked for at each call, as it can start and end while the files are there.
 local class Daemon is Files.Control
   connect: function(): (Tailscale.Client) | (nil, Failure)
+  stored: Files.Stored
+  --- How long the stored key may take to sign in.
+  wait_ns: integer
+  --- Why the last `up` could not use the stored auth key, or "".
+  mut unused: string
 
   function status(self): (Types.Status) | (nil, Failure)
     local ts, why = self.connect()
     if ts == nil then return nil, why end
-    return ts:status()
+    local now, unread = ts:status()
+    if now == nil then return nil, unread end
+    if now.backend_state == "Running" then self.unused = "" end
+    if self.unused == "" then return now end
+    return { ...now, health = { self.unused, table.unpack(now.health) } }
+  end
+
+  --- Has tailscaled sign in with `key`, or ask a person for "". It starts with `prefs`, if given.
+  function signs_in(self, key: string, prefs?: {string: Json.Value}): (true) | (nil, Failure)
+    local how: mut {string: Json.Value} = { AuthKey = key }
+    if prefs ~= nil then how["UpdatePrefs"] = prefs end
+    local done, undone = self:send("POST", "start", how)
+    if done == nil then return nil, undone end
+    return self:send("POST", "login-interactive")
+  end
+
+  --- Has tailscaled sign in with the auth key `key` at `server`, whatever server another program chooses meanwhile.
+  function joins(self, ts: Tailscale.Client, key: string, server: string, name?: string): (true) | (nil, Failure)
+    local reply, unsent = ts:request("GET", "/localapi/v0/prefs")
+    if reply == nil then return nil, unsent end
+    if reply.status ~= 200 then
+      return nil, Failure.new(("tailscaled refused (%d) to give its settings"):format(reply.status))
+    end
+    local now, unread = Json.decode_object(reply.body)
+    if now == nil then return nil, Failure.within(unread, "the settings of tailscaled") end
+    local all: mut {string: Json.Value} = {}
+    for setting, value in pairs(now) do
+      all[setting] = value
+    end
+    all["WantRunning"], all["ControlURL"] = true, server
+    if name ~= nil then all["Hostname"] = name end
+    return self:signs_in(key, all)
   end
 
   --- Sends one change.
@@ -510,11 +558,50 @@ local class Daemon is Files.Control
     if how.server ~= nil then wanted["ControlURL"], wanted["ControlURLSet"] = how.server, true end
     local done, unset = self:send("PATCH", "prefs", wanted)
     if done == nil then return nil, unset end
+    self.unused = ""
+    -- The stored key, until it turns out that it does not work.
+    local stored: string? = nil
+    -- Whether an error can still be about that key: tailscaled can have sent one before it started without the key.
+    local stray = false
+    local function asks_person(key: string, trouble: string): (true) | (nil, Failure)
+      -- A server could repeat the key, and each program can read the status.
+      self.unused = "the stored auth key is not used: " .. table.concat(String.split(trouble, key), "KEY")
+      stored, stray = nil, true
+      return self:signs_in("")
+    end
+    local limit: Poll.Task? = nil
+    local _ <close> = Defer.new(function()
+      local timer = limit
+      if timer ~= nil then timer:kill() end
+    end)
     if signs_in then
+      local server = server_of(how.server or prefs.control_url)
+      local kept: string | false = false
+      if how.authkey == nil then
+        local read, lost = self.stored(server)
+        if read == nil then
+          self.unused = "the stored auth key cannot be read: " .. lost.message
+        else
+          kept = read
+        end
+      end
       -- It asks another server only once it starts again.
-      done, unset = self:send("POST", "start", { AuthKey = how.authkey or "" })
-      if done == nil then return nil, unset end
-      done, unset = self:send("POST", "login-interactive")
+      if kept is string then
+        stored = kept
+        done, unset = self:joins(ts, kept, server, how.name)
+        -- It tells of no error if the server refuses a key by an HTTP status, as Headscale does.
+        limit = Poll.spawn(function()
+          local slept, _ = Clock.sleep(self.wait_ns)
+          if slept == nil then return end
+          local now = ts:status()
+          local waits = now == nil or (now.auth_url == nil and (now.backend_state == "NeedsLogin" or now.backend_state == "NoState"))
+          if waits and stored ~= nil then
+            local _, _ = asks_person(kept, "the server did not take it in time")
+          end
+        end)
+      else
+        done, unset = self:signs_in(how.authkey or "")
+      end
       if done == nil then return nil, unset end
     end
     while true do
@@ -529,7 +616,18 @@ local class Daemon is Files.Control
       local event, ended = events:next()
       if event == nil then return nil, ended end
       if event == false then return nil, Failure.new("tailscaled ended") end
-      if event.error ~= nil then return nil, Failure.new("tailscaled: " .. event.error) end
+      -- The server took the key. The state stays `NeedsLogin` until the server also tells of the tailnet.
+      if event.login_finished then stored = nil end
+      if event.error ~= nil then
+        if stored ~= nil then
+          done, unset = asks_person(stored!, event.error)
+          if done == nil then return nil, unset end
+        elseif stray then
+          stray = false
+        else
+          return nil, Failure.new("tailscaled: " .. event.error)
+        end
+      end
     end
   end
 
@@ -538,6 +636,7 @@ local class Daemon is Files.Control
   end
 
   function logout(self): (true) | (nil, Failure)
+    self.unused = ""
     return self:send("POST", "logout")
   end
 
@@ -580,9 +679,12 @@ local class Daemon is Files.Control
 end
 
 --- Returns the control of the tailscaled that `connect` finds, such as [`Tailscale.connect`]. The user of this program needs
---- to be its operator to change something, as for the command `tailscale`.
-function Files.daemon(connect: function(): (Tailscale.Client) | (nil, Failure)): Files.Control
-  local daemon: Daemon = { connect = connect }
+--- to be its operator to change something, as for the command `tailscale`. `up` takes an auth key from `stored`, if given.
+--- If that does not sign in within `wait_ns` (30 seconds if nil), a person signs in.
+function Files.daemon(connect: function(): (Tailscale.Client) | (nil, Failure), stored?: Files.Stored, wait_ns?: integer): Files.Control
+  local daemon: Daemon = { connect = connect, unused = "", wait_ns = wait_ns or Clock.seconds(30), stored = stored or function(_: string): false
+    return false
+  end }
   return daemon
 end
 

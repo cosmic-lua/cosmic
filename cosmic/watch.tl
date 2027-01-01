@@ -42,6 +42,7 @@ local Poll = require("cosmic.poll")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
+local watch_also = require("internal.cosmic.watch_also")
 
 local task_cancelled = assert(Waits.cancelled, "watch: cosmic.poll sets cancelled as it loads")
 
@@ -71,6 +72,8 @@ local record Place
   mut came: boolean
   --- Whether what is watched may no longer be what the path leads to.
   mut stale: boolean
+  --- Whether the program that serves the disk there has ended, which was told.
+  mut lost: boolean
 end
 
 --- A task that looks at what `watcher` watches, until it is through or is ended.
@@ -300,11 +303,13 @@ local class Watcher
     self.unsure = false
     for _, place in ipairs(self.places) do
       if place.stale then
-        self.unsure = true
-        local was_missing = place.missing
+        local was_missing, was_lost = place.missing, place.lost
+        -- A disk that stays lost is no reason to look again at once.
+        if not was_lost then self.unsure = true end
         local held, hold_why = self:hold(place)
+        place.lost = held == nil and (hold_why.errno == sys.ECONNREFUSED or hold_why.errno == sys.ECONNRESET)
         if held == nil then
-          trouble = hold_why
+          if not (was_lost and place.lost) then trouble = hold_why end
         else
           place.came = not (was_missing and place.missing)
         end
@@ -331,11 +336,25 @@ local class Watcher
     return changed
   end
 
+  --- Waits until the system has something to tell, or a program that serves a disk has.
+  function readable(self, timeout_ns: integer?): (true) | (nil, Failure)
+    local also = watch_also.fds[self.fd]
+    if also == nil then return Poll.readable(self.fd, timeout_ns) end
+    local fds, events: mut {integer}, mut {integer} = { self.fd }, { sys.POLLIN }
+    for _, fd in ipairs(also) do
+      fds[#fds + 1], events[#events + 1] = fd, sys.POLLIN
+    end
+    local had, why = Poll.wait_any(fds, events, timeout_ns)
+    if had == nil then return nil, why end
+    return true
+  end
+
   --- Waits until something changes, at most `timeout_ns` nanoseconds (no limit when nil), and returns the paths that
   --- did, as [`Watch.open`] was given them. Where another program is writing in a volume, this first waits until that one is
   --- through, also past `timeout_ns`, and fails after a minute. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
   --- kind "timeout" once the time is over, "cancelled" once the task is cancelled, and "closed" once this is closed; or one of the
-  --- system, where a file that came may not be watched: the next wait tries again. One task at a time waits.
+  --- system, where a file that came may not be watched: the next wait tries again. That the program which serves a disk has ended is
+  --- such a failure once, and the next wait is for the other paths. One task at a time waits.
   function wait(self, timeout_ns?: integer): ({string}) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "watch", "timeout_ns", 2)
     local ends = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
@@ -351,7 +370,7 @@ local class Watcher
       if over then return nil, Failure.timeout() end
       local left = if ends ~= nil then math.max(ends - Clock.monotonic_ns(), 0) else nil end
       -- Where the last look is not sure, the other tasks run once and then it looks again.
-      local ready, wait_why = Poll.readable(self.fd, if self.unsure then 0 else left end)
+      local ready, wait_why = self:readable(if self.unsure then 0 else left end)
       if ready == nil and not (self.unsure and wait_why.kind == "timeout") then
         return nil, wait_why
       end
@@ -405,7 +424,7 @@ function Watch.open(paths: {string}): (Watch.Watcher) | (nil, Failure)
       if here == nil then return nil, Failure.of_errno(errno, why, name) end
       path = here .. "/" .. name
     end
-    places[i] = { name = name, path = path, held = {}, adding = {}, came = false, missing = false, joined = false, stale = true }
+    places[i] = { name = name, path = path, held = {}, adding = {}, came = false, missing = false, joined = false, stale = true, lost = false }
   end
   local fd, why, errno = sys.watch_open()
   if fd == nil then return nil, Failure.of_errno(errno, why) end

@@ -3,9 +3,17 @@
 --- (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local served_files = require("internal.cosmic.served_files")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_server = require("internal.cosmic.volume_server")
+
+Test.policy{ loopback = { "127.0.0.1" }, timeout = 60 }
 
 --- The names files are made under. Few, so that calls meet each other's files.
 local NAMES <const> = { "a", "b", "c" }
@@ -287,29 +295,72 @@ end
 --- Which directory a run is in, so that none meets another's files.
 local runs = 0
 
+--- Runs `input` in a directory of the system and in one that `mount` mounts, and compares what they say.
+local function compare(base: string, input: string, mount: function(mounted: string): (function())): boolean, string
+  runs = runs + 1
+  local real, mounted = ("%s/disk-%06d"):format(base, runs), ("%s/tree-%06d"):format(base, runs)
+  assert(sys.mkdir(real, 0x1ed))
+  local on_disk = run(real, input)
+  assert(sys.chdir(base))
+  assert(sys.remove_tree(real))
+  local unmount = mount(mounted)
+  local in_volume = run(mounted, input)
+  assert(sys.chdir(base))
+  unmount()
+  for i, line in ipairs(on_disk) do
+    if line:find("-> done", 1, true) ~= nil then Fuzz.label("changed something") end
+    if in_volume[i] ~= line then
+      return false, ("disk:   %s\nvolume: %s"):format(line, in_volume[i] or "nothing")
+    end
+  end
+  return #on_disk == #in_volume, "only in the volume: " .. (in_volume[#on_disk + 1] or "")
+end
+
 local function fuzz_a_volume_answers_as_a_disk_does(tmp: string): Fuzz.Target
   local base = assert(sys.realpath(tmp))
   return Fuzz.target({
     name = "volume as a disk",
     gen = gen,
     check = function(input: string): boolean, string
-      runs = runs + 1
-      local real, mounted = ("%s/disk-%06d"):format(base, runs), ("%s/tree-%06d"):format(base, runs)
-      assert(sys.mkdir(real, 0x1ed))
-      local on_disk = run(real, input)
-      assert(sys.chdir(base))
-      assert(sys.remove_tree(real))
-      local volume <close> = assert(Volume.memory())
-      assert(volume:mount(mounted))
-      local in_volume = run(mounted, input)
-      assert(sys.chdir(base))
-      for i, line in ipairs(on_disk) do
-        if line:find("-> done", 1, true) ~= nil then Fuzz.label("changed something") end
-        if in_volume[i] ~= line then
-          return false, ("disk:   %s\nvolume: %s"):format(line, in_volume[i] or "nothing")
-        end
-      end
-      return #on_disk == #in_volume, "only in the volume: " .. (in_volume[#on_disk + 1] or "")
+      return compare(base, input, function(mounted: string): (function())
+        local volume = assert(Volume.memory())
+        assert(volume:mount(mounted))
+        return function() assert(volume:close()) end
+      end)
+    end,
+    requires = { "changed something" },
+  })
+end
+
+--- The same for a program that has the volume from another one, over 9P.
+local function fuzz_a_served_volume_answers_as_a_disk_does(tmp: string): Fuzz.Target
+  local base = assert(sys.realpath(tmp))
+  return Fuzz.target({
+    name = "served volume as a disk",
+    -- Each call is some messages.
+    cost = 4,
+    gen = gen,
+    check = function(input: string): boolean, string
+      local same, why = false, ""
+      Poll.run(function()
+        same, why = compare(base, input, function(mounted: string): (function())
+          local volume = assert(Volume.memory())
+          -- The sandbox of a test that draws inputs has no socket with a path, which is what volume_server.tl listens at by itself.
+          local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+          local served = assert(volume_server.serve(volume.files, listener))
+          -- As a program that this one starts has it.
+          local away = served_files.at(volume.files.served!)
+          assert(volume_calls.mount(away, mounted))
+          return function()
+            volume_calls.close(away)
+            assert(volume_calls.unmount(away))
+            served:close()
+            assert(listener:close())
+            assert(volume:close())
+          end
+        end)
+      end)
+      return same, why
     end,
     requires = { "changed something" },
   })
