@@ -501,9 +501,15 @@ local function test_a_connection_reset_before_it_is_taken_is_passed_over()
   assert(assert(raw.send(kept:fd(), "kept")) == 4)
   local taken = 0
   local said: string? = nil
+  local passed_over = false
   while said == nil and taken < 2 do
     assert(socket_fixture.wait(listener:fd(), false, 5000))
-    local taking, why = raw.accept(listener:fd())
+    local taking, why, errno = raw.accept(listener:fd())
+    -- macOS can pass over the reset one before the one behind it is in the queue.
+    if taking == nil and errno == sys.EAGAIN and not passed_over then
+      passed_over = true
+      continue
+    end
     assert(taking ~= nil, "accept failed: " .. tostring(why))
     local accepted <close> = taking
     taken = taken + 1

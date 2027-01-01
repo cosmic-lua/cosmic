@@ -286,7 +286,7 @@ local class ServedFiles is MountedFiles.Files
   end
 
   --- Gives the bytes of a new file to the one at `to`. Any other file goes there itself, if the server lets it.
-  function rename(self, from: string, to: string, _: boolean, _?: MountedFiles.Move): (true) | (false, string, integer)
+  function rename(self, from: string, to: string, _: boolean): (true) | (false, string, integer)
     local draft = self.drafts[from]
     if draft == nil then return self.tree:rename(from, to) end
     local done, why, errno: boolean, string?, integer? = false, nil, nil
