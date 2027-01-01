@@ -921,10 +921,13 @@ int cosmic_read_exec_fds (lua_State *L, int slot, struct exec_fds *fds) {
 
 /* Marks every descriptor from `from` up closed on exec. */
 static void mark_closed_on_exec (int from) {
-#if defined(SYS_close_range) && defined(CLOSE_RANGE_CLOEXEC)
-  if (syscall(SYS_close_range, (unsigned)from, ~0u, CLOSE_RANGE_CLOEXEC) == 0) return;
+#if defined(SYS_close_range)
+  /* CLOSE_RANGE_CLOEXEC, whose header is not in every libc. */
+  if (syscall(SYS_close_range, (unsigned)from, ~0u, 1u << 2) == 0) return;
 #endif
+  /* A limit of the system's own holds an unlimited one below this. */
   long limit = sysconf(_SC_OPEN_MAX);
+  if (limit < 0 || limit > 1 << 20) limit = 1 << 20;
   for (int fd = from; fd < limit; fd++) {
     int flags = fcntl(fd, F_GETFD);
     if (flags >= 0 && !(flags & FD_CLOEXEC)) (void)fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
