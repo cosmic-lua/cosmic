@@ -257,24 +257,26 @@ local class Opened is FileTree.Lockable
     local fd, no_fd, fd_errno = self:locked_by()
     if fd == nil then return nil, no_fd, fd_errno end
     local before = self.level
-    if locks ~= nil and level < before then
-      local got, why, errno = locks:lock_database(level)
-      if got == nil then return nil, why, errno end
-      if not got then return false end
+    if level < before then
+      -- The lock here goes too if the server is gone, which ends the one there.
+      if locks ~= nil then local _, _, _ = locks:lock_database(level) end
+      local errno = self:go_to(fd, level)
+      if errno ~= 0 then return nil, refused(errno) end
+      return true
     end
     local errno = self:go_to(fd, level)
-    if errno ~= 0 then
-      if errno == sys.EAGAIN then return false end
-      return nil, refused(errno)
+    local got, why, got_errno: boolean?, string?, integer? = errno == 0, nil, nil
+    if errno ~= 0 and errno ~= sys.EAGAIN then got, why, got_errno = nil, refused(errno) end
+    if got == true and locks ~= nil then
+      got, why, got_errno = locks:lock_database(level)
     end
-    if locks ~= nil and level >= before then
-      local got, why, got_errno = locks:lock_database(level)
-      -- Who had RESERVED asks again, or lets go of all.
-      if got ~= true and before < RESERVED then local _ = self:go_to(fd, before) end
-      if got == nil then return nil, why, got_errno end
-      return got
+    if got ~= true and before < RESERVED then
+      -- SQLite takes itself to be where it was, and lets go of nothing more. Who had RESERVED asks again, or lets go of all.
+      if locks ~= nil and errno == 0 then local _, _, _ = locks:lock_database(before) end
+      local _ = self:go_to(fd, before)
     end
-    return true
+    if got == nil then return nil, why!, got_errno! end
+    return got
   end
 
   --- Who asks from elsewhere has no memory in common with the programs here, so it has no open log.
