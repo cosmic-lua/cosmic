@@ -172,8 +172,8 @@ local function run(root: string, input: string): {string}
       local target, _, target_errno = sys.readlink(path)
       return if target == nil then refusal(target_errno) else if target:sub(1, #root) == root then target:sub(#root + 1) else target end end
     elseif call == "realpath" then
-      -- macOS takes a file with a slash behind it, which it refuses in every other call.
-      if not NUMBERS and path:sub(-1) == "/" and sys.stat(path) == nil then return "skipped" end
+      -- macOS takes a file with "/" or "/.." behind it, which it refuses in every other call.
+      if not NUMBERS and sys.stat(path) == nil then return "skipped" end
       local real, _, real_errno = sys.realpath(path)
       return if real == nil then refusal(real_errno) else real:sub(#root + 1) end
     elseif call == "chmod" then
