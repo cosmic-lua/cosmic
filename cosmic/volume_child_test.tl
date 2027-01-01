@@ -210,10 +210,7 @@ end
 local function test_a_volume_takes_the_place_of_a_directory_that_leads_to_one(tmp: string)
   local given <close> = assert(Volume.memory())
   volume_calls.adopt(given.files, tmp .. "/m/in", tmp .. "/m/in")
-  local empty <close> = assert(Volume.memory())
-  volume_calls.lead(function(): volume_files.VolumeFiles
-    return volume_files.placeholder(empty.files.db, 1)
-  end)
+  volume_calls.lead()
   local _, _, errno = sys.mkdir(tmp .. "/m/new")
   assert(errno == 30, tostring(errno))
   assert(assert(Fs.list(tmp .. "/m"))[1] == "in")
@@ -233,10 +230,7 @@ local function test_directories_that_lead_to_a_volume_and_links_of_the_disk(tmp:
   local given <close> = assert(Volume.memory())
   volume_calls.adopt(given.files, tmp .. "/ln/q/in", real .. "/q/in")
   volume_calls.adopt(given.files, real .. "/link/in", real .. "/link/in")
-  local empty <close> = assert(Volume.memory())
-  volume_calls.lead(function(): volume_files.VolumeFiles
-    return volume_files.placeholder(empty.files.db, 1)
-  end)
+  volume_calls.lead()
   local own <close> = assert(Volume.memory())
   local before = assert(sys.getcwd())
   assert(sys.chdir(tmp .. "/ln/q"))

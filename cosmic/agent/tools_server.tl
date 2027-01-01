@@ -39,6 +39,8 @@ local record ToolsServer
     --- The database and the id of the conversation. The whole output of a call is kept there.
     db: Sqlite.Handle
     session: string
+    --- What a snippet can load code from ([`Worker.Options`] `modules`).
+    modules?: {string}
   end
 
   --- The two ways of the messages, each as the text of a JSON object.
@@ -94,7 +96,8 @@ function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
     local _released <close> = Defer.new(function() calling:release() end)
     if stopped() then return given("", { text = "", is_error = true }) end
     local result = Tools.dispatch(options.tools, name, input, { cwd = options.cwd, db = options.db, session = options.session,
-      worker = options.worker, stopped = stopped, tools = options.tools, commands = true })
+      worker = options.worker, stopped = stopped, tools = options.tools, commands = true,
+      modules = options.modules })
     local text = result.text
     local raw = result.raw
     if raw ~= nil then

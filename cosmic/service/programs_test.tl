@@ -64,9 +64,13 @@ end
 
 local function test_the_mounts_of_an_environment()
   local text = "COSMIC_VOLUMES=;" .. Packed.pack({ "/n/a",
-    "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served",
-    "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served",
-    "/v", "/v", "/v.db", "3", "" })
+    "/w", "/w", "/w.db", "", "", "/",
+    "", "", "", "", "first", "",
+    "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served", "/",
+    "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served", "/",
+    "/v", "/v", "/v.db", "3", "", "/",
+    "/m", "/m", "/v.db", "", "", "/c",
+    "/d", "/d", "/home", "", "system", "/" })
   local env = { "A=b", text }
   assert(programs.began(env) == "/n/a" and programs.began({}) == nil)
   local mounted = programs.mounts(env)
@@ -74,7 +78,7 @@ local function test_the_mounts_of_an_environment()
   for i, one in ipairs(mounted) do
     said[i] = one.path .. " " .. one.from .. " " .. tostring(one.snapshot) .. " " .. tostring(one.part)
   end
-  assert(table.concat(said, "; ") == "/n/a /srv/a.sock nil b; /n /srv/ nil nil; /v /v.db 3 nil", table.concat(said, "; "))
+  assert(table.concat(said, "; ") == "/n/a /srv/a.sock nil b; /n /srv/ nil nil; /v /v.db 3 nil; /m /v.db nil c; /d /home nil nil", table.concat(said, "; "))
 end
 
 --- What macOS alone answers; the other systems have files for it or a host.

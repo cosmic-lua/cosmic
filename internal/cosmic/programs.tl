@@ -172,16 +172,22 @@ end
 function programs.mounts(env: {string}): {Mounted}
   local mounted: mut {Mounted} = {}
   local fields = handed(env)
-  for i = 2, #fields - 4, 5 do
-    local path, source, snapshot, kind = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!
+  for i = 2, #fields - 5, 6 do
+    local path, source, snapshot, kind, base = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!, fields[i + 5]!
+    if kind == "first" then
+      -- The program does not find those before by a path.
+      mounted = {}
+      continue
+    end
+    local below = if base ~= "/" then base:sub(2) else nil end
     if kind ~= "served" then
-      mounted[#mounted + 1] = { path = path, from = source, snapshot = math.tointeger(tonumber(snapshot)), part = nil }
+      mounted[#mounted + 1] = { path = path, from = source, snapshot = math.tointeger(tonumber(snapshot)), part = below }
       continue
     end
     local served = Packed.unpack(source)
     local from, port, part = served[2] or "", served[3] or "0", served[5] or ""
     mounted[#mounted + 1] = {
-      path = path, snapshot = nil, part = if part ~= "" then part else nil end,
+      path = path, snapshot = nil, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,
       from = if served[1] == "services" then from .. "/" elseif port ~= "0" then from .. ":" .. port else from end,
     }
   end
