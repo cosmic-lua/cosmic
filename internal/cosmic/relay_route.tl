@@ -53,13 +53,12 @@ local Grant = require("cosmic.relay.grant")
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.net.ip")
 local Poll = require("cosmic.poll")
-local type Stream = require("cosmic.stream")
+local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
 local Handoff = require("internal.cosmic.handoff")
 local raw = require("internal.cosmic.socket")
-local Splice = require("internal.cosmic.splice")
 
 local record Route
   --- Makes the connection a relay asked the starter for: to `host` (a
@@ -298,21 +297,6 @@ function Route.approval(channel: integer, host: string, port: integer, timeout_n
   return nil, said_no(answer)
 end
 
---- Carries bytes both ways between `a` and `b` until both directions have
---- ended, or neither has moved a byte for `idle_ns`, then closes both.
-local function splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns: integer)
-  -- The dial's timeout held the connecting; from here each side waits
-  -- only as long as a tunnel may idle.
-  a:set_timeout(idle_ns)
-  b:set_timeout(idle_ns)
-  local moved = Splice.moved(idle_ns)
-  local back = Poll.spawn(function() Splice.carry(b, a, moved) end)
-  Splice.carry(a, b, moved)
-  local _, _ = back:join()
-  local _, _ = a:close()
-  local _, _ = b:close()
-end
-
 --- What the relay is told of a dial that failed with `failure`: one of
 --- the kinds of failure it answers a program differently for. A failure's
 --- own words may name the starter's node, its peers or its files, and stay
@@ -483,7 +467,7 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
         return
       end
       live[far] = true
-      local _, _ = pcall(splice, conn, far, idle_ns or IDLE_NS)
+      local _, _ = pcall(Stream.splice, conn, far, idle_ns or IDLE_NS)
       local _, _ = conn:close()
       local _, _ = far:close()
       live[conn], live[far] = nil, nil

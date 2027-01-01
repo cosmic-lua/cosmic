@@ -167,7 +167,7 @@ local AT_ONCE <const> = 65536
 local function at_once(path: string): (string | false) | (nil, Failure)
   local mounted = Mounts.now
   if mounted == nil then return false end
-  local text, why, errno = mounted.whole(path, AT_ONCE)
+  local text, why, errno = mounted.whole(path, AT_ONCE, true)
   if text ~= nil then
     if #text < AT_ONCE then return text end
     return false

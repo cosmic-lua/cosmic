@@ -312,7 +312,7 @@ local function dial(host: string, attempt: Attempt, opts: Control.Options): (Net
     end
     client = given
   end
-  local conn, why = Net.dial(host, attempt.port, { timeout_ns = opts.timeout_ns or Clock.seconds(30), tls = client })
+  local conn, why = Net.dial(host, attempt.port, { timeout_ns = opts.timeout_ns or Clock.seconds(30), tls = client, proxy = false })
   if conn == nil then return nil, Failure.within(why, "tailnet.control") end
   return conn
 end

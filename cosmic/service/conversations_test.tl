@@ -171,7 +171,7 @@ local function test_each_fault_is_found(tmp: string)
       { "refused is kept", "new: has made a conversation that it refused" },
       { "second is lost", "new: makes no conversation for a program that reads no id" },
       { "no answer", "new: timed out" },
-      { "id without end", 'new: the answer "7285" is not an id on a line' },
+      { "id without end", 'new: the answer "7285" does not begin with an id on a line' },
       { "old events", "event: has `new` of 7285 before `closed` of 7285" },
       { "no event new", "event: has no line `new` for 7285" },
       { "no event said", "event: has no line `said` for 7285" },

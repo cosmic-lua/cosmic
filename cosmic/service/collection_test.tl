@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Collection = require("cosmic.service.collection")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
@@ -24,7 +25,7 @@ local function served(tmp: string, body: function(string, {string: boolean}))
         log = Service.file(entry:file()),
         event = Service.file(entry:event("log")),
         files = entry:files(),
-        ctl = Service.control(function(): string return entry.id .. " " .. entry.state end,
+        ctl = Service.control(function(): string return entry.id .. "\n" .. entry.state .. "\n" end,
           {
             add = function(value: string): (true) | (nil, Failure) return entry:append(value) end,
             state = function(value: string): (true) | (nil, Failure) return entry:save(value) end,
@@ -60,7 +61,7 @@ local function test_an_entry_is_there_again_with_the_same_bytes(tmp: string)
     assert(piece(at .. "/" .. id .. "/log", 0, 100) == "onetwothree")
   end)
   served(tmp, function(at: string, _: {string: boolean})
-    assert(Fs.read(at .. "/" .. id .. "/ctl") == id .. " s")
+    assert(Fs.read(at .. "/" .. id .. "/ctl") == id .. "\ns\n")
     assert(piece(at .. "/" .. id .. "/log", 0, 100) == "onetwothree")
     assert(piece(at .. "/" .. id .. "/log", 2, 3) == "etw")
     assert(piece(at .. "/" .. id .. "/log", 6, 2) == "th")
@@ -96,7 +97,7 @@ local function test_a_listing_reads_no_entry(tmp: string)
     end
   end)
   served(tmp, function(at: string, made: {string: boolean})
-    assert(#assert(Fs.list(at)) == 5, "the entries, clone and archive")
+    assert(#assert(Fs.list(at)) == 6, "the entries, clone, archive and event")
     assert(assert(Fs.stat(at .. "/" .. ids[1]!)).kind == "dir")
     assert(next(made) == nil, "a listing asked for the files of an entry")
     assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl event files log")
@@ -107,12 +108,12 @@ local function test_an_entry_is_kept_from_its_first_change_on(tmp: string)
   local read, changed = "", ""
   served(tmp, function(at: string, _: {string: boolean})
     read, changed = begun(at), begun(at)
-    assert(#assert(Fs.list(at)) == 2, "one that nobody changed is not listed")
-    assert(Fs.read(at .. "/" .. read .. "/ctl") == read .. " ", "but it is there")
+    assert(#assert(Fs.list(at)) == 3, "one that nobody changed is not listed")
+    assert(Fs.read(at .. "/" .. read .. "/ctl") == read .. "\n\n", "but it is there")
     assert(Fs.stat(at .. "/archive/" .. read) == nil)
     local before = Clock.now_ns() // 1000000000
     assert(Fs.append(at .. "/" .. changed .. "/ctl", "add x\nuse\n"))
-    assert(#assert(Fs.list(at)) == 3)
+    assert(#assert(Fs.list(at)) == 4)
     local folder = assert(Fs.stat(at .. "/" .. changed))
     assert(folder.mtime >= before and folder.mtime <= before + 60, tostring(folder.mtime))
     assert((assert(Fs.stat(at .. "/" .. changed .. "/log")).mode & 0x1ff) == 0x124)
@@ -186,13 +187,13 @@ local function test_the_archive_keeps_an_entry_out_of_the_listing(tmp: string)
     assert(Fs.append(at .. "/" .. id .. "/ctl", "add kept\narchive\n"))
   end)
   served(tmp, function(at: string, _: {string: boolean})
-    assert(table.concat(assert(Fs.list(at)), " ") == "archive clone")
+    assert(table.concat(assert(Fs.list(at)), " ") == "archive clone event")
     assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
     assert(piece(at .. "/" .. id .. "/log", 0, 100) == "kept", "a path to it still works")
     assert(piece(at .. "/archive/" .. id .. "/log", 0, 100) == "kept")
     assert(Fs.append(at .. "/" .. id .. "/ctl", "use\n"))
     assert(#assert(Fs.list(at .. "/archive")) == 0)
-    assert(#assert(Fs.list(at)) == 3)
+    assert(#assert(Fs.list(at)) == 4)
   end)
 end
 
@@ -249,5 +250,34 @@ local function test_a_file_learns_who_asks(tmp: string)
     local _ = assert(assert(assert(kept.at(id .. "/ctl", "bob")).open)(how))
     assert(table.concat(asked, " ") == "ann bob", table.concat(asked, " "))
     assert(kept.close())
+  end)
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  served(tmp, function(at: string, _: {string: boolean})
+    Entries.check(at, { text = "state s\n", closes = "archive" })
+  end)
+end
+
+local function test_event_tells_each_change(tmp: string)
+  served(tmp, function(at: string, _: {string: boolean})
+    local event <close> = assert(Fs.open_read(at .. "/event"))
+    local id = begun(at)
+    local ctl = at .. "/" .. id .. "/ctl"
+    local function tells(op: string)
+      local line = event:read(200)
+      assert(line == ('{"id":"%s","op":"%s"}\n'):format(id, op), tostring(line))
+    end
+    assert(Fs.append(ctl, "state s\n"))
+    tells("new")
+    assert(Fs.append(ctl, "state t\narchive\n"))
+    tells("closed")
+    assert(Fs.append(ctl, "use\n"))
+    tells("open")
+    assert(Fs.append(ctl, "archive\n"))
+    tells("closed")
+    assert(sys.rmdir(at .. "/archive/" .. id))
+    tells("del")
+    assert(Fs.stat(at .. "/" .. id) == nil and #assert(Fs.list(at .. "/archive")) == 0)
   end)
 end

@@ -1133,7 +1133,8 @@ local class Session
     return true
   end
 
-  --- Has a task answer the requests on `lane`.
+  --- Has a task answer the requests on `lane`. Lanes begin in the order in which their requests came, which
+  --- [`./internal/cosmic/command_call.tl`] needs.
   function begin(self, lane: Lane)
     lane.working = true
     self.ready[#self.ready + 1] = lane

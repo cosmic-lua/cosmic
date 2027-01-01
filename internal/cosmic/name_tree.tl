@@ -306,7 +306,7 @@ local class Names is FileTree.Disk
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
     local _ = self:tells(path)
-    local found, why, errno = sys.readdir(path)
+    local found, why, errno = volume_calls.list(path)
     if found == nil then return nil, why, errno end
     local names: mut {string: FileTree.Kind} = {}
     for name, kind in pairs(found) do
@@ -329,6 +329,14 @@ local class Names is FileTree.Disk
       if Clock.sleep(pause) == nil then return nil, refused(sys.EINTR) end
       pause = math.min(pause * 2, LONGEST_PAUSE)
       fd, why, errno = sys.open(path, all, mode)
+    end
+    if fd == nil and errno == sys.ENOENT then
+      -- `look` says that a directory is above each mount, also one that is not there.
+      local above, _, _ = self:look(path)
+      if above ~= nil and above.kind == "dir" then
+        if how.writes then return nil, refused(sys.EISDIR) end
+        return FileTree.directory(above)
+      end
     end
     if fd == nil then return nil, why, errno end
     local st, stat_why, stat_errno = sys.fstat(fd)
@@ -366,6 +374,11 @@ local class Names is FileTree.Disk
 
   --- The umask of this program holds for the new file too.
   function create(self, path: string, how: FileTree.How, mode: integer, new: boolean): (FileTree.Open) | (nil, string, integer)
+    -- Else the file would hide a directory above a mount that is not there.
+    local st, _, _ = self:look(path)
+    if st ~= nil and st.kind == "dir" then
+      return nil, refused(if new then sys.EEXIST else sys.EISDIR end)
+    end
     return self:begin(path, how, sys.O_CREAT | (if new then sys.O_EXCL else 0 end), mode)
   end
 
@@ -386,8 +399,9 @@ local class Names is FileTree.Disk
   end
 
   function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
-    local st, _, _ = sys.lstat(path)
+    local st, _, _ = self:look(path)
     if st ~= nil and st.kind == "link" then return false, refused(sys.ELOOP) end
+    if st ~= nil and st.kind == "dir" then return false, refused(sys.EISDIR) end
     local writes = if kept then Fs.save else Fs.write end
     local done, why = writes(path, data, mode)
     if done == nil then

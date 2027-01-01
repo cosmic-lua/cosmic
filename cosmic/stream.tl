@@ -17,6 +17,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local type Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -125,10 +126,10 @@ local record Stream
 
   --- The lines of a Reader, one at a time: see [`Stream.lines`].
   interface Lines
-    --- Returns the next line without its "\n", `false` after the last line, or nil and a [`Failure`] if the Reader
-    --- fails or a line exceeds the limit. Later reads return the same failure. If the Reader fails with kind
-    --- "timeout" or "cancelled", `next` returns nil and that failure and leaves the lines usable. Any partial line
-    --- read so far is kept for the next read.
+    --- Returns the next line without its "\n" or "\r\n", `false` after the last line, or nil and a [`Failure`] if
+    --- the Reader fails or a line exceeds the limit. Later reads return the same failure. If the Reader fails with
+    --- kind "timeout" or "cancelled", `next` returns nil and that failure and leaves the lines usable. Any partial
+    --- line read so far is kept for the next read.
     next: function(Lines): (string | false) | (nil, Failure)
     --- Returns an iterator for a `for` loop over the remaining lines. The loop ends at the last line, a failure, a
     --- timeout, or a cancellation. Call `failure` afterward to check why it ended.
@@ -908,6 +909,9 @@ local class SpentReader is Stream.Reader
   end
 end
 
+--- The byte "\r", which a line that ends in "\r\n" does not keep.
+local CR <const> = 13
+
 local function too_long(self: LineReader): Failure
   return Failure.new("stream: a line is longer than " .. String.counted(self.limit, "byte"))
 end
@@ -926,6 +930,8 @@ local class LineReader is Stream.Lines
   -- arrived yet (`held` bytes total); joining them once "\n" arrives keeps multi-chunk lines linear.
   mut chunk: string
   mut at: integer
+  -- Whether `chunk` has a "\r". Without this, a check of each line's last byte makes `each` a fifth slower.
+  mut returns: boolean
   mut parts: mut {string}
   mut held: integer
   mut ended: boolean
@@ -954,6 +960,8 @@ local class LineReader is Stream.Lines
           line = table.concat(self.parts)
           self.parts, self.held = {}, 0
         end
+        -- Checked on the joined line, because a chunk may end between the "\r" and the "\n".
+        if line:byte(-1) == CR then line = line:sub(1, -2) end
         return line
       end
       if at <= #chunk then
@@ -983,6 +991,7 @@ local class LineReader is Stream.Lines
         self.ended = true
       else
         self.chunk = read
+        self.returns = read:find("\r", 1, true) ~= nil
       end
     end
   end
@@ -998,7 +1007,9 @@ local class LineReader is Stream.Lines
         if newline ~= nil and newline - at <= self.limit then
           self.at = newline + 1
           self.paused = nil
-          return chunk:sub(at, newline - 1)
+          local last = newline - 1
+          if self.returns and last >= at and chunk:byte(last) == CR then last = last - 1 end
+          return chunk:sub(at, last)
         end
       end
       local line, _ = self:next()
@@ -1027,11 +1038,12 @@ local class LineReader is Stream.Lines
   end
 end
 
---- Returns the lines of `reader`, read a chunk at a time. Each line ends at "\n" (with "\n" stripped), and a
---- non-empty trailing piece after the last "\n" is also a line, so "a\nb\n" and "a\nb" both yield two lines. A "\r"
---- before "\n" stays on the line, as in [`String.lines`]. Unlike [`String.lines`], text ending in "\n" has no empty
---- last line, and "" has no lines. A line longer than `max_bytes` bytes (1 MiB by default) fails rather than growing
---- without bound. A `max_bytes` under 1 raises. Does not close `reader`.
+--- Returns the lines of `reader`, read a chunk at a time. Each line ends at "\n" or "\r\n", which the line
+--- does not include, so the blank line that ends an HTTP head is "". Any other "\r" stays on its line. A non-empty
+--- trailing piece after the last "\n" is also a line, so "a\nb\n" and "a\nb" both yield two lines. Unlike
+--- [`String.lines`], which splits a text so that it can be joined again, text ending in "\n" has no empty last line,
+--- and "" has no lines. A line longer than `max_bytes` bytes (1 MiB by default, counting a "\r" before its "\n")
+--- fails rather than growing without bound. A `max_bytes` under 1 raises. Does not close `reader`.
 ---
 --- The line reader reads `reader` ahead a chunk at a time and holds bytes past the last line returned, so `reader`
 --- has already moved past them. A protocol that switches from lines to bytes (such as headers followed by a body of
@@ -1049,7 +1061,7 @@ function Stream.lines(reader: Stream.Reader, max_bytes?: integer): Stream.Lines
     error("stream: max_bytes must be at least 1", 2)
   end
   local lines: LineReader = { source = reader, limit = limit,
-    chunk = "", at = 1, parts = {}, held = 0, ended = false, failed = nil, paused = nil,
+    chunk = "", at = 1, returns = false, parts = {}, held = 0, ended = false, failed = nil, paused = nil,
     rested = false }
   return lines
 end
@@ -1068,6 +1080,163 @@ function Stream.copy(reader: Stream.Reader, writer: Stream.Writer): (integer) | 
     local ok, wtrouble = writer:write(chunk)
     if not ok then return nil, wtrouble end
   end
+end
+
+--- How long a splice reads and drops what a side still sends once the other side takes nothing, and how long closing
+--- each connection may take.
+local LINGER_NS <const> = Clock.seconds(5)
+
+--- One direction of a [`Stream.splice`].
+local record Way
+  --- The task that carries it, which the other direction may cancel.
+  mut task?: Poll.Task
+  --- Whether its source has sent everything.
+  mut ended: boolean
+  --- Whether its target refused a write, so that what it reads is dropped.
+  mut drops: boolean
+end
+
+--- What the two directions of one [`Stream.splice`] share.
+local record Spliced
+  --- The monotonic time when either direction last moved a byte.
+  mut moved_at: integer
+  --- How long neither direction may move a byte, or nil for no limit.
+  idle_ns?: integer
+  --- The first read or write that failed.
+  mut failed?: Failure
+end
+
+--- Ends what `side` is sent, then reads and drops what it sends until it ends or [`LINGER_NS`] passes. A connection that
+--- closes with unread bytes is reset, and then `side` loses the end of what it was sent.
+local function drain(side: Stream.Duplex)
+  side:set_timeout(LINGER_NS)
+  local _, _ = side:shutdown("write")
+  local deadline = Clock.monotonic_ns() + LINGER_NS
+  while true do
+    local left = deadline - Clock.monotonic_ns()
+    if left <= 0 then return end
+    side:set_timeout(left)
+    local data, _ = side:read(chunk_size)
+    if data == nil or data == false then return end
+  end
+end
+
+--- Carries `way`, the bytes from `from` to `to`, until `from` ends, then ends what `to` is sent. `other` is the
+--- opposite direction. A side may answer and stop reading, so a refused write leaves `other` running. A broken read is
+--- the end of `from` both ways, but `to` still gets what it was sent. A timeout aborts both connections.
+local function carry(from: Stream.Duplex, to: Stream.Duplex, both: Spliced, way: Way, other: Way)
+  local idle_ns = both.idle_ns
+  local function cancel_other()
+    local task = other.task
+    if task ~= nil then task:cancel() end
+  end
+  local function timed_out(failure: Failure)
+    both.failed = both.failed or failure
+    cancel_other()
+    local _, _ = from:abort()
+    local _, _ = to:abort()
+  end
+  while true do
+    from:set_timeout(if idle_ns ~= nil then math.max(both.moved_at + idle_ns - Clock.monotonic_ns(), 0) else nil end)
+    local data, failure = from:read(chunk_size)
+    if data == false then break end
+    if data == nil then
+      -- The other direction or the splice's own end cancelled this one.
+      if failure.kind == "cancelled" then return end
+      if failure.kind ~= "timeout" then
+        both.failed = both.failed or failure
+        cancel_other()
+        drain(to)
+        return
+      end
+      if idle_ns == nil or Clock.monotonic_ns() - both.moved_at >= idle_ns then
+        return timed_out(failure)
+      end
+    elseif not way.drops then
+      both.moved_at = Clock.monotonic_ns()
+      to:set_timeout(idle_ns)
+      local wrote, refused = to:write(data)
+      if wrote ~= nil then
+        both.moved_at = Clock.monotonic_ns()
+      elseif refused.kind == "cancelled" then
+        return
+      elseif refused.kind == "timeout" then
+        return timed_out(refused)
+      else
+        both.failed = both.failed or refused
+        if other.ended then
+          drain(from)
+          return
+        end
+        way.drops = true
+      end
+    end
+  end
+  way.ended = true
+  if other.drops then
+    cancel_other()
+    drain(to)
+  else
+    local _, _ = to:shutdown("write")
+  end
+end
+
+--- Carries bytes both ways between `a` and `b` until both directions end, then closes both. This is the whole work of
+--- a proxy or a port forwarder once it has the two connections:
+---
+---     Net.with_loopback(function(near: Net.Conn)
+---       local far = assert(Net.dial("example.com", 80))
+---       local _, _ = Stream.splice(near, far)
+---     end, function(port: integer)
+---       print(assert(Http.get("http://127.0.0.1:" .. tostring(port), { timeout_ns = Clock.seconds(10) })).status)
+---     end)
+---
+--- When one side ends what it sends, `splice` ends what the other side is sent (`shutdown("write")`) and still carries
+--- the answer. A side that never ends then holds the splice, and so does a connection that cannot be half closed (one
+--- of a mounted `/net`), unless `idle_ns` is given. With it, the splice ends once neither direction has moved a byte
+--- for `idle_ns` nanoseconds, or once a write has waited that long. With nil, there is no limit. Once one side breaks,
+--- the other side is read for at most five seconds more. `splice` replaces the timeouts of both connections.
+---
+--- Returns true if both directions ended, or nil and the first [`Failure`]: a read or write that failed, kind "timeout"
+--- after `idle_ns`, or kind "cancelled" if the calling task is cancelled. A side that breaks may still have answered,
+--- and the other side then has that answer. No connection or task is left however `splice` ends, also if the calling
+--- task is killed, so nothing of it holds up [`Poll.run`]. Both connections are aborted after a timeout, a cancel or a
+--- kill, and closed otherwise. Raises in a coroutine that a task made, where [`Poll.spawn`] raises.
+function Stream.splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns?: integer): (true) | (nil, Failure)
+  Poll.checked_ns(idle_ns, "stream", "idle_ns", 2)
+  local both: Spliced = { moved_at = Clock.monotonic_ns(), idle_ns = idle_ns, failed = nil }
+  Poll.within(function()
+    local closed = false
+    -- Aborted and not closed, because closing may wait to send what is queued, and a killed task cannot wait.
+    local _ <close> = Defer.new(function()
+      if not closed then local _, _ = a:abort() end
+    end)
+    local _ <close> = Defer.new(function()
+      if not closed then local _, _ = b:abort() end
+    end)
+    local there: Way = { task = nil, ended = false, drops = false }
+    local back: Way = { task = nil, ended = false, drops = false }
+    local going = Poll.spawn(function() carry(a, b, both, there, back) end)
+    local _ <close> = Defer.new(function() going:cancel() end)
+    local coming = Poll.spawn(function() carry(b, a, both, back, there) end)
+    local _ <close> = Defer.new(function() coming:cancel() end)
+    there.task, back.task = going, coming
+    for _, task in ipairs({ going, coming }) do
+      local joined, cancelled = task:join()
+      if not joined then
+        both.failed = both.failed or cancelled
+        return
+      end
+    end
+    a:set_timeout(LINGER_NS)
+    b:set_timeout(LINGER_NS)
+    local _, _ = a:close()
+    local _, _ = b:close()
+    closed = true
+  end)
+  local failed = both.failed
+  if failed ~= nil then return nil, failed end
+  return true
 end
 
 --- Copies exactly `n` bytes from `reader` to `writer`, without reading past `n` bytes. Use this for a body whose size

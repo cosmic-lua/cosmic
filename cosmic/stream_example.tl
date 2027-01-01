@@ -6,8 +6,12 @@ local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 local record Example
 end
@@ -84,14 +88,37 @@ function Example.rest()
   local lines = Stream.lines(request)
   local length = 0
   for line in lines:each() do
-    if line == "\r" then break end
-    local stated = line:match("^Content%-Length: (%d+)\r$")
+    if line == "" then break end
+    local stated = line:match("^Content%-Length: (%d+)$")
     if stated ~= nil then length = assert(math.tointeger(tonumber(stated))) end
   end
   assert(lines:failure() == nil, lines:failure())
   local body = assert(Stream.read_exact(lines:rest(), length))
   print(body)
   assert(body == "hello", body)
+end
+
+--- A port forwarder. Each connection to its port is spliced to a connection of its own to another server, here one that
+--- echoes lines. The client's connection is still open when it has its answer, and the forwarder ends with the client,
+--- because [`Net.with_loopback`] kills the splice, which closes both of its connections.
+function Example.splice()
+  Net.with_loopback(function(conn: Net.Conn)
+    for line in Stream.lines(conn):each() do
+      assert(conn:write(line .. "\n"))
+    end
+  end, function(server: integer)
+    Net.with_loopback(function(near: Net.Conn)
+      local far = assert(Net.connect(Net.tcp("127.0.0.1", server)))
+      local _, _ = Stream.splice(near, far)
+    end, function(port: integer)
+      local client <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
+      assert(client:write("through the forwarder\n"))
+      local answer, why = Stream.lines(client):next()
+      assert(answer is string, tostring(why))
+      print(answer)
+      assert(answer == "through the forwarder", answer)
+    end)
+  end)
 end
 
 --- A stream written to an open descriptor, here standard output. You can wait on a non-blocking descriptor for room

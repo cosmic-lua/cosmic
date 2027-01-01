@@ -205,6 +205,12 @@ local record Directory
     cache?: boolean
   end
 
+  --- What [`Directory.mount_services`] takes.
+  record ServicesOptions
+    --- The name of a service that `directory` does not have, such as one that serves `directory` itself. Nil for none.
+    without?: string
+  end
+
   --- What [`Directory.bind`] takes.
   record BindOptions
     --- Where the names of `old` are among those that are at `new`: "before" them or "after" them. If nil, `old` takes the place of what is there.
@@ -768,7 +774,8 @@ end
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
 --- program and those that it starts. `address` can also be a URL. `tcp://HOST:PORT` is a server at a host with a name, which each
 --- connection looks up ([`Net.dial`]). For the files of [`Directory.accept`], it is a `ws://` or `wss://` URL, which
---- [`WebSocket.connect`] opens, or in a web page the browser. The programs that this one starts can read the URL.
+--- [`WebSocket.connect`] opens, or in a web page the browser. Both go through the proxy that the environment names
+--- (`https_proxy` or `all_proxy`). The programs that this one starts can read the URL.
 ---
 --- What is there already is hidden meanwhile, and the directories above it need not be there. Each program connects at its
 --- first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the
@@ -818,9 +825,9 @@ end
 ---
 ---     local all <close> = assert(Directory.mount_services("/n", "/srv"))
 ---     print(assert(Fs.read("/n/agent/status")))
-function Directory.mount_services(directory: string, folder: string): (Directory.Served) | (nil, Failure)
+function Directory.mount_services(directory: string, folder: string, options?: Directory.ServicesOptions): (Directory.Served) | (nil, Failure)
   local whole = if folder:sub(1, 1) == "/" then folder else assert(sys.getcwd()) .. "/" .. folder end
-  return mounted(served_files.services(if Wasm.here then system_path(whole) else Mounts.first_name(whole) end), directory)
+  return mounted(served_files.services(if Wasm.here then system_path(whole) else Mounts.first_name(whole) end, if options ~= nil then options.without else nil end), directory)
 end
 
 --- Has the directory `old` at `new` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
