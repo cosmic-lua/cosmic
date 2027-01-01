@@ -12,7 +12,7 @@ agent. Keep it short. Details live in:
 - [`doc/c.md`]: the core's C.
 - [`doc/design.md`]: the build.
 - [`doc/guides/file-service.md`]: programs that serve files over 9P
-  (modules `cosmic.X.srv`), at `/n/NAME` and `/mnt`.
+  (modules `cosmic.X.srv`).
 - [`doc/decisions/`]: decisions, including
   [`doc/decisions/0001-friction-triage.md`].
 

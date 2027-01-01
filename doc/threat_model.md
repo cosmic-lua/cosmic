@@ -195,10 +195,15 @@ choice. cosmic decides who can connect, and keeps the secrets of keys
 out of the files.
 
 - **A service with a name**: [`Service.run`] listens at a Unix socket in
-  `~/.local/state/cosmic/srv`. cosmic creates that directory with mode
-  0700, so no other user but root can connect.
+  `~/.local/state/cosmic/srv`, if the program names no other address.
+  cosmic creates that directory with mode 0700, so no other user but root
+  can connect. The mode of the directory is the only guard: cosmic does
+  not change a directory that is there, and the socket has no mode of its
+  own.
 - **The page**: `cosmic machine --page` gives a page only the services
-  that `--service` names, and only after a sign-in with a passkey.
+  that `--service` names, and only after a sign-in with a key. The page
+  makes the key from a passkey, and an app has its own. A new key needs
+  the code that the command prints.
 - **The person's keys**: [`cosmic.factotum.srv`] gives no secret back in
   any file. A program sends `key:HOST`, and a proxy on the loopback puts
   the key into an https request to that host alone. The proxy has a
@@ -222,10 +227,13 @@ Known limits:
   and anyone on the path can read and change the data. Use a tailnet, a
   `wss://` address, or ssh. On a tailnet, the policy of the tailnet
   decides who connects.
-- **A key can be used by every program that has the proxy.** The
-  programs of a `cosmic machine` have it. A program can do all at the
-  host that the key allows, and a host that shows the key in its answer
-  gives it to the program.
+- **Whoever can open the files of the key service can use every key.**
+  The file `env` has the password of the proxy. The programs of a
+  `cosmic machine` have these files, and so has each unsandboxed program
+  of the same user. Such a program can do all at the host that the key
+  allows. The proxy puts `*` in place of the key in an answer, also in
+  base64. A host that shows a part of the key, or another form of it,
+  gives that to the program.
 - **The keys are not encrypted on disk.** `~/.config/cosmic/keys.db` has
   mode 0600. Any unsandboxed program of the same user can read it.
 - **Hidden names keep nobody out.** `bind`, `unmount` and `mount` change

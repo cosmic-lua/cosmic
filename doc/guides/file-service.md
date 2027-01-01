@@ -2,10 +2,17 @@
 
 <!-- policy: loopback = { "127.0.0.1" } -->
 
-A cosmic program can show what it holds as files. Other programs, the
-shell and agents then use it with `cat`, `echo` and [`cosmic.fs`], and
-need no library or protocol of yours. Such a program is a file service.
-This guide makes one that keeps notes.
+A cosmic program can show what it holds as files. Other cosmic programs,
+`cosmic sh` and agents then use it with `cat`, `echo` and [`cosmic.fs`],
+and need no library or protocol of yours. Such a program is a file
+service. This guide makes one that keeps notes.
+
+Only cosmic programs find the files at a path. Your system's own shell
+and its `/bin/cat` do not, and neither does a program that a sandbox
+policy holds.
+
+A service in the standard library is a module named `cosmic.X.srv`, and
+[`cosmic.service`] lists them.
 
 ## the files
 
@@ -14,8 +21,8 @@ Choose the files first. These names are the same in most services:
 - `README`: what the service is for, what each file is, and two or three
   examples. Agents and people read it first.
 - `ctl`: a read gives the settings, and each line written is a command.
-- `event`: a read waits until something changes. No other file waits, so
-  `grep -r` and `cat *` end.
+- `event`: a read waits until something changes. No other file waits.
+  Leave `event` out of `cat *` and `grep -r`: with it they do not end.
 
 Give a list one line for each thing, with the number or the id first. If
 a line has several fields, make it a JSON object.
@@ -76,6 +83,7 @@ local function open_notes(path: string): (Service.At) | (nil, Failure)
     end
     local done, undone = db:run(sql, { value })
     if done == nil then return nil, undone end
+    if db:changes() == 0 then return nil, Failure.new("there is no note " .. value) end
     changes:append(name .. " " .. value .. "\n")
     return true
   end
@@ -127,7 +135,8 @@ nil	use: add TEXT, or remove NUMBER
 ## run it
 
 [`Service.run`] serves the files at a Unix socket with the name of the
-service, until a signal ends the program:
+service, until a signal ends the program. Put the first block and these
+lines in `notes.tl`, and run `cosmic notes.tl`:
 
 ```text
 assert(Service.run("notes", function(): (Service.At) | (nil, Failure)
@@ -168,8 +177,8 @@ To serve other computers, choose what checks the caller:
   such as one of [`cosmic.tailnet`]. Its function sees who connects, and
   returns the files for that caller.
 
-A server at a plain `tcp://` address checks nobody, and others on the
-path can read and change the data.
+Outside a tailnet, a server at a plain `tcp://` address checks nobody,
+and others on the path can read and change the data.
 
 ## when files come and go
 
