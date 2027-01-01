@@ -58,6 +58,8 @@ local record shared
     control_url?: string
     --- The control server's public key; nil to ask it.
     control_key?: Key.Public
+    --- The key that signs the node in; nil to read it from the environment.
+    auth_key?: string
     --- The exit node used to reach the internet, or nil for none.
     exit_node?: string
     --- Whether to save the hostname as the default for later commands once the node joins (true when the hostname is
@@ -274,7 +276,7 @@ function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
   local say = shared.sayer(err)
   return Tailnet.new{
     hostname = of.hostname, state = of.state, ephemeral = of.ephemeral, control_url = of.control_url,
-    control_key = of.control_key, exit_node = of.exit_node, stored_key = shared.stored_key,
+    control_key = of.control_key, auth_key = of.auth_key, exit_node = of.exit_node, stored_key = shared.stored_key,
     on_login_url = function(url: string)
       -- Not opened in `browse`'s browser: its PAC file is not served
       -- until the node is up, which this sign-in is for.
@@ -454,6 +456,7 @@ local class Hold is shared.Held
   function find(self): boolean
     local state = self.of.state
     local listener: Net.Acceptor? = nil
+    local tries = 0
     while state ~= nil do
       local made, why = shared.listen(state)
       if made ~= nil then
@@ -474,6 +477,11 @@ local class Hold is shared.Held
           return true
         end
         gone = silent
+      end
+      tries = tries + 1
+      -- A command that only starts has its socket sooner.
+      if tries == 40 then
+        self.err("cosmic: tailscale: waiting for the process that runs this node, such as `cosmic serve --hostname`, to end")
       end
       if gone.kind == "cancelled" or not Clock.sleep(Clock.ms(50)) then
         self.why = "cancelled"

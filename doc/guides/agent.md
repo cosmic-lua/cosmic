@@ -146,15 +146,17 @@ cosmic serve agent --hostname agent
 ```
 
 This joins your tailnet as a machine of its own, named `agent`, and
-prints where you sign it in the first time. That computer needs no
-Tailscale. It does not matter which one it is: each machine has the
-conversations by the same line. Mount them, and start one that works in
-a folder of the computer that serves them:
+prints where you sign it in the first time. The computer that serves
+needs no Tailscale. Each machine of the tailnet has the conversations by
+the same line. To serve them from another computer later, move the
+node's folder `~/.local/share/cosmic/tailnet/agent` there, or the new
+node gets another name. Mount them, and start one that works in a folder
+of the computer that serves:
 
 ```text
 mount tcp://agent:564 /mnt/agent
 cd /mnt/agent
-{ read _ id; echo model opus >&0; echo tools own >&0; echo dir /home/ann/src >&0; } <> clone
+{ read id; echo model opus >&0; echo tools own >&0; echo dir /home/ann/src >&0; } <> clone
 echo 'What is in this folder?' > $id/cons
 cat $id/cons
 ```

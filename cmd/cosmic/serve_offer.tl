@@ -3,6 +3,7 @@
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
@@ -127,7 +128,8 @@ function ServeOffer.join(make: function(): ServeOffer.Node, folder: string, kept
       local done, undone = node.up()
       if done ~= nil then done, undone = offers:serve(kept.name, kept.port) end
       if done == nil then
-        if undone!.kind == "cancelled" then return end
+        -- The failure of a node that was joining does not always say that the command ends.
+        if Clock.sleep(Clock.ms(1)) == nil then return end
         tell("not offered, trying again: " .. undone!.message)
       else
         local now, _ = node.status()
@@ -167,9 +169,14 @@ function ServeOffer.run(name: string, place: ServeOffer.Place, serves: function(
       return nil, if Nodes.taken(unheld) then Failure.new("another process runs the node " .. hostname) else unheld end
     end
     lock = held
+    -- As `cosmic tailscale machine` does: the programs that the service starts do not get the key.
+    local auth_key = Env.get("TS_AUTHKEY") or Env.get("TS_AUTH_KEY")
+    for _, secret in ipairs({ "TS_AUTHKEY", "TS_AUTH_KEY" }) do
+      local _, _ = Env.set(secret, nil)
+    end
     keep = function()
       ServeOffer.join(function(): ServeOffer.Node
-        local node = Nodes.node({ hostname = hostname, state = state }, bare.err)
+        local node = Nodes.node({ hostname = hostname, state = state, auth_key = auth_key }, bare.err)
         return {
           up = function(): (true) | (nil, Failure) return node:up() end,
           listen = function(at: integer): (Net.Acceptor) | (nil, Failure)
