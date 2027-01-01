@@ -171,14 +171,25 @@ local function test_a_relay_ends_as_it_waits_to_write(tmp: string)
   end)
 end
 
---- A program learns that the far end takes no more, and still has its answer.
+--- A write that the far end does not take ends as it does at the socket itself, and the program still has its answer. Linux
+--- refuses such a write, and macOS throws the bytes away.
 local function test_a_relay_says_that_nobody_reads(tmp: string)
   served(tmp, function(unix: string, listener: Net.Listener, at: string)
-    local said = relayed(tmp, unix, at, function(near: Net.Conn)
-      local far <close> = assert(listener:accept(PATIENCE))
+    --- Writes to `near`, whose other end takes nothing. Returns if the write was refused.
+    local function refused(near: Net.Conn, far: Net.Conn): boolean
       assert(far:shutdown("read"))
       local put, why = near:write(("x"):rep(8 << 20))
-      assert(put == nil and why.kind ~= "timeout", tostring(why))
+      if put ~= nil then return false end
+      assert(why.kind ~= "timeout", tostring(why))
+      return true
+    end
+    local straight <close> = assert(Net.connect(Net.unix(at)))
+    straight:set_timeout(Clock.seconds(5))
+    local there <close> = assert(listener:accept(PATIENCE))
+    local expected = refused(straight, there)
+    local said = relayed(tmp, unix, at, function(near: Net.Conn)
+      local far <close> = assert(listener:accept(PATIENCE))
+      assert(refused(near, far) == expected, "the socket itself: " .. tostring(expected))
       assert(far:write("answer"))
       assert(near:read() == "answer")
     end)
