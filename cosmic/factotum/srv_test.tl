@@ -1,7 +1,7 @@
---- Keys as files ([`cosmic.service.factotum`]).
+--- Keys as files ([`cosmic.factotum.srv`]).
 
 local Directory = require("cosmic.directory")
-local Factotum = require("cosmic.service.factotum")
+local Factotum = require("cosmic.factotum.srv")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")

@@ -30,7 +30,7 @@
 --- - `rpc` runs one session for another program. It reads commands as JSON lines on standard input and writes events
 ---   on standard output. A failed turn does not end the session.
 --- - `serve` gives the Claude Code of this computer, with its own sign-in, to other programs as files, until a signal
----   comes ([`cosmic.agent.claude_service`]). The programs of a `cosmic machine` here have it at `/n/claude`.
+---   comes ([`cosmic.agent.claude_code.srv`]). The programs of a `cosmic machine` here have it at `/n/claude`.
 ---   `--port 5640` also offers it at that port to the other machines of the tailnet of this computer, for as long as
 ---   the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can connect, by the policy of the tailnet,
 ---   then uses your Claude account, and can let Claude Code run programs here with your rights.
@@ -40,7 +40,7 @@
 ---   each as a request event with `"warm": true`.
 --- - `key [name]` keeps the API key of `anthropic`, `openai`, `gemini` or `openrouter`, used when the environment
 ---   sets none. The name of a host, such as `api.example.com`, keeps a key that the programs of `cosmic machine` can use
----   there ([`cosmic.service.factotum`]). It prompts for the key without echoing it, or reads a line from standard input. At a terminal,
+---   there ([`cosmic.factotum.srv`]). It prompts for the key without echoing it, or reads a line from standard input. At a terminal,
 ---   `key openrouter` also prints a sign-in page and accepts the code from that page instead of a key. The key goes
 ---   to `~/.config/cosmic/keys.db`, which you alone can read and the sandboxed tools cannot. A new key does not replace
 ---   the one that is there: `--clear` forgets that one first. With no name, it says which keys are set. `key github` signs in to GitHub using cosmic's GitHub App: enter the shown
@@ -81,6 +81,8 @@
 --- - `ask`, `chat` and `rpc` start a fresh session. `--continue` continues the newest session in the
 ---   directory, and `--session <id>` continues any session. `--fork` copies the newest session (or `--session`'s) and
 ---   continues in the copy. Each says so on standard error. `resume` takes the newest session, or `--session`'s.
+--- - Under `cosmic machine`, a `chat` whose starter set `COSMIC_RESUME` writes how it goes on with its session to
+---   `/prog/self/resume`, so that the starter can begin it again (`cosmic docs cosmic.proc.srv`).
 --- - The model's one tool is run. Its snippets run no program unless `--commands` lets them (Host.bash).
 ---
 --- Events and rpc commands:

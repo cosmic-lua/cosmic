@@ -1,4 +1,4 @@
---- The service of Claude Code in Python, doc/guides/claude.py, beside the one of cosmic ([`cosmic.agent.claude_service`]).
+--- The service of Claude Code in Python, doc/guides/claude.py, beside the one of cosmic ([`cosmic.agent.claude_code.srv`]).
 --- Each case runs against both, as programs, with a stand-in for Claude Code.
 
 local Child = require("cosmic.child")
@@ -66,7 +66,7 @@ local function words_of(name: string): {string}
   if name == "python" then
     return { assert(Proc.find("python3")), assert(Fs.absolute("doc/guides/claude.py")) }
   end
-  return { assert(Proc.executable()), "-e", 'assert(require("cosmic.agent.claude_service").run())' }
+  return { assert(Proc.executable()), "-e", 'assert(require("cosmic.agent.claude_code.srv").run())' }
 end
 
 --- Runs `body` with the files of the service `name`, whose home folder is `home`. `killed` ends it by SIGKILL.

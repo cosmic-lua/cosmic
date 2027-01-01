@@ -7,7 +7,7 @@
 --- The services that a person signs in to ([`Machine.Service`] of [`cosmic.machine`]) go the same way: their tokens become keys
 --- ([`internal.cosmic.machine_sign_ins`]).
 ---
---- The keys come from the client of a machine, or from a store that each connection asks ([`cosmic.service.factotum`]).
+--- The keys come from the client of a machine, or from a store that each connection asks ([`cosmic.factotum.srv`]).
 ---
 --- The programs trust an authority of the machine's own, which signs for the hosts that have a key and is kept in memory
 --- alone. The proxy asks for a password, as each user of this computer reaches its port.

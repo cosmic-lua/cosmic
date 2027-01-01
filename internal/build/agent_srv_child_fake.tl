@@ -1,10 +1,10 @@
---- The child of cosmic/agent/files_test.tl, a main for [`Fake.build`]: a machine that has the conversations of the database
+--- The child of cosmic/agent/srv_test.tl, a main for [`Fake.build`]: a machine that has the conversations of the database
 --- of the first word at the second, answered by the service at the socket of the third. "ask" begins a conversation, and
 --- prints its id and each piece of the answer. "read" waits until the only conversation is done, and prints its body.
 
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
-local Files = require("cosmic.agent.files")
+local Files = require("cosmic.agent.srv")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
