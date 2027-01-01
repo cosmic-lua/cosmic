@@ -42,10 +42,15 @@ local function run_read(read: verb_spec.Read): integer
     complain("takes no words; " .. Flags.usage(Verb, "cosmic serve", { name }))
     return bare.refused
   end
+  local hostname = read.line.values["--hostname"]
+  if hostname ~= nil and not require("cmd.cosmic.tailnet_run").can_name(hostname) then
+    complain("--hostname takes one DNS label: letters, digits and inner hyphens")
+    return bare.refused
+  end
   if name == "agent" then return require("cmd.cosmic.agent").serve(read) end
   -- The programs that it starts still get the keys in the environment. Other processes cannot read them from this one.
   require("cosmic.agent.auth").hide_secrets()
-  local served, why = require("cmd.cosmic.serve_offer").run(name, read.line.integers["--port"], assert(SERVES[name]), complain)
+  local served, why = require("cmd.cosmic.serve_offer").run(name, { hostname = hostname, port = read.line.integers["--port"] }, assert(SERVES[name]), complain)
   if served == nil then
     complain(why.message)
     return bare.undone

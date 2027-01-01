@@ -24,6 +24,12 @@
 --- the tailnet, can then do all that the files allow. With `claude` and `agent`, they use your account or your keys, and can have
 --- programs run here. The sandbox options of `agent` hold its tools, but not those of `claude/opus`. `cmd` has no `--port`.
 ---
+--- `--hostname agent` offers the service as a machine of its own, named `agent`, in the tailnet, whichever computer runs it. This
+--- computer needs no Tailscale. All your machines, this one too, then have the service by one line, such as
+--- `mount tcp://agent:564 /mnt/agent`. The first time, the command prints an address where you sign the node in. With an auth key
+--- (`cosmic keys add controlplane.tailscale.com`), you need not. The node keeps its keys in
+--- `~/.local/share/cosmic/tailnet/agent`. Without `--port`, it has port 564.
+---
 --- A service of your own is a program that calls [`Service.run`]: start it with `cosmic notes.tl`.
 --- `cosmic docs file-service` shows how to write one.
 --- @public
@@ -34,10 +40,13 @@ local Flags = require("cosmic.flags")
 local port: Flags.Option = { value = "port", integer = { min = 1, max = 65535 },
   about = "offer it at this port to the other machines of the tailnet too; who can connect can do all that the files allow" }
 
-local only_port: {string: Flags.Option} = { ["--port"] = port }
+local hostname: Flags.Option = { value = "name",
+  about = "offer it as a machine of its own with this name in the tailnet, at port 564 or --port; needs no Tailscale here" }
+
+local only_port: {string: Flags.Option} = { ["--port"] = port, ["--hostname"] = hostname }
 
 --- The options that hold the tools of the agent are those of `cosmic agent policy`, which shows what they give.
-local held: mut {string: Flags.Option} = { ["--port"] = port }
+local held: mut {string: Flags.Option} = { ["--port"] = port, ["--hostname"] = hostname }
 for name, option in pairs(Agent.subcommands!["policy"]!.spec!) do
   if option is Flags.Option then held[name] = option end
 end
@@ -48,6 +57,7 @@ local command: Flags.Command = {
     { line = "claude", about = "give the Claude Code of this computer to other programs here" },
     { line = "claude --port 5640", about = "offer it to your other machines too" },
     { line = "agent --port 5641", about = "offer conversations with the agent of this computer to them" },
+    { line = "agent --hostname agent", about = "the same, as a machine named agent: each machine mounts tcp://agent:564 at /mnt/agent" },
   },
   subcommands = {
     agent = { about = "serve conversations with `cosmic agent`, with your keys", usage = "[options]", spec = held },

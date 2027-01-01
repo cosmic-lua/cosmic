@@ -2966,7 +2966,7 @@ local function serve(r: Run, got: Flags.Parsed): integer
     r.complain(stop.why)
     return stop.code
   end
-  local served, why = require("cmd.cosmic.serve_offer").run("agent", got.integers["--port"], function(): (true) | (nil, Failure)
+  local served, why = require("cmd.cosmic.serve_offer").run("agent", { hostname = got.values["--hostname"], port = got.integers["--port"] }, function(): (true) | (nil, Failure)
     return require("cmd.cosmic.agent_serve").conversations(given)
   end, r.complain)
   local _, _ = given.db:close()

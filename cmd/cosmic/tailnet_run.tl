@@ -256,6 +256,11 @@ function shared.sayer(err: function(line: string)): function(line: string)
   end
 end
 
+--- Returns whether a node can have the name `hostname`: one DNS label.
+function shared.can_name(hostname: string): boolean
+  return hostname:find("^%w[%w-]*$") ~= nil and hostname:find("-$") == nil and #hostname <= 63
+end
+
 --- Returns the auth key that the person's key service has for the control server `server` ([`Factotum.auth_key`]).
 function shared.stored_key(server: string): (string | false) | (nil, Failure)
   local Factotum = require("cosmic.factotum.srv")

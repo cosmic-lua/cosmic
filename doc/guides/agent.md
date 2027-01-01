@@ -138,29 +138,32 @@ Everyone who can connect, by the policy of the tailnet, then uses your
 Claude account, and can let Claude Code run programs on your computer
 with your rights.
 
-To have conversations with `cosmic agent` of this computer from another
-one, with the keys that are here, offer these:
+To have the same conversations with `cosmic agent` on all your machines,
+let one computer serve them, with the keys that are there:
 
 ```text
-cosmic serve agent --port 5641
+cosmic serve agent --hostname agent
 ```
 
-On the other computer, start one that works in a folder of this
-computer:
+This joins your tailnet as a machine of its own, named `agent`, and
+prints where you sign it in the first time. That computer needs no
+Tailscale. It does not matter which one it is: each machine has the
+conversations by the same line. Mount them, and start one that works in
+a folder of the computer that serves them:
 
 ```text
-mount tcp://mack:5641 /n/mack/mnt/agent
-cd /n/mack/mnt/agent
+mount tcp://agent:564 /mnt/agent
+cd /mnt/agent
 { read _ id; echo model opus >&0; echo tools own >&0; echo dir /home/ann/src >&0; } <> clone
 echo 'What is in this folder?' > $id/cons
 cat $id/cons
 ```
 
-Each conversation is a session of this computer, which
-`cosmic agent show` prints and `cosmic agent chat --session` continues.
-Sessions that the command line started are not there. The tools have the
-sandbox of `cosmic agent ask`, and the command takes its options, such as
-`--commands`. Each caller chooses the folder.
+Each conversation is a session of the computer that serves, where
+`cosmic agent show` prints it and `cosmic agent chat --session`
+continues it. Sessions that the command line started are not there. The
+tools have the sandbox of `cosmic agent ask`, and the command takes its
+options, such as `--commands`. Each caller chooses the folder.
 
 With `tools own machine`, the agent can also use the computer that you
 are at. A program there gives it the tools, such as the window that shows
