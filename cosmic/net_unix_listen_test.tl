@@ -122,6 +122,19 @@ local function test_replace_refuses_a_file_that_is_no_socket_file(tmp: string)
   assert(seen(link).kind == "link" and seen(target).kind == "socket")
 end
 
+--- A symlink that leads to no file takes the name too, and no socket file is made where it leads.
+local function test_a_link_to_no_file_takes_the_name(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local link = tmp .. "/link.sock"
+  assert(Fs.symlink(tmp .. "/gone.sock", link))
+  for stale, wanted in pairs({ refuse = "EADDRINUSE", replace = "ENOTSOCK" }) do
+    local server, why = Net.listen(Net.unix(link), if stale == "replace" then { stale = "replace" } else nil end)
+    assert(server == nil and sys.errno_name(why.errno) == wanted, why)
+    assert(not assert(Fs.status(tmp .. "/gone.sock")).exists, stale)
+  end
+  assert(seen(link).kind == "link")
+end
+
 --- A mode out of range is a programmer's error, and raises, from
 --- [`Net.listen`] and from [`Net.serve`] before it listens.
 local function test_a_mode_out_of_range_raises(tmp: string)

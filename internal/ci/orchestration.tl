@@ -737,17 +737,18 @@ end
 -- A whole `cosmic test` run of every test, sandboxed, is what a change to
 -- core/ runs, as no verdict stands for it, and what a run whose keys
 -- moved (the harness, the runtime) runs. Its time follows the runner and
--- the number of tests: with about 10500 tests, a passing linux-x86_64
--- suite took about 690 s. The bound is 1.6 times the slowest
+-- the number of tests: with about 17000 tests, a passing macOS suite took
+-- 924 and 943 s on 1 January 2027, and a slow one met the deadline of an
+-- earlier bound of 1200 s. The bound is 1.6 times the slowest
 -- passing run, rounded up. A train's job runs one suite; a full leg runs
--- two (macOS three, with the darwin suite), so a leg whose suites all
+-- two, so a leg whose suites all
 -- neared it would meet the job's 60 minutes first: the bound is for one
 -- slow suite, not all. Each test gets far less than the whole run, so a
 -- test that hangs is ended and named by the runner, not hidden under a
 -- cancelled run. Each suite says its time against the bound, and warns
 -- from 75% of it ([`Orchestration.bound_lines`]), so its growth is seen
 -- before a run meets it.
-local suite_timeout_ns <const> = Clock.seconds(1200)
+local suite_timeout_ns <const> = Clock.seconds(1520)
 
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
 --- tests at (COSMIC_TEST_DEADLINE, internal/build/test.tl): `margin_ns` before
