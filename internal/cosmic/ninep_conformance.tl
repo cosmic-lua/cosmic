@@ -330,6 +330,23 @@ case("no text is lost between a flush and the next read", function(dial)
   end
 end)
 
+case("a clunk of a fid after its flushed read, whose tag another read has", function(dial)
+  local peer = dial()
+  peer:open(1, "wait")
+  peer:send(ninep.encode(ninep.Tread, 7, { 1, 0, 100 }))
+  peer:settle()
+  peer:send(ninep.encode(ninep.Tflush, 8, { 7 }))
+  local reply = peer:next()
+  if reply ~= nil and reply.tag == 7 then reply = peer:next() end
+  assert(reply ~= nil and reply.tag == 8 and reply.type == ninep.Rflush)
+  peer:open(2, "wait")
+  peer:send(ninep.encode(ninep.Tread, 7, { 2, 0, 100 }))
+  peer:settle()
+  assert(peer:ask(ninep.Tclunk, { 1 }).type == ninep.Rclunk)
+  wake(dial, "three\n")
+  assert(peer:reply(7):str(1) == "three\n")
+end)
+
 case("a clunk of a fid with a read that waits", function(dial)
   local peer = dial()
   peer:open(1, "wait")
