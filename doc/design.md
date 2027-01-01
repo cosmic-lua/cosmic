@@ -273,6 +273,14 @@ most Go programs. A web server
 can give the same files to other computers, as the bytes of a WebSocket
 ([`internal/cosmic/ninep_websocket.tl`]).
 
+A program can serve a whole volume in the same way
+([`internal/cosmic/volume_server.tl`]). The programs that it starts then
+open no database and need no key: they make, link and change files by
+asking ([`internal/cosmic/disk_files.tl`]). Nothing of a file is kept in
+them, as others change it too. The server gives a link as it is, and the
+client follows it by its own names. Locks and databases in such a volume
+are for the program that serves it alone.
+
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
 https hosts through its proxy on the loopback. The program sends
@@ -2728,6 +2736,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/disk_files.tl`]: ../internal/cosmic/disk_files.tl
 [`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/machine_sign_ins.tl`]: ../internal/cosmic/machine_sign_ins.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
@@ -2735,6 +2744,7 @@ with the status `proposed`.
 [`internal/cosmic/ninep_server.tl`]: ../internal/cosmic/ninep_server.tl
 [`internal/cosmic/ninep_websocket.tl`]: ../internal/cosmic/ninep_websocket.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
+[`internal/cosmic/volume_server.tl`]: ../internal/cosmic/volume_server.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.computes`]: ../lang/computes.tl

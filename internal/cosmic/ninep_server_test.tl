@@ -605,6 +605,11 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "", 0 })).type == ninep.Rattach)
     -- A client can ask for a name without a look first.
     is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "body", 0, 0 })), 17)
+    -- What only a disk does.
+    is_refused(ask(ninep.encode(ninep.Tlcreate, 1, { 1, "new", 1, 0, 0 })), 95)
+    is_refused(ask(ninep.encode(ninep.Tsymlink, 1, { 1, "new", "body", 0 })), 95)
+    is_refused(ask(ninep.encode(ninep.Treadlink, 1, { 1 })), 22)
+    is_refused(ask(ninep.encode(ninep.Tsetattr, 1, { 1, ninep.SET_MODE, 0, 0, 0, 0, 0, 0, 0, 0 })), 95)
   end)
 end
 
