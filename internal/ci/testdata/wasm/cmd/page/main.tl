@@ -18,6 +18,7 @@ local Sandbox = require("cosmic.sandbox")
 local Server = require("cosmic.http.server")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local Service = require("cosmic.service")
 local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
@@ -914,6 +915,23 @@ local function mounts_a_websocket(): integer
   return 0
 end
 
+--- The services that the page gives by core/wasm/services.mjs. Each connection to one leads to the port that the files are
+--- served at.
+local function uses_services(): integer
+  Poll.run(function()
+    local served <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 564), function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "body" } end } end
+      return if path == "body" then { read = function(): string return ("x"):rep(300000) end } else nil end
+    end))
+    local mount <close> = assert(Directory.mount_services("/n", assert(Service.sockets())))
+    print("services " .. table.concat(assert(Fs.list("/n")), ", "))
+    print("read " .. table.concat(assert(Fs.list("/n/my notes")), " ") .. " " .. tostring(#assert(Fs.read("/n/my notes/body"))))
+    mount:close()
+    served:close()
+  end)
+  return 0
+end
+
 --- What a child does with the files that its parent serves.
 local function uses_directory(): integer
   local body = assert(Fs.read("/windows/body"))
@@ -1154,6 +1172,7 @@ local function main(words: {string}): integer
   if word == "pipes" then return pipes() end
   if word == "watches" then return watches() end
   if word == "directories" then return serves_directory() end
+  if word == "services" then return uses_services() end
   if word == "websocket" then return mounts_a_websocket() end
   if word == "directory" then return uses_directory() end
   if word == "readers" then return reads_and_counts() end

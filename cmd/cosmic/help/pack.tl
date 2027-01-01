@@ -72,6 +72,8 @@
 --- - `passkey.mjs`: `createPasskey(title)` makes a passkey, and `askPasskey()` asks for one. Each returns `{id, key}` to a
 ---   page: 32 bytes that only that passkey produces, as the key of an encrypted [`cosmic.volume`]. A new passkey comes
 ---   without `key` in some browsers. Then ask for it once the password manager has stored it.
+--- - `services.mjs`: `offerServices(host, names)` gives the program the services of `cosmic machine --page`: the service NAME
+---   is the Unix socket `/srv/NAME`, and `cosmic machine` has its files at `/n/NAME`.
 --- - `sockets.mjs`: `offerSockets(host, names)` gives the program the sockets of `cosmic machine --page`: the socket NAME
 ---   is the Unix socket `/run/NAME.sock`, and `/run/computer/PATH` is the one at `/PATH` of the computer.
 --- - `worker_http.mjs`: `fetched` sends the program's HTTPS requests through the browser's `fetch`

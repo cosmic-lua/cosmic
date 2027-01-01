@@ -34,6 +34,12 @@
 --- connect to each `--socket`, and to one more, `computer`, where this command serves a machine. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
 ---
+--- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]) at `/n/NAME`, and may be repeated.
+--- The page has no other service. It can also be the path, with a `/`, of a socket that speaks 9P2000.L, such as `./notes.sock`. That
+--- has the name of its file without `.sock`. `--service /cmd` gives the page the commands of this command, at `/n/cmd`: the page can then run any program
+--- with your rights. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
+--- cannot choose another.
+---
 ---     cosmic machine --listen computer.sock
 ---     cosmic machine home.db --socket computer.sock
 --- @public
@@ -42,12 +48,13 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [<file>]",
+  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>] [--service <name>]...] [--socket <path>]... [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
     { line = "--page 8100", about = "give the page of use.cosmic.as a machine of this computer" },
+    { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
     { line = "home.db --socket computer.sock", about = "let the programs connect to that socket" },
   },
   spec = {
@@ -55,6 +62,7 @@ local command: Flags.Command = {
     ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
+    ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands (repeatable)" },
     ["--socket"] = { value = "path", about = "a Unix socket for the programs, or a folder of them (repeatable)" },
   },
 }

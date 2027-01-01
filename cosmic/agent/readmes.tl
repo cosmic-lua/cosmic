@@ -86,15 +86,15 @@ local MODELS <const> = [[
 
 # The model
 
-    opus, gpt-6-luna          a model with an API, by its name. This service asks it
+    opus, gpt-6-luna          a model with an API, by its name
     openrouter/VENDOR/NAME    a model of OpenRouter, in the same way
     claude/opus               the model `opus` of the agent service `claude`
     echo                      the agent service `echo`
 
 A conversation can change to another model of the same service, or from one model with an API to another.
 
-A model with an API has the tools of `machine` or none, and works in `dir` on the computer that serves these files. Its
-answer ends if this service ends. An agent service works on.
+A model with an API has the tools of `machine` or none, and works in `dir`. Its answer ends if this service ends, or the
+program that has `ID/loop`. An agent service works on.
 
 A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands
 behind one that does. The model gets it after the call that runs, and the calls after that one are left out. The answer to
@@ -114,9 +114,12 @@ Conversations with agents: start one, send it texts, and read what it answers an
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `waiting` is how
                  many texts wait for their turn. `why` is there if the last answer failed or was `stopped`
+    ID/loop      for the program that runs the agent and its tools, such as the window that shows the conversation. One
+                 program has it at a time. If none has it when a text comes, this service starts one.
+                 `cosmic docs cosmic.agent.loop` describes the messages
     ID/body      the transcript, as Markdown. The time stands before each text for the agent and before each answer
 ]] .. FILES:format("the last text") .. REST:format(", or go to a model that works: see below", " that has a value",
-  "who answers, such as `opus` or `claude/opus`: see below. Set it before the first text", "computer that serves these files",
+  "who answers, such as `opus` or `claude/opus`: see below. Set it before the first text", "program that has `ID/loop`",
   "\nAn `end` that this service writes itself, because the agent has the conversation no more, has no `line` and no `turn`.\n" ..
     MODELS,
   "model claude/opus")
