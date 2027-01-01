@@ -1124,7 +1124,8 @@ function GithubFiles.open(how?: GithubFiles.Options): (GithubFiles.Open) | (nil,
     if folder == nil then return nil, why end
     path = folder .. "/github.db"
   end
-  local db, unopened = Sqlite.open(path, { writable = true, mode = 0x180, wal = true, synchronous = "normal" })
+  -- A web page has no memory that two programs share, so only a database for one program can have a write-ahead log there.
+  local db, unopened = Sqlite.open(path, { writable = true, exclusive = true, busy_timeout_ns = Clock.seconds(5), mode = 0x180, wal = true, synchronous = "normal" })
   if db == nil then return nil, unopened end
   local version, old = db:migrate(STEPS)
   if version == nil then
