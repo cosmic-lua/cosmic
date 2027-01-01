@@ -101,6 +101,7 @@
 --- `cosmic: agent: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Agent = require("cosmic.agent")
+local type AgentServe = require("cmd.cosmic.agent_serve")
 local AgentGithub = require("cosmic.agent.github")
 local Ask = require("cmd.cosmic.agent_ask")
 local Auto = require("cmd.cosmic.agent_auto")
@@ -3077,15 +3078,63 @@ local function outgoing(r: Run, _: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(answer .. "\n" .. (found.pack or "")))
 end
 
---- Serves the Claude Code of this computer as files ([`cmd.cosmic.agent_serve`]), which the other subcommands do not load.
+--- Returns what `cosmic agent serve agent` serves, with the sandbox that `got` names for the tools of each conversation.
+local function conversations(r: Run, got: Flags.Parsed): (AgentServe.Conversations) | (nil, Stop)
+  local here = cwd(r)
+  -- A line that no conversation can use is refused now, not at the first text.
+  local config, unfit = config_of(r, got, here)
+  if config == nil then return nil, { why = unfit, code = bare.refused } end
+  local db, why = store(r)
+  if db == nil then return nil, { why = tostring(why), code = bare.undone } end
+  return {
+    db = db, cwd = here,
+    api = function(_: string, name: string, dir: string): (Agent.Options) | (nil, Failure)
+      local on, unsigned = Choice.backend(r.io.env, { provider = Choice.provider(name), model = name })
+      if on == nil then return nil, unsigned end
+      local planted = planted_file(r, got, dir)
+      if planted ~= "" then return nil, Failure.new(planted) end
+      local held_to, unmade = policy_of(r, got, dir)
+      if held_to == nil then return nil, unmade end
+      return { provider = on.provider, model = on.model, sign = on.sign, base_url = on.base_url, cwd = dir,
+        sandbox = if held_to == false then nil else { held_to } end, commands = got.set["--commands"] == true, build = build() }
+    end,
+    hold = function(id: string): (function()) | (nil, Failure)
+      local fd, unheld = hold_session(r, id)
+      if fd == nil then
+        return nil, Failure.new(if unheld ~= "" then unheld else "session " .. id .. " is in use by another run" end)
+      end
+      return function() local _, _ = sys.close(fd) end
+    end,
+  }
+end
+
+--- Serves the Claude Code of this computer or the conversations of `cosmic agent` as files ([`cmd.cosmic.agent_serve`]).
 local function serve(r: Run, got: Flags.Parsed): integer
-  if #got.words > 0 then
-    r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
+  local name = got.words[1] or "claude"
+  if #got.words > 1 or (name ~= "claude" and name ~= "agent") then
+    r.complain("serve: takes one word, claude or agent; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
     return bare.refused
   end
-  local served, why = require("cmd.cosmic.agent_serve").run(got.integers["--port"], function(line: string)
+  local given: AgentServe.Conversations? = nil
+  if name == "agent" then
+    local made, stop = conversations(r, got)
+    if made == nil then
+      r.complain("serve: " .. stop.why)
+      return stop.code
+    end
+    given = made
+  else
+    for _, option in ipairs({ "--sandbox", "--network", "--connect", "--grant", "--commands" }) do
+      if got.set[option] == true then
+        r.complain("serve: " .. option .. " is for `serve agent`: Claude Code has its own settings")
+        return bare.refused
+      end
+    end
+  end
+  local served, why = require("cmd.cosmic.agent_serve").run(got.integers["--port"], given, function(line: string)
     r.complain("serve: " .. line)
   end)
+  if given ~= nil then local _, _ = given.db:close() end
   if served == nil then
     r.complain("serve: " .. why.message)
     return bare.undone
@@ -3192,7 +3241,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
   end
   local sub = assert(read.path[1], "Flags.dispatch refuses a line that names no subcommand")
   if io == nil then Auth.hide_secrets() end
-  local to = if SESSIONS[sub] == true or sub == "prompt" or sub == "policy" or sub == "model" then with_kept(given, complain) else given end
+  local to = if SESSIONS[sub] == true or sub == "prompt" or sub == "policy" or sub == "model" or sub == "serve" then with_kept(given, complain) else given end
   if SESSIONS[sub] == true or (sub == "model" and read.line.set["--clear"] ~= true) then
     to = with_chosen(to, complain)
   end

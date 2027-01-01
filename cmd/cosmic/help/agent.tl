@@ -31,9 +31,15 @@
 ---   on standard output. A failed turn does not end the session.
 --- - `serve` gives the Claude Code of this computer, with its own sign-in, to other programs as files, until a signal
 ---   comes ([`cosmic.agent.claude_code.srv`]). The programs of a `cosmic machine` here have it at `/n/claude`.
----   `--port 5640` also offers it at that port to the other machines of the tailnet of this computer, for as long as
----   the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can connect, by the policy of the tailnet,
----   then uses your Claude account, and can let Claude Code run programs here with your rights.
+---   `serve agent` gives them conversations with `cosmic agent` instead, at `/n/agent` ([`cosmic.agent.srv`]), with your
+---   keys. They are sessions of sessions.db, so `show` and `chat --session` have them too. Those that `ask`, `chat`
+---   and `rpc` start are not there. A model such as `opus` answers, or `claude/opus` while `serve` runs too. The sandbox options hold
+---   the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of
+---   `claude/opus`. MCP servers and GitHub are not there.
+---   `--port 5640` also offers the service at that port to the other machines of the tailnet of this computer, for as
+---   long as the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can
+---   connect, by the policy of the tailnet, then uses your account or your keys, and can have an agent read and change
+---   files here. Claude Code can run programs here with your rights.
 --- - While `chat` or `rpc` waits for a line, it sends the last request again every 4.5 minutes, asking for no reply,
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs
 ---   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc reports
@@ -256,6 +262,7 @@ local command: Flags.Command = {
     { line = "model haiku", about = "ask Haiku from now on, in fresh sessions" },
     { line = "sessions", about = "list the kept sessions" },
     { line = "serve --port 5640", about = "offer the Claude Code of this computer to your other machines" },
+    { line = "serve agent --port 5641", about = "offer conversations with the agent of this computer to them" },
     { line = "show --session k3x9a7bq", about = "print a kept session as Markdown" },
   },
   subcommands = {
@@ -265,9 +272,10 @@ local command: Flags.Command = {
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
     bridge = { moved = "`cosmic agent serve` and `cosmic machine --page 8100 --service claude` give the page of use.cosmic.as the Claude Code of this computer" },
-    serve = { about = "give the Claude Code of this computer to other programs as files, and with --port to your tailnet",
-      usage = "[--port <port>]", spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 },
-        about = "offer it at this port to the other machines of the tailnet too; who can connect uses your Claude account and your rights here" } } },
+    serve = { about = "give the Claude Code of this computer, or conversations with `cosmic agent`, to other programs as files, and with --port to your tailnet",
+      usage = "[options] [claude|agent]", spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 },
+        about = "offer it at this port to the other machines of the tailnet too; who can connect uses your account or keys, and your files here" },
+        ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--commands"] = commands } },
     sessions = { about = "list the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
     show = { about = "print a kept session as Markdown: the newest in this directory, or --session",
