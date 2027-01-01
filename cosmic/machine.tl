@@ -488,8 +488,8 @@ end
 ---     {"id": "k3f9a2xq", "act": {"path": "page/ctl", "data": "press Newcol"}}
 ---     {"id": "k3f9a2xq", "eof": true}
 ---
---- When `input` ends, the screen is gone: each program that draws reads the end, and can store its state. The first program has 5 seconds to
---- end then, or none if nothing has drawn. It is the same if `input` fails. Returns nil and a [`Failure`] if the program cannot start, or if `input` fails or has
+--- When this returns, every program is gone, also one that has had no `eof`. When `input` ends, the screen is gone: each program that draws reads the end, and can store its state. The first program has 5 seconds to
+--- end then, or none if nothing has drawn or opened the screen. It is the same if `input` fails. Returns nil and a [`Failure`] if the program cannot start, or if `input` fails or has
 --- another line. The streams must wait as those of [`Machine.serve`] do. On Linux this process can no longer be dumped or traced by its
 --- user from then on ([`sys.dumpable`]).
 function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {string}, screen: Draw.Screen): (integer) | (nil, Failure)
@@ -517,8 +517,9 @@ function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {strin
   local hearing = Poll.spawn(function()
     local heard, why = hears(input, screen)
     if heard == nil then trouble = why end
+    local draws = drew or next(screen.acts) ~= nil
     screen:close()
-    if drew then local _, _ = Clock.sleep(GRACE_NS) end
+    if draws then local _, _ = Clock.sleep(GRACE_NS) end
     local _, _ = child:stop(sys.SIGKILL)
   end)
   local result, why = child:wait()

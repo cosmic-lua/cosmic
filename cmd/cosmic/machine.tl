@@ -401,9 +401,11 @@ local function run(read: verb_spec.Read): integer
     end)
     local _, _ = serving:join()
     watching:cancel()
-    -- What an ended program drew is out. What is left waits for a client that does not read.
-    events.over = true
-    Poll.closing(1)
+    if #program > 0 then
+      -- What an ended program drew is out. What is left waits for a client that does not read.
+      events.over = true
+      Poll.closing(1)
+    end
   end)
   local why = troubles[1]
   if why == nil then return status end

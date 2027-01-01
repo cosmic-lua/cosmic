@@ -372,6 +372,13 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(assert(unread.stdin_stream):close())
   assert(assert(unread:wait()).code == 128 + sys.SIGKILL)
   assert(sys.close(pipe.reader))
+  -- One that waits for the person before it draws has the time too.
+  local waits, _ = start("{ read id; echo on >&2; cat /dev/draw/$id/data; echo stored; exit 3; } < /dev/draw/new")
+  local _ <close> = waits
+  assert(Clock.sleep(Clock.seconds(1)))
+  assert(assert(waits.stdin_stream):close())
+  local waited = assert(waits:wait())
+  assert(waited.code == 3 and waited.stderr == "on\nstored\n", waited.stderr)
   -- One that draws nothing ends with the client, and so does one whose client says what is no act.
   local silent, _ = start("sleep 1000")
   local _ <close> = silent
@@ -399,4 +406,13 @@ local function test_where_the_first_program_begins(tmp: string)
       assert(ran.code ~= 2 and ran.stderr!:find("ran", 1, true) ~= nil, line .. ": " .. ran.stderr!)
     end
   end
+end
+
+--- All that was refused is told before the machine ends.
+local function test_the_last_refusals_are_told(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "a", start = { words = { "sh" }, cwd = "/nonexistent" } })
+  assert(assert(client.child.stdin_stream):write("xx\n"))
+  assert(assert(client.child.stdin_stream):close())
+  assert(client:status("a") == 126)
 end
