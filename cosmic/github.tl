@@ -245,6 +245,24 @@ local record Github
     --- Why `checks` is nil.
     checks_why?: string
   end
+
+  --- What GitHub says is wrong with a part of a GraphQL query.
+  record GraphqlError
+    --- Its type: `NOT_FOUND`, `FORBIDDEN`; empty if GitHub names none.
+    kind: string
+    --- What is wrong, in words.
+    message: string
+    --- The names on the way to the part, with `.` between them: `repository.pullRequest`. Empty if GitHub names none.
+    path: string
+  end
+
+  --- The reply to a GraphQL query.
+  record GraphqlReply
+    --- The result. A part with an error is null or missing.
+    data: {string: Json.Value}
+    --- The errors, none if the whole query has a result.
+    errors: {GraphqlError}
+  end
 end
 
 local API <const> = "https://api.github.com"
@@ -569,6 +587,43 @@ function Github.get(token: string, repo: Github.Repository, path: string,
   return call_value("GET", repo_path(repo) .. (if path == "" then "" else "/" .. path end), token, nil, 200, on_host(given, repo))
 end
 
+--- Sends `query` with `variables` to GitHub's GraphQL API and returns the reply. GitHub answers no query without a token.
+--- A reply can have a result for one part of the query and an error for another, so look at `errors` too. Fails if the
+--- reply has no result at all. The `code` of a Failure is then the status: 200 if GitHub refused the query, and 401 if there is no token or a wrong one.
+function Github.graphql(token: string, query: string, variables: {string: Json.Value},
+                        opts: Github.Options): (Github.GraphqlReply) | (nil, Failure)
+  local label = "POST /graphql"
+  local response, trouble = send("POST", "/graphql", token, { query = query, variables = variables }, opts)
+  if response == nil then return nil, trouble end
+  if response.status ~= 200 then
+    local refusal = Github.refusal(label, response)
+    -- A request without a token gets 403, and a limit of 0 requests.
+    local none = response.status == 403 and response.headers["x-ratelimit-limit"] == "0"
+    return nil, if none then Failure.coded(refusal.message, 401) else refusal end
+  end
+  local reply, bad = Json.decode_object(response.body)
+  if reply == nil then
+    return refuse(label .. ": the reply is not a JSON object: " .. tostring(bad))
+  end
+  local errors: mut {Github.GraphqlError} = {}
+  local words: mut {string} = {}
+  for i, value in ipairs(Json.array_of(reply["errors"]) or {}) do
+    local object = Json.object_of(value) or {}
+    local path: mut {string} = {}
+    for at, name in ipairs(Json.array_of(object["path"]) or {}) do
+      path[at] = tostring(name)
+    end
+    local message = Json.string_of(object["message"]) or "no message"
+    errors[i] = { kind = Json.string_of(object["type"]) or "", message = message, path = table.concat(path, ".") }
+    words[i] = message
+  end
+  local data = Json.object_of(reply["data"])
+  if data == nil then
+    return nil, Failure.coded("github: " .. label .. ": " .. (if #words > 0 then table.concat(words, ": ") else "no data" end), 200)
+  end
+  return { data = data, errors = errors }
+end
+
 --- Parses a GitHub asset from `value`, or returns nil and the missing field.
 local function asset_of(value: Json.Value): Github.Asset?, string
   local object = Json.object_of(value)
@@ -646,11 +701,12 @@ local function asset_url(repo: Github.Repository, asset: Github.Asset, opts: Git
   return root .. repo_path(repo) .. "/releases/assets/" .. tostring(asset.id)
 end
 
---- Returns request options for fetching an asset's bytes with `token` (omitted when `""`). Follows the API's single
+--- Returns request options for fetching bytes with `token` (omitted when `""`) as the media type `accept`, which is that of
+--- an asset if nil. Follows the API's single
 --- redirect to https only. [`Http`] drops the Authorization header on a cross-origin redirect, so the token never
 --- reaches GitHub's blob store.
-local function asking_bytes(token: string, opts: Github.Options): Http.RequestOptions
-  local headers: mut {string:string} = { Accept = "application/octet-stream", ["X-GitHub-Api-Version"] = VERSION,
+local function asking_bytes(token: string, opts: Github.Options, accept?: string): Http.RequestOptions
+  local headers: mut {string:string} = { Accept = accept or "application/octet-stream", ["X-GitHub-Api-Version"] = VERSION,
     ["User-Agent"] = "cosmic" }
   if token ~= "" then headers["Authorization"] = "Bearer " .. token end
   return { headers = headers, timeout_ns = opts.timeout_ns, follow = true, max_redirects = 1,
@@ -705,6 +761,40 @@ function Github.asset_bytes(token: string, repo: Github.Repository, asset: Githu
   end
   if response.status ~= 200 then return refused(label, response) end
   return response.body
+end
+
+--- Returns the body of `path` under `repo`, asked for as the media type `accept`. Follows one redirect as
+--- [`asking_bytes`] does.
+local function text_at(token: string, repo: Github.Repository, path: string, accept: string,
+                       given: Github.Options): (string) | (nil, Failure)
+  local opts = on_host(given, repo)
+  local how = asking_bytes(token, opts, accept)
+  local request: Github.Request = opts.request or Http.request
+  local root = ((opts.api or API):gsub("/+$", ""))
+  local label = "GET " .. repo_path(repo) .. path
+  local response, trouble = request("GET", root .. repo_path(repo) .. path,
+    { ...how, max_bytes = opts.max_bytes or API_MOST })
+  if response == nil then
+    return refuse(label .. ": " .. JsonApi.scrub(tostring(trouble), token))
+  end
+  if response.status ~= 200 then return refused(label, response) end
+  return response.body
+end
+
+--- Returns the change of pull request `number` of `repo` as a patch, as `git diff` writes it. GitHub refuses one that is
+--- too large, with `code` 406.
+function Github.pull_diff(token: string, repo: Github.Repository, number: integer,
+                          given: Github.Options): (string) | (nil, Failure)
+  return text_at(token, repo, "/pulls/" .. tostring(number), "application/vnd.github.diff", given)
+end
+
+--- Returns the output of the GitHub Actions job `id` of `repo`. GitHub has it once the job has ended, and deletes it after
+--- some months. Needs a token, also for a public repository.
+function Github.job_log(token: string, repo: Github.Repository, id: integer,
+                        given: Github.Options): (string) | (nil, Failure)
+  local log, trouble = text_at(token, repo, "/actions/jobs/" .. tostring(id) .. "/logs", "application/vnd.github+json", given)
+  if log == nil then return nil, trouble end
+  return (log:gsub("^\u{feff}", ""))
 end
 
 --- Makes the release `new` on `repo`. GitHub refuses a tag that already
