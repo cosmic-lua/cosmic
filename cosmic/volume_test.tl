@@ -57,6 +57,19 @@ local function test_files_are_written_read_and_listed(tmp: string)
   assert(names(tmp) == "")
 end
 
+--- A full disk refuses what does not fit, and then takes what does.
+local function test_a_full_volume_refuses_a_file(tmp: string)
+  local home = tmp .. "/home"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  local pages = assert(volume.files.db:one("PRAGMA page_count")):integer(1)
+  assert(volume.files.db:exec(("PRAGMA max_page_count = %d"):format(pages + 20)))
+  local done, why = Fs.write(home .. "/big", ("x"):rep(1 << 20))
+  assert(done == nil and why.errno == 28, tostring(why))
+  assert(Fs.write(home .. "/small", "small"))
+  assert(read(home .. "/small") == "small")
+end
+
 --- A file and its marks have their new names at once, or both keep the old ones.
 local function test_a_file_moves_with_its_marks_in_one_change(tmp: string)
   local home = tmp .. "/home"
