@@ -1340,6 +1340,9 @@ void cosmic_host_grant (cosmic_host *host, size_t index, const char *target) {
 }
 
 void cosmic_host_free (cosmic_host *host) {
+  pthread_mutex_lock(&host->lock);
+  while (host->asks > 0) pthread_cond_wait(&host->less, &host->lock);
+  pthread_mutex_unlock(&host->lock);
   host_forget_late(host);
   host_forget_image(host);
   free(host->fits.data);
