@@ -122,16 +122,18 @@ export class Disk {
     for (const [path, {size}] of this.files) if (size > 0) this.named.add(path);
     return [...this.named].map(path => ({path, kind: 'file', bytes: this.files.get(path)}));
   }
-  /** Any other name is refused: a disk has one database. */
+  /** Any other name is refused: a disk has one database. `Handle.snapshot` and `Volume.copy` give a copy another name until it is whole. On a disk
+   *  that has no database, that is the database from the start, so the one who copies must wait for the end. */
   create(path, kind) {
-    const bytes = this.files.get(path);
-    if (kind !== 'file' || !bytes) refuse(ACCES);
-    this.named.add(path);
+    const name = path.replace(/^\/disk\.db\.snapshot\.[\d.]+/, '/disk.db'), bytes = this.files.get(name);
+    if (kind !== 'file' || !bytes || (name !== path && this.named.has(name))) refuse(ACCES);
+    this.named.add(name);
     return bytes;
   }
-  move() { refuse(ACCES); }
-  remove(bytes, path) {
-    if (!this.named.delete(path)) return;
+  move(bytes, from, to) { if (this.files.get(to) !== bytes) refuse(ACCES); }
+  remove(bytes) {
+    const [name] = [...this.files].find(([, one]) => one === bytes);
+    if (!this.named.delete(name)) return;
     bytes.resize(0);
     bytes.flush();
   }
