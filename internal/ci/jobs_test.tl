@@ -47,10 +47,10 @@ local function test_each_kind_of_run_has_its_jobs()
     { event = "push", ref = "refs/heads/main", platform = "linux-x86_64 check linux-aarch64 alpine-x86_64", checked = "" },
     { event = "push", ref = "refs/heads/train/run-5-1", platform = "linux-x86_64-1of2 linux-x86_64-2of2 check product linux-aarch64 alpine-x86_64-1of2 alpine-x86_64-2of2",
       checked = "linux-x86_64-checked-2of4 linux-x86_64-checked-narrowing-2of4" },
-    { event = "schedule", ref = "refs/heads/main", platform = linux .. " macos-aarch64", checked = suites, products = "4" },
-    { event = "workflow_dispatch", ref = "refs/heads/main", macos = "false", platform = linux .. " macos-aarch64", checked = suites, products = "4" },
+    { event = "schedule", ref = "refs/heads/main", platform = linux .. " macos-aarch64 macos-aarch64-product", checked = suites, products = "4" },
+    { event = "workflow_dispatch", ref = "refs/heads/main", macos = "false", platform = linux .. " macos-aarch64 macos-aarch64-product", checked = suites, products = "4" },
     { event = "workflow_dispatch", ref = "refs/heads/a", macos = "false", platform = linux, checked = shares, products = "3", join = "run" },
-    { event = "workflow_dispatch", ref = "refs/heads/a", macos = "true", platform = linux .. " macos-aarch64", checked = shares, products = "4", join = "run" },
+    { event = "workflow_dispatch", ref = "refs/heads/a", macos = "true", platform = linux .. " macos-aarch64 macos-aarch64-product", checked = shares, products = "4", join = "run" },
     -- Main is the branch, no tag named for it.
     { event = "workflow_dispatch", ref = "refs/tags/main", macos = "false", platform = linux, checked = shares, products = "3", join = "run" },
   }

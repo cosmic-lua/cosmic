@@ -979,9 +979,9 @@ local record Connection
   --- The connection over `socket`, which another process handed over
   --- ([`cosmic.net.passage`]), as [`new`]'s, its `peer` and `address`
   --- the ones that process named (nil for the socket's own), and its
-  --- `whois` the word it gave on who the peer is.
+  --- `whois` the word it gave on who the peer is. `dialed` is as in [`new`].
   passed: function(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
-    timeout_ns: integer?, whois?: string): Conn
+    timeout_ns: integer?, whois?: string, dialed?: boolean): Conn
 
   --- What carries a connection that is no socket's.
   type Carrier = Carrier
@@ -1025,9 +1025,9 @@ function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?
 end
 
 function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
-                           timeout_ns: integer?, whois?: string): SocketConn
+                           timeout_ns: integer?, whois?: string, dialed?: boolean): SocketConn
   local conn: SocketConn = {
-    socket = socket, fd = socket:fd(), unanswered = false, dialed = nil, open = true, limit = timeout_ns,
+    socket = socket, fd = socket:fd(), unanswered = false, dialed = dialed, open = true, limit = timeout_ns,
     read_failure = nil, write_failure = nil, skip = nil, session = nil, secured_info = nil, shaken = false, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at,
     whois = whois }

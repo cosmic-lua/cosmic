@@ -1329,8 +1329,8 @@ local function test_the_fixed_point_fixture_runs_on_a_train_the_weekly_run_and_w
     "the fixed-point fixture runs on more than a train, the weekly run and an asking dispatch, or not on them: " .. value)
 end
 
---- The four whole legs, each of which runs the portable suite,
---- are a glibc and a musl x86-64 host, a Linux and a macOS aarch64 one.
+--- A full run's four legs are a glibc and a musl x86-64 host, a Linux and a
+--- macOS aarch64 one. macOS's is two jobs.
 local function test_the_whole_legs_are_a_glibc_a_musl_and_two_aarch64_hosts()
   local legs, _ = platform_legs_and_env()
   local names: mut {string} = {}
@@ -1338,7 +1338,7 @@ local function test_the_whole_legs_are_a_glibc_a_musl_and_two_aarch64_hosts()
     names[#names + 1] = name
   end
   table.sort(names)
-  assert(table.concat(names, " ") == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64", table.concat(names, " "))
+  assert(table.concat(names, " ") == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64 macos-aarch64-product", table.concat(names, " "))
   assert(assert(assert(legs["alpine-x86_64"])["image"]):find("alpine", 1, true) ~= nil and
       assert(assert(legs["linux-x86_64"])["image"]):find("alpine", 1, true) == nil and
       assert(legs["macos-aarch64"])["image"] == "", "the legs' hosts")
@@ -1494,6 +1494,36 @@ exit 0
         ": " .. Fixture.read(failed.err))
     assert((assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff) == 0x1c0, case.event .. ": a failure left the cache read-only")
   end
+end
+
+--- COSMIC_CI_PORTABLE_SUITE=skip leaves the suite out of the portable phase, and the rest runs: the artifact's first
+--- start fills the cores cache, its second reads the cache read-only, and the phase writes what `attest` holds it to.
+local function test_the_portable_phase_runs_without_its_suite(tmp: string)
+  local base, project = command(tmp)
+  local fake = tmp .. "/no-suite"
+  local runner_temp = fake .. "-runner-temp"
+  local work = runner_temp .. "/cosmic-ci/platform"
+  local diagnostics = work .. "/portable-diagnostics"
+  for _, dir in ipairs({ fake, diagnostics, work .. "/portable-source" }) do
+    assert(Fs.mkdirs(dir))
+  end
+  assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
+  build_resolver(work .. "/portable-source")
+  local executable = diagnostics .. "/cosmic-portable"
+  Fixture.write(executable, [[#!/bin/sh
+echo "$1" >> "$SEEN"
+mkdir -p "$COSMIC_PORTABLE_CACHE"
+ls -ld "$COSMIC_PORTABLE_CACHE" >> "$SEEN"
+]], 493)
+  local digest = Hash.hex_sha256((assert(Fs.read(executable)))) .. "\n"
+  assert(Fs.write(diagnostics .. "/portable-artifact.before.sha256", digest))
+  local seen = fake .. "-seen"
+  local outcome = Fixture.call("portable-no-suite", append(base, { "platform", "portable" }), project, tmp .. "/logs",
+    context(fake, runner_temp, { TARGET = "aarch64-macos", SEEN = seen, COSMIC_CI_PORTABLE_SUITE = "skip" }))
+  assert(outcome.result.ok, "the phase failed: " .. Fixture.read(outcome.err))
+  local said = assert(Fs.read(seen))
+  assert(said:find("^help\ndrwx[^\n]*\nhelp\ndr%-x[^\n]*\n$") ~= nil, said)
+  assert(assert(Fs.read(diagnostics .. "/portable-artifact.after.sha256")) == digest)
 end
 
 --- The self-driven fixture's boot of the tree by the product runs unless ci.yml says skip (a pull request, a train), and a

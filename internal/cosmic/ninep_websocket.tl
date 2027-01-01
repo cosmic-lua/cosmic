@@ -143,7 +143,8 @@ end
 
 --- Connects to `url`, a `ws://` or `wss://` URL. In a web page the browser does this ([`Pages.connect`]).
 function ninep_websocket.connect(url: string): (Client) | (nil, Failure)
-  local socket, why = WebSocket.connect(url, { timeout_ns = WITHIN })
+  -- The files that this connection is for can be those of `/net`.
+  local socket, why = WebSocket.connect(url, { timeout_ns = WITHIN, direct = true })
   if socket == nil then return nil, why end
   local rest = socket.buf:sub(socket.at) .. table.concat(socket.more)
   return { socket = socket, fd = assert(Connection.descriptor(socket.conn)), rest = rest, left = 0, ended = false }

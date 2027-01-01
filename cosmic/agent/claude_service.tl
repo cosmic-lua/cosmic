@@ -2,7 +2,9 @@
 --- Serves Claude Code as files, with its own sign-in ([`cosmic.agent.service`]). Run it on the computer that has Claude
 --- Code:
 ---
----     cosmic -e 'require("cosmic.agent.claude_service").run()'
+---     cosmic agent serve
+---
+--- With `--port 5640`, the other machines of the tailnet have it too.
 ---
 --- Each text starts a process of Claude Code, which continues the conversation that Claude Code stores. So each setting
 --- counts from the next text, and a conversation goes on after the service starts again.
@@ -329,7 +331,6 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
 end
 
 --- Serves Claude Code of this computer at the socket of the service `claude`, until a signal comes.
---- @entry a person, with `cosmic -e`
 function ClaudeService.run(): (true) | (nil, Failure)
   return AgentService.run("claude", ClaudeService.agent(Program.here))
 end

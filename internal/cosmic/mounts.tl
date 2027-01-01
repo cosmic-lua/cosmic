@@ -50,6 +50,8 @@ local record Mounted
   rest: function(fd: integer): (string) | (nil, string)
   --- Whether the path `cwd`, or this process's directory where that is nil, is in a volume or is served.
   within: function(cwd?: string): boolean
+  --- Whether what is at `path` is a file that another program serves.
+  elsewhere: function(path: string): boolean
   --- What a program that is started in the directory `cwd`, or in this process's where that is nil, needs to have the
   --- same volumes at the same places.
   handed: function(cwd?: string): Handed
@@ -64,6 +66,8 @@ local record Mounted
   --- The path of the absolute `path` that no bind changes: the system's own, but for one in a volume. It is told to the
   --- system itself, to `first`, and to other programs.
   first_name: function(path: string): string
+  --- The paths by which a function of [`cosmic.sys`] finds each directory of the union at `path`; nil if there is none.
+  union: function(path: string): {string}?
 end
 
 local record Mounts
@@ -75,7 +79,12 @@ local record Mounts
   VARIABLE: string
   --- Nil while nothing is mounted.
   mut now?: Mounted
+  --- Whether this program makes the files of a `/net` itself ([`cosmic.net.srv`]). Its own connections, which can carry the
+  --- networks of those files, then go through no `/net`, which can be its own.
+  mut makes_net: boolean
 end
+
+Mounts.makes_net = false
 
 Mounts.VARIABLE = "COSMIC_VOLUMES"
 

@@ -60,6 +60,8 @@ local interface Files
   mut placeholder: boolean
   --- Where the program that serves these files is asked, for another process that is to have them; nil for a volume's.
   served: string?
+  --- Whether functions of this process answer for these files.
+  here: boolean
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
 
@@ -70,8 +72,9 @@ local interface Files
   --- The mark of each file in `ids`, all of one moment, and of what a directory holds where it is true there. One that
   --- cannot be watched is refused.
   marks: function(Files, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
-  --- What is at `path`, or nil and ENOENT.
-  find: function(Files, path: string): (Node) | (nil, string, integer)
+  --- What is at `path`, or nil and ENOENT. After ENOENT, a last value says if the directory that `path` would be in is
+  --- there; nil where that is not known.
+  find: function(Files, path: string): (Node) | (nil, string, integer, boolean?)
   --- The open file `id`, which may have lost its name; ENOENT where it is gone for good.
   held: function(Files, id: integer): (Node) | (nil, string, integer)
   stat: function(Files, node: Node): sys.Stat

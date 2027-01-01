@@ -1013,8 +1013,8 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(none.code == Flags.REFUSED and none.err:find("needs a command: ask, chat", 1, true) ~= nil, none.err)
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <chat|", 1,
     true) ~= nil)
-  assert(cli({ "serve", "--port", "8765" }, KEYED, {}).err:find("no such command: serve; `cosmic agent chat` holds", 1,
-    true) ~= nil)
+  assert(cli({ "serve", "claude" }, KEYED, {}).err:find("serve: takes no words", 1, true) ~= nil)
+  assert(cli({ "serve", "--port", "0" }, KEYED, {}).code == Flags.REFUSED)
   assert(cli({ "sessions", "--jsn" }, KEYED, {}).err:find("sessions: no such option: --jsn", 1, true) ~= nil)
   assert(cli({ "chat", "--json" }, KEYED, {}).code == Flags.REFUSED)
   assert(cli({ "ask", "--chek", "x" }, KEYED, {}).code == Flags.REFUSED)

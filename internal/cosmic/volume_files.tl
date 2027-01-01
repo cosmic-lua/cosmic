@@ -277,12 +277,14 @@ local class VolumeFiles is MountedFiles.Files
   end
 
   --- What is at `path`, or nil and ENOENT.
-  function find(self, path: string): (Node) | (nil, string, integer)
-    if self.locked then return nil, refused(sys.EACCES) end
-    local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE path = ?1", { path })
-    if row ~= nil then return node_of(row) end
-    if why ~= nil then return nil, broken(why) end
-    return nil, refused(sys.ENOENT)
+  function find(self, path: string): (Node) | (nil, string, integer, boolean?)
+    local lost, errno = refused(if self.locked then sys.EACCES else sys.ENOENT end)
+    if not self.locked then
+      local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE path = ?1", { path })
+      if row ~= nil then return node_of(row) end
+      if why ~= nil then lost, errno = broken(why) end
+    end
+    return nil, lost, errno, nil
   end
 
   --- The file `id`, which may have lost its name; ENOENT where it is gone for good.
@@ -836,7 +838,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

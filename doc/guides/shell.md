@@ -103,6 +103,18 @@ path finds only what is in the new root. `PATH` stays as it was, so a
 program is found only if its directory is there too. `/env` stays in the
 shell. What the shell has open stays open.
 
+With `-b` or `-a`, what is at `NEW` stays, and `NEW` has the names of
+both directories. Those of `OLD` come before (`-b`) or after (`-a`) the
+others, and the first directory that has a name gives all that is in it.
+A new file is made in the directory that was at `NEW`, or in `OLD` if it
+comes first and the bind had `-c`. So your own programs hide those that
+came with a machine:
+
+```text
+bind -bc ~/apps /use/apps       # a new app goes to ~/apps
+bind -a ~/more /use/apps        # the others hide these
+```
+
 These names are for the commands of the shell and for `cosmic`. A
 program of the system, such as `/bin/cat`, does not see them, and they
 keep nobody out: a program can still connect to a service by its socket.
@@ -122,6 +134,7 @@ gone in the next. The file `~/.config/cosmic/namespace`
 mount wss://notes.example.com/files /n/notes
 mount wss://notes.example.com/files '/n/this year' 2027
 bind /home/me/text /n/text
+bind -a /home/me/bin /n/bin
 ```
 
 Each path begins with `/`. A word with a blank stands in `'…'`, and `#`
