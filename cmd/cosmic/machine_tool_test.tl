@@ -182,9 +182,9 @@ local function test_a_bad_request_is_told(tmp: string)
   assert(assert(client.child.stdin_stream):write("what\n"))
   assert(client:hear().id == "")
   client:ask({ id = "a" })
-  assert(client:hear().error == "a request has one of start, connect, input, signal, eof, key, service and sign")
+  assert(client:hear().error == "a request has one of start, input, signal, eof, key, service and sign")
   client:ask({ id = "a", eof = true, input = "" })
-  assert(client:hear().error == "a request has one of start, connect, input, signal, eof, key, service and sign")
+  assert(client:hear().error == "a request has one of start, input, signal, eof, key, service and sign")
   local starts: {Machine.Start} = {
     { words = {} }, { words = { "sh" }, cwd = "" }, { words = { "a\0b" } }, { words = { "sh" }, env = { ["a=b"] = "" } },
   }
@@ -327,35 +327,25 @@ local Failure = require("cosmic.failure")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
-local Program = require("cosmic.agent.program")
 local Stream = require("cosmic.stream")
-local names: mut {string} = {}
-for name in pairs(Machine.sockets()) do names[#names + 1] = name end
-table.sort(names)
-print(table.concat(names, " "))
 Poll.run(function()
   for _ = 1, 2 do
     Poll.spawn(function()
-      local conn <close> = assert(Net.connect(Net.unix(assert(Machine.sockets()["computer"]))))
+      local conn <close> = assert(Net.connect(Net.unix("../far/computer.sock")))
       local status = assert(Machine.call(conn, conn, { start = { words = { "sh", "-c", "basename $PWD; exit 7" } },
         output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.to_fd(1):write(bytes) end }))
       print(tostring(status))
     end)
   end
-  local program = assert(Program.at(assert(Machine.sockets()["computer"]))({ "sh", "-c", "cat; echo last >&2" }))
-  assert(program:write("back\n"))
-  assert(program:read() == "back\n")
-  assert(program:close())
 end)
 ]]))
   do
-    local near <close> = machine(tmp .. "/near", "--socket", "../far/computer.sock", "--socket", tmp .. "/other")
+    local near <close> = machine(tmp .. "/near")
     near:ask({ id = "ask", start = { words = { "ask.tl" } } })
     assert(near:status("ask") == 0, near.said["ask:2"])
     local said = near.said["ask:1"]!
-    assert(said:sub(1, 15) == "computer other\n", said)
     local lines: mut {string} = {}
-    for line in said:sub(16):gmatch("[^\n]+") do
+    for line in said:gmatch("[^\n]+") do
       lines[#lines + 1] = line
     end
     table.sort(lines)
@@ -371,73 +361,6 @@ end)
   local ended = assert(far:wait())
   assert(ended.code == 0, tostring(ended.code))
   assert(Fs.stat(tmp .. "/far/computer.sock") == nil)
-end
-
---- A machine connects to a socket where it is, and the connection is like a program. A folder gives the sockets in it.
-local function test_connects_to_a_socket(tmp: string)
-  unix_socket.skip_if_refused(tmp)
-  assert(Fs.mkdirs(tmp .. "/run"))
-  local listener = assert(Net.listen(Net.unix(tmp .. "/run/cert.sock")))
-  assert(Fs.write(tmp .. "/run/notes.txt", ""))
-  assert(Fs.write(tmp .. "/names.tl", 'for name, path in pairs(require("cosmic.machine").sockets()) do print(name, path) end\n'))
-  local client <close> = machine(tmp, "--socket", "run/")
-  client:ask({ id = "names", start = { words = { "names.tl" } } })
-  assert(client:status("names") == 0, client.said["names:2"])
-  assert(client.said["names:1"] == "cert\t" .. assert(Fs.absolute(tmp)) .. "/run/cert.sock\n", client.said["names:1"])
-  client:ask({ id = "c", connect = "run/cert.sock" })
-  client:types("c", "sign ")
-  client:types("c", "this")
-  local conn = assert(listener:accept())
-  assert(conn:write("signed"))
-  assert(conn:shutdown("write"))
-  -- The other end has said all, and still reads.
-  local event = client:hear()
-  while event.eof ~= true do
-    assert(event.id == "c" and event.exit == nil)
-    event = client:hear()
-  end
-  client:types("c", " and that")
-  client:ask({ id = "c", eof = true })
-  assert(assert(Stream.read_all(conn)) == "sign this and that")
-  assert(conn:close())
-  assert(client:status("c") == 0 and client.said["c:1"] == "signed", client.said["c:1"])
-  -- A signal closes it, and so does the end of the client.
-  client:ask({ id = "d", connect = "run/cert.sock" })
-  local second = assert(listener:accept())
-  assert(second:shutdown("write"))
-  assert(client:hear().eof == true)
-  client:ask({ id = "d", signal = 15 })
-  assert(client:status("d") == 0 and second:read() == false)
-  -- Input that the other end did not take is a failure, also after its last word.
-  client:ask({ id = "f", connect = "run/cert.sock" })
-  local gone = assert(listener:accept())
-  assert(gone:close())
-  while client:hear().eof ~= true do end
-  client:types("f", "lost")
-  assert(client:hear().error ~= nil)
-  assert(client:status("f") == 1)
-  client:ask({ id = "e", connect = "run/cert.sock" })
-  local third = assert(listener:accept())
-  assert(assert(client.child.stdin_stream):close())
-  assert(third:read() == false)
-  assert(listener:close())
-end
-
---- A connection to a path where nothing listens is refused as a program that does not start is.
-local function test_refuses_a_connection_to_nothing(tmp: string)
-  local client <close> = machine(tmp)
-  client:ask({ id = "c", connect = "none.sock" })
-  local refused = client:hear()
-  assert(refused.id == "c" and refused.error ~= nil and refused.error:find("none.sock", 1, true) ~= nil, refused.error)
-  assert(client:status("c") == 126)
-end
-
---- Two sockets with one name are refused before the machine starts, because a program could reach only one of them.
-local function test_sockets_have_names_of_their_own(tmp: string)
-  local started = Test.cosmic({ "machine", "--socket", "a/x.sock", "--socket", "b/x.sock" }, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(60) })
-  local ran = assert(Child.run(started.argv, started.options))
-  assert(ran.code == 5, tostring(ran.code))
-  assert(ran.stderr!:find("two sockets with the name", 1, true) ~= nil, ran.stderr)
 end
 
 --- The programs of a machine have the tailnet of this computer as files, also where it has none.
