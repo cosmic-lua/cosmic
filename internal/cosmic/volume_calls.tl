@@ -2420,7 +2420,8 @@ local function put(space: Space, mount: Mount)
   end)
 end
 
---- As [`Mounts.Mounted`] has `look`.
+--- Returns what [`cosmic.sys.lstat`] says of `path`, what a link there leads to ("" if it is no link), and if it is a disk's: false
+--- for a file of a service. Fails as lstat does.
 function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
@@ -2446,6 +2447,27 @@ function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, str
     target = read
   end
   return st, target, true
+end
+
+--- Returns what the descriptor `fd` is open to, as the program that serves it gives it. Returns nil if no other program or function gives it.
+function VolumeCalls.given(fd: integer): FileTree.Open?
+  local open = opened[fd]
+  if open == nil or open.files.given == nil then return nil end
+  return open.files:given(open.id)
+end
+
+--- Has the close of `fd` tell the program that serves it that what was written is a part.
+function VolumeCalls.cut(fd: integer)
+  local open = opened[fd]
+  if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
+end
+
+--- Returns the path, for `first` of [`Mounts.Mounted`], of the file that has SQLite's locks for the database `fd`, which is in a
+--- volume. Returns nil for a volume that only this process has, and for a file of no volume.
+function VolumeCalls.database_lock(fd: integer): string?
+  local open = opened[fd]
+  local locks = if open ~= nil then open.files.locks else nil end
+  return if open ~= nil and locks ~= nil then locks .. tostring(open.id) .. "-db" else nil end
 end
 
 --- Puts these functions in place of the system's, if they are not.
@@ -2499,21 +2521,6 @@ local function begin()
         names_there[#names_there + 1] = shown(first, if mount.files == nil then mount.base else first_name(inner) end)
       end
       return names_there
-    end,
-    look = VolumeCalls.look,
-    given = function(fd: integer): FileTree.Open?
-      local open = opened[fd]
-      if open == nil or open.files.given == nil then return nil end
-      return open.files:given(open.id)
-    end,
-    cut = function(fd: integer)
-      local open = opened[fd]
-      if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
-    end,
-    database_lock = function(fd: integer): string?
-      local open = opened[fd]
-      local locks = if open ~= nil then open.files.locks else nil end
-      return if open ~= nil and locks ~= nil then locks .. tostring(open.id) .. "-db" else nil end
     end,
   }
 end
