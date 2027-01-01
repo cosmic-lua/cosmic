@@ -324,11 +324,12 @@ local record Module
   type ServedFiles = ServedFiles
 end
 
---- The files of `tree`, which the text `served` names for another process.
-local function made(tree: FileTree.Tree, served: string?): ServedFiles
+--- The files of `tree`, which the text `served` names for another process. `here` says that this process serves them.
+local function made(tree: FileTree.Tree, served: string?, here: boolean): ServedFiles
   return {
     tree = tree,
     served = served,
+    here = here,
     device = (3 << 60) | FileTree.number_of(served or ""),
     locks = nil,
     log = nil,
@@ -346,32 +347,36 @@ local function made(tree: FileTree.Tree, served: string?): ServedFiles
   }
 end
 
---- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. An address that is
---- a string is a URL ([`./internal/cosmic/ninep_address.tl`]). `part` is the path there that is the root here, "" for the whole.
-function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer, part?: string): ServedFiles
+--- What [`ServedFiles`] has as `served` for the process `server` at `address`.
+local function named(address: Net.Address | string, server: integer, part?: string): string
   local kind, place, port = "url", "", 0
   if address is string then
     place = address
   else
     kind, place, port = address.kind, address.path or address.host or "", address.port or 0
   end
-  return made(tree, Packed.pack({ kind, place, tostring(port), tostring(server), part or "" }))
+  return Packed.pack({ kind, place, tostring(port), tostring(server), part or "" })
+end
+
+--- The files of `tree`, which this process, whose number is `server`, serves at `address` to others.
+function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer): ServedFiles
+  return made(tree, named(address, server), true)
 end
 
 --- The files of `tree`, which this process keeps to itself: no program that it starts has them.
 function Module.own(tree: FileTree.Tree): ServedFiles
-  return made(tree, nil)
+  return made(tree, nil, true)
 end
 
 --- The files of all services whose sockets are in `folder`, each in a directory with the name of its service.
 function Module.services(folder: string): ServedFiles
-  return made(service_tree.new(folder), Packed.pack({ "services", folder }))
+  return made(service_tree.new(folder), Packed.pack({ "services", folder }), false)
 end
 
 --- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the
---- `part` of them.
+--- `part` of them, "" for the whole. An address that is a string is a URL ([`./internal/cosmic/ninep_address.tl`]).
 function Module.away(address: Net.Address | string, server: integer, part?: string): ServedFiles
-  return Module.new(ninep_client.new(address, server, part), address, server, part)
+  return made(ninep_client.new(address, server, part), named(address, server, part), false)
 end
 
 --- The files that `served` of another process's names.
