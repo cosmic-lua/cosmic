@@ -326,13 +326,13 @@ local function main(words: {string}): integer
           "said=$(cosmic -e '" ..
           'local Child, Proc = require("cosmic.child"), require("cosmic.proc") assert(require("cosmic.directory").bind("/machine/part", "/")) ' ..
           'local ran = assert(Child.run({ assert(Proc.executable()), "/app/looks.tl" }, { stdout = "inherit", stderr = "inherit", timeout_ns = 20000000000 })) print(ran.code)' ..
-          "' | tr '\\n' ' '); { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; } < /dev/draw/new" },
+          "' | tr '\\n' ' '); { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
         prints = '{"id":"ID","draw":{"said":"kept 7 false false false 0 "}}\n{"id":"ID","eof":true}\n' },
       -- A machine that is saved goes on with its disk, which one of its programs serves to the others.
       { name = "saved with a disk", tool = true, saves = '"before"', input = "",
         reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end, closes = '"after"',
         words = { "machine", "/tmp/machine.db", "sh", "-c", "echo one > file; { read id; echo '{\"said\":\"before\"}' > /dev/draw/$id/data; sleep 2; " ..
-          "echo two >> file; cosmic -e 'print((assert(require(\"cosmic.fs\").read(\"file\")):gsub(\"\\n\", \" \")))' > said; echo \"{\\\"after\\\":\\\"$(cat said)\\\"}\" > /dev/draw/$id/data; } < /dev/draw/new" },
+          "echo two >> file; cosmic -e 'print((assert(require(\"cosmic.fs\").read(\"file\")):gsub(\"\\n\", \" \")))' > said; echo \"{\\\"after\\\":\\\"$(cat said)\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
         prints = '{"id":"ID","draw":{"said":"before"}}\n{"id":"ID","draw":{"after":"one two "}}\n{"id":"ID","eof":true}\n' },
       -- An app's machine, whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
       { name = "keys", tool = true, closes = '"gone"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
