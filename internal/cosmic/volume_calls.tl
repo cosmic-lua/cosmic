@@ -878,7 +878,7 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
   -- [`whole_of`] has just asked for the same file.
   local before = present.asked
   present.asked = nil
-  local known: mut {string: Mount} = if before ~= nil and before.path == path then before.known else {} end
+  local known: mut {string: Mount} = if before ~= nil and before.path == path and (flags & sys.O_CREAT) == 0 then before.known else {} end
   if not exclusive then
     local direct, inner, _ = straight_to(path, known)
     if direct ~= nil then
@@ -899,12 +899,12 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
 end
 
 --- Returns what [`Mounts.Mounted`] says of `whole`: nil and "" for a file that no other program serves as a disk, or that a link
---- leads to. The caller then opens `path` at once.
-local function whole_of(path: string, most: integer): (string) | (nil, string, integer)
+--- leads to. With `opens`, the caller then opens `path` at once to read it, which takes the answers of the unions from here.
+local function whole_of(path: string, most: integer, opens?: boolean): (string) | (nil, string, integer)
   local known: mut {string: Mount} = {}
   local files, inner, _ = straight_to(path, known)
   if files == nil or files.whole == nil then
-    present.asked = { path = path, known = known }
+    present.asked = if opens == true then { path = path, known = known } else nil end
     return nil, "", 0
   end
   local data, why, errno = files:whole(inner, most)
