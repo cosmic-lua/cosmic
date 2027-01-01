@@ -1,0 +1,60 @@
+--- `cosmic serve NAME` serves something of this computer as files, for other programs, until a signal comes:
+---
+---     cosmic serve claude
+---     cosmic serve agent --commands
+---     cosmic serve unix --port 5642
+---
+--- The files are at the socket of the service `NAME` ([`Service.run`]). The programs of a `cosmic machine` on this computer
+--- have them at `/n/NAME`, and `cosmic machine --page 8100 --service NAME` gives them to a page. In `cosmic sh`,
+--- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them. `README` there says what each file is.
+---
+--- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]).
+--- - `agent` is conversations with `cosmic agent` ([`cosmic.agent.srv`]), with your keys. They are sessions of sessions.db, so
+---   `cosmic agent show` and `cosmic agent chat --session` have them too. Those that `cosmic agent ask`, `chat` and `rpc` start
+---   are not there. A model such as `opus` answers, or `claude/opus` while `cosmic serve claude` runs too. The sandbox options
+---   hold the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of
+---   `claude/opus`. MCP servers and GitHub are not there.
+--- - `cmd` is the commands of this computer ([`cosmic.child.srv`]): who connects can run any program with your rights.
+---   For other machines of the tailnet, `cosmic tailscale machine` serves the same files.
+--- - `unix` is the Unix sockets of this computer ([`cosmic.net.unix.srv`]): who connects can connect to each socket that you
+---   can, such as the one of an agent for SSH keys.
+---
+--- `--port 5640` also offers the service at that port to the other machines of the tailnet of this computer, for as long as the
+--- command runs. In `cosmic sh` there, `mount tcp://HOST:5640 /n/NAME` has the files. Everyone who can connect, by the policy of
+--- the tailnet, can then do all that the files allow. With `claude` and `agent`, they use your account or your keys, and can have
+--- programs run here. The sandbox options of `agent` hold its tools, but not those of `claude/opus`. `cmd` has no `--port`.
+---
+--- A service of your own is a program that calls [`Service.run`]: start it with `cosmic notes.tl`.
+--- `cosmic docs file-service` shows how to write one.
+--- @public
+
+local Agent = require("cmd.cosmic.help.agent")
+local Flags = require("cosmic.flags")
+
+local port: Flags.Option = { value = "port", integer = { min = 1, max = 65535 },
+  about = "offer it at this port to the other machines of the tailnet too; who can connect can do all that the files allow" }
+
+local only_port: {string: Flags.Option} = { ["--port"] = port }
+
+--- The options that hold the tools of the agent are those of `cosmic agent policy`, which shows what they give.
+local held: mut {string: Flags.Option} = { ["--port"] = port }
+for name, option in pairs(Agent.subcommands!["policy"]!.spec!) do
+  if option is Flags.Option then held[name] = option end
+end
+
+local command: Flags.Command = {
+  about = "serve an agent, commands or sockets as files",
+  examples = {
+    { line = "claude", about = "give the Claude Code of this computer to other programs here" },
+    { line = "claude --port 5640", about = "offer it to your other machines too" },
+    { line = "agent --port 5641", about = "offer conversations with the agent of this computer to them" },
+  },
+  subcommands = {
+    agent = { about = "serve conversations with `cosmic agent`, with your keys", usage = "[options]", spec = held },
+    claude = { about = "serve the Claude Code of this computer, with its own sign-in", usage = "[options]", spec = only_port },
+    cmd = { about = "serve the commands of this computer: who connects can run any program as you" },
+    unix = { about = "serve the Unix sockets of this computer: who connects can use each one that you can", usage = "[options]", spec = only_port },
+  },
+}
+
+return command

@@ -124,7 +124,7 @@ To use the Claude Code of this computer from another one, offer it on
 your tailnet:
 
 ```text
-cosmic agent serve --port 5640
+cosmic serve claude --port 5640
 ```
 
 The offer lasts as long as the command runs. In `cosmic sh` on the other
@@ -143,7 +143,7 @@ To have conversations with `cosmic agent` of this computer from another
 one, with the keys that are here, offer these:
 
 ```text
-cosmic agent serve agent --port 5641
+cosmic serve agent --port 5641
 ```
 
 On the other computer, start one that works in a folder of this
@@ -167,7 +167,7 @@ With `tools own machine`, the agent can also use the computer that you
 are at. A program there gives it the tools, such as the window that shows
 the conversation ([`cosmic.agent.loop`]).
 
-While `cosmic agent serve` runs too, `model claude/opus` has Claude Code
+While `cosmic serve claude` runs too, `model claude/opus` has Claude Code
 answer. The sandbox does not hold that one. MCP servers and GitHub are not
 there.
 

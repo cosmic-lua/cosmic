@@ -1,4 +1,4 @@
---- The command `cosmic agent serve agent`: conversations with `cosmic agent` as files, with a stand-in for the API.
+--- The command `cosmic serve agent`: conversations with `cosmic agent` as files, with a stand-in for the API.
 
 local agent_fixture = require("internal.build.agent_fixture")
 local Child = require("cosmic.child")
@@ -18,6 +18,7 @@ local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
 --- What the command loads, which the store of this module's run must hold.
 local type _ = require("cmd.cosmic.agent")
+local type _ = require("cmd.cosmic.serve")
 local type _ = require("cmd.cosmic.verb_list")
 
 Test.policy{
@@ -75,7 +76,7 @@ local function test_a_conversation(tmp: string)
       body = agent_fixture.streamed(assert(Json.encode(if reply ~= nil then reply else agent_fixture.text_reply("More.") end))) }
   end }, function(address: Net.Address)
     env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
-    local program = Test.cosmic({ "agent", "serve", "agent", "--grant", "given:r" },
+    local program = Test.cosmic({ "serve", "agent", "--grant", "given:r" },
       { timeout_ns = Clock.seconds(100), cwd = base, env = env, stdout = "capture", stderr = "capture" })
     local child <close> = assert(Child.start(program.argv, program.options))
     local socket = state .. "/cosmic/srv/agent.sock"
@@ -127,7 +128,7 @@ local function test_a_conversation(tmp: string)
       assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
       local sent, _ = Fs.write(other .. "/cons", "hi")
       assert(sent == nil)
-      assert(assert(Fs.read(other .. "/status")):find("cosmic agent serve", 1, true) ~= nil)
+      assert(assert(Fs.read(other .. "/status")):find("cosmic serve claude", 1, true) ~= nil)
     end
     assert(sys.kill(child.pid, sys.SIGTERM))
     local ended = assert(child:wait())
@@ -140,10 +141,9 @@ end
 --- A line that the command cannot serve is refused before it listens.
 local function test_what_it_refuses(tmp: string)
   local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
-  for line, words in pairs({ ["codex"] = "claude or agent", ["--commands"] = "--commands is for `serve agent`",
-      ["--sandbox read"] = "--sandbox is for `serve agent`", ["claude --grant .:r"] = "--grant is for `serve agent`",
-      ["agent --grant .:q"] = "letters must be from rwxc" }) do
-    local argv: mut {string} = { "agent", "serve" }
+  for line, words in pairs({ ["codex"] = "no such command: codex", ["claude --commands"] = "--commands", ["agent work"] = "serve: agent: takes no words",
+      ["agent --grant .:q"] = "serve: agent: ", ["agent --grant="] = "usage: cosmic serve agent" }) do
+    local argv: mut {string} = { "serve" }
     for word in line:gmatch("%S+") do
       argv[#argv + 1] = word
     end

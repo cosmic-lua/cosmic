@@ -224,9 +224,9 @@ Known limits:
 - **Whoever connects has all of the service.** With the service of
   [`cosmic.child.srv`], a caller runs any program with the rights of the
   one who serves it. With [`cosmic.net.unix.srv`], a caller reaches each
-  socket that the server can. With `cosmic agent serve`, a caller uses
+  socket that the server can. With `cosmic serve claude`, a caller uses
   the person's Claude account and can have programs run. With
-  `cosmic agent serve agent`, a caller uses the person's keys, reads the
+  `cosmic serve agent`, a caller uses the person's keys, reads the
   conversations there, and can have an agent change files in any folder
   that the sandbox takes as its working directory. With `claude/opus`
   there, no sandbox holds the tools.

@@ -321,6 +321,9 @@ its options.
   set.
 - `cosmic agent ask 'what does this repository do?'` asks Claude about
   this directory, with its tools held to a sandbox.
+- `cosmic serve claude` gives the Claude Code of this computer to other
+  programs as files, and `cosmic help serve` lists what else it serves. A
+  program serves its own files with [`Service.run`].
 
 ## where to look next
 
@@ -351,5 +354,6 @@ its options.
 [`Proxy.serve`]: ../../cosmic/net/proxy.tl
 [`Qr.text`]: ../../cosmic/qr.tl
 [`Rand.uuid`]: ../../cosmic/rand.tl
+[`Service.run`]: ../../cosmic/service.tl
 [`Tailscale.connect`]: ../../cosmic/tailscale.tl
 [`Wireguard.start`]: ../../cosmic/wireguard/init.tl
