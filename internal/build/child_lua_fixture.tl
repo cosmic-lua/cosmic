@@ -11,8 +11,8 @@ local record child_lua_fixture
   --- Chunk prefix that loads cosmic.fs as `Fs`.
   mut FS: string
   --- Chunk prefix for a chunk that starts a descendant. Defines `again(chunk, opts)`, which starts this program again
-  --- like `lua` to run `chunk`. `again` passes the chunk process's environment and `opts.process_group`, the only
-  --- option it takes. A chunk that leaves a descendant running exits with [`sys.exit`] to bypass the garbage
+  --- like `lua` to run `chunk`. `again` passes the chunk process's environment, and takes only the options
+  --- `process_group` and `ends_with_parent`. A chunk that leaves a descendant running exits with [`sys.exit`] to bypass the garbage
   --- collector, because finalizing the handle ends the descendant. That leaves the descendant running like a shell's
   --- `&`.
   mut AGAIN: string
@@ -32,9 +32,8 @@ local function again(chunk: string, opts?: Child.Options): Child.Handle
   argv[#argv + 1] = chunk
   local env: mut {string:string} = Env.all()
   for name, value in pairs(relaunch.env) do env[name] = value end
-  local group: boolean? = nil
-  if opts ~= nil then group = opts.process_group end
-  local handle = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds, process_group = group }))
+  local given: Child.Options = opts or { timeout_ns = Child.FOREVER }
+  local handle = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds, process_group = given.process_group, ends_with_parent = given.ends_with_parent }))
   return handle
 end
 ]]
