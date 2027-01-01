@@ -2724,6 +2724,7 @@ with the status `proposed`.
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
 [`cosmic.directory`]: ../cosmic/directory.tl
+[`cosmic.fs.srv`]: ../cosmic/fs/srv.tl
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
