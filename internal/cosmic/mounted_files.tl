@@ -60,6 +60,8 @@ local interface Files
   mut placeholder: boolean
   --- Where the program that serves these files is asked, for another process that is to have them; nil for a volume's.
   served: string?
+  --- Whether functions of this process answer for these files.
+  here: boolean
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
 
