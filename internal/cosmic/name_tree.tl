@@ -291,7 +291,7 @@ local class Names is FileTree.Disk
     local watch = self.watch
     if watch == nil then return false end
     local st, _, _ = sys.lstat(path)
-    local itself = st ~= nil and (st.kind == "dir" or (st.kind == "file" and sys.WATCH_FILES_APART ~= 0))
+    local itself = st ~= nil and (st.kind == "dir" or (st.kind == "file" and (sys.WATCH_FILES_APART ~= 0 or st.nlink > 1)))
     if st ~= nil and watch.computed[st.dev] == true then return false end
     return (path == "/" or watch:covers(FileTree.parent_of(path), true)) and (not itself or watch:covers(path, true))
   end

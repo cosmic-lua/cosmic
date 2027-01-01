@@ -1,11 +1,13 @@
 --- Internal: tells which of the files that [`./internal/cosmic/name_tree.tl`] gave to another program changed since, so that
 --- a cache there ([`./internal/cosmic/cache_tree.tl`]) keeps the others.
 ---
---- Each folder that was asked for is watched, and each one on the way to it, whose name can go. The system says only which
---- folder changed, so all in that folder counts as changed. On macOS a folder does not tell of the bytes of its files, so each file that
---- was asked for is watched too.
+--- Each folder that was asked for is watched, and each one on the way to it. The system says only which folder changed, so all in a
+--- folder that was asked for counts as changed. A folder on the way tells that another one is at a name in it: a folder that a
+--- program still has open does not tell of its own end. A file with several names can change by one in another folder, so it is
+--- watched itself. On macOS a folder does not tell of the bytes of its files, so each file that was asked for is.
 
 local changes = require("internal.cosmic.changes")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local FileTree = require("internal.cosmic.file_tree")
 local Mounts = require("internal.cosmic.mounts")
@@ -22,33 +24,44 @@ local ENFILE <const> = 23
 --- How often a file that gets another name as it is added is added again.
 local TRIES <const> = 10
 
+--- The least time between two fresh starts for want of room.
+local BETWEEN <const> = Clock.seconds(60)
+
 --- What is watched for a path.
 local record Place
-  --- Its numbers in the queue. It has several if it is a union.
+  --- Its numbers in the queue. It has several if it is a union, and none if this program may pass the folder but not read it.
   ids: {integer}
-  --- Whether all changes are told, and not only that its name went.
-  whole: boolean
+  is_dir: boolean
+  --- Which file it is.
+  dev: integer
+  ino: integer
+  --- Whether another program asked for it, and not only for what is below it.
+  mut asked: boolean
+  --- What is watched in it.
+  children: mut {string: boolean}
 end
 
 local class Watched
   --- The system's queue of changes; -1 once closed.
   mut fd: integer
   changes: changes.Count
-  most: integer
+  mut most: integer
   --- The devices whose files change with no sign, such as that of `/proc`.
   computed: {integer: boolean}
   mut places: mut {string: Place}
   --- The paths that each number is watched for.
   mut paths: mut {integer: mut {string: boolean}}
   mut count: integer
+  --- When this last began again for want of room.
+  mut began?: integer
   mut reader?: Poll.Task
   --- What [`Mounts.watchers`] has of this.
   mut told?: function()
 
-  --- Has the queue tell of `path` itself. Returns its number, or an errno.
-  function add(self, path: string, whole: boolean): (integer) | (nil, integer)
+  --- Has the queue tell of each change of `path`. Returns its number, or an errno.
+  function add(self, path: string): (integer) | (nil, integer)
     for _ = 1, TRIES do
-      local id, _, errno = sys.watch_add(self.fd, path, whole)
+      local id, _, errno = sys.watch_add(self.fd, path, true)
       if id == nil then return nil, errno end
       if sys.WATCH_FILES_APART == 0 or id > 0xffffffff then return id end
       -- The system opens the file and then watches it. Another can take its place between the two.
@@ -60,71 +73,91 @@ local class Watched
     return nil, sys.ENOENT
   end
 
-  --- Watches `path`, which is no link, and each folder on the way there. Returns false if that cannot be.
-  function covers(self, path: string, whole: boolean): boolean
+  --- Takes `id` out of the queue if no path has it.
+  function out(self, id: integer)
+    if self.paths[id] ~= nil or self.fd < 0 then return end
+    local _, _, _ = sys.watch_remove(self.fd, id)
+  end
+
+  --- Watches `path`, which is no link, and each folder on the way there. Returns false if its changes are not all told.
+  function covers(self, path: string, asked: boolean): boolean
     local place = self.places[path]
-    if place ~= nil and (place.whole or not whole) then return true end
-    if self.fd < 0 then return false end
-    if path ~= "/" and not self:covers(FileTree.parent_of(path), false) then return false end
+    if place ~= nil then
+      if asked and #place.ids == 0 then return false end
+      place.asked = place.asked or asked
+      return true
+    end
+    local parent = FileTree.parent_of(path)
+    if self.fd < 0 or (path ~= "/" and not self:covers(parent, false)) then return false end
     if self.count >= self.most then
-      self:restart()
+      self:full()
       return false
     end
+    -- Before it is watched: if another file takes its place between the two, the folder tells of that, and this is not the one.
+    local st, _, _ = sys.lstat(path)
+    if st == nil then return false end
     local mounted = Mounts.now
     local ids: mut {integer} = {}
+    local _ <close> = Defer.new(function()
+      for _, id in ipairs(ids) do
+        self:out(id)
+      end
+    end)
     for _, part in ipairs((if mounted ~= nil then mounted.union(path) else nil end) or { path }) do
-      local id, errno = self:add(part, whole)
+      local id, errno = self:add(part)
       if id ~= nil then
         ids[#ids + 1] = id
       elseif errno == sys.ENOSPC or errno == sys.EMFILE or errno == ENFILE or errno == sys.ENOMEM then
-        self:restart()
+        self:full()
         return false
-      elseif whole or (errno ~= sys.EACCES and errno ~= sys.EPERM) then
-        -- Who may pass a folder but not read it is not told if its name goes.
+      elseif asked or (errno ~= sys.EACCES and errno ~= sys.EPERM) then
         return false
       end
     end
+    -- A call for a file that a program serves waits, and other tasks run.
+    if self.places[path] ~= nil then return self:covers(path, asked) end
+    local above = self.places[parent]
+    if self.fd < 0 or (path ~= "/" and above == nil) then return false end
     for _, id in ipairs(ids) do
       local paths = self.paths[id] or {}
       paths[path] = true
       self.paths[id] = paths
     end
-    self.places[path] = { ids = ids, whole = whole }
-    if place ~= nil then
-      self:release(place, path)
-    else
-      self.count = self.count + 1
-    end
+    self.places[path] = { ids = ids, is_dir = st.kind == "dir", dev = st.dev, ino = st.ino, asked = asked, children = {} }
+    self.count = self.count + 1
+    if above ~= nil and path ~= "/" then above.children[path] = true end
     return true
   end
 
-  --- Watches `path` no more.
+  --- Watches `path` and what is below it no more.
   function drop(self, path: string)
     local place = self.places[path]
     if place == nil then return end
+    for child in pairs(place.children) do
+      self:drop(child)
+    end
     self.places[path] = nil
     self.count = self.count - 1
-    self:release(place, path)
-  end
-
-  --- Takes the numbers of `place` that `path` has no more out of the queue, unless another path has them.
-  function release(self, place: Place, path: string)
-    local now = self.places[path]
-    local keeps: mut {integer: boolean} = {}
-    if now ~= nil then
-      for _, id in ipairs(now.ids) do
-        keeps[id] = true
-      end
-    end
+    local above = self.places[FileTree.parent_of(path)]
+    if above ~= nil then above.children[path] = nil end
     for _, id in ipairs(place.ids) do
       local paths = self.paths[id]
-      if paths == nil or keeps[id] == true then continue end
+      if paths == nil then continue end
       paths[path] = nil
       if next(paths) == nil then
         self.paths[id] = nil
-        local _, _, _ = sys.watch_remove(self.fd, id)
+        self:out(id)
       end
     end
+  end
+
+  --- There is no room to watch more. What is watched can be of no use by now, so this begins again, but not often: who asks for more
+  --- files than there is room for would else keep none.
+  function full(self)
+    local now = Clock.monotonic_ns()
+    if self.count == 0 or (self.began ~= nil and now - self.began! < BETWEEN) then return end
+    self.began = now
+    self:restart()
   end
 
   --- Watches nothing of what it did, and tells that all can have changed.
@@ -139,33 +172,39 @@ local class Watched
   --- Tells of what the queue has.
   function take(self, ids: {integer})
     local all: mut {FileTree.Change} = {}
-    local gone: mut {string} = {}
+    local gone: mut {string: boolean} = {}
+    local changed: mut {string: boolean} = {}
     for _, id in ipairs(ids) do
       if id == 0 then
         self:restart()
         return
       end
       for path in pairs(self.paths[math.abs(id)] or {}) do
-        local st: sys.Stat? = nil
-        if id > 0 and sys.WATCH_FILES_APART ~= 0 then
-          local found, _, _ = sys.lstat(path)
-          st = found
+        if id < 0 then gone[path] = true else changed[path] = true end
+      end
+    end
+    for path in pairs(changed) do
+      local place = self.places[path]
+      if place == nil then continue end
+      if place.asked then
+        all[#all + 1] = { path = path, what = if place.is_dir then "folder" else "file" end }
+      end
+      local children: mut {string} = {}
+      for child in pairs(place.children) do
+        children[#children + 1] = child
+      end
+      for _, child in ipairs(children) do
+        local its = self.places[child]
+        local st, _, _ = sys.lstat(child)
+        if its ~= nil and (st == nil or st.dev ~= its.dev or st.ino ~= its.ino) then
+          gone[child] = true
         end
-        all[#all + 1] = { path = path, what = if id < 0 then "name" elseif st ~= nil and st.kind ~= "dir" then "file" else "folder" end }
-        if id < 0 then gone[#gone + 1] = path end
       end
     end
     -- What is below it has other paths now, or none.
-    for _, path in ipairs(gone) do
-      local below: mut {string} = {}
-      for other in pairs(self.places) do
-        if other == path or other:sub(1, #path + 1) == path .. "/" then
-          below[#below + 1] = other
-        end
-      end
-      for _, other in ipairs(below) do
-        self:drop(other)
-      end
+    for path in pairs(gone) do
+      all[#all + 1] = { path = path, what = "name" }
+      self:drop(path)
     end
     if #all > 0 then self.changes:add(all) end
   end
@@ -222,7 +261,7 @@ function name_watch.open(): (Watched) | (nil, integer)
     local st, _, _ = sys.lstat(path)
     if st ~= nil and root ~= nil and st.dev ~= root.dev then computed[st.dev] = true end
   end
-  local made: Watched = { fd = fd, changes = changes.new(), most = most, computed = computed, places = {}, paths = {}, count = 0, reader = nil, told = nil }
+  local made: Watched = { fd = fd, changes = changes.new(), most = most, computed = computed, places = {}, paths = {}, count = 0, began = nil, reader = nil, told = nil }
   -- A mount or a bind puts other files at the paths.
   local function told() made:restart() end
   made.told = told

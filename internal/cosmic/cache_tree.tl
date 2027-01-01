@@ -911,8 +911,8 @@ local class Cache is FileTree.Disk
       local _ = self:keep(node, turn, look)
       return fetched.open!
     end
-    if fetched.data ~= nil and #fetched.data! ~= look.size then
-      -- The system computes it, or it changes just now.
+    if fetched.data ~= nil and (#fetched.data! ~= look.size or (look.untold == true and not self.deaf)) then
+      -- The system computes it, it changes just now, or nothing would tell of a change.
       return self.far:open(path, READS)
     end
     turn = self:keep(node, turn, look, fetched.data)

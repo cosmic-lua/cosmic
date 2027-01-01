@@ -2724,7 +2724,6 @@ with the status `proposed`.
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
 [`cosmic.directory`]: ../cosmic/directory.tl
-[`cosmic.fs.srv`]: ../cosmic/fs/srv.tl
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
@@ -2732,6 +2731,7 @@ with the status `proposed`.
 [`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
+[`cosmic.fs.srv`]: ../cosmic/fs/srv.tl
 [`cosmic.html.markdown`]: ../cosmic/html/markdown.tl
 [`cosmic.html.tree`]: ../cosmic/html/tree.tl
 [`cosmic.html`]: ../cosmic/html.tl

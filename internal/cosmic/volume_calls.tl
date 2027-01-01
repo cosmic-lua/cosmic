@@ -1570,6 +1570,8 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
     local also = watch_also.fds[fd] or {}
     also[#also + 1] = news.fd
     watch_also.fds[fd] = also
+    -- Who waits for the queue now waits for the connection too.
+    Poll.answer(fd, sys.POLLIN)
   elseif hearing[files] == nil then
     hearing[files] = true
     files.told[#files.told + 1] = function()

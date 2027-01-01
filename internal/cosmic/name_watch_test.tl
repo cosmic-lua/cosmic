@@ -7,12 +7,14 @@ local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local FsSrv = require("cosmic.fs.srv")
 local Fuzz = require("cosmic.fuzz")
+local name_watch = require("internal.cosmic.name_watch")
 local Net = require("cosmic.net")
 local ninep_client = require("internal.cosmic.ninep_client")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
+local volume_server = require("internal.cosmic.volume_server")
 
 -- A worker's filter refuses to watch files unless it can hold a root of its own.
 Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" }, timeout = 60 }
@@ -116,6 +118,104 @@ local function test_changes_of_what_is_mounted_are_told(given: string)
     soon(function(): boolean return text(cache, tmp .. "/at/f") == "bound!" end)
     assert(Directory.unmount(tmp .. "/at"))
     soon(function(): boolean return text(cache, tmp .. "/at/f") == "below" end)
+  end)
+end
+
+--- A folder that a program still has open does not tell of its own end, nor does one above it.
+local function test_a_folder_that_is_open_is_replaced(given: string)
+  local tmp = assert(sys.realpath(given))
+  assert(Fs.mkdirs(tmp .. "/p/x/deep"))
+  local file = tmp .. "/p/x/deep/f"
+  assert(Fs.write(file, "one"))
+  cached(function(cache: cache_tree.Cache)
+    assert(text(cache, file) == "one")
+    local held: mut {integer} = {}
+    for _, path in ipairs({ "/p/x", "/p/x/deep" }) do
+      held[#held + 1] = assert(sys.open(tmp .. path, sys.O_RDONLY))
+    end
+    assert(Fs.remove_tree(tmp .. "/p/x"))
+    assert(Fs.mkdirs(tmp .. "/p/x/deep"))
+    assert(Fs.write(file, "two"))
+    soon(function(): boolean return text(cache, file) == "two" end)
+    assert(Fs.write(file, "three"))
+    soon(function(): boolean return text(cache, file) == "three" end)
+    for _, fd in ipairs(held) do
+      assert(sys.close(fd))
+    end
+  end)
+end
+
+local function test_a_file_changes_by_another_name(given: string)
+  local tmp = assert(sys.realpath(given))
+  assert(Fs.mkdirs(tmp .. "/a"))
+  assert(Fs.mkdirs(tmp .. "/b"))
+  assert(Fs.write(tmp .. "/a/f", "one"))
+  assert(sys.link(tmp .. "/a/f", tmp .. "/b/f"))
+  cached(function(cache: cache_tree.Cache)
+    assert(text(cache, tmp .. "/a/f") == "one")
+    for _ = 1, 3 do
+      assert(Fs.append(tmp .. "/b/f", "+"))
+      local wants = assert(Fs.read(tmp .. "/b/f"))
+      soon(function(): boolean return text(cache, tmp .. "/a/f") == wants end)
+    end
+  end)
+end
+
+--- A file that the system computes gives what it has now at each read, also while it is open.
+local function test_a_computed_file_is_read_anew(_: string)
+  if sys.lstat("/proc/uptime") == nil then Test.skip("this system has no /proc") end
+  cached(function(cache: cache_tree.Cache)
+    local open = assert(cache:open("/proc/uptime", READS))
+    local first = assert(open:read(0, 100))
+    assert(first ~= "")
+    soon(function(): boolean return assert(open:read(0, 100)) ~= first end)
+    assert(open:close(true))
+  end)
+end
+
+--- This program mounts the disk of a third one after it began to watch, and the cache hears of the changes there.
+local function test_a_disk_that_another_program_serves_tells_through_this_one(given: string)
+  local tmp = assert(sys.realpath(given))
+  Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/f", "one"))
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ <close> = assert(volume_server.serve(volume.files, listener))
+    local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0)))
+    local cache = cache_tree.new(ninep_client.disk(server.address, 0))
+    assert(cache:look(tmp))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", listener.address, { disk = true }))
+    local file = tmp .. "/m/f"
+    soon(function(): boolean return text(cache, file) == "one" end)
+    for _, wants in ipairs({ "two", "three" }) do
+      assert(Fs.write(tmp .. "/v/f", wants))
+      soon(function(): boolean return text(cache, file) == wants end)
+    end
+    cache:close()
+    mount:close()
+  end)
+end
+
+--- With room for a few folders only, what is not watched is read anew, and what is told stays true.
+local function test_more_folders_than_there_is_room_for(given: string)
+  local tmp = assert(sys.realpath(given))
+  Poll.run(function()
+    local watch = assert(name_watch.open())
+    local _, deep = tmp:gsub("/", "/")
+    -- The root, those on the way, this one, and three in it.
+    watch.most = deep + 4
+    for i = 1, 9 do
+      assert(Fs.mkdirs(("%s/%d"):format(tmp, i)))
+    end
+    local told = 0
+    for i = 1, 9 do
+      if watch:covers(("%s/%d"):format(tmp, i), true) then told = told + 1 end
+      assert(watch.count <= watch.most)
+    end
+    -- One fresh start, and no more so soon.
+    assert(told > 0 and told < 9 and watch.changes.count == 1, ("%d, %d"):format(told, watch.changes.count))
+    watch:close()
   end)
 end
 
