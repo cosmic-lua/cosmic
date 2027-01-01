@@ -125,11 +125,12 @@ local record Directory
   --- there is nothing. It is asked at each call.
   ---
   --- `user` is the name that the program gave as it connected. [`Directory.mount`] gives the number of its process, and a
-  --- program that serves files sees them with its own. So a number is always the process id of the program that calls, as
-  --- this program sees it: the system says at a Unix socket which process connected, and a number that is not that one's, or
-  --- that comes another way, gives "". In a page or an app, where the system does not say it, the number is what the program
-  --- gave. Nothing checks any other name, so it tells for sure who calls only where all callers come through a program that
-  --- sets it.
+  --- program that serves files sees them with its own. The system says at a Unix socket which process connected, so a number
+  --- is the process id of that one, as this program sees it. A name of digits that is not its number, or that comes another
+  --- way, as over TCP, gives "". A program that passes on what another sends is the one that connected: if both have the same
+  --- number, each in a pid namespace of its own, it is taken for the other. In a page or an app, where the system does not say
+  --- who connected, the number is what the program gave. Nothing checks any other name, so it tells for sure who calls only
+  --- where all callers come through a program that sets it.
   type At = function(path: string, user: string): Directory.File?
 
   --- What is at a path: a directory with `names`, a file with `open`, or else a file with those of the others that it can
@@ -581,8 +582,8 @@ local class Functions is FileTree.Tree
   end
 end
 
---- Returns the user for [`Directory.At`] of a client that gave the name `name` at `conn`, nil if that is no connection of the
---- system's.
+--- Returns the user for [`Directory.At`] of a client that gave the name `name`. `conn` is nil for a client that comes another
+--- way than by a [`Net.Conn`].
 local function user_of(name: string, conn?: Net.Conn): string
   if Wasm.here or name:find("^%d+$") == nil then return name end
   local pid = if conn ~= nil then conn:peer_process() else nil end
