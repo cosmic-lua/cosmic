@@ -21,13 +21,13 @@ function Example.folder()
     local log = Service.log()
     local files <close> = assert(Directory.serve(dir .. "/counter", Service.folder({
       ctl = Service.control(function(): string return ("count %d\n"):format(count) end,
-        function(name: string, value: string): (true) | (nil, Failure)
+        { add = function(value: string): (true) | (nil, Failure)
           local more = math.tointeger(tonumber(value))
-          if name ~= "add" or more == nil then return nil, Failure.new("use: add NUMBER") end
+          if more == nil then return nil, Failure.new("use: add NUMBER") end
           count = count + more
           log:append(("%d\n"):format(count))
           return true
-        end),
+        end }),
       log = Service.file(log:file()),
       event = Service.file(log:event("log")),
     })))

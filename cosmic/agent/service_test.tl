@@ -443,13 +443,13 @@ end
 local function test_ctl_refuses_what_it_does_not_know(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
-    for line, words in pairs({ ["sing"] = "no such command: sing", ["tools machine"] = "no tools 'machine'", ["dir here"] = "not an absolute path" }) do
+    for line, words in pairs({ ["sing"] = "no such command. Use archive, clear, ", ["tools machine"] = "no tools 'machine'", ["dir here"] = "not an absolute path" }) do
       local taken, why = Fs.append(talk .. "/ctl", line .. "\n")
       assert(taken == nil and tostring(why):find(words, 1, true) ~= nil, tostring(why))
     end
     for _, name in ipairs({ "stop", "clear", "archive", "delete" }) do
       local done, why = Fs.append(talk .. "/ctl", name .. " the old notes\n")
-      assert(done == nil and tostring(why):find("takes no words", 1, true) ~= nil, tostring(why))
+      assert(done == nil and tostring(why):find(name .. " takes nothing after it", 1, true) ~= nil, tostring(why))
     end
     assert(#assert(Fs.list(at .. "/archive")) == 0 and assert(Fs.stat(talk)).kind == "dir")
     assert(Fs.append(talk .. "/ctl", "tools own own\n"))

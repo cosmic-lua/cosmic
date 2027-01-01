@@ -572,10 +572,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   end
 
   --- Takes `allow ID CALL` or `deny ID CALL WORDS`.
-  local function decides(name: string, value: string): (true) | (nil, Failure)
-    if name ~= "allow" and name ~= "deny" then
-      return nil, Failure.new("no such command: " .. name .. ". Use allow or deny")
-    end
+  local function decide(value: string, name: string): (true) | (nil, Failure)
     local at, id, words = value:match("^(%S+)%s+(%S+)%s*(.*)$")
     local talk = if at ~= nil then talks[at] else nil end
     local question = if talk ~= nil and id ~= nil then talk.questions[id] else nil end
@@ -608,38 +605,8 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     return true
   end
 
-  local function takes(talk: Talk, name: string, value: string): (true) | (nil, Failure)
-    if value ~= "" and (name == "stop" or name == "clear" or name == "archive" or name == "delete") then
-      return nil, Failure.new(name .. " takes no words, and nothing was done. A text for the agent goes to cons")
-    end
-    if name == "stop" then
-      halt(talk, STOPPED)
-      return true
-    elseif name == "clear" then
-      -- The answer that ends now can still try to remember something.
-      local memory = talk.memory
-      talk.clears, talk.memory = talk.clears + 1, ""
-      local saved, unsaved = talk:save()
-      if saved == nil then
-        talk.clears, talk.memory = talk.clears - 1, memory
-        return nil, unsaved
-      end
-      halt(talk, STOPPED)
-      return true
-    elseif name == "archive" then
-      return talk.entry:archive()
-    elseif name == "delete" then
-      return delete(talk)
-    elseif name == "id" and value == talk.entry.id then
-      return true
-    end
-    local known = false
-    for _, one in ipairs(SETTINGS) do
-      known = known or one == name
-    end
-    if not known then
-      return nil, Failure.new("no such command: " .. name .. ". Use model, effort, tools, dir, stop, clear, archive or delete")
-    end
+  --- Changes the setting `name` of `talk`.
+  local function set(talk: Talk, name: string, value: string): (true) | (nil, Failure)
     local setting = value
     if name == "tools" and value ~= "none" then
       local words: mut {string: boolean} = {}
@@ -667,6 +634,38 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       return nil, unsaved
     end
     return true
+  end
+
+  --- Returns what `ctl` of `talk` takes.
+  local function takes(talk: Talk): {string: Service.Take}
+    local out: mut {string: Service.Take} = {
+      stop = Service.bare(function(_: string): true
+        halt(talk, STOPPED)
+        return true
+      end),
+      clear = Service.bare(function(_: string): (true) | (nil, Failure)
+        -- The answer that ends now can still try to remember something.
+        local memory = talk.memory
+        talk.clears, talk.memory = talk.clears + 1, ""
+        local saved, unsaved = talk:save()
+        if saved == nil then
+          talk.clears, talk.memory = talk.clears - 1, memory
+          return nil, unsaved
+        end
+        halt(talk, STOPPED)
+        return true
+      end),
+      archive = Service.bare(function(_: string): (true) | (nil, Failure)
+        return talk.entry:archive()
+      end),
+      delete = Service.bare(function(_: string): (true) | (nil, Failure) return delete(talk) end),
+    }
+    for _, setting in ipairs(SETTINGS) do
+      out[setting] = function(value: string, name: string): (true) | (nil, Failure)
+        return set(talk, name, value)
+      end
+    end
+    return out
   end
 
   local function says(talk: Talk): string
@@ -704,10 +703,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
 
   local function files_of(talk: Talk): {string: Service.At}
     return {
-      ctl = Service.control(function(): string return says(talk) end,
-        function(name: string, value: string): (true) | (nil, Failure)
-          return takes(talk, name, value)
-        end),
+      ctl = Service.control(function(): string return says(talk) end, takes(talk)),
       status = Service.file({ read = function(): string
         local state = if talk.worker == nil then "idle" elseif next(talk.questions) ~= nil then "asking" else "busy" end
         local status: Object = { state = state, turn = talk.turn, waiting = #talk.waiting }
@@ -737,7 +733,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   local kept, why = Collection.open(path, function(entry: Collection.Entry): {string: Service.At}
     return files_of(talk_of(entry))
   end, { README = Service.readme(Readmes.SERVICE), confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-    local ctl, why = assert(Service.control(function(): string return "" end, decides)("", "")).open!(how)
+    local ctl, why = assert(Service.control(function(): string return "" end, { allow = decide, deny = decide })("", "")).open!(how)
     if ctl == nil then return nil, why end
     return confirms:open(assert(ctl.write))
   end }) })

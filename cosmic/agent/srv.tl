@@ -100,8 +100,8 @@ end
 local AGAIN <const> = Clock.seconds(1)
 
 --- The commands of `ctl`, which take no words, and its settings.
-local COMMANDS <const>: {string: boolean} = { stop = true, clear = true, archive = true, delete = true }
-local SETTINGS <const>: {string: boolean} = { model = true, effort = true, tools = true, dir = true }
+local COMMANDS <const>: {string} = { "stop", "clear", "archive", "delete" }
+local SETTINGS <const>: {string} = { "model", "effort", "tools", "dir" }
 
 --- Why an answer ended that `stop` ended, as the service's log has it.
 local STOPPED <const> = "stopped"
@@ -1557,6 +1557,17 @@ local function files_of(one: Talk): {string: Service.At}
     return Service.file({ read = open })
   end
   local function logged(): integer return one.logged end
+  local takes: mut {string: Service.Take} = {}
+  for _, name in ipairs(COMMANDS) do
+    takes[name] = Service.bare(function(command: string): (true) | (nil, Failure)
+      return one:command(command)
+    end)
+  end
+  for _, name in ipairs(SETTINGS) do
+    takes[name] = function(value: string, setting: string): (true) | (nil, Failure)
+      return one:set(setting, value)
+    end
+  end
   return {
     ctl = Service.control(function(): string
       local lines: mut {string} = {}
@@ -1565,20 +1576,7 @@ local function files_of(one: Talk): {string: Service.At}
       end
       table.sort(lines)
       return "id " .. one.id .. "\n" .. table.concat(lines)
-    end,
-      function(name: string, value: string): (true) | (nil, Failure)
-        if name == "id" and value == one.id then return true end
-        if COMMANDS[name] == true then
-          if value ~= "" then
-            return nil, Failure.new(name .. " takes no words, and nothing was done. A text for the agent goes to cons")
-          end
-          return one:command(name)
-        end
-        if SETTINGS[name] == nil then
-          return nil, Failure.new("no such command: " .. name .. ". Use model, effort, tools, dir, stop, clear, archive or delete")
-        end
-        return one:set(name, value)
-      end),
+    end, takes),
     loop = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
       return one:open_loop(how)
     end }),
@@ -1676,17 +1674,15 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       return files_of(add(id))["ctl"]!("", "")!.open!(how)
     end })
   end
-  local decides = Service.control(function(): string return "" end, function(name: string, value: string): (true) | (nil, Failure)
-    if name ~= "allow" and name ~= "deny" then
-      return nil, Failure.new("no such command: " .. name .. ". Use allow or deny")
-    end
+  local function decide(value: string, name: string): (true) | (nil, Failure)
     local id, call, words = value:match("^(%S+)%s+(%S+)%s*(.*)$")
     local talk = if id ~= nil then talks[id] else nil end
     if talk == nil or call == nil then
       return nil, Failure.new(name .. ": no call waits at '" .. value .. "'. Use " .. name .. " ID CALL")
     end
     return talk:decide(name, call, words or "")
-  end)
+  end
+  local decides = Service.control(function(): string return "" end, { allow = decide, deny = decide })
   local confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
     local ctl, unopened = assert(decides("", "")).open!(how)
     if ctl == nil then return nil, unopened end

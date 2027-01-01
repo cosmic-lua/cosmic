@@ -308,7 +308,7 @@ local function test_what_github_refuses_fails_in_its_words(tmp: string)
     refuses(pulls .. "/new", '{"head":"x","title":"two","darft":true}', "darft")
     local done, why = Fs.write(pulls .. "/7001/title", "\n")
     assert(done == nil and tostring(why):find("Title can't be blank", 1, true) ~= nil, tostring(why))
-    refuses(pulls .. "/7001/ctl", "close\n", "use one of: state closed")
+    refuses(pulls .. "/7001/ctl", "close\n", "no such command. Use draft, merge, ready, rerun or state")
     refuses(pulls .. "/9/said", "hello", "Could not resolve to a PullRequest with the number of 9.")
     same(#fake.pulls, "1")
     -- There is no queue for what could not be sent.
