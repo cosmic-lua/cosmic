@@ -67,7 +67,7 @@ page, and its agents, have the same services.
 A service learns who calls. [`Directory.At`] gives it a name such as
 `page-3fa9c1d2`, with a number that each sign-in has of its own. This
 command puts the name there, in place of what the page says. A program
-of your computer that mounts the service has the name `""`.
+of your computer that mounts the service has the number of its process.
 
 ## the sign-in
 

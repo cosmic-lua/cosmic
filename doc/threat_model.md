@@ -228,9 +228,11 @@ Known limits:
   conversations there, and can have an agent change files in any folder
   that the sandbox takes as its working directory. With `claude/opus`
   there, no sandbox holds the tools.
-- **The name of a caller is not checked.** `user` in [`Directory.At`] is
-  what the client says. It counts only if every caller comes through a
-  program that sets it, as `cosmic machine --page` does.
+- **The name of a caller is not checked, but for a process id.** `user`
+  in [`Directory.At`] is what the client says. It counts only if every
+  caller comes through a program that sets it, as
+  `cosmic machine --page` does. A number is checked with the system,
+  except in a page or an app.
 - **`tcp://` is open.** A server at a plain TCP address checks nobody,
   and anyone on the path can read and change the data. Use a tailnet, a
   `wss://` address, or ssh. On a tailnet, the policy of the tailnet

@@ -137,10 +137,14 @@ local function test_a_chat_writes_how_it_begins_again(tmp: string)
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
       body = agent_fixture.streamed(assert(Json.encode(replies[(#bodies - 1) % 2 + 1]!))) }
   end }, function(address: Net.Address)
-    local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
+    -- Not every sandbox of a test lets it have a Unix socket, and another has no `self`: the test says who that is.
+    local programs, label = Programs.open(), ""
+    local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), function(path: string, user: string): Directory.File?
+      return programs(if path == "self" then "resume" elseif path == "self/resume" then "resume/" .. label else path end, user)
+    end))
     local _mounted <close> = assert(Directory.mount("/prog", files.server!.listener.address))
     for i, more in ipairs({ { "--sandbox=write" }, { "--sandbox=write", "--auto" }, { "--sandbox=off" } }) do
-      local label = "w" .. tostring(i)
+      label = "w" .. tostring(i)
       local ran = agent(tmp, { "chat", "--model", "haiku", "--provider", "anthropic", "--effort", "low", table.unpack(more) },
         { COSMIC_RESUME = label, ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) }, "hi\n")
       if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
