@@ -233,7 +233,7 @@ local function main(words: {string}): integer
     local secure = "https://localhost:" .. tostring(address.port) .. "/over"
     local cases: {Case} = {
       { name = "works", input = "late" }, { name = "keeps", after = { name = "keeps again", words = { "keeps" } } }, { name = "family", input = "late" },
-      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "directories" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" },
+      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" },
       { name = "held", options = { "--url", "tcp:echo.example:7" .. echoes, "--url", "tcp:ECHO.example:7" .. echoes } },
       { name = "linked", prints = "a link leads there, none ENOENT, in no folder ENOENT\n", options = { "--url", "unix:/run/far/my build.sock" .. echoes } },
       { name = "watches", beside = function(run: Running)
@@ -253,6 +253,7 @@ local function main(words: {string}): integer
       end },
       { name = "saved", input = "early", saves = "saves\n", options = { "--url", "tcp:echo.example:7" .. echoes } },
       { name = "saved held", words = { "naps" }, saves = "naps\n", prints = "naps\nslept it all true\n", options = { "--policy", '{"paths":[{"path":"/","letters":"rwxc"}]}' } },
+      { name = "saved under a new root", words = { "goes on held" }, saves = "naps\n", prints = "naps\nits own listener\nconnect EACCES\n", options = { "--policy", '{"paths":[{"path":"/","letters":"rwxc"}],"mounts":["tcp:notes.example:564\\n/drawer"]}' } },
       { name = "saved, then cut short", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
         assert(Fs.write(files.image, assert(Fs.read(files.image)):sub(1, -5000)))
       end, refused = UNOPENED },

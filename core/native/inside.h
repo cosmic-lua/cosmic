@@ -50,8 +50,9 @@ enum { K_NONE = 0, K_DEVICE = 2, K_DIRECTORY = 3, K_FILE = 4, K_STREAM = 6, K_LI
 #define CRASHED 6
 #define KILLED 9
 
-/* The letters of a policy. */
-enum { GIVES_R = 1, GIVES_W = 2, GIVES_X = 4, GIVES_C = 8 };
+/* The letters of a policy. `d` is for a database, with what SQLite has beside
+ * it. */
+enum { GIVES_R = 1, GIVES_W = 2, GIVES_X = 4, GIVES_C = 8, GIVES_D = 16 };
 
 struct granted {
   char *path;
@@ -65,6 +66,11 @@ struct policy {
   bool fork, fattr;
   char **connect;
   size_t connect_count;
+  /* Whether it is for a program under a new root, which may connect to these
+   * servers alone, and the servers, each as `mounts` of host.mjs has it. */
+  bool rooted;
+  char **mounts;
+  size_t mount_count;
   /* The program that it was given to, which may read its own file. */
   char *program;
   struct policy *next;
@@ -176,6 +182,8 @@ struct w2c_wasi__snapshot__preview1 {
   /* The other end of a pipe, asked for next. */
   int pipe_writer, pipe_pair;
   struct request *becomes;
+  /* What holds the program that it becomes too, or NULL. */
+  struct policy *confined;
   struct policy **policies;
   size_t policy_count;
   /* What it goes on from, in the image of the host, or NULL. */
@@ -209,6 +217,11 @@ struct process {
 
 struct listener {
   int port;
+  /* No other listener of the host has or had it. */
+  uint64_t serial;
+  /* What holds the program that listens. */
+  struct policy **policies;
+  size_t policy_count;
   size_t most, count;
   struct waiting { int fd, pair; } *waiting;
   /* The ends of a pipe with a byte for each that waits. */
@@ -237,6 +250,7 @@ struct cosmic_host {
   /* By `lock`: the table, the ports, and how many programs run. */
   struct process *processes;
   struct listener *ports;
+  uint64_t last_listener;
   int next, running;
   _Atomic int next_pair;
   /* The programs come to stand still, and what is written meanwhile. */
@@ -392,6 +406,9 @@ struct policy *host_policy_read (const char *text, size_t length);
 bool host_policy_gives (const struct policy *policy, const char *path, unsigned letters, bool strictly);
 bool host_policy_changes (const struct policy *policy, const char *path, bool renamed);
 bool host_policy_reaches (const struct policy *policy, const char *host, int port, bool named);
+/* Adds the directories that `mounts` gives of the server at `url` to `parts`,
+ * with a zero after each. Returns true if that is all that the server has. */
+bool host_policy_parts (const struct policy *policy, const char *url, struct bytes *parts);
 void host_policy_grant (struct policy *policy, const char *target);
 void host_policy_free (struct policy *policy);
 /* Reads the host and the port of `url` as a browser does, so that the host
@@ -406,8 +423,8 @@ void host_forget_connection (struct open *open);
 bool host_connecting (struct open *open);
 int host_pair (int ends[2]);
 /* Opens a listener at `port` for `most` connections that wait. */
-uint32_t host_listens (cosmic_host *host, int port, size_t most, struct open **out);
-bool host_awaits (cosmic_host *host, int port, int fd, int pair);
+uint32_t host_listens (cosmic_host *host, int port, size_t most, struct policy *const *policies, size_t policy_count, struct open **out);
+bool host_awaits (cosmic_host *host, int port, uint64_t serial, int fd, int pair);
 
 /* watch.c */
 uint32_t host_watch_open (struct open **out);

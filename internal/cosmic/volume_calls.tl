@@ -24,6 +24,7 @@ local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
 local watch_also = require("internal.cosmic.watch_also")
 local Fs = require("cosmic.fs")
+local Wasm = require("internal.cosmic.wasm")
 
 local type Node = MountedFiles.Node
 local type Files = MountedFiles.Files
@@ -2050,12 +2051,28 @@ local function told_of(mount: Mount): ({string}, string?) | (nil)
   return nil
 end
 
---- Returns the mounts of [`first`] that the databases of the volumes in `mounts` lie in, each after the one that its own lies in.
-local function ways_to(mounts: {Mount}): {Mount}
+--- The path of the socket, or of the folder of sockets, by which another program serves `files`; nil if it has none.
+local function socket_of(files: Files): string?
+  local fields = Packed.unpack(files.served or "")
+  if fields[1] == "disk" then fields = Packed.unpack(fields[2] or "") end
+  return if fields[1] == "unix" or fields[1] == "services" then fields[2] else nil end
+end
+
+--- Whether `path` of [`first`] is in a volume.
+local function is_in_volume(path: string): boolean
+  local mount = mount_of(first, path)
+  return mount ~= nil and mount.files ~= nil
+end
+
+--- Returns the mounts of [`first`] that the databases of the volumes in `mounts` lie in, each after the one that its own lies in. With
+--- `sockets`, those that the sockets of served files lie in too.
+local function ways_to(mounts: {Mount}, sockets: boolean): {Mount}
   local ways: mut {Mount} = {}
   local seen: mut {Mount: boolean} = {}
   local function visit(mount: Mount)
-    local source = if mount.files ~= nil then mount.files!.source else nil end
+    local files = mount.files
+    local source = if files ~= nil then files.source else nil end
+    if source == nil and files ~= nil and sockets then source = socket_of(files) end
     local outer = if source ~= nil then mount_of(first, source) else nil end
     if outer == nil or seen[outer] == true then return end
     seen[outer] = true
@@ -2066,6 +2083,69 @@ local function ways_to(mounts: {Mount}): {Mount}
     visit(mount)
   end
   return ways
+end
+
+--- Returns what a program that has `mounts`, which are of `space`, is to reach. `programs` is what it starts as, which it can start again.
+--- The path of each mount was real as it was mounted, and is given as it is: a program that was started before can have put a
+--- link there.
+local function reach_of(space: Space, mounts: {Mount}, programs: {string}): Mounts.Reach
+  local Reach = require("internal.cosmic.reach")
+  local reach: Mounts.Reach = { paths = {}, mounts = {} }
+  -- One at a name that leads through a link is in the list by its plain name too, which a walk comes to.
+  local system: mut {Mount} = {}
+  for _, mount in ipairs(space.mounts) do
+    if mount.files == nil and mount.directory == mount.resolved then system[#system + 1] = mount end
+  end
+  for _, program in ipairs(programs) do
+    local path, _, _ = real.realpath(program)
+    if path ~= nil then reach.paths[#reach.paths + 1] = { path = path, letters = "rx" } end
+  end
+  for _, mount in ipairs(mounts) do
+    local files = mount.files
+    if files == nil then
+      reach.paths[#reach.paths + 1] = { path = mount.base, letters = "rwxc" }
+    elseif files.served ~= nil then
+      local socket = socket_of(files)
+      -- One in a volume has a name that the system may have for something else.
+      if socket == nil or not is_in_volume(socket) then
+        Reach.served(reach, files.served!, mount.base)
+      end
+    elseif files.source ~= nil then
+      -- TODO: this gives the whole of the volume, also where a directory of it is mounted. A program that serves the
+      -- volume's files could give a part.
+      if not is_in_volume(files.source!) then
+        reach.paths[#reach.paths + 1] = { path = files.source!, letters = "d" }
+      end
+    end
+  end
+  --- Whether `path` of the system has a name in the space.
+  local function is_named(path: string): boolean
+    for _, mount in ipairs(system) do
+      if is_in(path, mount.base) then
+        local name = joined(mount.directory, rest_of(mount.base, path))
+        for _, other in ipairs(space.mounts) do
+          -- The longest is first.
+          if is_in(name, other.directory) then
+            if #other.directory <= #mount.directory then return true end
+            break
+          end
+        end
+      end
+    end
+    return false
+  end
+  -- What is mounted over a directory of the system hides it.
+  for _, mount in ipairs(system) do
+    for _, other in ipairs(space.mounts) do
+      if other.directory ~= mount.directory and is_in(other.directory, mount.directory) then
+        local hidden = joined(mount.base, rest_of(mount.directory, other.directory))
+        if not is_named(hidden) then
+          reach.paths[#reach.paths + 1] = { path = hidden, letters = "" }
+        end
+      end
+    end
+  end
+  return reach
 end
 
 local function handed(cwd?: string): Mounts.Handed
@@ -2130,8 +2210,11 @@ local function handed(cwd?: string): Mounts.Handed
     if linked[mount.directory] ~= true then ordered[#ordered + 1] = mount end
   end
   table.sort(ordered, function(a: Mount, b: Mount): boolean return a.turn < b.turn end)
+  -- A directory of the names from before the new root does not take it away.
+  local beneath = if space == first then present else space end
+  local reached: {Mount} = if beneath == space then ordered else beneath.mounts end
   if first ~= space then
-    for _, mount in ipairs(ways_to(ordered)) do
+    for _, mount in ipairs(ways_to(ordered, Wasm.here and mount_of(beneath, "/") == nil)) do
       tell(mount)
     end
     for _, word in ipairs({ "", "", "", "", "first", "", "" }) do
@@ -2141,7 +2224,15 @@ local function handed(cwd?: string): Mounts.Handed
   for _, mount in ipairs(ordered) do
     tell(mount)
   end
-  return { text = Packed.pack(fields), cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end }
+  return { text = Packed.pack(fields), cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end,
+    reach = if mount_of(beneath, "/") ~= nil then function(programs: {string}): Mounts.Reach
+      -- With the volumes in which the databases of others lie.
+      local all: mut {Mount} = { table.unpack(reached) }
+      for _, mount in ipairs(ways_to(reached, false)) do
+        if mount.files ~= nil then all[#all + 1] = mount end
+      end
+      return reach_of(beneath, all, programs)
+    end else nil end }
 end
 
 --- The permission bits of a directory that holds a copy and is locked: another user can reach the copy, as the program may

@@ -253,6 +253,14 @@ that one of them gets later is there at once. The databases that are
 open keep the names from before the first such change: SQLite and the
 volumes look theirs up in that older list.
 
+In a page and its app, the host holds what starts under a new root to
+its mounts. The program that starts it writes them as a policy
+([`internal/cosmic/reach.tl`]), and the host refuses each other file and
+address. Where a directory of a server's files is mounted, the host
+sends the server a limit ahead of what the program says, and the server
+keeps the connection to that directory
+([`internal/cosmic/ninep_parts.tl`]). So a program cannot ask for more.
+
 A program can also serve the files of a directory itself
 ([`cosmic.directory`]). They are mounted as a volume's are
 ([`internal/cosmic/mounted_files.tl`]). In that program the calls run
@@ -2762,8 +2770,10 @@ with the status `proposed`.
 [`internal/cosmic/machine_sign_ins.tl`]: ../internal/cosmic/machine_sign_ins.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/ninep_client.tl`]: ../internal/cosmic/ninep_client.tl
+[`internal/cosmic/ninep_parts.tl`]: ../internal/cosmic/ninep_parts.tl
 [`internal/cosmic/ninep_server.tl`]: ../internal/cosmic/ninep_server.tl
 [`internal/cosmic/ninep_websocket.tl`]: ../internal/cosmic/ninep_websocket.tl
+[`internal/cosmic/reach.tl`]: ../internal/cosmic/reach.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`internal/cosmic/volume_server.tl`]: ../internal/cosmic/volume_server.tl
 [`internal/cosmic/watch_also.tl`]: ../internal/cosmic/watch_also.tl

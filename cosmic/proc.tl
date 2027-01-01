@@ -12,6 +12,7 @@ local type raw_process = require("internal.cosmic.process")
 
 local raw = require("internal.cosmic.process")
 local source_run = require("internal.cosmic.source_run")
+local Wasm = require("internal.cosmic.wasm")
 
 local record Proc
   --- A named account's numeric user and primary group identifiers, and its home.
@@ -376,6 +377,19 @@ local function keys_passed_on(keys: string): (integer) | (nil, Failure)
   return kept
 end
 
+--- Has the host of the page or the app hold the next program of this process ([`Proc.exec`]) to the policy `text`, or to
+--- none if it is "". Returns an errno, 0 if it does.
+local function confined(text: string): integer
+  local fd, _, errno = sys.open(Mounts.first("/dev/process/confine"), sys.O_RDWR, 0)
+  if fd == nil then return errno end
+  local wrote, _, write_errno = sys.write(fd, text)
+  local answer, _, read_errno = sys.read(fd, 16)
+  local _, _ = sys.close(fd)
+  if wrote == nil then return write_errno end
+  if answer == nil then return read_errno end
+  return 0
+end
+
 --- Replaces this process with the program named by `argv[1]`, keeping the same process id. `argv` and `opts.env` work
 --- as in [`Child.start`]: `argv[1]` is both the path and the program's own name, and `opts.env` is the whole
 --- environment (defaulting to this process's own). No shell is involved, and no `PATH` is searched. Returns only when
@@ -394,8 +408,19 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   local passed: mut {integer} = {}
   local copy: Mounts.Copied? = nil
   local before: string? = nil
+  local reach: (function(programs: {string}): Mounts.Reach)? = nil
+  local function undo()
+    local back, made = before, copy
+    if back ~= nil then local _, _ = sys.chdir(back) end
+    local remove = if made ~= nil then made.remove else nil end
+    if remove ~= nil then local _, _ = remove() end
+    for _, fd in ipairs(passed) do
+      local _, _ = sys.close(fd)
+    end
+  end
   if mounted ~= nil then
     local handed = mounted.handed()
+    reach = handed.reach
     local told = ""
     if handed.keys ~= nil then
       local kept, why = keys_passed_on(handed.keys)
@@ -430,12 +455,19 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
       local _, _ = sys.chdir(handed.cwd)
     end
   end
-  local _, _, errno = sys.execve(path, argv, environment)
-  if before ~= nil then local _, _ = sys.chdir(before) end
-  if copy ~= nil and copy.remove ~= nil then local _, _ = copy.remove() end
-  for _, fd in ipairs(passed) do
-    local _, _ = sys.close(fd)
+  local reach_text = ""
+  if reach ~= nil and Wasm.here then
+    local text, why = require("internal.cosmic.reach").text(reach({ path }))
+    local errno = if text ~= nil then confined(text) else sys.EINVAL end
+    if text == nil or errno ~= 0 then
+      undo()
+      return if text == nil then Failure.new("proc: " .. named .. ": the mounts: " .. why) else Failure.system(errno, named) end
+    end
+    reach_text = text
   end
+  local _, _, errno = sys.execve(path, argv, environment)
+  if reach_text ~= "" then local _ = confined("") end
+  undo()
   return Failure.system(errno, named)
 end
 

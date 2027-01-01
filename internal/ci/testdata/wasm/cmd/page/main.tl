@@ -1030,6 +1030,223 @@ local function serves_directory(): integer
   return 0
 end
 
+--- What begins a path that no bind of this program changes, as its own functions find the files of the system.
+local SYSTEM <const> = "/.cosmic-names/0"
+
+--- Says what a program under a new root has: its mounts, and nothing that it knows the system's path or port of. `port` is that of a
+--- service that is in no mount, and `deeper` how many programs are started from here, one by the other.
+local function roams(port: string, deeper: integer): integer
+  local function said(what: string, errno?: integer) print("  " .. what .. " " .. named(errno)) end
+  local function reads(what: string, path: string)
+    local text, why = Fs.read(path)
+    print("  " .. what .. " " .. (if text == nil then named(why.errno) else text end))
+  end
+  print("  has " .. table.concat(assert(Fs.list("/")), " "))
+  reads("a part", "/notes/inside")
+  reads("a service", "/other/body")
+  reads("a file by its system's path", SYSTEM .. "/tmp/secret")
+  reads("a socket's file", SYSTEM .. "/srv/third.sock")
+  reads("a file beneath a mount", SYSTEM .. "/tmp/box/covered/key")
+  local _, _, made = sys.open(SYSTEM .. "/tmp/planted", sys.O_WRONLY | sys.O_CREAT, 0x180)
+  said("a new file there", made)
+  if deeper > 0 then
+    assert(Fs.append("/disk/word", "!"))
+    assert(Fs.write("/box/made", "in the box"))
+  end
+  print("  a disk " .. assert(Fs.read("/disk/word")) .. ", " .. assert(Fs.read("/box/made")))
+  for _, to in ipairs({ "echo.example:7", "127.0.0.1:564" }) do
+    local host, number = to:match("^(.*):(%d+)$")
+    local conn, why = Net.dial(host!, math.tointeger(tonumber(number))!, { timeout_ns = Clock.seconds(5) })
+    said("connect " .. to, if conn == nil then why.errno else nil end)
+  end
+  local _, third = Net.connect(Net.unix(SYSTEM .. "/srv/third.sock"))
+  said("connect to a service", third!.errno)
+  assert(Fs.write("/box/s.sock", "listens at port " .. port .. "\n"))
+  local _, planted = Net.connect(Net.unix("/box/s.sock"))
+  said("by a file of its own", planted!.errno)
+  -- It knows the socket of a service, of which it has a part.
+  local whole = assert(Directory.mount("/whole", Net.unix(SYSTEM .. "/srv/notes.sock")))
+  local all, none = Fs.list("/whole")
+  print("  all of a service " .. (if all == nil then named(none.errno) else table.concat(all, " ") end))
+  reads("beside the part", "/whole/body")
+  whole:close()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local near <close> = assert(Net.connect(listener.address))
+  assert(near:write("its own listener"))
+  print("  " .. tostring(assert(listener:accept()):read(100)!))
+  if deeper > 0 then
+    local argv, env, fds, cwd = Proc.relaunch_command({ "roams", port, tostring(deeper - 1) })
+    assert(argv ~= nil, tostring(env))
+    print("  a child of it")
+    assert(assert(Child.run(argv, { env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) })).code == 0)
+  end
+  return 0
+end
+
+--- Puts links to what it was not given in the place of what it was, for the next program.
+local function plants(): integer
+  local function said(what: string, done: boolean, errno?: integer)
+    print("  " .. what .. " " .. (if done then "done" else named(errno) end))
+  end
+  local _, _, covered = sys.rename(SYSTEM .. "/tmp/box/covered", SYSTEM .. "/tmp/box/open")
+  said("move what is covered", covered == nil, covered)
+  local moved, _, errno = sys.rename(SYSTEM .. "/tmp/box/sub", SYSTEM .. "/tmp/box/was")
+  said("move a directory with a mount", moved == true, errno)
+  local _, _ = sys.remove_tree(SYSTEM .. "/tmp/box/sub")
+  local led, _, led_errno = sys.symlink("/tmp/private", SYSTEM .. "/tmp/box/sub")
+  said("a link there", led == true, led_errno)
+  return 0
+end
+
+--- Puts a link to another volume in the place of the one that it has.
+local function plants_a_disk(): integer
+  assert(sys.unlink(SYSTEM .. "/data/spare.db"))
+  assert(sys.symlink("/data/rooted.db", SYSTEM .. "/data/spare.db"))
+  return 0
+end
+
+--- What the next program has of that.
+local function finds(): integer
+  for _, path in ipairs({ "/sub/key", "/tmp/private/key", SYSTEM .. "/tmp/private/key", SYSTEM .. "/data/rooted.db", SYSTEM .. "/tmp/bound/covered/key" }) do
+    local _, why = Fs.read(path)
+    print("  " .. path .. " " .. named(if why ~= nil then why.errno else nil end))
+  end
+  return 0
+end
+
+--- What a program held to the mounts of a new root still has, and has not, once a second page goes on with it.
+local function goes_on_held(): integer
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  print("naps")
+  assert(Clock.sleep(Clock.ms(300)))
+  local near <close> = assert(Net.connect(listener.address))
+  assert(near:write("its own listener"))
+  print(tostring(assert(listener:accept()):read(100)!))
+  local _, why = Net.dial("echo.example", 7, { timeout_ns = Clock.seconds(5) })
+  print("connect " .. named(why!.errno))
+  return 0
+end
+
+--- Starts programs under a new root, and becomes one.
+local function roots(becomes: boolean): integer
+  Poll.run(function()
+    local function serves(name: string): Directory.Served
+      return assert(Directory.listen(Net.unix("/srv/" .. name .. ".sock"), function(path: string): Directory.File?
+        if path == "" then
+          return { names = function(): {string} return { "body", "drawer" } end }
+        end
+        if path == "drawer" then return { names = function(): {string} return { "inside" } end } end
+        if path == "body" or path == "drawer/inside" then
+          return { read = function(): string return path .. " of " .. name end }
+        end
+        return nil
+      end))
+    end
+    local volume: Volume.Open? = nil
+    local servers: mut {Directory.Served} = {}
+    if not becomes then
+      assert(Fs.mkdirs("/srv"))
+      assert(sys.symlink("/srv", "/linked"))
+      assert(Fs.mkdirs("/tmp/box/covered"))
+      assert(Fs.write("/tmp/box/covered/key", "a key"))
+      assert(Fs.mkdirs("/tmp/empty"))
+      assert(Fs.write("/tmp/secret", "a secret"))
+      for i, name in ipairs({ "notes", "other", "third" }) do
+        servers[i] = serves(name)
+      end
+      servers[#servers + 1] = assert(Directory.listen(Net.tcp("127.0.0.1", 564), function(_: string): Directory.File?
+        return nil
+      end))
+      local opened = assert(Volume.open("/data/rooted.db"))
+      assert(opened:mount("/disk"))
+      assert(Fs.write("/disk/word", "a word"))
+      volume = opened
+    end
+    local port = assert(Fs.read("/srv/third.sock")):match("%d+")!
+    local argv, env, fds, cwd = Proc.relaunch_command({ "roams", port, "1" })
+    assert(argv ~= nil, tostring(env))
+    if not becomes then
+      local own, its, more, here = Proc.relaunch_command({ "roots" })
+      assert(own ~= nil, tostring(its))
+      print("becomes")
+      assert(assert(Child.run(own, { env = its, fds = more, cwd = here, timeout_ns = Clock.seconds(20) })).code == 0)
+    end
+    local _ = assert(Directory.mount("/all", Net.unix("/linked/notes.sock")))
+    local _ = assert(Directory.mount_services("/n", "/none/..//linked/"))
+    assert(Directory.bind("/all/drawer", "/ns/notes"))
+    assert(Directory.bind("/n/other", "/ns/other"))
+    assert(Directory.bind("/disk", "/ns/disk"))
+    assert(Directory.bind("/tmp/box", "/ns/box"))
+    assert(Directory.bind("/tmp/empty", "/ns/box/covered"))
+    assert(Directory.bind("/ns", "/"))
+    if becomes then
+      -- One that fails holds nobody.
+      assert(Proc.exec({ "/box/none" }).errno == sys.ENOENT)
+      error(tostring(Proc.exec(argv, { env = env! })))
+    end
+    local options: Child.Options = { env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }
+    print("starts")
+    assert(assert(Child.run(argv, options)).code == 0)
+    assert(Directory.unmount("/notes"))
+    print("without notes")
+    assert(assert(Child.run(argv, options)).code == 0)
+    for _, server in ipairs(servers) do
+      server:close()
+    end
+    if volume ~= nil then assert(volume:close()) end
+  end)
+  return 0
+end
+
+--- Starts one program after another under a new root. The first tries to widen what the second has.
+local function roots_twice(): integer
+  assert(Fs.mkdirs("/tmp/box/sub"))
+  assert(Fs.mkdirs("/tmp/box/covered"))
+  assert(Fs.mkdirs("/tmp/empty"))
+  assert(Fs.mkdirs("/tmp/private"))
+  assert(Fs.write("/tmp/private/key", "a key"))
+  local _ <close> = assert(Volume.open("/data/rooted.db"))
+  local spare <close> = assert(Volume.open("/data/spare.db"))
+  assert(spare:mount("/disk"))
+  assert(Fs.mkdirs("/tmp/bound/covered"))
+  assert(Fs.write("/tmp/bound/covered/key", "a key"))
+  assert(Directory.bind("/tmp/bound", "/ns/bound"))
+  assert(Directory.bind("/tmp/box", "/ns/box"))
+  assert(Directory.bind("/tmp/box/sub", "/ns/sub"))
+  assert(Directory.bind("/tmp/empty", "/ns/box/covered"))
+  assert(Directory.bind("/disk", "/ns/disk"))
+  assert(Directory.bind("/ns", "/"))
+  -- A cover by the plain name of what was bound by a link.
+  assert(Fs.mkdirs("/box/real"))
+  assert(sys.symlink("real", "/box/link"))
+  assert(Directory.bind("/bound", "/box/link/sub"))
+  assert(Directory.bind("/disk", "/box/real/sub/covered"))
+  assert(Directory.unmount("/bound"))
+  for _, word in ipairs({ "plants", "finds", "finds in the old names", "plants a disk", "finds" }) do
+    local argv, env, fds, cwd = Proc.relaunch_command({ word })
+    assert(argv ~= nil, tostring(env))
+    print(word)
+    -- The names from before the new root are no way out of it.
+    local at = if word == "finds in the old names" then SYSTEM .. "/tmp/empty" else cwd end
+    print("  exit " .. tostring(assert(Child.run(argv, { env = env, fds = fds, cwd = at, timeout_ns = Clock.seconds(20) })).code))
+  end
+  return 0
+end
+
+--- Says how a socket is found by a path from the current directory, and by another name of its directory, without a new root.
+local function names_sockets(): integer
+  assert(Fs.mkdirs("/tmp/box"))
+  assert(Directory.bind("/tmp/box", "/bound"))
+  assert(sys.chdir("/tmp/box"))
+  local listener <close> = assert(Net.listen(Net.unix("s.sock")))
+  for _, path in ipairs({ "s.sock", "/tmp/box/s.sock", "/bound/s.sock" }) do
+    local conn, why = Net.connect(Net.unix(path))
+    print(path .. " " .. named(if conn == nil then why.errno else nil end))
+  end
+  listener:close()!
+  return 0
+end
+
 --- Work that needs no host but the clock and the program's own input.
 local function works()
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
@@ -1179,6 +1396,14 @@ local function main(words: {string}): integer
   if word == "services" then return uses_services() end
   if word == "websocket" then return mounts_a_websocket() end
   if word == "directory" then return uses_directory() end
+  if word == "rooted" or word == "roots" then return roots(word == "roots") end
+  if word == "goes on held" then return goes_on_held() end
+  if word == "rooted twice" then return roots_twice() end
+  if word == "plants a disk" then return plants_a_disk() end
+  if word == "plants" then return plants() end
+  if word == "finds" or word == "finds in the old names" then return finds() end
+  if word == "names of sockets" then return names_sockets() end
+  if word == "roams" then return roams(words[2]!, math.tointeger(tonumber(words[3]))!) end
   if word == "readers" then return reads_and_counts() end
   if word == "log" then return has_a_log() end
   if word == "logs" then return logs() end

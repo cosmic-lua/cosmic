@@ -115,9 +115,12 @@ bind -bc ~/apps /use/apps       # a new app goes to ~/apps
 bind -a ~/more /use/apps        # the others hide these
 ```
 
-These names are for the commands of the shell and for `cosmic`. A
-program of the system, such as `/bin/cat`, does not see them, and they
-keep nobody out: a program can still connect to a service by its socket.
+These names are for the commands of the shell and for `cosmic`. In a web
+page and its app, a new root also keeps the programs that the shell
+starts away from all else: other files, other services and the network
+([`Directory.bind`]). On a computer they keep nobody out: a program of
+the system, such as `/bin/cat`, does not see them, and a program can
+still connect to a service by its socket.
 What is mounted in `OLD` later does not come to `NEW`, and a file cannot
 be bound.
 
@@ -260,5 +263,6 @@ nothing to read.
 
 [`cosmic.child.srv`]: ../../cosmic/child/srv.tl
 [`cosmic.directory`]: ../../cosmic/directory.tl
+[`Directory.bind`]: ../../cosmic/directory.tl
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Terminal.secret`]: ../../cosmic/terminal.tl

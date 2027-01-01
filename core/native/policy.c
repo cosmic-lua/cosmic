@@ -83,7 +83,7 @@ static char *string (struct reader *r) {
 }
 
 static int letter (char c) {
-  return c == 'r' ? GIVES_R : c == 'w' ? GIVES_W : c == 'x' ? GIVES_X : c == 'c' ? GIVES_C : 0;
+  return c == 'r' ? GIVES_R : c == 'w' ? GIVES_W : c == 'x' ? GIVES_X : c == 'c' ? GIVES_C : c == 'd' ? GIVES_D : 0;
 }
 
 /* Returns true if `path` begins with a slash, ends with none, and has no part
@@ -152,9 +152,10 @@ static bool member (struct reader *r, struct policy *policy) {
   size_t count = 0;
   bool known = name != NULL && takes(r, ':');
   if (known && strcmp(name, "paths") == 0)
-    known = grants(r, &policy->paths, &policy->path_count, GIVES_R | GIVES_W | GIVES_X | GIVES_C);
+    known = grants(r, &policy->paths, &policy->path_count, GIVES_R | GIVES_W | GIVES_X | GIVES_C | GIVES_D);
   else if (known && strcmp(name, "caps") == 0) known = grants(r, &policy->caps, &policy->cap_count, GIVES_R | GIVES_X);
   else if (known && strcmp(name, "connect") == 0) known = strings(r, &policy->connect, &policy->connect_count);
+  else if (known && strcmp(name, "mounts") == 0) known = policy->rooted = !policy->rooted && strings(r, &policy->mounts, &policy->mount_count);
   else if (known && strcmp(name, "calls") == 0) {
     known = strings(r, &calls, &count);
     for (size_t i = 0; i < count; i++) {
@@ -187,6 +188,8 @@ void host_policy_free (struct policy *policy) {
   for (size_t i = 0; i < policy->path_count; i++) free(policy->paths[i].path);
   for (size_t i = 0; i < policy->cap_count; i++) free(policy->caps[i].path);
   for (size_t i = 0; i < policy->connect_count; i++) free(policy->connect[i]);
+  for (size_t i = 0; i < policy->mount_count; i++) free(policy->mounts[i]);
+  free(policy->mounts);
   free(policy->paths);
   free(policy->caps);
   free(policy->connect);
@@ -201,15 +204,38 @@ static bool within (const char *at, const char *above) {
   return strncmp(at, above, length) == 0 && (at[length] == '\0' || at[length] == '/');
 }
 
+/* Returns true if `path` is the database at `of`, or what SQLite has beside
+ * it: its journal, its log and the index of that, and the locks of a volume's files
+ * (cosmic/volume.tl). */
+static bool beside (const char *path, const char *of) {
+  size_t length = strlen(of);
+  if (strncmp(path, of, length) != 0) return false;
+  path += length;
+  return *path == '\0' || strcmp(path, "-journal") == 0 || strcmp(path, "-wal") == 0 || strcmp(path, "-shm") == 0
+    || (strncmp(path, "-lock-", 6) == 0 && strchr(path, '/') == NULL);
+}
+
+/* Returns true if an entry with no letters, between `above` and `path`, takes
+ * away what one at `above` gives. */
+static bool covered (const struct policy *policy, const char *path, const char *above) {
+  for (size_t i = 0; i < policy->path_count; i++) {
+    const struct granted *one = &policy->paths[i];
+    if (one->letters == 0 && within(path, one->path) && within(one->path, above) && strcmp(one->path, above) != 0) return true;
+  }
+  return false;
+}
+
 /* Returns true if the policy gives all of `letters` at `path`; with
  * `strictly`, only a grant of a directory above `path` counts. */
 bool host_policy_gives (const struct policy *policy, const char *path, unsigned letters, bool strictly) {
   unsigned given = 0;
   for (size_t i = 0; i < policy->path_count; i++) {
     const struct granted *one = &policy->paths[i];
-    if (within(path, one->path) && !(strictly && strcmp(path, one->path) == 0)) given |= one->letters;
+    if (within(path, one->path) && !(strictly && strcmp(path, one->path) == 0) && !covered(policy, path, one->path)) given |= one->letters;
   }
   for (size_t i = 0; i < policy->cap_count; i++) if (within(path, policy->caps[i].path)) given &= policy->caps[i].letters;
+  for (size_t i = 0; i < policy->path_count; i++)
+    if ((policy->paths[i].letters & GIVES_D) != 0 && beside(path, policy->paths[i].path)) given |= GIVES_R | GIVES_W | GIVES_C;
   return (letters & ~given) == 0;
 }
 
@@ -339,6 +365,28 @@ bool host_policy_reaches (const struct policy *policy, const char *host, int por
     } else if (plain_host(one, (size_t)(colon - one), plain) && strcmp(plain, host) == 0) return true;
   }
   return false;
+}
+
+bool host_policy_parts (const struct policy *policy, const char *url, struct bytes *parts) {
+  bool whole = false;
+  for (size_t i = 0; i < policy->mount_count; i++) {
+    const char *one = policy->mounts[i], *end = strchr(one, '\n');
+    if (end == NULL) continue;
+    char at[PATH_MOST], host[256], sent[PATH_MOST];
+    int port;
+    size_t length = (size_t)snprintf(at, sizeof at, "%.*s", (int)(end - one), one);
+    if (length >= sizeof at) continue;
+    one = at;
+    if (host_reached(at, host, &port, sent)) {
+      one = sent;
+      length = strlen(sent);
+    }
+    bool same = strncmp(url, one, length) == 0 && (url[length] == '\0' || (strncmp(one, "unix:", 5) == 0 && (url[length] == '/' || length == 6)));
+    if (!same) continue;
+    host_puts(parts, end + 1, strlen(end + 1) + 1);
+    whole = whole || strcmp(end + 1, "/") == 0;
+  }
+  return whole;
 }
 
 void host_policy_grant (struct policy *policy, const char *target) {

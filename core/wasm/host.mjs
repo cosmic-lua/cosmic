@@ -105,7 +105,9 @@ class Nodes extends Map {
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
 class Stream {
   constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, marks: 0, open: false, ended: false, failed: 0}); }
-  opened() { this.open = true; this.host.shared.changed(); }
+  opened() { this.open = true; this.begins(); this.host.shared.changed(); }
+  /** Writes `first`, which goes before all that the program writes, once there is a handler to take it. */
+  begins() { if (!this.open || !this.first || !this.handler) return; this.handler.write(this.first); this.first = null; }
   push(bytes) {
     if (this.ended || bytes.length === 0) return;
     this.chunks.push(bytes);
@@ -208,9 +210,9 @@ async function heed(node) {
   node.heeded = false;
 }
 
-/** A port that a program listens at: its connections wait here until the program takes them. */
+/** A port that a program listens at: its connections wait here until the program takes them. `policies` hold that program. */
 class Listener {
-  constructor(shared, port, most) { Object.assign(this, {shared, port, most, kind: 'stream', waiting: []}); }
+  constructor(shared, port, most, policies) { Object.assign(this, {shared, port, most, policies, kind: 'stream', waiting: []}); }
   readable() { return this.waiting.length > 0; }
   writable() { return false; }
   read(into) { return encoder.encodeInto(String(this.port), into).written; }
@@ -300,29 +302,54 @@ function reached(scheme, url) {
   return {host, port, sent: socket ? read.href : `${scheme}:${host}:${port}`};
 }
 
+/** Whether `path` is the database `of`, or what is beside it: SQLite's journal, its log and the index of that, and the locks of a volume's files (`cosmic.volume`). */
+const beside = (path, of) => path.startsWith(of) && /^(-journal|-wal|-shm|-lock-[^\/]*)?$/.test(path.slice(of.length));
+/** The address `url` in one form, for a comparison. */
+const plain_url = url => reached(url.slice(0, url.indexOf(':')), url)?.sent ?? url;
+/** The policy that a program gives for another. */
+const policy_in = bytes => { try { return new Policy(decoder.decode(bytes)); } catch { return refuse(E.INVAL); } };
+/** What limits a connection to `parts` of the server's files (internal/cosmic/ninep_parts.tl). */
+function limit(parts) {
+  const body = encoder.encode(parts.join('\0')), whole = new Uint8Array(12 + body.length);
+  whole.set([255, 255, 255, 255, ...encoder.encode('only')]);
+  new DataView(whole.buffer).setUint32(8, body.length, true);
+  whole.set(body, 12);
+  return whole;
+}
+
 /** What a program may do, with all that it starts, as `cosmic.sandbox` has it. `text` is JSON: `paths`, each `{path,
- *  letters}` with a real path, no link on it, and letters of `rwxc`; `caps`, each the most that is left at a path and beneath it; `calls`, of `fork` and
+ *  letters}` with a real path, no link on it, and letters of `rwxc`, or `d` for a database that it may open, with what is beside it, and no letters take away what the directories above it give; `caps`, each the most that is left at a path and beneath it; `calls`, of `fork` and
  *  `fattr`; and `connect`, each `host:port`, where either may be `*`. The page may add to `connect` as the program runs.
+ *  `mounts` is there for a program under a new root (`Directory.bind`), and then is all that it may connect to: each is a URL, `tcp:`, `unix:` or a
+ *  WebSocket's, a line end, and the directory of the server's files that it is given, `/` for all. `unix:` also gives each socket beneath its path. Such a program may listen, and
+ *  what this policy holds may connect there.
  *  A program may read its own file, `program`, whatever `paths` gives. A file is held by its path once links are followed. As on Linux, what a program is handed open stays as open as it
  *  was, and it may learn that a file is there, how long it is and where a link leads. */
 export class Policy {
   constructor(text) {
     this.text = text;
-    const {paths = [], caps = [], calls = [], connect = [], ...rest} = JSON.parse(text);
+    const {paths = [], caps = [], calls = [], connect = [], mounts = null, ...rest} = JSON.parse(text);
     const plain = ({path, letters}, of) => typeof path === 'string' && /^\/$|^(\/(?!\.\.?(\/|$))[^\/]+)+$/.test(path) && new RegExp(`^[${of}]*$`).test(letters);
-    if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxc')) || !caps.every(one => plain(one, 'rx'))
-      || !calls.every(one => one === 'fork' || one === 'fattr') || !connect.every(one => typeof one === 'string')) throw new TypeError('no policy that a page holds: ' + text);
-    Object.assign(this, {paths, caps, calls, connect});
+    if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxcd')) || !caps.every(one => plain(one, 'rx'))
+      || !calls.every(one => one === 'fork' || one === 'fattr') || ![...connect, ...(mounts ?? [])].every(one => typeof one === 'string')) throw new TypeError('no policy that a page holds: ' + text);
+    Object.assign(this, {paths, caps, calls, connect, mounts: mounts?.map(one => { const at = one.indexOf('\n'); return {url: plain_url(one.slice(0, at)), part: one.slice(at + 1)}; })});
   }
   /** Whether it gives all of `letters` at `path`; `strictly`, by a grant of a directory above it. */
   gives(path, letters, strictly = false) {
-    const given = this.paths.filter(one => within(path, one.path) && !(strictly && one.path === path));
+    const covers = this.paths.filter(one => one.letters === '' && within(path, one.path));
+    const given = this.paths.filter(one => within(path, one.path) && !(strictly && one.path === path) && !covers.some(other => other.path !== one.path && within(other.path, one.path)));
     const caps = this.caps.filter(one => within(path, one.path));
+    if (this.paths.some(one => one.letters.includes('d') && beside(path, one.path)) && /^[rwc]*$/.test(letters)) return true;
     return [...letters].every(letter => given.some(one => one.letters.includes(letter)) && caps.every(one => one.letters.includes(letter)));
   }
   /** Whether what is at `path` may be made, removed or renamed: it holds no cap, and as a directory that is renamed, no grant. */
   changes(path, renamed = false) {
     return this.gives(path, 'c', true) && ![...this.caps, ...(renamed ? this.paths : [])].some(one => one.path !== path && within(one.path, path));
+  }
+  /** The directories that `mounts` gives of the server at `url`, which for a socket has its real path. */
+  parts(url) {
+    const at = plain_url(url);
+    return this.mounts.filter(one => one.url === at || (at.startsWith('unix:') && one.url.startsWith('unix:') && within(at.slice(5), one.url.slice(5)))).map(one => one.part);
   }
   /** Whether it grants a connection to `host`, as the browser reads it, at `port`. `*` is every name and no address, and does not
    *  count where the host must be `named`. */
@@ -1848,7 +1875,7 @@ export class Host {
       if (open.exits) return {...told, exits: open.exits.pid};
       if (open instanceof PipeEnd) return {...told, side: open.side, pipe: pipes.of(open.pipe)};
       if (open instanceof Watcher) return {...told, watched: [...open.nodes].map(([id, node]) => [id, nodes.of(node), node.watchers.get(open).whole]), came: [...open.came], last: open.last};
-      if (open instanceof Listener) return {...told, port: open.port, most: open.most, waiting: open.waiting.map(one => opens.of(one))};
+      if (open instanceof Listener) return {...told, port: open.port, most: open.most, held: open.policies.map(one => policies.of(one)), waiting: open.waiting.map(one => opens.of(one))};
       const {far} = open.handler ?? {}, within = open === this.stdin || !open.handler || far instanceof Stream;
       return {...told, stdin: open === this.stdin, chunks: (open.chunks ?? [open.chunk]).map(part), unread: open.unread ?? 0, marks: open.marks ?? 0, open: open.open, far: far instanceof Stream ? opens.of(far) : undefined,
         ended: open.ended ?? true, failed: open.failed || (within || open.ended !== false ? 0 : E.CONNRESET)};
@@ -1894,7 +1921,7 @@ export class Host {
     const open = opens.map(one => {
       const {kind, path, flags, at, owner, number, url, offered, endless, rights} = one;
       if (kind !== 'stream') return Object.fromEntries(Object.entries({kind, path, flags, at, owner, number, by: hosts(one.by), rights: rights === undefined ? rights : BigInt(rights), node: node[one.node]}).filter(([, value]) => value !== undefined));
-      const made = one.exits !== undefined ? this.exit(processes.get(one.exits) ?? {status: {}}) : one.side ? new PipeEnd(shared, pipe[one.pipe], one.side) : one.waiting ? new Listener(shared, one.port, one.most) : one.watched ? new Watcher(shared)
+      const made = one.exits !== undefined ? this.exit(processes.get(one.exits) ?? {status: {}}) : one.side ? new PipeEnd(shared, pipe[one.pipe], one.side) : one.waiting ? new Listener(shared, one.port, one.most, one.held.map(n => held[n])) : one.watched ? new Watcher(shared)
         : Object.assign(one.stdin ? this.stdin : new Stream(this), listed({chunks: one.chunks, unread: one.unread, marks: one.marks, open: one.open, ended: one.ended || one.failed > 0, failed: one.failed}), {offered, endless});
       return Object.assign(made, {flags, holders: 0}, url === undefined ? {} : {url});
     });
@@ -2139,7 +2166,9 @@ export class Host {
   }
   become({module, program, args, env}) {
     if (!module) refuse(E.NOEXEC);
-    Object.assign(this, {program, args, env});
+    const {confined} = this;
+    if (confined) confined.program = program;
+    Object.assign(this, {program, args, env, confined: null}, confined ? {policies: [...this.policies, confined]} : {});
     // As every descriptor of cosmic's is closed on exec, the standard streams stay, what the process was given, and what `dup2` made.
     for (const fd of [...this.descriptors.keys()]) if (fd > 2 && !this.passed.has(fd)) this.release(fd);
     this.root = Math.max(2, ...this.passed) + 1;
@@ -2224,9 +2253,11 @@ export class Host {
       case 'spawn': return takes(bytes => String(this.spawn(this.request(bytes), number(0) === 1, number(1) === 1)));
       // As `spawn`, with the policy's text first: a name of its own, so that a host that holds nothing starts nothing.
       case 'hold': return takes(bytes => {
-        const end = bytes.indexOf(0), policy = new Policy(decoder.decode(bytes.subarray(0, end)));
+        const end = bytes.indexOf(0), policy = policy_in(bytes.subarray(0, end));
         return String(this.spawn(this.request(bytes.subarray(end + 1)), number(0) === 1, number(1) === 1, policy));
       });
+      // Has the program that this one becomes next (`exec`) held to a policy too, or to none more by no text.
+      case 'confine': return takes(bytes => { this.confined = bytes.length > 0 ? policy_in(bytes) : null; return ''; });
       case 'exec': return takes(bytes => {
         const request = this.request(bytes);
         // The program that asks goes on. It may start one that runs elsewhere as a child, and act on a signal that its guard holds.
@@ -2478,7 +2509,7 @@ export class Host {
     let port = Number(asked);
     if (port === 0) for (port = 49152; ports.has(port); ) port++;
     if (ports.has(port)) refuse(E.ADDRINUSE);
-    const listener = new Listener(this.shared, port, Number(most));
+    const listener = new Listener(this.shared, port, Number(most), this.policies);
     ports.set(port, listener);
     return listener;
   }
@@ -2497,18 +2528,41 @@ export class Host {
   }
   /** The handler of one end of a connection within the page, whose other end is `far`. */
   joins(far) { return {far, write: bytes => far.push(bytes), close: () => far.end(), unsent: () => far.unread ?? 0, taken: () => this.shared.changed()}; }
+  /** The address of the socket at `path`, which a file of a program names a port by (internal/cosmic/page_stream.tl), and the path once links are followed. */
+  socket_at(path) {
+    const real = this.resolve('/', path), node = this.nodes.get(real);
+    if (node?.kind === 'stream') return {real, url: node.url};
+    const text = node?.kind === 'file' && node.bytes.size <= 64 ? this.target(node) : '', [, port] = /^listens at port (\d+)\n$/.exec(text) ?? [];
+    return {real, url: port && `tcp:127.0.0.1:${port}`, port: Number(port), file: true};
+  }
+  /** What a program that is held opens by `given`: `{url, sent, near, named}`, where `near` is a server that was mounted or listens under the same policy, which is given `sent` first.
+   *  Each policy must give it. */
+  leads(given) {
+    const scheme = given.slice(0, given.indexOf(':')), roots = this.policies.filter(one => one.mounts), others = this.policies.filter(one => !one.mounts);
+    if (['listen', 'accept', 'hidden'].includes(scheme)) {
+      if (others.length > 0) refuse(E.ACCES);
+      const listener = scheme === 'accept' && this.shared.ports.get(Number(given.slice(7)));
+      if (listener) this.obey(one => listener.policies.includes(one));
+      return {url: given, near: true, named: false};
+    }
+    const to = ['tcp', 'tls', 'ws', 'wss'].includes(scheme) ? reached(scheme, given) : null, socket = scheme === 'unix' && others.length === 0 ? this.socket_at(given.slice(5)) : null;
+    const port = socket ? socket.port : to && scheme === 'tcp' && LOOPBACK.test(to.host) ? to.port : 0, listener = this.shared.ports.get(port), limits = [];
+    for (const one of roots) {
+      if (listener?.policies.includes(one)) continue;
+      // A file that the program can change could name the port of any other.
+      if (socket?.file && (one.gives(socket.real, 'w') || one.gives(socket.real, 'c'))) refuse(E.ACCES);
+      const parts = socket || to ? one.parts(socket ? `unix:${socket.real}` : given) : [];
+      if (parts.length === 0) refuse(E.ACCES);
+      if (!parts.includes('/')) limits.push(limit(parts));
+    }
+    if (socket && !socket.url) refuse(socket.file && this.nodes.has(socket.real) ? E.CONNREFUSED : E.NOENT);
+    if (!others.every(one => to && one.reaches(to.host, to.port))) refuse(E.ACCES);
+    return {url: socket ? socket.url : to.sent, sent: limits.length > 0 ? joined(limits) : null, near: others.length === 0, named: others.every(one => one.reaches(to.host, to.port, true))};
+  }
   openUrl(given) {
     const held = this.policies.length > 0, socket = !held && given.startsWith('unix:') ? this.nodes.get(this.resolve('/', given.slice(5))) : null;
-    let url = socket?.kind === 'stream' ? socket.url : given;
-    const stream = new Stream(this), scheme = url.slice(0, url.indexOf(':'));
-    let named = !held;
-    if (held) {
-      const to = ['tcp', 'tls', 'ws', 'wss'].includes(scheme) ? reached(scheme, url) : null;
-      this.obey(one => to && one.reaches(to.host, to.port));
-      named = this.policies.every(one => one.reaches(to.host, to.port, true));
-      url = to.sent;
-    }
-    const rest = url.slice(scheme.length + 1);
+    const {url, sent = null, near, named} = held ? this.leads(given) : {url: socket?.kind === 'stream' ? socket.url : given, near: true, named: true};
+    const stream = Object.assign(new Stream(this), {first: sent}), scheme = url.slice(0, url.indexOf(':')), rest = url.slice(scheme.length + 1);
     if (scheme === 'listen') return this.listen(rest);
     if (scheme === 'accept') return this.shared.ports.get(Number(rest))?.waiting.shift() ?? refuse(E.AGAIN);
     const [, host, port] = (scheme === 'tcp' && /^(.*):(\d+)$/.exec(rest)) || [];
@@ -2522,11 +2576,11 @@ export class Host {
     if (host && Number(port) > 65535) refuse(E.CONNREFUSED);
     if (host && LOOPBACK.test(host) && !Object.hasOwn(this.schemes, 'tcp')) refuse(E.CONNREFUSED);
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
-    if (held && !handler.direct) refuse(E.ACCES);
+    if (!near && !handler.direct) refuse(E.ACCES);
     // What it is named by where it fails: a query, a WebSocket's subprotocols after a `#`, and what a program is started
     // with after a `{` may hold a token.
-    stream.url = (socket ? given : url).split(/[?#{]/, 1)[0];
-    try { stream.handler = handler(url, stream, held, named); } catch (error) { stream.fail(error.message); }
+    stream.url = (given.startsWith('unix:') ? given : url).split(/[?#{]/, 1)[0];
+    try { stream.handler = handler(url, stream, !near, named); stream.begins(); } catch (error) { stream.fail(error.message); }
     return stream;
   }
   descriptor(open) {

@@ -213,6 +213,8 @@ try {
   await stop();
   assert.deepEqual(await works('the app without the server'), {title, isolated: false});
   assert.deepEqual(await works('the page at an address of its own, without the server', '~notes'), {title, isolated: false});
+  // The page before goes first: what it still asks for as it goes, Firefox asks of the server and not of offline.js.
+  await ask('POST', `/session/${session}/url`, {url: 'about:blank'});
   await start();
   asked = [];
   await works('the app with the server again');
