@@ -18,7 +18,8 @@
 ---
 --- The volume keeps history in the same file. `volume:snapshot()` marks a moment, and `volume:changes(id)` lists what
 --- changed since. `volume:restore(id)` reverts to that snapshot (and can itself be undone). `volume:at(id)` returns
---- the volume as it was at that snapshot, to mount and read.
+--- the volume as it was at that snapshot, to mount and read. [`cosmic.volume.srv`] makes one each day and shows them all as
+--- files.
 ---
 --- A volume can be encrypted. `Volume.open(path, { key = key })` takes 32 random bytes. Without them, nothing in the
 --- file can be read: no name, no byte of a file, no history. The volume does not know where the key comes from. A
@@ -107,8 +108,12 @@ local class Open
 
   --- Records the volume's current state so you can inspect or restore it later. Copies nothing. Later changes keep
   --- the 16 KiB file pieces they replace until the snapshot is dropped. `name` is for a person.
-  function snapshot(self, name?: string): (Volume.Snapshot) | (nil, Failure)
-    return volume_history.take(self.files.db, name or "")
+  ---
+  --- `without` lists files and directories of the volume, such as "/cache", that the snapshot leaves out. It has nothing of
+  --- them, and keeps nothing that is later deleted or changed there. To it they are files that came later: `changes` lists
+  --- them as added, and `restore` removes them.
+  function snapshot(self, name?: string, without?: {string}): (Volume.Snapshot) | (nil, Failure)
+    return volume_history.take(self.files.db, name or "", without)
   end
 
   --- Returns every snapshot, oldest first.
@@ -252,6 +257,26 @@ function Volume.memory(): (Volume.Open) | (nil, Failure)
   if db == nil then return nil, why end
   in_memory = in_memory + 1
   return volume_of(db, nil, nil, (1 << 61) | in_memory)
+end
+
+--- Opens the volume that is mounted at `directory` once more, such as one that this program has from its parent, with its key. Close
+--- it, as one of [`Volume.open`]: the mount stays. Returns nil and a Failure if no volume is mounted there, if it is locked, or
+--- if it belongs to one process alone (in memory, or opened with [`OpenOptions.exclusive`]).
+function Volume.mounted(directory: string): (Volume.Open) | (nil, Failure)
+  local files = volume_calls.mounted(directory)
+  local source = if files ~= nil then files.source else nil end
+  if files == nil or source == nil then
+    return nil, Failure.new("no volume with a file of its own is mounted here", directory)
+  end
+  if files.locked then return nil, Failure.system(sys.EACCES, directory) end
+  local now, why = Volume.open(Mounts.first(source), { key = files.key })
+  if now == nil then return nil, why end
+  local id = files.snapshot
+  if id == nil then return now end
+  local past, unfound = now:at(id)
+  local _, _ = now:close()
+  if past == nil then return nil, unfound end
+  return past
 end
 
 --- Volumes inherited from the parent process, kept open while this process runs.
