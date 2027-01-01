@@ -24,7 +24,7 @@ local record AgentServe
   end
 end
 
---- The folder with the services of this computer, as the programs of `cosmic machine` have it.
+--- Where this program mounts the services of this computer, or of its machine.
 local SERVICES <const> = "/n"
 
 --- The name of the service with the conversations.

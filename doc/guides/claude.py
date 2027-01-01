@@ -1444,9 +1444,10 @@ async def main(watcher):
     path, host = state / "srv/claude.sock", socket.gethostname().partition(".")[0]
 
     def ready():
-        print(f"Claude Code is served at {path}. To have it at /n/{host} of a cosmic machine on another computer, run there:\n\n"
+        print(f"Claude Code is served at {path}. To have it at /n/{host} of another computer, run there:\n\n"
               "    mkdir -p ~/.local/state/cosmic/srv\n"
-              f"    ssh -N -o StreamLocalBindUnlink=yes -L ~/.local/state/cosmic/srv/{host}.sock:{path} {host}\n", flush=True)
+              f"    ssh -N -o StreamLocalBindUnlink=yes -L ~/.local/state/cosmic/srv/{host}.sock:{path} {host}\n\n"
+              f"and in cosmic sh: mount ~/.local/state/cosmic/srv/{host}.sock /n/{host}\n", flush=True)
 
     service = Service(state / "agent/claude.db", watcher)
     try:

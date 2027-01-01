@@ -4,9 +4,10 @@
 ---     cosmic serve agent --commands
 ---     cosmic serve unix --port 5642
 ---
---- The files are at the socket of the service `NAME` ([`Service.run`]). The programs of a `cosmic machine` on this computer
---- have them at `/n/NAME`, and `cosmic machine --page 8100 --service NAME` gives them to a page. In `cosmic sh`,
---- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them. `README` there says what each file is.
+--- The files are at the socket of the service `NAME` ([`Service.run`]). In `cosmic sh`,
+--- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them, or `mount /dev/machine/NAME /n/NAME` if a program of a
+--- `cosmic machine` serves them. `cosmic machine --page 8100 --service NAME` gives them to a page. `README` there says what
+--- each file is.
 ---
 --- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]).
 --- - `agent` is conversations with `cosmic agent` ([`cosmic.agent.srv`]), with your keys. They are sessions of sessions.db, so
