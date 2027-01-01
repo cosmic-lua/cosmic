@@ -159,11 +159,9 @@ function ninep_websocket.bytes(socket: WebSocket.Socket): ninep_server.Both
 end
 
 --- Connects to `url`, a `ws://` or `wss://` URL. In a web page the browser does this ([`Pages.connect`]).
-function ninep_websocket.connect(url: string): (Client) | (nil, Failure)
+function ninep_websocket.connect(url: string): (WebSocket.Socket) | (nil, Failure)
   -- The files that this connection is for can be those of `/net`.
-  local socket, why = WebSocket.connect(url, { timeout_ns = WITHIN, direct = true })
-  if socket == nil then return nil, why end
-  return assert(ninep_websocket.client(socket))
+  return WebSocket.connect(url, { timeout_ns = WITHIN, direct = true })
 end
 
 --- Accepts the WebSocket that `request` asks for, and calls `serve` with its bytes. The connection ends when `serve` returns.

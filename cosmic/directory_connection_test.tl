@@ -353,3 +353,126 @@ local function test_a_mount_of_a_connection_needs_a_task(tmp: string)
   end)
   assert(not ran and tostring(raised):find("outside a task of Poll.run", 1, true) ~= nil, tostring(raised))
 end
+
+--- Accepts connections at `listener` and answers none.
+local function ignores(listener: Net.Listener, conns: mut {Net.Conn}): Poll.Task
+  return Poll.spawn(function()
+    while true do
+      local conn = listener:accept()
+      if conn == nil then return end
+      conns[#conns + 1] = conn
+    end
+  end)
+end
+
+local function test_a_mount_that_is_given_up_leaves_nothing(tmp: string)
+  for _, way in ipairs({ "cancel", "kill" }) do
+    for _, over in ipairs({ "address", "socket", "wrapped" }) do
+      -- The run ends only once every task has.
+      Poll.run(function()
+        local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+        local conns: mut {Net.Conn} = {}
+        local accepts = ignores(listener, conns)
+        local task = Poll.spawn(function()
+          if over == "address" then
+            local _, _ = Directory.mount(tmp .. "/w", listener.address, { connect_ns = LONG })
+          else
+            local conn = assert(Net.connect(listener.address))
+            local _, _ = Directory.mount_connection(tmp .. "/w", if over == "wrapped" then wrapped(conn) else conn end)
+          end
+        end)
+        wait_for(function(): boolean return #conns == 1 end)
+        assert(conns[1]!:read(1) ~= nil)
+        if way == "kill" then task:kill() else task:cancel() end
+        while true do
+          local data, why = conns[1]!:read()
+          if data == false or (data == nil and why!.kind ~= "timeout") then break end
+        end
+        accepts:cancel()
+      end)
+    end
+  end
+  assert(Fs.stat(tmp .. "/w") == nil)
+end
+
+--- Fills what the other end of `conn`, which reads nothing, takes.
+local function fill(conn: Net.Conn)
+  conn:set_timeout(Clock.ms(20))
+  local ended = false
+  while not ended do
+    local sent, _, errno = sys.write(conn.fd, ("x"):rep(65536))
+    ended = sent == nil
+    assert(sent ~= nil or errno == sys.EAGAIN)
+  end
+end
+
+local function test_a_peer_that_does_not_read_holds_up_no_mount(tmp: string)
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local conns: mut {Net.Conn} = {}
+    local accepts = ignores(listener, conns)
+    for _, wraps in ipairs({ false, true }) do
+      local conn = assert(Net.connect(listener.address))
+      fill(conn)
+      local mount, why = Directory.mount_connection(tmp .. "/w", if wraps then wrapped(conn) else conn end, { connect_ns = Clock.ms(50) })
+      assert(mount == nil and why.kind == "timeout", tostring(why))
+    end
+    accepts:cancel()
+  end)
+end
+
+--- A server that stops to read while a write is under way does not hold up the close of the mount.
+local function test_a_mount_closes_beside_a_write_that_waits(tmp: string)
+  for _, wraps in ipairs({ false, true }) do
+    connected(function(conn: Net.Conn, held: Held)
+      local mount <close> = assert(Directory.mount_connection(tmp .. "/w", if wraps then wrapped(conn) else conn end))
+      local event = assert(sys.open(tmp .. "/w/event", sys.O_RDONLY))
+      assert(held.open == 1)
+      fill(conn)
+      local writes = Poll.spawn(function()
+        local wrote = Fs.write(tmp .. "/w/body", "never there")
+        assert(wrote == nil)
+      end)
+      assert(Clock.sleep(Clock.ms(20)))
+      mount:close()
+      assert(writes:join(LONG))
+      local _, _ = sys.close(event)
+    end)
+  end
+end
+
+local function test_a_mount_that_fails_after_it_connected_hangs_up(tmp: string)
+  connected(function(conn: Net.Conn, held: Held)
+    local taken <close> = assert(Directory.mount_connection(tmp .. "/w", conn))
+    local again = assert(conn:peer())
+    local busy <const> = 16
+    local one, one_why = Directory.mount(tmp .. "/w", again, { connect_ns = LONG })
+    assert(one == nil and one_why.errno == busy, tostring(one_why))
+    local two, two_why = Directory.mount_connection(tmp .. "/w", assert(Net.connect(again)))
+    assert(two == nil and two_why.errno == busy, tostring(two_why))
+    wait_for(function(): boolean return held.conns == 1 end)
+    local near = assert(Directory.mount(tmp .. "/near", again, { connect_ns = LONG }))
+    wait_for(function(): boolean return held.conns == 2 end)
+    near:close()
+    wait_for(function(): boolean return held.conns == 1 end)
+    assert(not taken.closed)
+  end)
+end
+
+local function test_a_wrong_use_of_connect_ns_raises(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/none.sock")
+    local ran, raised = pcall(function()
+      local _, _ = Directory.mount(tmp .. "/w", address, { connect_ns = -5 })
+    end)
+    assert(not ran and tostring(raised):find("connect_ns", 1, true) ~= nil, tostring(raised))
+    local said = ""
+    coroutine.wrap(function()
+      local _, why = pcall(function()
+        local _, _ = Directory.mount(tmp .. "/w", address, { connect_ns = LONG })
+      end)
+      said = tostring(why)
+    end)()
+    assert(said:find("in a coroutine that is no task", 1, true) ~= nil, said)
+  end)
+end
