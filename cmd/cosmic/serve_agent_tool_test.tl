@@ -138,6 +138,72 @@ local function test_a_conversation(tmp: string)
   if unheld ~= "" then Test.skip(unheld, ChildPolicy.need(unheld)) end
 end
 
+--- A `cosmic machine` with a disk runs the service. A conversation is on the disk, and its tools work there.
+local function test_in_a_machine(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Test.environment()
+  env["HOME"], env["XDG_STATE_HOME"], env["ANTHROPIC_API_KEY"] = tmp, nil, "k"
+  env["XDG_CACHE_HOME"], env["XDG_DATA_HOME"] = nil, nil
+  local code = 'local Fs = require("cosmic.fs") assert(Fs.write("here", "made by a tool")) print(Fs.read("/machine/here"))'
+  local replies: {Json.Value} = {
+    { content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } }, stop_reason = "tool_use" },
+    agent_fixture.text_reply("Done.") }
+  local asked = 0
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    assert(Stream.read_all(req.body))
+    asked = asked + 1
+    local reply = replies[asked]
+    assert(reply ~= nil)
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(assert(Json.encode(reply))) }
+  end }, function(address: Net.Address)
+    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
+    -- A program under a policy has no disk of a machine.
+    local program = Test.cosmic({ "machine", "--name", "lab", "serve", "agent", "--sandbox", "off" },
+      { timeout_ns = Clock.seconds(60), grace_ns = Clock.seconds(5), cwd = tmp, env = env, stdin = "stream", stdout = "capture", stderr = "capture" })
+    local child <close> = assert(Child.start(program.argv, program.options))
+    local socket = tmp .. "/.local/state/cosmic/machines/lab/srv/agent"
+    wait_for(socket, child)
+    local mounted <close> = assert(Directory.mount(tmp .. "/agent", Net.unix(socket)))
+    assert(not mounted.closed)
+    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^(%w+)")!
+    assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\n"))
+    assert(Fs.write(talk .. "/cons", "Write a file"))
+    local said, why = Fs.read(talk .. "/cons")
+    local log = assert(Fs.read(talk .. "/log"))
+    assert(said == "Done.", tostring(why) .. "\n" .. log)
+    assert(log:find('"text":"made by a tool', 1, true) ~= nil, log)
+    assert(child:stop())
+  end))
+  assert(#troubles == 0, tostring(troubles[1]))
+  assert(Fs.stat(tmp .. "/here") == nil and Fs.stat(tmp .. "/.local/share/cosmic/agent") == nil, "the conversation left the disk")
+end
+
+--- The Claude Code that a `cosmic machine` with a disk runs is a program of the computer. It starts in the home folder there, with that
+--- HOME, as its sign-in is there. The service keeps its conversations on the disk, and its socket is where the services of the machine are.
+local function test_claude_in_a_machine(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Test.environment()
+  env["HOME"], env["XDG_STATE_HOME"], env["XDG_CACHE_HOME"] = tmp, nil, nil
+  env["PATH"] = tmp .. "/bin:/usr/bin:/bin"
+  assert(Fs.mkdirs(tmp .. "/bin"))
+  assert(Fs.write(tmp .. "/bin/claude", '#!/bin/sh\n{ echo "$HOME"; pwd -P; } >&2\n', 0x1ed))
+  local program = Test.cosmic({ "machine", "--name", "lab", "serve", "claude" },
+    { timeout_ns = Clock.seconds(60), grace_ns = Clock.seconds(5), cwd = tmp, env = env, stdin = "stream", stdout = "capture", stderr = "capture" })
+  local child <close> = assert(Child.start(program.argv, program.options))
+  local state = tmp .. "/.local/state/cosmic/"
+  local socket = state .. "machines/lab/srv/claude"
+  wait_for(socket, child)
+  local mounted <close> = assert(Directory.mount(tmp .. "/claude", Net.unix(socket)))
+  assert(not mounted.closed)
+  local talk = tmp .. "/claude/" .. assert(Fs.read(tmp .. "/claude/clone")):match("^(%w+)")!
+  assert(Fs.write(talk .. "/cons", "hi"))
+  local _, _ = Fs.read(talk .. "/cons")
+  local log = assert(Fs.read(talk .. "/log"))
+  assert(log:find(tmp .. "\\n" .. assert(Fs.absolute(tmp)), 1, true) ~= nil, log)
+  assert(child:stop())
+  assert(Fs.stat(state .. "agent") == nil, "the conversations left the disk")
+end
+
 --- A line that the command cannot serve is refused before it listens.
 local function test_what_it_refuses(tmp: string)
   local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }

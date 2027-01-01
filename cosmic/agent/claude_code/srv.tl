@@ -16,6 +16,8 @@
 ---   It asks nobody before such a call. `tools own machine` gives it both. If no machine has `ID/mcp` open when the
 ---   answer begins, the answer fails.
 --- - `dir` is the folder that it works in. Without one, it is the folder where the service was started.
+---   Claude Code finds no files on the disk of a `cosmic machine`. There, `dir` is a folder of the computer, and the home folder of
+---   the computer if there is none. `tools machine` gives it the disk.
 ---
 --- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` are of its Agent
 --- SDK.

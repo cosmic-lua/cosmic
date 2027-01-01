@@ -4,16 +4,21 @@
 ---     cosmic serve agent --commands
 ---     cosmic serve unix --port 5642
 ---
---- The files are at the socket of the service `NAME` ([`Service.run`]). The programs of a `cosmic machine` on this computer
---- have them at `/n/NAME`, and `cosmic machine --page 8100 --service NAME` gives them to a page. In `cosmic sh`,
---- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them. `README` there says what each file is.
+--- The files are at the socket of the service `NAME` ([`Service.run`]). In `cosmic sh`,
+--- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them, and `cosmic machine --page 8100 --service NAME` gives them to a
+--- page. `README` there says what each file is.
 ---
---- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]).
+--- A machine can run the service too: `cosmic machine --name lab serve claude`. Its programs have it with
+--- `mount /dev/machine/claude /n/claude`, and those of this computer at `~/.local/state/cosmic/machines/lab/srv/claude`.
+---
+--- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]). In a `cosmic machine`
+---   with a disk too, it has the home folder of the computer, and its own tools do not find the files on the disk.
 --- - `agent` is conversations with `cosmic agent` ([`cosmic.agent.srv`]), with your keys. They are sessions of sessions.db, so
 ---   `cosmic agent show` and `cosmic agent chat --session` have them too. Those that `cosmic agent ask`, `chat` and `rpc` start
 ---   are not there. A model such as `opus` answers, or `claude/opus` while `cosmic serve claude` runs too. The sandbox options
 ---   hold the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of
----   `claude/opus`. MCP servers and GitHub are not there.
+---   `claude/opus`. MCP servers and GitHub are not there. In a `cosmic machine` with a disk, the tools work in a folder of the
+---   disk only with `--sandbox off`, because a program in a sandbox does not have the disk.
 --- - `cmd` is the commands of this computer ([`cosmic.child.srv`]): who connects can run any program with your rights.
 ---   For other machines of the tailnet, `cosmic tailscale machine` serves the same files.
 --- - `unix` is the Unix sockets of this computer ([`cosmic.net.unix.srv`]): who connects can connect to each socket that you
