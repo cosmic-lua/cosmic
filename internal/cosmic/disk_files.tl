@@ -30,11 +30,13 @@ end
 
 --- An open file.
 local record Handle
-  --- Its path as it was opened.
-  path: string
-  --- nil for the directory that this program starts in, as a start does not wait. It is the one that has that path.
-  --- TODO: keep to the directory itself if another program moves it, before the programs of a machine use this.
-  open?: FileTree.Open
+  --- Its path as it was opened, or as the directory that this program starts in was last found.
+  mut path: string
+  --- nil for the directory that this program starts in until something asks for it, as a start does not wait, and again
+  --- once its connection is lost.
+  mut open?: FileTree.Open
+  --- Whether it is the directory that this program starts in, which outlives a connection.
+  starts: boolean
   reads: boolean
   mut users: integer
 end
@@ -45,6 +47,15 @@ local function node_of(path: string, look: FileTree.Look): Node
     id = look.id or 0, path = if look.nameless == true then nil else path end, kind = look.kind, mode = look.mode,
     size = look.size, modified = modified, changed = look.changed or modified, target = look.target or "",
   }
+end
+
+--- Whether `handle` can be opened again after `errno`, as its connection is lost. It then has nothing open.
+local function lost(handle: Handle, errno: integer): boolean
+  if not handle.starts or (errno ~= sys.ECONNRESET and errno ~= sys.ECONNREFUSED) then
+    return false
+  end
+  handle.open = nil
+  return true
 end
 
 local class DiskFiles is MountedFiles.Files
@@ -66,23 +77,45 @@ local class DiskFiles is MountedFiles.Files
   function held(self, id: integer): (Node) | (nil, string, integer)
     local handle = self.handles[id]
     if handle == nil then return nil, refused(sys.ENOENT) end
-    local open = handle.open
-    if open == nil then
-      local found, find_why, find_errno = self:find(handle.path)
-      if found == nil then return nil, find_why, find_errno end
-      return found
-    end
+    local open, open_why, open_errno = self:reached(id, handle)
+    if open == nil then return nil, open_why, open_errno end
     local look, why, errno = open:look()
-    if look == nil then return nil, why, errno end
+    if look == nil then
+      if lost(handle, errno) then return self:held(id) end
+      return nil, why, errno
+    end
     return node_of(handle.path, look)
   end
 
   function where(self, id: integer): (string) | (nil, string, integer)
     local handle = self.handles[id]
     if handle == nil then return nil, refused(sys.ENOENT) end
-    local open = handle.open
-    if open == nil or open.where == nil then return handle.path end
-    return open:where()
+    local open, open_why, open_errno = self:reached(id, handle)
+    if open == nil then return nil, open_why, open_errno end
+    if open.where == nil then return handle.path end
+    local path, why, errno = open:where()
+    if path == nil then
+      if lost(handle, errno) then return self:where(id) end
+      return nil, why, errno
+    end
+    if handle.starts then handle.path = path end
+    return path
+  end
+
+  --- What is open at `handle`, which this opens if it is the directory that this program starts in.
+  function reached(self, id: integer, handle: Handle): (FileTree.Open) | (nil, string, integer)
+    if handle.open ~= nil then return handle.open! end
+    local start, why, errno = self.disk:open(handle.path, READS)
+    if start == nil then return nil, why, errno end
+    -- Another task can have opened or left it meanwhile.
+    local other = handle.open
+    if other ~= nil or self.handles[id] ~= handle then
+      local _, _ = start:close(true)
+      if other == nil then return nil, refused(sys.ENOENT) end
+      return other
+    end
+    handle.open = start
+    return start
   end
 
   function stat(self, node: Node): sys.Stat
@@ -134,7 +167,7 @@ local class DiskFiles is MountedFiles.Files
   --- Counts `open`, the file at `path`, as a new open file.
   function hold(self, path: string, open: FileTree.Open?, reads: boolean): integer
     self.last = self.last - 1
-    self.handles[self.last] = { path = path, open = open, reads = reads, users = 0 }
+    self.handles[self.last] = { path = path, open = open, starts = open == nil, reads = reads, users = 0 }
     return self.last
   end
 

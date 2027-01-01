@@ -4,9 +4,11 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fake = require("cosmic.fake")
+local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local type MountedFiles = require("internal.cosmic.mounted_files")
 local ninep = require("internal.cosmic.ninep")
+local ninep_server = require("internal.cosmic.ninep_server")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local served_files = require("internal.cosmic.served_files")
@@ -17,6 +19,7 @@ local Volume = require("cosmic.volume")
 local _ = require("internal.build.volume_child_fake")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_server = require("internal.cosmic.volume_server")
+local volume_tree = require("internal.cosmic.volume_tree")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -115,6 +118,42 @@ local function test_a_moved_directory_stays_open(tmp: string)
     local gone, _, errno = sys.openat(dir, "new", sys.O_WRONLY | sys.O_CREAT, 0x180)
     assert(gone == nil and errno == sys.ENOENT)
     assert(sys.close(dir))
+  end)
+end
+
+--- The directory that a program starts in is open from its first use on.
+local function test_a_start_directory_follows_its_renames(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    local tree = volume_tree.new(volume.files)
+    local function serve_at(listener: Net.Listener): ninep_server.Served
+      return ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf
+        return function(_: string): FileTree.Tree return tree end
+      end, listener, { on_error = error })
+    end
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local address = listener.address
+    local first = serve_at(listener)
+    local files = served_files.at(served_files.of_disk(address, 0))
+    assert(files.begin_in ~= nil and files.where ~= nil)
+    local id = files:begin_in("/d")
+    assert(files:count(id, 1))
+    -- Two tasks use it first at once.
+    local function asks() assert(assert(files:where(id)) == "/d") end
+    local one, two = Poll.spawn(asks), Poll.spawn(asks)
+    assert(one:join())
+    assert(two:join())
+    assert(Fs.rename(tmp .. "/v/d", tmp .. "/v/e"))
+    assert(Fs.mkdirs(tmp .. "/v/d"))
+    assert(files:where(id) == "/e")
+    first:close()
+    assert(listener:close())
+    local later <close> = assert(Net.listen(address))
+    local _ <close> = serve_at(later)
+    assert(assert(files:held(id)).path == "/e" and files:where(id) == "/e")
+    assert(Fs.remove_tree(tmp .. "/v/e"))
+    local gone, _, errno = files:where(id)
+    assert(gone == nil and errno == sys.ENOENT)
+    assert(files:count(id, -1))
   end)
 end
 
