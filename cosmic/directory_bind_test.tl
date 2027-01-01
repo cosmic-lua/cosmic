@@ -271,6 +271,13 @@ local function test_mounts_in_a_union(tmp: string)
   both(at, { "serve", "@/m/in", "join", "a", "@/m", "@/a" }, { "cat", "@/a/in/g", "ls", "@/a" }, { "in a", "f far in near" })
 end
 
+--- A question can be a trip to another program, so a name that is in a later directory costs one.
+local function test_a_union_asks_once_for_a_name(tmp: string)
+  local at = prepared(tmp)
+  says(at, { "serve", "@/m", "join", "b", "@/m", "@/a", "asked", "cat", "@/a/f", "asked", "cat", "@/a/in/g", "asked" },
+    { "", "of a", "f 1", "in a", "in 1" })
+end
+
 local function test_a_union_in_a_new_root_and_at_the_root(tmp: string)
   local at = prepared(tmp)
   assert(Fs.mkdirs(at .. "/own"))

@@ -66,8 +66,8 @@ local record Mounted
   --- Whether what is at `path` is a file that another program serves.
   elsewhere: function(path: string): boolean
   --- Returns all bytes of the file at `path`, or the first `most`. Returns nil and "" if the caller must open and read the file
-  --- itself, and nil, why and an errno if the file cannot be read.
-  whole: function(path: string, most: integer): (string) | (nil, string, integer)
+  --- itself, and nil, why and an errno if the file cannot be read. With `opens`, the caller that must open it does so at once.
+  whole: function(path: string, most: integer, opens?: boolean): (string) | (nil, string, integer)
   --- Makes a file with the bytes `data` and the permission bits `mode`, less the umask, at `path`, in the place of the file
   --- that is there: what a write of a temporary file and a rename do. Returns only once the disk keeps it if `kept`. Returns
   --- false and "" if the caller must do it by single calls, and false, why and an errno if it cannot be done.

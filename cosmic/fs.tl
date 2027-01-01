@@ -653,7 +653,7 @@ end
 function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
   local mounted = Mounts.now
   if mounted ~= nil then
-    local whole, whole_why, whole_errno = mounted.whole(path, max_bytes or math.maxinteger)
+    local whole, whole_why, whole_errno = mounted.whole(path, max_bytes or math.maxinteger, true)
     if whole ~= nil then return whole end
     if whole_why ~= "" then return nil, Failure.of_errno(whole_errno, whole_why, path) end
   end

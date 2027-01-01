@@ -3,8 +3,11 @@
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Mounts = require("internal.cosmic.mounts")
+local Owners = require("internal.cosmic.owners")
 local Packed = require("internal.cosmic.packed")
+local String = require("cosmic.string")
 local Wasm = require("internal.cosmic.wasm")
 local sys = require("cosmic.sys")
 
@@ -14,6 +17,9 @@ local record About
   group: integer
   --- Whether it has ended, and the program that started it has not asked how.
   ended: boolean
+  --- The name that the system has for it, cut to 15 or 16 bytes, and the number of its user. A page or an app has neither.
+  name?: string
+  uid?: integer
   --- The words that it was started with, and its environment then, each as NAME=VALUE. Both are empty for a program of
   --- another user, and for one that has ended.
   words: {string}
@@ -40,9 +46,22 @@ local record Mounted
   part?: string
 end
 
+--- What `PID/status` of [`cosmic.proc.srv`] says.
+local record Status
+  pid: integer
+  parent: integer
+  group: integer
+  state: string
+  user?: string
+  name?: string
+  dir?: string
+  words: {string}
+end
+
 local record programs
   type About = About
   type Mounted = Mounted
+  type Status = Status
 end
 
 local ON_MACOS <const> = not Wasm.here and assert(sys.uname()).sysname == "Darwin"
@@ -75,10 +94,11 @@ function programs.of_macos(memory: string): Start
 end
 
 --- The program with the text of /proc/PID/stat, which has a name of any bytes in parentheses.
-function programs.of_linux(stat: string, words: string, env: string, dir?: string): About?
-  local state, parent, group = stat:match("^.*%) (%a) (%d+) (%d+) ")
-  if state == nil or parent == nil or group == nil then return nil end
+function programs.of_linux(stat: string, words: string, env: string, dir?: string, uid?: integer): About?
+  local name, state, parent, group = stat:match("^%d+ %((.*)%) (%a) (%d+) (%d+) ")
+  if name == nil or state == nil or parent == nil or group == nil then return nil end
   return {
+    name = name, uid = uid,
     parent = assert(math.tointeger(tonumber(parent))), group = assert(math.tointeger(tonumber(group))),
     ended = state == "Z" or state == "X", words = parts_of(words), env = parts_of(env), dir = dir,
   }
@@ -132,14 +152,17 @@ function programs.about(pid: integer): (About) | (nil, Failure)
     end
     return {
       parent = math.tointeger(tonumber(parts[1])) or 0, group = math.tointeger(tonumber(parts[2])) or 0, ended = parts[3] == "1",
-      words = words, env = env, dir = dir,
+      name = nil, uid = nil, words = words, env = env, dir = dir,
     }
   elseif ON_MACOS then
     local about, why, errno = sys.process_about(pid)
     if about == nil then return nil, Failure.of_errno(errno, why) end
     local memory, _ = sys.process_memory(pid)
     local start = programs.of_macos(memory or "")
-    return { parent = about.parent, group = about.group, ended = about.ended, words = start.words, env = start.env, dir = about.dir }
+    return {
+      parent = about.parent, group = about.group, ended = about.ended, name = about.name, uid = about.uid,
+      words = start.words, env = start.env, dir = about.dir,
+    }
   end
   local at = "/proc/" .. tostring(pid)
   local stat, _ = Fs.read(at .. "/stat")
@@ -147,7 +170,8 @@ function programs.about(pid: integer): (About) | (nil, Failure)
   local words, _ = Fs.read(at .. "/cmdline")
   local env, _ = Fs.read(at .. "/environ")
   local dir, _ = sys.readlink(at .. "/cwd")
-  local about = programs.of_linux(stat or "", words or "", env or "", dir)
+  local entry, _ = Fs.stat(at)
+  local about = programs.of_linux(stat or "", words or "", env or "", dir, if entry ~= nil then entry.uid else nil end)
   if about == nil then return nil, Failure.system(sys.ESRCH) end
   return about
 end
@@ -181,6 +205,22 @@ end
 function programs.began(env: {string}): string?
   local began = handed(env)[1]
   return if began ~= nil and began ~= "" then began else nil end
+end
+
+--- Returns what `PID/status` says of the program `pid`, or nil and a Failure with ESRCH if there is none.
+function programs.status(pid: integer): (Status) | (nil, Failure)
+  local about, why = programs.about(pid)
+  if about == nil then return nil, why end
+  local words: mut {string} = {}
+  for i, word in ipairs(about.words) do
+    words[i] = String.as_utf8(word)
+  end
+  local dir, name, uid = programs.began(about.env) or about.dir, about.name, about.uid
+  return {
+    pid = pid, parent = about.parent, group = about.group, state = if about.ended then "ended" else "running" end,
+    user = if uid ~= nil then Owners.user(uid) else nil end, name = if name ~= nil then String.as_utf8(name) else nil end,
+    dir = if dir ~= nil then String.as_utf8(dir) else nil end, words = Json.array(words),
+  }
 end
 
 --- Returns the directories that a program with the environment `env` had at its start: for a union, each one in the order in

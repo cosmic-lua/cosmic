@@ -78,6 +78,13 @@ local function test_commands_share_a_folder()
     -- What it writes is more than is read ahead.
     local all, bytes = run(far, "head -c 3000000 /dev/zero")
     assert(all == 0 and #bytes == 3000000, tostring(#bytes))
+    -- Two reads wait there at a time, and what they give comes in order.
+    local _, counted = run(far, "seq 1 400000; echo end >&2")
+    local wanted: mut {string} = {}
+    for i = 1, 400000 do
+      wanted[i] = tostring(i)
+    end
+    assert(counted:gsub("end\n", "") == table.concat(wanted, "\n") .. "\n", tostring(#counted))
   end)
 end
 
@@ -90,6 +97,18 @@ local function test_a_call_that_fails_ends_its_command()
     assert(long == nil and too == "the command is longer than 1 MiB", too)
     local bad, _, unworded = run(far, "echo \xff")
     assert(bad == nil and unworded ~= nil and unworded:find("UTF-8", 1, true) ~= nil, unworded)
+  end)
+end
+
+--- The reads of its output are on their way before the command is refused, and the refusal is what is told.
+local function test_a_command_that_cannot_start()
+  Net.with_loopback(function(conn: Net.Conn) Directory.answer(conn, Commands.open()) end, function(far: integer)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT }))
+    local status, why = command_call.run(conn, {
+      words = { "no-such-program" }, signals = Channel.new({ capacity = 1 }),
+      output = function(_: integer, _: string): (true) | (nil, Failure) return true end,
+    })
+    assert(status == nil and tostring(why):find("no-such-program", 1, true) ~= nil, tostring(why))
   end)
 end
 
