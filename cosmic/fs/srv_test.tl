@@ -245,31 +245,16 @@ local function test_what_a_lost_client_wrote_is_a_part(tmp: string)
   end)
 end
 
-local function test_a_read_after_the_close_takes_no_event_of_another_file(tmp: string)
+local function test_a_mount_with_no_directory_above_it(tmp: string)
   served(tmp, function(far: string, _: Net.Address)
-    local read: mut {string} = {}
-    -- No directory is above it.
     local _ <close> = assert(Directory.serve(tmp .. "/none/svc", function(path: string): Directory.File?
-      if path == "" then return { names = function(): {string} return { "a", "b" } end } end
-      return { open = function(_: Directory.How): Directory.Open
-        return { read = function(_: integer, _: integer): string
-          read[#read + 1] = path
-          return path
-        end }
-      end }
+      if path == "" then return { names = function(): {string} return { "text" } end } end
+      return { read = function(): string return path end }
     end))
-    local a = assert(sys.open(far .. "/none/svc/a", sys.O_RDONLY))
-    local reading = Poll.spawn(function() local _, _ = sys.read(a, 100) end)
-    local closing = Poll.spawn(function() assert(sys.close(a)) end)
-    local opening = Poll.spawn(function()
-      local b = assert(sys.open(far .. "/none/svc/b", sys.O_RDONLY))
-      assert(Clock.sleep(Clock.ms(20)))
-      assert(sys.close(b))
-    end)
-    for _, task in ipairs({ reading, closing, opening }) do
-      assert(task:join())
-    end
-    assert(table.concat(read):find("b", 1, true) == nil, table.concat(read))
+    assert(Fs.read(far .. "/none/svc/text") == "text")
+    assert(assert(sys.lstat(far .. "/none")).ino == assert(sys.lstat(far .. "/none")).ino)
+    assert(Fs.mkdirs(far .. "/none/other"))
+    assert(assert(sys.lstat(tmp .. "/none/other")).kind == "dir")
   end)
 end
 

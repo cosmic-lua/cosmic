@@ -69,6 +69,10 @@ local record Mounted
   --- Returns all bytes of the file at `path`, or the first `most`. Returns nil and "" if the caller must open and read the file
   --- itself, and nil, why and an errno if the file cannot be read.
   whole: function(path: string, most: integer): (string) | (nil, string, integer)
+  --- Makes a file with the bytes `data` and the permission bits `mode`, less the umask, at `path`, in the place of the file
+  --- that is there: what a write of a temporary file and a rename do. Returns only once the disk keeps it if `kept`. Returns
+  --- false and "" if the caller must do it by single calls, and false, why and an errno if it cannot be done.
+  store: function(path: string, data: string, mode: integer, kept: boolean): (true) | (false, string, integer)
   --- What a program that is started in the directory `cwd`, or in this process's where that is nil, needs to have the
   --- same volumes at the same places.
   handed: function(cwd?: string): Handed

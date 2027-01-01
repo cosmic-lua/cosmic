@@ -214,7 +214,7 @@ local function test_refused_commands(tmp: string)
     local ctl = cloned(at)
     for _, text in ipairs({ "announce *!80", "connect db.test", "connect db.test!0", "connect db.test!http", "connect db test!1" }) do
       local done, why = sys.write(ctl, text)
-      assert(done == nil and (why:find("ctl takes", 1, true) or why:find("HOST!PORT", 1, true)) ~= nil, why)
+      assert(done == nil and (why:find("Use connect or hangup", 1, true) or why:find("HOST!PORT", 1, true)) ~= nil, why)
     end
     -- A close tells of a write that was refused.
     local _, _ = sys.close(ctl)

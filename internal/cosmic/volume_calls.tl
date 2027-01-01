@@ -681,7 +681,7 @@ local function open_node(files: Files, path: string, node: Node?, flags: integer
     reads = access ~= sys.O_WRONLY and names ~= true,
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
-    empties = (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil,
+    empties = (flags & sys.O_TRUNC) ~= 0 and writes,
   }
   local there = node
   if there == nil then
@@ -789,9 +789,9 @@ local function synced(open: Open, flush: function(integer): (true) | (false, str
   return true
 end
 
---- The files that have no links and hold `path`, its place in them, and the whole path; nil where the path must be
---- followed or refused by [`place`].
-local function straight_to(path: string): (Files, string, string) | (nil)
+--- The files that have no links and hold `path`, its place in them, the whole path and the space that has it; nil where the
+--- path must be followed or refused by [`place`].
+local function straight_to(path: string): (Files, string, string, Space) | (nil)
   local whole = path
   if path:byte(1) ~= 47 then
     local current, _, _ = here()
@@ -809,7 +809,7 @@ local function straight_to(path: string): (Files, string, string) | (nil)
     if whole == mount.directory and other ~= mount and other.directory == whole then return nil end
   end
   if not is_tidy(whole) or too_long(path) or path:find("\0", 1, true) ~= nil then return nil end
-  return files, within(mount, whole), whole
+  return files, within(mount, whole), whole, space
 end
 
 --- Opens `path` in `files` with the one call that asks the least of the program that serves them.
@@ -865,7 +865,10 @@ local function whole_of(path: string, most: integer): (string) | (nil, string, i
   return nil, why, errno
 end
 
-local function calls_open_temporary(path: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer)
+local function calls_open_temporary(given: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer)
+  -- No name can go beside these.
+  local last = given:match("[^/]*$") or ""
+  local path = if last == "" or last == "." or last == ".." then given:sub(1, #given - #last) .. "-" else given end
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   local files = at.files
@@ -1984,6 +1987,8 @@ local function uninstall()
 end
 
 local record VolumeCalls
+  --- What [`VolumeCalls.look`] gives for a directory above a mount that is not there.
+  mut way?: Files
   type Names = Space
   --- Where a bind puts a directory among those that are at the same name.
   enum Order
@@ -2427,7 +2432,8 @@ function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, str
   if files == nil then st, stat_why, stat_errno = real.lstat(at.path) end
   if st == nil and stat_errno == sys.ENOENT and is_above_mount(at.space, at.whole) then
     -- A mount needs no directory above it. Who walks to it a name at a time finds one.
-    local way = volume_files.placeholder()
+    local way = VolumeCalls.way or volume_files.placeholder()
+    VolumeCalls.way = way
     local root, root_why, root_errno = way:find("/")
     if root == nil then return nil, root_why, root_errno end
     return way:stat(root), "", true
@@ -2449,6 +2455,25 @@ local function begin()
   install()
   Mounts.now = {
     holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, whole = whole_of,
+    store = function(path: string, data: string, mode: integer, kept: boolean): (true) | (false, string, integer)
+      local files, inner, whole, space = straight_to(path)
+      if files == nil or files.store == nil then return false, "", 0 end
+      local mount = mount_of(space, whole)
+      -- What a bind gave a name is not replaced, and within a union a new file can hide the one that has its name.
+      if mount == nil or is_above_mount(space, whole) then return false, "", 0 end
+      for _, other in ipairs(space.mounts) do
+        if other.directory == whole or (other ~= mount and other.directory == mount.directory) then
+          return false, "", 0
+        end
+      end
+      local done, why, errno = files:store(inner, masked(mode), data, kept)
+      if done then return true end
+      -- A link is on the way or at the end, or the other program does not do this.
+      if errno == sys.ELOOP or errno == sys.EOPNOTSUPP then return false, "", 0 end
+      -- The connection was lost before this was sent, as where the other program started again. The single calls make a new one.
+      if errno == sys.ECONNREFUSED then return false, "", 0 end
+      return false, why, errno
+    end,
     first = function(path: string): string return shown(first, path) end,
     elsewhere = function(path: string): boolean
       -- This asks the other program nothing.
