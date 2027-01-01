@@ -9,6 +9,7 @@
   # Actions tab. No pull request, push or schedule starts it.
   "on": {
     workflow_dispatch: {},
+    pull_request: {paths: [".github/workflows/ninefront.yml"]},
   },
 
   permissions: {contents: "read"},
