@@ -28,6 +28,9 @@ local record Change
   from?: string
 end
 
+--- An errno that [`cosmic.sys`] does not name. Linux, macOS and WASI's libc agree on it.
+local EROFS <const> = 30
+
 local record History
   type Snapshot = Snapshot
   type Change = Change
@@ -185,6 +188,7 @@ local FRESH <const> = [[
 
 --- Makes every file what it was at the snapshot `id`, after a snapshot called `name` of what is there now, which it returns.
 function History.restore(files: VolumeFiles, id: integer, name: string): (Snapshot) | (nil, Failure)
+  if files.snapshot ~= nil then return nil, Failure.system(EROFS) end
   local db = files.db
   local before: Snapshot? = nil
   local done, failed = db:transact(function(): (true) | (nil, Failure)
@@ -237,22 +241,46 @@ function History.restore(files: VolumeFiles, id: integer, name: string): (Snapsh
   return before!
 end
 
---- Has the connection `db` show the volume as it was at the snapshot `id`, by the names of the tables of today.
-function History.go_back(db: Files, id: integer): (true) | (nil, Failure)
+--- Makes views of `db` that show the tables `file` and `piece` as they were at the snapshot `id`, with `ending` at the end of
+--- their names. Returns nil and a Failure if there is no such snapshot, or if the database refuses them.
+local function views_of(db: Files, id: integer, ending: string): (true) | (nil, Failure)
   local there, absent = known(db, id)
   if not there then return nil, absent end
   local columns = "id, path, kind, mode, size, modified, changed, target, directory"
   local views = ([[
-    CREATE TEMP VIEW file AS
+    CREATE TEMP VIEW file@ending AS
       SELECT @columns FROM main.file f WHERE f.id <= (SELECT last_file FROM snapshot WHERE id = ?1)
         AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = f.id AND w.snapshot >= ?1)
       UNION ALL SELECT @columns FROM file_was w WHERE w.@kept AND path IS NOT NULL
         AND w.id <= (SELECT last_file FROM snapshot WHERE id = ?1);
-    CREATE TEMP VIEW piece AS
+    CREATE TEMP VIEW piece@ending AS
       SELECT id, bytes FROM main.piece p WHERE NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = p.id AND w.snapshot >= ?1)
       UNION ALL SELECT id, bytes FROM piece_was w WHERE w.@pieces AND bytes IS NOT NULL;
-  ]]):gsub("@(%l+)", { columns = columns, kept = KEPT, pieces = (KEPT:gsub("file_was", "piece_was")) }):gsub("%?1", tostring(id))
+  ]]):gsub("@(%l+)", { columns = columns, kept = KEPT, pieces = (KEPT:gsub("file_was", "piece_was")), ending = ending }):gsub("%?1", tostring(id))
   return db:exec(views)
+end
+
+--- Has the connection `db` show the volume as it was at the snapshot `id`, by the names of the tables of today.
+function History.go_back(db: Files, id: integer): (true) | (nil, Failure)
+  return views_of(db, id, "")
+end
+
+--- How many snapshots were opened by [`History.beside`].
+local besides = 0
+
+--- Returns the files of the snapshot `id` of `files`, which the connection of `files` reads: no other connection can open that
+--- volume. End with [`History.leave`]. Returns nil and a Failure if there is no such snapshot, or if the database refuses the views.
+function History.beside(files: VolumeFiles, id: integer): (VolumeFiles) | (nil, Failure)
+  besides = besides + 1
+  local ending = "_" .. tostring(besides)
+  local made, why = views_of(files.db, id, ending)
+  if not made then return nil, why end
+  return volume_files.new(files.db, files.device ~ (id << 40), nil, nil, id, nil, ending)
+end
+
+--- Removes the views of `files`, which [`History.beside`] returned. Returns nil and a Failure if the database refuses that.
+function History.leave(files: VolumeFiles): (true) | (nil, Failure)
+  return files.db:exec(("DROP VIEW file%s; DROP VIEW piece%s"):format(files.views, files.views))
 end
 
 return History

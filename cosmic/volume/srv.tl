@@ -31,8 +31,8 @@ The files of AT as they were on earlier days.
 
 # Files
 
-    YYYY/MMDD/    a snapshot of that day, with each file at its whole path. Nothing in it changes. The first one of a
-                  day is made at its start, or when this service starts. MMDD1, MMDD2 and so on are later ones of that day
+    YYYY/MMDD/    a snapshot of that day, with each file at its whole path. Nothing in it changes.
+                  Some services make the first one of each day at its start. MMDD1, MMDD2 and so on are later ones of that day
     new           takes the whole path of a file, and a read then gives the path of its copy in the newest snapshot. This
                   makes a snapshot first if the newest one does not have the file as it is now. An empty line always
                   makes one, and a read then gives its folder

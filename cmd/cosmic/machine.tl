@@ -4,6 +4,7 @@ local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Draw = require("cosmic.draw.srv")
+local type Dump = require("cosmic.volume.srv")
 local Env = require("cosmic.env")
 local type Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
@@ -27,6 +28,7 @@ local Errnos = require("internal.cosmic.errnos")
 local bare = require("internal.build.bare")
 local type machine_page = require("cmd.cosmic.machine_page")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local type volume_server = require("internal.cosmic.volume_server")
 
 local sys = require("cosmic.sys")
 
@@ -88,6 +90,9 @@ local UNIX <const> = "/net/unix"
 --- Where the screen of the client is, as files.
 local SCREEN <const> = "/dev/draw"
 
+--- Where the files of the disk are as they were at earlier times.
+local DUMP <const> = "/n/dump"
+
 --- Where the keys of the person are, as files.
 local FACTOTUM <const> = "/mnt/factotum"
 
@@ -95,9 +100,12 @@ local FACTOTUM <const> = "/mnt/factotum"
 local KEY <const> = 32
 
 --- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
---- from here on. The volume stays open as long as this program runs.
-local function live_in(file: string, key?: string): (true) | (nil, Failure)
-  local volume, unopened = Volume.open(file, { key = key })
+--- from here on. Returns the volume, which stays open as long as this program runs, or nil and a Failure. Only this program
+--- opens its file, and serves it to the others ([`Offered.open`]).
+--- TODO: do so in a page or an app too, once their hosts keep the log of a database that is open `exclusive`. Until then
+--- each program there opens the file by itself.
+local function live_in(file: string, key?: string): (Volume.Open) | (nil, Failure)
+  local volume, unopened = Volume.open(file, { key = key, exclusive = not Wasm.here })
   if volume == nil then return nil, unopened end
   local mounted, why = volume:mount(HOME)
   if not mounted then return nil, why end
@@ -111,7 +119,7 @@ local function live_in(file: string, key?: string): (true) | (nil, Failure)
   assert(sys.setenv("PWD", HOME))
   local there, chdir_why, errno = sys.chdir(HOME)
   if not there then return nil, Failure.of_errno(errno, chdir_why, HOME) end
-  return true
+  return volume
 end
 
 --- Returns `path` from the root. No file needs to be there yet, unlike for [`Fs.absolute`].
@@ -169,6 +177,11 @@ end
 --- What the programs of this machine have as files.
 local class Offered
   mut served: mut {Directory.Served}
+  --- The disk of the machine, if this program alone can open its file.
+  mut disk?: Volume.Open
+  --- What gives the disk to the programs, and its snapshots.
+  mut disk_served?: volume_server.Served
+  mut dump?: Dump.Open
   --- The folder with the sockets of the services of this computer.
   sockets?: string
   --- The database of the person's keys.
@@ -188,6 +201,18 @@ local class Offered
       return
     end
     self.served[#self.served + 1] = served
+  end
+
+  --- Puts the snapshots of the disk at [`DUMP`], also if this computer has a service with the name `dump`, whose files are then
+  --- hidden: no program of the machine can have those of its disk otherwise. Returns nil and a Failure if it cannot.
+  function shows_past(self): (true) | (nil, Failure)
+    local dump, why = require("cosmic.volume.srv").open(HOME)
+    if dump == nil then return nil, why end
+    self.dump = dump
+    local served, unserved = Directory.serve(DUMP, dump.at)
+    if served == nil then return nil, unserved end
+    self.served[#self.served + 1] = served
+    return true
   end
 
   --- Opens the person's keys, and returns them as files. All programs of this machine that start from then on reach the network
@@ -230,8 +255,16 @@ local class Offered
     end
   end
 
-  --- Puts all files in place, in a task of [`Poll.run`]. A machine whose policy lets it have no socket goes on without them.
-  function open(self)
+  --- Puts all files in place, in a task of [`Poll.run`]. A machine whose policy lets it have no socket goes on without them, but for
+  --- its disk. Returns nil and a Failure if the programs cannot have that.
+  function open(self): (true) | (nil, Failure)
+    local disk = self.disk
+    if disk ~= nil then
+      -- The machine in a page has no such disk, and does not load the module.
+      local served, why = require("internal.cosmic.volume_server").serve(disk.files)
+      if served == nil then return nil, why end
+      self.disk_served = served
+    end
     self:put(COMMANDS, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(COMMANDS, Commands.open())
     end)
@@ -244,8 +277,12 @@ local class Offered
         return Directory.mount_services("/n", sockets)
       end)
     end
+    if disk ~= nil then
+      local shown, why = self:shows_past()
+      if not shown then lacks(DUMP, why) end
+    end
     -- The programs of a page have its sockets as they are, and the host puts the tailnet of the page there.
-    if Wasm.here then return end
+    if Wasm.here then return true end
     self:put(UNIX, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(UNIX, Unix.open())
     end)
@@ -259,6 +296,7 @@ local class Offered
         return keys:auth_key(server)
       end), offers))
     end)
+    return true
   end
 
   function close(self)
@@ -269,6 +307,8 @@ local class Offered
     if keys ~= nil then local _, _ = keys:close() end
     local offers = self.offers
     if offers ~= nil then offers:close() end
+    if self.dump ~= nil then self.dump!.close() end
+    if self.disk_served ~= nil then self.disk_served!:close() end
   end
 end
 
@@ -349,22 +389,20 @@ local function run(read: verb_spec.Read): integer
   end
   -- The machine in a page serves no keys, and does not load their module.
   local keys_at = if Wasm.here then nil else require("cosmic.factotum.srv").path(Env.get) end
-  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys = nil }
+  local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys = nil, disk = nil, disk_served = nil, dump = nil }
   if file ~= nil then
     local key, unread = given_key("the disk")
     if key == nil then return undone(unread) end
     local home, homeless = live_in(file, if key == false then nil else key end)
     if home == nil then return undone(homeless) end
+    if not Wasm.here then shares.disk = home end
   end
   if port ~= nil and page ~= nil then
     if keys == nil then
       return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
     end
     local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, services, {
-      on_start = function(): true
-        shares:open()
-        return true
-      end,
+      on_start = function(): (true) | (nil, Failure) return shares:open() end,
       on_end = function() shares:close() end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end
@@ -375,7 +413,11 @@ local function run(read: verb_spec.Read): integer
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
   Poll.run(function()
-    shares:open()
+    local opened, unshown = shares:open()
+    if opened == nil then
+      troubles[1] = unshown
+      return
+    end
     local _ <close> = Defer.new(function() shares:close() end)
     -- Also if there is one already: a machine in a machine has a client of its own.
     local screen = Draw.screen()
