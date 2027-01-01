@@ -132,7 +132,11 @@ local function run(root: string, input: string): {string}
       local data = ("x"):rep(n * 300)
       local writes = if call == "keep" then Fs.save else Fs.write end
       local wrote, trouble = writes(path, data, 0x180 | (n & 0x3f))
-      if wrote == nil then return refusal(trouble.errno) end
+      if wrote == nil then
+        -- The temporary file is then in the directory that it cannot replace, and kernels differ in what they look at first.
+        local last = one:match("[^/]*$")
+        return if last == "" or last == "." or last == ".." then "refused" else refusal(trouble.errno) end
+      end
       done = true
     elseif call == "rename" then
       done, why, errno = sys.rename(path, two)
