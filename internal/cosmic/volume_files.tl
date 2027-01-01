@@ -596,56 +596,47 @@ local class VolumeFiles is MountedFiles.Files
     end)
   end
 
-  --- Moves `from` to `to` within the change that is open, in place of what is there unless `new`. Returns nothing if it did,
-  --- else why not and an errno.
-  function move(self, db: Files, from: string, to: string, new: boolean): (string, integer) | (nil)
-    if from == "/" or to == "/" then return refused(EBUSY) end
-    local node, why, errno = self:find(from)
-    if node == nil then return why, errno end
-    local there, there_why, there_errno = self:find(to)
-    if there == nil and there_errno ~= sys.ENOENT then return there_why, there_errno end
-    if there ~= nil and new then return refused(sys.EEXIST) end
-    if from == to then return nil end
-    if node.kind == "dir" and to:sub(1, #from + 1) == from .. "/" then
-      return refused(sys.EINVAL)
-    end
-    if from:sub(1, #to + 1) == to .. "/" then return refused(sys.ENOTEMPTY) end
-    local at = now()
-    if there ~= nil then
-      if node.kind == "dir" and there.kind ~= "dir" then return refused(sys.ENOTDIR) end
-      if node.kind ~= "dir" and there.kind == "dir" then return refused(sys.EISDIR) end
-      if there.kind == "dir" then
-        local empty, empty_why, empty_errno = self:empty(to)
-        if empty == nil then return empty_why, empty_errno end
-        if not empty then return refused(sys.ENOTEMPTY) end
-      end
-      local gone, gone_errno = self:unname(to, false, at)
-      if gone ~= nil then return gone, gone_errno end
-    end
-    for _, path in ipairs({ from, to }) do
-      local lost, lost_errno = self:touch(path, at)
-      if lost ~= nil then return lost, lost_errno end
-    end
-    local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = max(?3, changed + 1) WHERE path = ?1", { from, to, at, directory_of(to) })
-    if not done then return broken(run_why) end
-    if node.kind == "dir" then
-      -- `substr` counts characters, and a path may hold bytes that are no UTF-8.
-      local under, under_why = db:run(
-        "UPDATE file SET path = CAST(CAST(?3 AS BLOB) || substr(CAST(path AS BLOB), ?4) AS TEXT), " ..
-          "directory = CAST(CAST(?3 AS BLOB) || substr(CAST(directory AS BLOB), ?4) AS TEXT) WHERE path > ?1 AND path < ?2",
-        { from .. "/", past(from), to, #from + 1 })
-      if not under then return broken(under_why) end
-    end
-    return nil
-  end
-
-  --- Moves `from` to `to`, in place of what is there unless `new`, and `also` in the same change: both or none.
-  function rename(self, from: string, to: string, new: boolean, also?: MountedFiles.Move): (true) | (false, string, integer)
+  --- Moves `from` to `to`, in place of what is there unless `new`.
+  function rename(self, from: string, to: string, new: boolean): (true) | (false, string, integer)
     return self:change(function(db: Files): (string, integer) | (nil)
-      local lost, errno = self:move(db, from, to, new)
-      if lost ~= nil then return lost, errno end
-      if also == nil then return nil end
-      return self:move(db, also.from, also.to, new)
+      if from == "/" or to == "/" then return refused(EBUSY) end
+      local node, why, errno = self:find(from)
+      if node == nil then return why, errno end
+      local there, there_why, there_errno = self:find(to)
+      if there == nil and there_errno ~= sys.ENOENT then return there_why, there_errno end
+      if there ~= nil and new then return refused(sys.EEXIST) end
+      if from == to then return nil end
+      if node.kind == "dir" and to:sub(1, #from + 1) == from .. "/" then
+        return refused(sys.EINVAL)
+      end
+      if from:sub(1, #to + 1) == to .. "/" then return refused(sys.ENOTEMPTY) end
+      local at = now()
+      if there ~= nil then
+        if node.kind == "dir" and there.kind ~= "dir" then return refused(sys.ENOTDIR) end
+        if node.kind ~= "dir" and there.kind == "dir" then return refused(sys.EISDIR) end
+        if there.kind == "dir" then
+          local empty, empty_why, empty_errno = self:empty(to)
+          if empty == nil then return empty_why, empty_errno end
+          if not empty then return refused(sys.ENOTEMPTY) end
+        end
+        local gone, gone_errno = self:unname(to, false, at)
+        if gone ~= nil then return gone, gone_errno end
+      end
+      for _, path in ipairs({ from, to }) do
+        local lost, lost_errno = self:touch(path, at)
+        if lost ~= nil then return lost, lost_errno end
+      end
+      local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = max(?3, changed + 1) WHERE path = ?1", { from, to, at, directory_of(to) })
+      if not done then return broken(run_why) end
+      if node.kind == "dir" then
+        -- `substr` counts characters, and a path may hold bytes that are no UTF-8.
+        local under, under_why = db:run(
+          "UPDATE file SET path = CAST(CAST(?3 AS BLOB) || substr(CAST(path AS BLOB), ?4) AS TEXT), " ..
+            "directory = CAST(CAST(?3 AS BLOB) || substr(CAST(directory AS BLOB), ?4) AS TEXT) WHERE path > ?1 AND path < ?2",
+          { from .. "/", past(from), to, #from + 1 })
+        if not under then return broken(under_why) end
+      end
+      return nil
     end)
   end
 

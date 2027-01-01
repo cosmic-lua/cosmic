@@ -8,7 +8,6 @@ local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Machine = require("internal.shell.machine")
-local Mounts = require("internal.cosmic.mounts")
 local Owners = require("internal.shell.owners")
 local Rand = require("cosmic.rand")
 local When = require("internal.shell.when")
@@ -358,29 +357,6 @@ local function ls(command: Command): integer
   return command.status
 end
 
---- Ends the name of the file with the marks and comments of another: those of `plan.md` are in `plan.md.marks.svg`. `cp` and `mv` take
---- that file along.
-local MARKS <const> = ".marks.svg"
-
---- Returns the file with the marks of `from`, to go along to `to`. Returns nil if there is none, or if it is `to`.
-local function marks_of(command: Command, from: string, to: string): string?
-  local marks = bare(from) .. MARKS
-  local at, leads_to = command:stat(marks, true), command:stat(marks)
-  if at == nil or leads_to == nil or leads_to.kind == "dir" then return nil end
-  local target = command:stat(to, true)
-  return if target ~= nil and same(target, at) then nil else marks end
-end
-
---- Returns which of `froms` is the file `marks`, or nil.
-local function named(command: Command, marks: string, froms: {string}): integer?
-  local at = command:stat(marks, true)
-  for i, one in ipairs(froms) do
-    local other = if one:sub(-#MARKS) == MARKS then command:stat(one, true) else nil end
-    if at ~= nil and other ~= nil and same(other, at) then return i end
-  end
-  return nil
-end
-
 --- How a copy is made.
 local record Copying
   keeps: boolean
@@ -393,8 +369,6 @@ local record Copying
   says: boolean
   --- "" for a copy, "l" for another name of the file, "s" for a link to it.
   instead: string
-  --- Set if the last file was copied, and did not stay as it was by one of the options above.
-  mut copied: boolean
 end
 
 --- Copies the bytes of a file.
@@ -444,7 +418,6 @@ end
 
 local function copy(command: Command, from: string, to: string, how: Copying, within: {sys.Stat}): boolean
   Flow.breathe()
-  how.copied = false
   local at, lost = command:look(from, how.links)
   if at == nil then
     command:fail(from .. ": " .. lost)
@@ -562,7 +535,6 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
   end
   if how.keeps then keep(command, to, at) end
   if how.says then command.out:write("'" .. from .. "' -> '" .. to .. "'\n") end
-  how.copied = true
   return true
 end
 
@@ -591,26 +563,10 @@ local function cp(command: Command): integer
   local how: Copying = {
     keeps = options:has("p") or options:has("a"), links = (tree or options:has("d") or options:has("P")) and not options:has("L"), tree = tree,
     force = options:has("f"), asks = options:has("i"), never = options:has("n"), newer = options:has("u"), says = options:has("v"),
-    instead = if options:has("l") then "l" elseif options:has("s") then "s" else "" end, copied = false,
+    instead = if options:has("l") then "l" elseif options:has("s") then "s" else "" end,
   }
-  local along: Copying = { keeps = how.keeps, links = how.links, tree = how.tree, force = how.force, asks = false, never = false, newer = false, says = how.says, instead = "", copied = false }
   for _, from in ipairs(froms) do
-    local target = if into then command:join(to, command:base(from)) else to end
-    local marks = if how.instead == "" then marks_of(command, from, target) else nil end
-    if marks ~= nil and named(command, marks, froms) ~= nil then marks = nil end
-    local there = command:stat(target)
-    -- A device has no marks.
-    if (there ~= nil and there.kind ~= "file" and there.kind ~= "dir") or Fs.in_place(command:path(target)) == true then
-      marks = nil
-    end
-    local done = copy(command, from, target, how, {})
-    if not done or marks == nil then continue end
-    if command:is_dir(from) then
-      copy(command, marks, bare(target) .. MARKS, how, {})
-    elseif how.copied then
-      -- The options have decided about the file, so its marks are in no doubt.
-      copy(command, marks, bare(target) .. MARKS, along, {})
-    end
+    copy(command, from, if into then command:join(to, command:base(from)) else to end, how, {})
   end
   return command.status
 end
@@ -666,7 +622,7 @@ local function move(command: Command, from: string, to: string): boolean
     return false
   end
   -- Another file system takes a copy.
-  local how: Copying = { keeps = true, links = true, tree = true, force = true, asks = false, never = false, newer = false, says = false, instead = "", copied = false }
+  local how: Copying = { keeps = true, links = true, tree = true, force = true, asks = false, never = false, newer = false, says = false, instead = "" }
   local at, there = command:stat(from, true), command:stat(to, true)
   local room, full: true?, Failure? = true, nil
   if at ~= nil and there ~= nil then room, full = make_room(command, to, there, at) end
@@ -678,42 +634,11 @@ end
 local function mv(command: Command): integer
   local options = command:options("finuvTt:", { force = "f", interactive = "i", ["no-clobber"] = "n", update = "u", verbose = "v", ["target-directory"] = "t", ["no-target-directory"] = "T" })
   local froms, target, into = targets(command, options)
-  local function said(from: string, to: string)
-    if options:has("v") then command.out:write("'" .. from .. "' -> '" .. to .. "'\n") end
-  end
-  -- The sources that went along with another.
-  local gone: mut {integer: boolean} = {}
-  for i, from in ipairs(froms) do
-    if gone[i] == true then continue end
+  for _, from in ipairs(froms) do
     local to = if into then command:join(target, command:base(from)) else target end
-    if not moves(command, from, to, options) then continue end
-    local marks, marks_to = marks_of(command, from, to), bare(to) .. MARKS
-    local which = if marks ~= nil then named(command, marks, froms) else nil end
-    if which ~= nil then
-      if options:has("n") or options:has("u") or options:has("i") then
-        -- These options are also about a file that the person names.
-        marks = nil
-      else
-        gone[which] = true
-      end
+    if moves(command, from, to, options) and move(command, from, to) and options:has("v") then
+      command.out:write("'" .. from .. "' -> '" .. to .. "'\n")
     end
-    local mounted = Mounts.now
-    if marks ~= nil and mounted ~= nil then
-      -- A volume gives both their new names in one change, or moves neither.
-      local both, why, errno = mounted.rename_both(command:path(from), command:path(to), command:path(marks), command:path(marks_to))
-      if both then
-        said(from, to)
-        said(marks, marks_to)
-        continue
-      end
-      if errno ~= sys.EXDEV then
-        command:fail(from .. " and " .. marks .. " to " .. to .. ": " .. unmoved(errno, why))
-        continue
-      end
-    end
-    if not move(command, from, to) then continue end
-    said(from, to)
-    if marks ~= nil and move(command, marks, marks_to) then said(marks, marks_to) end
   end
   return command.status
 end
@@ -1221,7 +1146,7 @@ local function install(command: Command): integer
     command:did(dir, ok, why)
   end
   local froms, target, into = targets(command, options)
-  local how: Copying = { keeps = options:has("p"), links = false, tree = false, force = true, asks = false, never = false, newer = false, says = options:has("v"), instead = "", copied = false }
+  local how: Copying = { keeps = options:has("p"), links = false, tree = false, force = true, asks = false, never = false, newer = false, says = options:has("v"), instead = "" }
   for _, from in ipairs(froms) do
     local to = if into then command:join(target, command:base(from)) else target end
     local at, there = command:stat(from), command:stat(to, true)
@@ -1330,8 +1255,8 @@ end
 
 local Files: Commands.Applets = {
   ls = { usage = "[-1aAdFhilnrRsStuxC] [FILE]...", about = "list files", run = ls },
-  cp = { usage = "[-apRrfinuvlsLPT] FILE... TARGET", about = "copy files, each with its FILE.marks.svg but for -l and -s; -r copies directories", run = cp },
-  mv = { usage = "[-finuvT] FILE... TARGET", about = "move or rename files, each with its FILE.marks.svg", run = mv },
+  cp = { usage = "[-apRrfinuvlsLPT] FILE... TARGET", about = "copy files; -r copies directories", run = cp },
+  mv = { usage = "[-finuvT] FILE... TARGET", about = "move or rename files", run = mv },
   rm = { usage = "[-rfivd] FILE...", about = "remove files; -r removes directories", run = rm },
   mkdir = { usage = "[-pv] [-m MODE] DIR...", about = "make directories; -p makes parent directories too", run = mkdir },
   rmdir = { usage = "[-p] DIR...", about = "remove empty directories", run = rmdir },

@@ -4,8 +4,6 @@
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
-local Mounts = require("internal.cosmic.mounts")
-local Transcript = require("internal.shell.transcript")
 local Socket = require("internal.cosmic.socket")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -129,34 +127,6 @@ local function test_files_that_cannot_be_written_are_named(tmp: string)
   assert(past:mount(tmp .. "/past"))
   local _ = refused(tmp .. "/past", "b")
   assert(Volume.write_files(home, {}))
-end
-
---- A file and its marks have their new names at once, or both keep the old ones.
-local function test_a_file_moves_with_its_marks_in_one_change(tmp: string)
-  local home = tmp .. "/home"
-  local _volume <close> = mounted(home)
-  assert(Fs.write(home .. "/a", "text"))
-  assert(Fs.write(home .. "/a.marks.svg", "marks"))
-  assert(Fs.mkdirs(home .. "/b.marks.svg/full"))
-  local both = Mounts.now!.rename_both
-  local _, _, taken = both(home .. "/a", home .. "/b", home .. "/a.marks.svg", home .. "/b.marks.svg")
-  local _, _, apart = both(home .. "/a", home .. "/b", home .. "/a.marks.svg", tmp .. "/b.marks.svg")
-  assert(taken == sys.EISDIR and apart == sys.EXDEV)
-  assert(names(home) == "a a.marks.svg b.marks.svg", names(home))
-  local calls = 0
-  Mounts.now!.rename_both = function(from: string, to: string, with: string, with_to: string): (true) | (false, string, integer) -- checked: field_fixed
-    calls = calls + 1
-    return both(from, to, with, with_to)
-  end
-  local refusal = "$ cd " .. home .. "; mv a b\nmv: a and a.marks.svg to b: Is a directory\n[1]\n"
-  assert(Transcript.play(refusal, "") == refusal, Transcript.play(refusal, ""))
-  assert(names(home) == "a a.marks.svg b.marks.svg", names(home))
-  calls = 0
-  local line = "$ cd " .. home .. "; mkdir k; echo k > k.marks.svg; mv a c; mv k/ j/; mv c d; cp d e; mkdir f; mv e* f; mv f/* .\n"
-  assert(Transcript.play(line, "") == line)
-  assert(calls == 5, tostring(calls))
-  assert(names(home) == "b.marks.svg d d.marks.svg e e.marks.svg f j j.marks.svg", names(home))
-  assert(read(home .. "/d") == "text" and read(home .. "/d.marks.svg") == "marks")
 end
 
 --- What a program wrote is there when the volume is opened again, and only there.

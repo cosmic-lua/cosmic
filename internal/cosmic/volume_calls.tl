@@ -660,28 +660,6 @@ local function moved(from: string, to: string, new: boolean): (true) | (false, s
   return files:rename(old.path, target.path, new)
 end
 
---- Does what [`Mounts.Mounted.rename_both`] says.
-local function rename_both(from: string, to: string, with: string, with_to: string): (true) | (false, string, integer)
-  local places: mut {Place} = {}
-  for i, path in ipairs({ from, to, with, with_to }) do
-    local at, why, errno = place(path, "name")
-    if at == nil then return false, why, errno end
-    places[i] = at
-  end
-  local old, new, other, other_new = places[1]!, places[2]!, places[3]!, places[4]!
-  local files = old.files
-  if files == nil or files.served ~= nil then return false, refused(sys.EXDEV) end
-  for _, at in ipairs(places) do
-    if at.files ~= files then return false, refused(sys.EXDEV) end
-    if at.dotted ~= nil then return false, refused(volume_files.EBUSY) end
-  end
-  local node = old.node
-  if node ~= nil and node.kind ~= "dir" and (old.slashed or new.slashed) then
-    return false, refused(sys.ENOTDIR)
-  end
-  return files:rename(old.path, new.path, false, { from = other.path, to = other_new.path })
-end
-
 --- Every file of a volume is the user's that runs the program.
 local function owned(node: Node?, uid: integer, gid: integer): (true) | (false, string, integer)
   if node == nil then return false, refused(sys.ENOENT) end
@@ -2086,7 +2064,7 @@ local function begin()
   outside = system_directory()
   install()
   Mounts.now = {
-    holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, rename_both = rename_both,
+    holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program,
     first = function(path: string): string return shown(first, path) end,
     first_name = function(path: string): string
       local at, _, _ = place(path, "follow")
