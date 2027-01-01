@@ -288,9 +288,11 @@ open no database and need no key: they make, link and change files by
 asking ([`internal/cosmic/disk_files.tl`]). Nothing of a file is kept in
 them, as others change it too. Only [`Fs.read`], which wants the whole
 file at once, gets the bytes of a small one with the open. The server gives a link as it is, and the
-client follows it by its own names. `Fs.write` and `Fs.save` send a
-whole file in one message, and the server puts it in the place of the
-old one.
+client follows it by its own names.
+
+[`Fs.write`] and [`Fs.save`] send a whole file in one message, and the
+server puts it in the place of the old one. A file that is too long for
+one message takes the calls that a file of the system takes.
 
 The server also keeps the locks of files and those that SQLite takes of a
 database, by a Tlock. So all programs that have the volume, and the one
@@ -2765,7 +2767,9 @@ with the status `proposed`.
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.read`]: ../cosmic/fs.tl
+[`Fs.save`]: ../cosmic/fs.tl
 [`Fs.status`]: ../cosmic/fs.tl
+[`Fs.write`]: ../cosmic/fs.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl

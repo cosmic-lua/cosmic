@@ -926,8 +926,9 @@ end
 --- a power loss leaves `data` at `path`. Before that, it leaves the old contents. Use it for state that must not be
 --- lost, such as a key or a program's own records. It waits for the disk, which [`Fs.write`] does not. A failure
 --- leaves the old contents, unless only the flush of the name failed, or of anything in a volume that another program
---- serves. In that case `path` has `data` (which may still be undone). The directory itself must already be durable; if you just created it, call [`Fs.sync_dir`] on
---- its parent. On macOS, a sync ends at the drive, which may lose what is still in its own cache.
+--- serves. In that case `path` has `data` (which may still be undone). The directory itself must already be durable; if
+--- you just created it, call [`Fs.sync_dir`] on its parent. On macOS, a sync ends at the drive, which may lose what is
+--- still in its own cache.
 ---
 ---     assert(Fs.save(dir .. "/state.json", text, 0x180))
 function Fs.save(path: string, data: string, mode?: integer): (true) | (nil, Failure)

@@ -1231,6 +1231,9 @@ local class Client is FileTree.Disk
   function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
     local session, no_session, session_errno = self:connection()
     if session == nil then return false, no_session, session_errno end
+    -- A connection that ended before is found here, where nothing was sent yet.
+    if not session.reading then session:drain() end
+    if session.gone then return false, GONE, sys.ECONNREFUSED end
     if not session.worded or #data + #FileTree.name_of(path) + ninep.STORE_HEAD > session.msize then
       return false, refused(sys.EOPNOTSUPP)
     end

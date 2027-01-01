@@ -2450,9 +2450,8 @@ local function begin()
       if done then return true end
       -- A link is on the way or at the end, or the other program does not do this.
       if errno == sys.ELOOP or errno == sys.EOPNOTSUPP then return false, "", 0 end
-      -- The connection was lost, as where the other program started again. The single calls make a new one. If the file was
-      -- stored all the same, to store it again changes nothing that the caller can tell.
-      if errno == sys.ECONNREFUSED or errno == sys.ECONNRESET then return false, "", 0 end
+      -- The connection was lost before this was sent, as where the other program started again. The single calls make a new one.
+      if errno == sys.ECONNREFUSED then return false, "", 0 end
       return false, why, errno
     end,
     first = function(path: string): string return shown(first, path) end,

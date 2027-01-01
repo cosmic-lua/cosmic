@@ -664,9 +664,7 @@ local function test_a_file_is_stored_after_a_lost_connection(tmp: string)
     for task in pairs(server.server.tasks) do
       listens[task] = true
     end
-    away(volume, tmp .. "/w")
-    for _, writes in ipairs({ Fs.write, Fs.save }) do
-      assert(Fs.stat(tmp .. "/w/d"))
+    local function cut(): integer
       local ended = 0
       for task in pairs(server.server.tasks) do
         if listens[task] == nil then
@@ -674,11 +672,27 @@ local function test_a_file_is_stored_after_a_lost_connection(tmp: string)
           ended = ended + 1
         end
       end
-      assert(ended == 1, tostring(ended))
+      return ended
+    end
+    away(volume, tmp .. "/w")
+    for _, writes in ipairs({ Fs.write, Fs.save }) do
+      assert(Fs.stat(tmp .. "/w/d"))
+      assert(cut() == 1)
       assert(Clock.sleep(Clock.ms(5)))
       assert(writes(tmp .. "/w/d/x", "text"))
       assert(Fs.read(tmp .. "/v/d/x") == "text" and Fs.remove(tmp .. "/v/d/x") ~= nil)
     end
+    -- One that ends after the store and before the answer: the file is not stored again, as another program can have taken it.
+    local stores = 0
+    volume.files.told[#volume.files.told + 1] = function()
+      stores = stores + 1
+      local _ = cut()
+      -- The connection ends first.
+      local _, _ = Clock.sleep(Clock.ms(5))
+    end
+    local done, why = Fs.write(tmp .. "/w/d/x", "text")
+    assert(done == nil and why.errno == sys.ECONNRESET, tostring(why))
+    assert(stores == 1, tostring(stores))
   end)
 end
 
