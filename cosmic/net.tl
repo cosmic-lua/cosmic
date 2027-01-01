@@ -1061,12 +1061,12 @@ local function listening_at(path: string, backlog: integer, opts: Net.ListenOpti
   return { listener = { address = Net.unix(whole), socket = nil, fd = fd, port = port, open = true, limit = opts.timeout_ns }, fd = fd }
 end
 
---- Returns `address` as the system has it: a program finds a socket by its own names ([`Mounts.socket_name`]).
+--- Returns `address` as the system has it: a program finds a socket by its own names ([`Mounts.first_name`]).
 local function of_system(address: Net.Address): Net.Address
   local path = address.path
   if path == nil or Mounts.now == nil then return address end
   local whole = if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end
-  local real = Mounts.socket_name(whole)
+  local real = Mounts.first_name(whole)
   -- The path that the program gave can be much shorter.
   return if real == whole then address else Net.unix(real) end
 end

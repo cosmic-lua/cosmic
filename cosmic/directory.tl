@@ -807,7 +807,7 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
     -- A program that this one starts can have another directory, or have bound another one there.
     if path ~= nil then
       local whole = if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end
-      named = { ...address, path = if Wasm.here then system_path(whole) else Mounts.socket_name(whole) end }
+      named = { ...address, path = if Wasm.here then system_path(whole) else Mounts.first_name(whole) end }
     end
   end
   if options ~= nil and options.cache == true then

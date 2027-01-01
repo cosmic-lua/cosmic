@@ -388,8 +388,17 @@ local function test_a_socket_in_a_bound_directory(tmp: string)
     local none, why = Net.connect(Net.unix(tmp .. "/b/x"))
     assert(none == nil and why.message:find(tmp .. "/b/x", 1, true) ~= nil, tostring(why))
     mount:close()
+    -- By a link to its bound path, and in the second directory of a union.
+    assert(Directory.bind(tmp .. "/real", tmp .. "/c"))
+    assert(Fs.symlink(tmp .. "/c/x", tmp .. "/link"))
+    assert(Directory.bind(tmp .. "/other", tmp .. "/c", { order = "before" }))
+    for _, path in ipairs({ tmp .. "/link", tmp .. "/c/x" }) do
+      local _ <close> = assert(Directory.mount(tmp .. "/n", Net.unix(path)))
+      assert(Fs.read(tmp .. "/n/note") == "hello", path)
+    end
     served:close()
   end)
   assert(Fs.stat(tmp .. "/real/x") == nil, "the socket goes with the service")
   assert(Directory.unmount(tmp .. "/b"))
+  assert(Directory.unmount(tmp .. "/c"))
 end
