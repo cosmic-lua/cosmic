@@ -305,8 +305,17 @@ local function start(asked: Shells.Launch): integer?
   local passage: Passage = { given = {}, pumps = {}, after = {}, inputs = {}, outputs = {} }
   local _ <close> = Defer.new(function() passage:finish() end)
   local standard: mut {integer: integer} = {}
+  local mounted = Mounts.now
+  -- Whether the shell still has to close such a file, which gives a service what was written.
+  local keeps = false
   for fd, open in pairs(launch.streams) do
     local input, output = open.input, open.output
+    -- Only this process has a file of a mounted volume open, so the program has no such descriptor. [`Child.start`] gives it
+    -- pipes for the first three.
+    if fd > 2 and open.fd ~= nil and mounted ~= nil and mounted.holds(open.fd) then
+      keeps = true
+      continue
+    end
     local at: integer? = nil
     if input ~= nil and (output == nil or (open.fd == nil and fd == 0)) then
       at = passage:reads(input, open.fd)
@@ -316,7 +325,7 @@ local function start(asked: Shells.Launch): integer?
     if at == nil then continue end
     if fd <= 2 then standard[fd] = at elseif fds[fd] == nil then fds[fd] = at end
   end
-  if launch.last and launch.names == nil and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 then
+  if launch.last and launch.names == nil and not keeps and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 then
     become(words, env or launch.env, launch.cwd, standard)
   end
   local child, why = Child.start(words, {

@@ -207,8 +207,8 @@ local function carry(near: Net.Conn, folder: string, path: string): (true) | (ni
   local asks = Poll.spawn(function()
     local _to <close> = Defer.new(function() close(to) end)
     if Stream.copy(near, Stream.to_fd(to)) ~= nil then return end
-    -- The next write of the near program fails, and it can still read the answer. A write that waits for room goes on only
-    -- once what came before it is taken.
+    -- The next write of the near program fails on Linux. macOS takes it and throws its bytes away. The program can still read
+    -- the answer. A write that waits for room goes on only once what came before it is taken.
     local _, _ = near:shutdown("read")
     repeat
       local got, _ = near:read()

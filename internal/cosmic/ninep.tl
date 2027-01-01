@@ -69,12 +69,14 @@ local record ninep
   O_RDWR: integer
   O_TRUNC: integer
   O_APPEND: integer
+  O_DIRECTORY: integer
   S_IFDIR: integer
   S_IFREG: integer
   DT_DIR: integer
   DT_REG: integer
   SET_SIZE: integer
   GETATTR_BASIC: integer
+  STEADY: integer
 
   --- One value of a message.
   type Value = integer | string
@@ -174,6 +176,7 @@ ninep.O_WRONLY = 0x1
 ninep.O_RDWR = 0x2
 ninep.O_TRUNC = 0x200
 ninep.O_APPEND = 0x400
+ninep.O_DIRECTORY = 0x10000
 --- The kinds of a file in a mode, and in an entry of a directory.
 ninep.S_IFDIR = 0x4000
 ninep.S_IFREG = 0x8000
@@ -182,6 +185,9 @@ ninep.DT_REG = 8
 --- What a Tsetattr sets, and what a Tgetattr asks for.
 ninep.SET_SIZE = 0x8
 ninep.GETATTR_BASIC = 0x7ff
+--- What a server of the version [`ninep.WORDED`] has as the field `gen` of an Rgetattr for a file that, once it is open,
+--- changes only by who has it open. GETATTR_BASIC does not hold `gen`, so that another client passes it over.
+ninep.STEADY = 1
 
 --- The fields of each type, as string.pack has them, after the size, the type and the tag. A qid is "BI4I8". Twalk and
 --- Rwalk have lists, which [`ninep.walk`], [`ninep.walked`] and [`ninep.decode`] make apart.
