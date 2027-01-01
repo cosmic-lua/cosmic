@@ -26,14 +26,17 @@ async function derived(key) {
   return new Uint8Array(await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: INFO}, base, 256));
 }
 
+/** What the program of the keys refused. */
+class Refused extends Error {}
+
 export class Keys {
   /**
    * Opens the keys in the storage `name`, or makes them. One tab at a time has them: this waits `wait` milliseconds for another one. If `name` is
    * null, they are only in memory. `key` is 32 bytes, as of passkey.mjs, that encrypt them, or none for keys that are not encrypted. Nothing runs
    * before the first use, or while there are no keys.
    *
-   * `services` names the hosts of a sign-in: `{host, drops}` has the headers that the host does not let a page send. The browser follows its
-   * redirects. `reach` makes the requests of a sign-in, as `fetch` does. `fault` hears what goes wrong beside the requests.
+   * `services` names the hosts of a sign-in: `{host, drops, how}` has the headers that the host does not let a page send, and a sentence that tells
+   * the person how to sign in. The browser follows its redirects. `reach` makes the requests of a sign-in, as `fetch` does. `fault` hears what goes wrong beside the requests.
    */
   static async open(name, {module, cosmic, key, wait = 0, services = [], reach = (url, how) => fetch(url, how), fault = console.error, args = ['cosmic', '--database', '/cosmic.db', 'machine']}) {
     const keys = new Keys();
@@ -55,7 +58,7 @@ export class Keys {
       rest = lines.pop();
       for (const line of lines) {
         const {id, hosts, error, ...event} = JSON.parse(line), wait = this.waits.get(id);
-        if (hosts) { this.list = hosts; resolve(host); } else if (!wait) this.fault(error); else { this.waits.delete(id); if (error === undefined) wait.resolve(event); else wait.reject(new Error(error)); }
+        if (hosts) { this.list = hosts; resolve(host); } else if (!wait) this.fault(error); else { this.waits.delete(id); if (error === undefined) wait.resolve(event); else wait.reject(new Refused(error)); }
       }
     }});
     if (this.disk) host.mount(AT, this.disk);
@@ -84,10 +87,10 @@ export class Keys {
     signal?.addEventListener('abort', cancels, {once: true});
     try { return await promise; } finally { signal?.removeEventListener('abort', cancels); }
   }
-  /** The hosts that have a key or a sign-in. */
+  /** The names of the hosts that have a key or a sign-in. `list` has what is known now: `host`, and `proto`, which is `oauth` for a sign-in. */
   async hosts() {
     if (!this.empty) await this.starts();
-    return this.list;
+    return this.list.map(({host}) => host);
   }
   /** Adds `key` for `host`, a name with a port if that is not 443. It fails if the host has a key. */
   async add(host, key) { await this.asks({add: {host, key}}); }
@@ -123,7 +126,7 @@ export class Keys {
   }
   /**
    * Returns `reach`, which makes a request as `fetch` does, with the key of the request's host in place of its name. If there is no key, it waits
-   * while a program reads `needkey`, or fails. `fetching` of worker_http.mjs follows no redirect of a request with a key. The browser follows
+   * while a program reads `needkey`. Otherwise the answer is the status 401 with the reason as `message` of a JSON object, and nothing is sent. `fetching` of worker_http.mjs follows no redirect of a request with a key. The browser follows
    * that of a service, such as to a repository with a new name, and takes `authorization` away if the host changes.
    */
   signed(reach) {
@@ -134,7 +137,12 @@ export class Keys {
       for (const drop of service?.drops ?? []) headers.delete(drop);
       const has = CARRIERS.filter(name => /key:|^basic /i.test(headers.get(name)));
       if (has.length) {
-        const {headers: given} = await this.asks({sign: {host, method, headers: Object.fromEntries(has.map(name => [name, headers.get(name)]))}}, how.signal);
+        let given;
+        try { ({headers: given} = await this.asks({sign: {host, method, headers: Object.fromEntries(has.map(name => [name, headers.get(name)]))}}, how.signal)); } catch (error) {
+          if (!(error instanceof Refused)) throw error;
+          // A connection that fails has no words for the program.
+          return Response.json({message: error.message + (service?.how ? `. ${service.how}` : '')}, {status: 401});
+        }
         for (const name of has) if (given[name] === undefined) headers.delete(name); else headers.set(name, given[name]);
       }
       return reach(url, {...how, headers, ...service && {redirect: 'follow'}});

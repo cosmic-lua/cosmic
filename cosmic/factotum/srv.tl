@@ -480,7 +480,9 @@ local class Keys
     local before, unkept = self:state(waiting_name(service))
     if before == nil then return nil, unkept end
     local waiting = if before ~= false then Shape.decode_into(before, WAITING.spec) else nil end
-    if waiting ~= nil and waiting.client == app and waiting.code.expires_at > now_s() + LEFT then return waiting.code end
+    if waiting ~= nil and waiting.client == app and waiting.code.expires_at > now_s() + LEFT then
+      return waiting.code
+    end
     local code, uncoded = Oauth.device_code(service.code, {}, self:asks(app))
     if code == nil then return nil, uncoded end
     local next_one: Waiting = { client = app, code = code }

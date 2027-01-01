@@ -11,7 +11,7 @@
 ---
 ---     {"id": "2", "delete": "api.example.com"}
 ---     {"id": "2", "done": true}
----     {"id": "", "hosts": ["github.com"]}
+---     {"id": "", "hosts": [{"host": "github.com", "proto": "oauth"}]}
 ---
 --- An event with `hosts` comes at the start, and after each change of the keys.
 ---
@@ -43,11 +43,13 @@ local record Page
   record Added
     --- The host, with a port if that is not 443.
     host: string
+    --- The key itself.
     key: string
   end
 
   --- A secret state of another part of the page, such as the node of its tailnet.
   record State
+    --- Its name, which is none of a host.
     name: string
     --- The state; nil to delete it.
     value?: string
@@ -55,6 +57,7 @@ local record Page
 
   --- Another database file for all that is here.
   record Copied
+    --- The path of the new file.
     path: string
     --- The 32 bytes that encrypt it, in base64; nil for none.
     key?: string
@@ -93,7 +96,7 @@ local record Page
     --- Why it is not done. This has no secret.
     error?: string
     --- The hosts that have a key or a sign-in.
-    hosts?: {string}
+    hosts?: {Factotum.Held}
   end
 
   --- The port for the files of the keys, at the loopback that the page has for this program alone.
@@ -176,14 +179,13 @@ function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.
       if not keys.closed then tell({ id = "", error = unread.message }) end
       return false
     end
-    local hosts: mut {string} = {}
-    for i, one in ipairs(held) do
-      hosts[i] = one.host
+    local text = ""
+    for _, one in ipairs(held) do
+      text = text .. one.proto .. " " .. one.host .. " "
     end
-    local text = table.concat(hosts, " ")
     if text == last then return false end
     last = text
-    tell({ id = "", hosts = hosts })
+    tell({ id = "", hosts = Json.array(held) })
     return true
   end
   local listing = Poll.spawn(function()

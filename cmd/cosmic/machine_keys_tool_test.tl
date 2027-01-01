@@ -364,4 +364,3 @@ local function test_a_service_that_is_none_is_refused(tmp: string)
     assert(state == "refused: the state of the sign-in to Service is not one that a machine gave", state)
   end)
 end
-

@@ -1264,12 +1264,16 @@ async function keysOfPage() {
 
   let keys = await Keys.open('keys', options);
   assert.deepEqual([await keys.hosts(), await keys.state('node'), (await sent(keys, {'x-other': NAME}))[0], keys.host], [[], null, {'x-other': NAME}, null], 'nothing runs for no keys');
+  await keys.starts();
+  assert.deepEqual(keys.list, []);
   await keys.add(HOST.toUpperCase(), KEY);
   await assert.rejects(keys.add(HOST, 'sk-other'), error => /has a key already/.test(error.message) && !error.message.includes('sk-other'));
   assert.deepEqual(await keys.hosts(), [HOST]);
   assert.deepEqual(await sent(keys, {authorization: `Bearer ${NAME}`, 'user-agent': NAME}), [{authorization: `Bearer ${KEY}`, 'user-agent': NAME}, 'manual']);
   assert.deepEqual((await sent(keys, {'x-api-key': NAME}, 'https://other.example/'))[0], {'x-api-key': NAME}, 'a key goes to its own host alone');
-  await assert.rejects(sent(keys, {authorization: 'key:none.example'}, 'https://none.example/'), /there is no key for none\.example/);
+  reached.length = 0;
+  const lacks = await keys.signed(reach)('https://none.example/', {headers: new Headers({authorization: 'key:none.example'})});
+  assert.ok(lacks.status === 401 && /^there is no key for none\.example/.test((await lacks.json()).message) && reached.length === 0);
   assert(bytes('keys').includes(KEY), 'keys of a page that is not locked are not encrypted');
 
   // A program of the page has the files, and no secret.

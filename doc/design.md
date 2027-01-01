@@ -2662,6 +2662,7 @@ with the status `proposed`.
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
+[`cosmic.factotum.page`]: ../cosmic/factotum/page.tl
 [`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
