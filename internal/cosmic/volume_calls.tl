@@ -85,7 +85,7 @@ local record Queue
   mut logs: mut {integer: mut {Files: boolean}}
   --- The disks that other programs serve, each with the connection that tells of its changes.
   news: mut {Files: FileTree.News}
-  --- The volumes that are heard, and of them those that changed since they were looked at.
+  --- The volumes that are heard, and of them those that changed since they were looked at. One that cannot say what changed is false.
   heard: mut {Files: boolean}
   woken: mut {Files: boolean}
   --- The volume that is looked at, which a task that is ended meanwhile leaves for the next.
@@ -1590,6 +1590,7 @@ local hearing: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
 local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, string, integer)
   -- What a snapshot holds never changes.
   if queue.heard[files] == true or files.snapshot ~= nil then return true end
+  if queue.heard[files] == false then return nil, refused(sys.EOPNOTSUPP) end
   local log = files.log
   if log ~= nil then
     local id, why, errno = sys.watch_add(fd, shown(first, log), true)
@@ -1604,10 +1605,19 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
   elseif files.listen ~= nil then
     local news, why, errno = files:listen()
     if news == nil then return nil, why, errno end
+    -- Another task can have done this meanwhile, or closed the queue.
+    if queue.heard[files] ~= nil or queues[fd] ~= queue then
+      news:close()
+      if queue.heard[files] == true then return true end
+      if queue.heard[files] == false then return nil, refused(sys.EOPNOTSUPP) end
+      return nil, refused(sys.EBADF)
+    end
     queue.news[files] = news
     local also = watch_also.fds[fd] or {}
     also[#also + 1] = news.fd
     watch_also.fds[fd] = also
+    -- Who waits for the queue now waits for the connection too.
+    Poll.answer(fd, sys.POLLIN)
   elseif hearing[files] == nil then
     hearing[files] = true
     files.told[#files.told + 1] = function()
@@ -1660,19 +1670,35 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
   if not heard then return nil, hear_why, hear_errno end
-  local number: integer? = nil
-  for id, one in pairs(queue.watched) do
-    if one.files == files and one.id == node.id then number = id end
+  local function number_of(): integer?
+    for number, one in pairs(queue.watched) do
+      if one.files == files and one.id == node.id then return number end
+    end
+    return nil
   end
-  local before = if number ~= nil then queue.watched[number] else nil end
-  if number ~= nil and (before!.whole or not whole) then return number end
+  local first_number = number_of()
+  if first_number ~= nil and (queue.watched[first_number]!.whole or not whole) then
+    return first_number
+  end
   local marks, mark_why, mark_errno = files:marks({ [node.id] = whole })
-  if marks == nil then return nil, mark_why, mark_errno end
+  if marks == nil then
+    if mark_errno == sys.EOPNOTSUPP then
+      -- Each change would wake the queue for nothing. This can be a disk of this program itself, whose changes the queue then makes.
+      local _ = unhear(fd, queue, files)
+      queue.heard[files] = false
+    end
+    return nil, mark_why, mark_errno
+  end
   local mark = marks[node.id]!
   if mark.name == "" then return nil, refused(sys.ENOENT) end
+  -- Another task can have added it meanwhile.
+  local number = number_of()
   if number ~= nil then
+    local before = queue.watched[number]!
     -- Its name stays the one that was told of.
-    before!.whole, before!.mark = true, { name = before!.mark.name, state = mark.state }
+    if whole and not before.whole then
+      before.whole, before.mark = true, { name = before.mark.name, state = mark.state }
+    end
     return number
   end
   queue.last = queue.last + 1
@@ -1740,7 +1766,7 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
     while at <= #ids do
       local id = math.abs(ids[at]!)
       for files in pairs(if id == 0 then queue.heard else queue.logs[id] or {} end) do
-        queue.woken[files] = true
+        if queue.heard[files] == true then queue.woken[files] = true end
       end
       at = at + 1
     end
@@ -2450,6 +2476,7 @@ end
 
 local function put(space: Space, mount: Mount)
   space.mounts[#space.mounts + 1] = mount
+  if space == present then Mounts.tell() end
   if mount.files == nil or mount.base ~= "/" then space.bound = true end
   table.sort(space.mounts, function(a: Mount, b: Mount): boolean
     if #a.directory ~= #b.directory then return #a.directory > #b.directory end
@@ -2694,6 +2721,7 @@ local function take(space: Space, goes: function(Mount): boolean): boolean
     kept[#kept + 1] = { ...root, files = volume_files.placeholder(), base = "/" }
   end
   space.mounts = kept
+  if found and space == present then Mounts.tell() end
   return found
 end
 

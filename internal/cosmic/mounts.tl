@@ -97,14 +97,25 @@ local record Mounts
   VARIABLE: string
   --- Nil while nothing is mounted.
   mut now?: Mounted
+  --- What is called after each change of what is mounted or bound in this program.
+  watchers: mut {function()}
   --- Whether this program makes the files of a `/net` itself ([`cosmic.net.srv`]). Its own connections, which can carry the
   --- networks of those files, then go through no `/net`, which can be its own.
   mut makes_net: boolean
 end
 
+Mounts.watchers = {}
+
 Mounts.makes_net = false
 
 Mounts.VARIABLE = "COSMIC_VOLUMES"
+
+--- Says that other files are at some paths of this program.
+function Mounts.tell()
+  for _, told in ipairs(table.move(Mounts.watchers, 1, #Mounts.watchers, 1, {})) do
+    told()
+  end
+end
 
 --- Returns the path by which a function of [`cosmic.sys`] finds the system's own `path`, or another one of [`Mounts.first_name`].
 function Mounts.first(path: string): string

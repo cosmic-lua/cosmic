@@ -21,9 +21,13 @@
 --- - A lock keeps out the programs of both computers. SQLite's locks are among them, so a database there can be used from
 ---   both, but not by the other program if the database is in WAL mode and a program here has it open.
 --- - A new file gets the permission bits that the umask of both programs leaves.
+--- - A mount with `cache` hears of each change that [`cosmic.watch`] would hear of here. What another machine changes on a network file
+---   system is not among them, and neither is a write through a mapping (`mmap`), or through a second name that a file got after it
+---   was read there, or a mount that the system makes over a folder (`mount`).
 --- - The other program cannot wait for a change of a file with [`cosmic.watch`], and a file that is open there keeps the path that it was opened by.
 --- @public
 
+local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
 local type FileTree = require("internal.cosmic.file_tree")
 local name_tree = require("internal.cosmic.name_tree")
@@ -38,10 +42,13 @@ local class Served
   address: Net.Address
   --- What answers the connections. Leave it to `close`.
   server: ninep_server.Served
+  --- The files. Leave them to it too.
+  names: name_tree.Names
 
   --- Ends each connection, and listens no more. A second close does nothing.
   function close(self)
     self.server:close()
+    self.names:close()
   end
 
   function __close(self)
@@ -53,10 +60,9 @@ local record FsSrv
   type Served = Served
 end
 
---- Returns what gives the files to each user.
-local function trees(): ninep_server.TreeOf
-  local tree = name_tree.new()
-  return function(_: string): FileTree.Tree return tree end
+--- Returns what gives the files `names` to each user.
+local function trees(names: name_tree.Names): ninep_server.TreeOf
+  return function(_: string): FileTree.Tree return names end
 end
 
 --- Serves the files to all that connect at `address`, in a task of [`Poll.run`], until what this returns is closed. Returns nil and
@@ -65,10 +71,11 @@ function FsSrv.listen(address: Net.Address, options?: Net.ListenOptions): (FsSrv
   if not Poll.in_task() then error("fs: FsSrv.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  local tree_of = trees()
+  local names = name_tree.new()
+  local tree_of = trees(names)
   local server = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf? return tree_of end, listener, { on_error = function(_: string)
   end })
-  return { address = listener.address, server = server }
+  return { address = listener.address, server = server, names = names }
 end
 
 --- Serves the files to the other end of `conn` until it ends, in a task of [`Poll.run`]. The caller checks who that is, and closes
@@ -77,7 +84,9 @@ end
 ---     local conn <close> = assert(listener:accept())
 ---     if its_mine(conn:peer()) then FsSrv.answer(conn) end
 function FsSrv.answer(conn: Stream.Duplex)
-  ninep_server.answer(trees(), conn)
+  local names = name_tree.new()
+  local _ <close> = Defer.new(function() names:close() end)
+  ninep_server.answer(trees(names), conn)
 end
 
 return FsSrv

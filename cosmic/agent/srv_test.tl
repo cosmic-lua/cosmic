@@ -154,7 +154,8 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     for _ = 1, 2 do
       says(talk, body)
       has(talk .. "/status", IDLE)
-      has(m.at .. "/index", '{"dir":"","id":"' .. talk:sub(-8) .. '","model":"echo/tiny","state":"idle"}\n')
+      local index = assert(Fs.read(m.at .. "/index"))
+      assert(index:gsub('"began":"[^"]+",', "", 1) == '{"dir":"","id":"' .. talk:sub(-8) .. '","model":"echo/tiny","state":"idle","text":"What is\\nhere?"}\n', index)
       assert(Fs.read(talk .. "/cons") == "Let me look.Two files, says tiny")
       m.again(function() end)
     end
