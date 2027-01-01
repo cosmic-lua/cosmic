@@ -506,16 +506,16 @@ function Cases.gives_the_named_services(host: Cases.Start, tmp: string)
     local headers = sign_in(page)
     assert(names_of(page, headers) == '{"services":[]}', names_of(page, headers))
     Poll.run(function()
-      for _, name in ipairs({ "cmd", "notes", "computer" }) do
+      for _, name in ipairs({ "cmd", "unix", "notes", "computer" }) do
         assert(open(page, name, headers, nil, "services") == nil, name)
       end
     end)
   end)
   local path = tmp .. "/my notes.sock"
-  with(host, tmp, { services = { path, "/cmd" } }, function(page)
+  with(host, tmp, { services = { path, "/cmd", "/net/unix" } }, function(page)
     assert(ask(page, "GET", "/services", {}).status == 401)
     local headers, others = sign_in(page), sign_in(page)
-    assert(names_of(page, headers) == '{"services":["cmd","my notes"]}', names_of(page, headers))
+    assert(names_of(page, headers) == '{"services":["cmd","my notes","unix"]}', names_of(page, headers))
     Poll.run(function()
       for _, name in ipairs({ "cmd", "my%20notes" }) do
         assert(open(page, name, {}, nil, "services") == nil, "no cookie")
@@ -540,6 +540,8 @@ function Cases.gives_the_named_services(host: Cases.Start, tmp: string)
       assert(listener:close())
       -- The commands of the host: `clone` gives a new id.
       assert(#text_of(attached(page, "cmd", headers), "clone") > 5)
+      -- So do its Unix sockets.
+      assert(#text_of(attached(page, "unix", headers), "clone") > 5)
     end)
   end)
 end
