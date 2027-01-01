@@ -4,6 +4,7 @@ local Clock = require("cosmic.clock")
 local Commands = require("cosmic.service.commands")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
+local Draw = require("cosmic.draw.srv")
 local Env = require("cosmic.env")
 local type Factotum = require("cosmic.service.factotum")
 local Failure = require("cosmic.failure")
@@ -84,6 +85,9 @@ local HOME <const> = "/machine"
 --- Where the commands and the Unix sockets of this computer are, as files.
 local COMMANDS <const> = "/cmd"
 local UNIX <const> = "/net/unix"
+
+--- Where the screen of the client is, as files.
+local SCREEN <const> = "/dev/draw"
 
 --- Where the keys of the person are, as files.
 local FACTOTUM <const> = "/mnt/factotum"
@@ -373,8 +377,15 @@ local function run(read: verb_spec.Read): integer
   Poll.run(function()
     shares:open()
     local _ <close> = Defer.new(function() shares:close() end)
+    -- Also if there is one already: a machine in a machine has a client of its own.
+    local screen = Draw.screen()
+    local drawn, undrawn = Directory.serve(SCREEN, screen:files())
+    if drawn == nil then lacks(SCREEN, undrawn) end
+    local _ <close> = Defer.new(function()
+      if drawn ~= nil then drawn:close() end
+    end)
     local serving = Poll.spawn(function()
-      local ok, why = Machine.serve(requests, events, shares.keys)
+      local ok, why = Machine.serve(requests, events, shares.keys, screen)
       if ok == nil then troubles[#troubles + 1] = why end
     end)
     local watching = Poll.spawn(function()
