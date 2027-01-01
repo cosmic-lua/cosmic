@@ -166,7 +166,8 @@ function ServeOffer.run(name: string, place: ServeOffer.Place, serves: function(
     local state = data .. "/tailnet/" .. hostname
     local held, unheld = Nodes.lock(state)
     if held == nil then
-      return nil, if Nodes.taken(unheld) then Failure.new("another process runs the node " .. hostname) else unheld end
+      if Nodes.taken(unheld) then return nil, Failure.new("another process runs the node " .. hostname) end
+      return nil, unheld
     end
     lock = held
     -- As `cosmic tailscale machine` does: the programs that the service starts do not get the key.
