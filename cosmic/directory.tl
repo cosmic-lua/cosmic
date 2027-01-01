@@ -52,6 +52,9 @@
 ---
 --- The programs speak 9P2000.L, the file protocol that Linux has for the files of another computer.
 ---
+--- [`Directory.bind`] and [`Directory.unmount`] change what this program and those that it starts find by a path, as Inferno's
+--- `bind` and `unmount` do.
+---
 --- [`Directory.serve`] is for the programs that this one starts. For any other, [`Directory.listen`] serves the same files at
 --- a socket that has a name, and a program there puts them at a path with [`Directory.mount`]. For a program on another
 --- computer, [`Directory.accept`] serves them over a WebSocket of a web server.
@@ -61,6 +64,7 @@ local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local Mounts = require("internal.cosmic.mounts")
 local ninep_client = require("internal.cosmic.ninep_client")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
@@ -95,7 +99,7 @@ local class Served
     end
     if server ~= nil then server:close() end
     local folder = self.folder
-    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
   end
 
   function __close(self)
@@ -523,14 +527,17 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
   local folder: string? = nil
   local address = Net.tcp("127.0.0.1", 0)
   if not Wasm.here then
-    local made, why = Fs.mkdtemp("cosmic-directory-")
-    if made == nil then return nil, why end
-    folder = made
-    address = Net.unix(made .. "/socket")
+    -- The socket has the system's name, and the folder is found by it however the names here change.
+    local template = Fs.temp_dir() .. "/cosmic-directory-XXXXXX"
+    local made, why, errno = sys.mkdtemp(Mounts.first(template))
+    if made == nil then return nil, Failure.of_errno(errno, why, template) end
+    local named = Mounts.first_name(made)
+    folder = named
+    address = Net.unix(named .. "/socket")
   end
   local listener, why = Net.listen(address)
   if listener == nil then
-    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
     return nil, why
   end
   local tree: Functions = { at = at, user = "" }
@@ -538,7 +545,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
   local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then
     local _, _ = listener:close()
-    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
   return { files = files, server = ninep_server.serve(by_user(at), listener), folder = folder, closed = false }
@@ -631,7 +638,48 @@ end
 ---     print(assert(Fs.read("/n/agent/status")))
 function Directory.mount_services(directory: string, folder: string): (Directory.Served) | (nil, Failure)
   local whole = if folder:sub(1, 1) == "/" then folder else assert(sys.getcwd()) .. "/" .. folder end
-  return mounted(served_files.services(whole), directory)
+  return mounted(served_files.services(Mounts.first_name(whole)), directory)
+end
+
+--- Has the directory `old` at `new` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
+--- what is mounted in it. Both are absolute paths. `old` can be a directory of the system, of a [`cosmic.volume`] or of a
+--- program that serves it. The directories above `new` need not be there. What was at `new` is hidden, and what was mounted
+--- there, or in it, is taken away.
+---
+--- If `new` is `/`, `old` is the new root: a path then finds only what is in `old`. So a program keeps some names and lets
+--- go of the others, for itself and for those that it starts:
+---
+---     assert(Directory.bind("/mnt/acme", "/tmp/ns/mnt/acme"))
+---     assert(Directory.bind("/home", "/tmp/ns/home"))
+---     assert(Directory.bind("/tmp/ns", "/"))
+---
+--- The current directory is then the one that has its name, or `/` if there is none. A link leads to what the new names have.
+--- A program can still start itself, and what is open stays open.
+---
+--- This says what a program finds by its paths, not what it may do: it can still connect to the socket of a service, whose
+--- name is the system's, and a program that is not cosmic's, or that a policy holds, finds all that the system has. To
+--- start one under a policy, `old` must have the directories of the system that it needs, such as `/usr` and `/lib`,
+--- by their own names, and the one it starts in.
+---
+--- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
+---
+--- What differs from Inferno: what is mounted in `old` later is not in `new`, a file cannot be bound, and
+--- [`Directory.unmount`] does not bring back what a bind took away.
+function Directory.bind(old: string, new: string): (true) | (nil, Failure)
+  local done, why, errno = volume_calls.bind(old, new)
+  if not done then return nil, Failure.of_errno(errno, why, "bind " .. old .. " " .. new) end
+  return true
+end
+
+--- Takes away what is mounted at `path`, and in it, for this program and those that it starts: by [`Directory.bind`],
+--- [`Directory.mount`] or another function that mounts, here or in the program that started this one. What it hid is there
+--- again. Fails if nothing is mounted at `path`. The root cannot be taken away.
+---
+---     assert(Directory.unmount("/n/laptop"))
+function Directory.unmount(path: string): (true) | (nil, Failure)
+  local done, why, errno = volume_calls.unmount_at(path)
+  if not done then return nil, Failure.of_errno(errno, why, path) end
+  return true
 end
 
 return Directory

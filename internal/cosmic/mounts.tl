@@ -48,7 +48,7 @@ local record Mounted
   same: function(one: integer, other: integer): boolean
   --- What is left to read of the descriptor `fd`, which stays where it is in its file.
   rest: function(fd: integer): (string) | (nil, string)
-  --- Whether the path `cwd`, or this process's directory where that is nil, is in a volume.
+  --- Whether the path `cwd`, or this process's directory where that is nil, is in a volume or is served.
   within: function(cwd?: string): boolean
   --- What a program that is started in the directory `cwd`, or in this process's where that is nil, needs to have the
   --- same volumes at the same places.
@@ -59,6 +59,11 @@ local record Mounted
   --- Moves `from` to `to`, and the file `with` to `with_to`, in one change of a volume. If one is refused, it moves neither and
   --- returns why and an errno, which is EXDEV if they are not all in one volume.
   rename_both: function(from: string, to: string, with: string, with_to: string): (true) | (false, string, integer)
+  --- The path by which a function of [`cosmic.sys`] finds `path`, one of [`first_name`], whatever was bound since.
+  first: function(path: string): string
+  --- The path of the absolute `path` that no bind changes: the system's own, but for one in a volume. It is told to the
+  --- system itself, to `first`, and to other programs.
+  first_name: function(path: string): string
 end
 
 local record Mounts
@@ -73,6 +78,18 @@ local record Mounts
 end
 
 Mounts.VARIABLE = "COSMIC_VOLUMES"
+
+--- Returns the path by which a function of [`cosmic.sys`] finds the system's own `path`, or another one of [`Mounts.first_name`].
+function Mounts.first(path: string): string
+  local mounted = Mounts.now
+  return if mounted ~= nil then mounted.first(path) else path end
+end
+
+--- Returns the path of the absolute `path` that no bind changes ([`Mounted.first_name`]).
+function Mounts.first_name(path: string): string
+  local mounted = Mounts.now
+  return if mounted ~= nil then mounted.first_name(path) else path end
+end
 
 --- What tells the pipe that is open as `fd` here, as `number` where that is given, from other files: nil where
 --- `fd` is not open. A program below one of the system may have the variable but another file at the number.
