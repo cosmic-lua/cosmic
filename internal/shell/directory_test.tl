@@ -28,6 +28,112 @@ local function sh(dir: string, line: string): string
   return table.concat(out) .. tostring(status)
 end
 
+--- `ls` and `grep -r` ask for the files of a directory at the same time, as each can be a wait.
+local function test_the_files_of_a_directory_are_asked_for_together(tmp: string)
+  Poll.run(function()
+    local now, most = 0, 0
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "a", "b", "c", "d" } end }
+      end
+      return {
+        read = function(): string return "in " .. path .. "\n" end,
+        modified = function(): integer
+          now = now + 1
+          most = math.max(most, now)
+          local _, _ = Clock.sleep(Clock.ms(2))
+          now = now - 1
+          return 0
+        end,
+      }
+    end))
+    -- In this program its functions answer, each in the task that asks.
+    assert(sh(tmp, "ls w") == "a\nb\nc\nd\n0")
+    assert(most == 4, tostring(most))
+    most = 0
+    assert(sh(tmp, "grep -r in w") == "w/a:in a\nw/b:in b\nw/c:in c\nw/d:in d\n0")
+    assert(most == 4, tostring(most))
+    most = 0
+    assert(sh(tmp, "find w -type f") == "w/a\nw/b\nw/c\nw/d\n0")
+    assert(most == 4, tostring(most))
+    most = 0
+    local used = sh(tmp, "du -a w")
+    assert(used == "0\tw/a\n0\tw/b\n0\tw/c\n0\tw/d\n4\tw\n0", used)
+    assert(most == 4, tostring(most))
+  end)
+end
+
+--- Each walk to a file is a wait where its program is far away: to open a file is one, with no look before it.
+local function test_a_file_is_opened_with_no_look_before_it(tmp: string)
+  Poll.run(function()
+    local asked: mut {string: integer} = {}
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      asked[path] = (asked[path] or 0) + 1
+      if path == "" or path == "d" then
+        return { names = function(): {string}
+          return if path == "" then { "d" } else { "a", "b" } end
+        end }
+      end
+      if path ~= "d/a" and path ~= "d/b" then return nil end
+      return { read = function(): string return "in " .. path .. "\n" end, write = function(_: string): true
+        return true
+      end }
+    end))
+    local function asks(line: string, path: string): integer
+      asked = {}
+      local said = sh(tmp, line)
+      assert(said:sub(-1) == "0", said)
+      return asked[path] or 0
+    end
+    local once = asks("cat < w/d/a", "d/a")
+    assert(asks("cat w/d/a", "d/a") == once)
+    assert(asks("cd w; cat ./d/a", "d/a") == once)
+    assert(asks("echo x > w/d/a", "d/a") == once)
+    -- A shell with mounts of its own asks no more.
+    assert(asks("mkdir -p v; bind w v; cat v/d/a", "d/a") == once)
+    -- What goes to a file of the system cannot be one that is served.
+    assert(asks("echo x > own; cat w/d/a >> own", "d/a") == once)
+    -- A file is no directory: what is in it is not asked for.
+    asked = {}
+    assert(sh(tmp, "echo w/d/*/z") == "w/d/*/z\n0")
+    assert(asked["d/a/z"] == nil)
+    -- A pattern lists the directory, and does not look at it first.
+    assert(asks("echo w/d/*", "d") == once, tostring(once))
+  end)
+end
+
+--- `find` asks for a few files ahead, but not for those after its end, nor for what a command that it runs can change.
+local function test_find_asks_ahead_only_where_nothing_changes(tmp: string)
+  Poll.run(function()
+    local asked: mut {string: integer} = {}
+    local gone = false
+    local many: mut {string} = {}
+    for i = 1, 40 do
+      many[#many + 1] = ("f%02d"):format(i)
+    end
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return many end } end
+      if gone and path == "f02" then return nil end
+      return {
+        read = function(): string return "" end,
+        write = function(_: string): true
+          gone = true
+          return true
+        end,
+        modified = function(): integer
+          asked[path] = (asked[path] or 0) + 1
+          return 0
+        end,
+      }
+    end))
+    assert(sh(tmp, "find w -name f01 -quit") == "0")
+    -- The list of the directory asks for each once.
+    assert(asked["f02"] == 2 and asked["f40"] == 1)
+    local said = sh(tmp, "find w -name f01 -exec sh -c 'echo x > w/f01' \\; -o -name f02 -print")
+    assert(said == "find: w/f02: No such file or directory\n1", said)
+  end)
+end
+
 local function test_a_shell_uses_the_files(tmp: string)
   Poll.run(function()
     local body = "first\n"

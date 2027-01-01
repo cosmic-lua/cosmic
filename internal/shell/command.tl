@@ -8,11 +8,13 @@ local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Machine = require("internal.shell.machine")
+local Mounts = require("internal.cosmic.mounts")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local volume_calls = require("internal.cosmic.volume_calls")
 
 --- What a command asks of the shell that runs it.
 local interface Host
@@ -76,6 +78,9 @@ end
 
 --- What opening a named pipe to write gives while nothing reads it, on Linux and macOS alike.
 local ENXIO <const> = 6
+
+--- How many files [`Command.stats`] asks for at the same time.
+local TOGETHER <const> = 16
 
 --- How often a redirection opened each named pipe to write, by its device and inode.
 local writers: mut {string: integer} = {}
@@ -171,8 +176,13 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
   elseif op == "<>" then
     flags = sys.O_RDWR | sys.O_CREAT
   end
-  local there, _ = sys.stat(path)
-  if there ~= nil and there.kind == "fifo" and op ~= "<>" then
+  -- No program serves a named pipe, and to ask it what is there can be a wait.
+  local there: sys.Stat? = nil
+  if op ~= "<>" and not volume_calls.serves(path) then
+    local found, _ = sys.stat(path)
+    there = found
+  end
+  if there ~= nil and there.kind == "fifo" then
     return open_fifo(path, if op == "<" then sys.O_RDONLY else sys.O_WRONLY end, there)
   end
   local fd, why, errno = sys.open(path, flags, 0x1b6)
@@ -221,6 +231,11 @@ local class Options
   function has(self, letter: string): boolean
     return (self.counts[letter] or 0) > 0
   end
+end
+
+--- What [`Command.ahead`] gives where it does not ask.
+local function unasked(_: integer): sys.Stat?
+  return nil
 end
 
 local class Command
@@ -456,6 +471,42 @@ local class Command
     if why ~= nil then Flow.give_up(why) end
   end
 
+  --- Returns what is at each of `names`, as [`Command.stat`] has it; one that is not there is left out. It asks for some at
+  --- the same time, so that files of a program far away take a few waits and not one for each.
+  function stats(self, names: {string}, link: boolean): {string: sys.Stat}
+    local found: mut {string: sys.Stat} = {}
+    local next_one = 0
+    self:together(math.min(#names, TOGETHER), function()
+      while next_one < #names do
+        next_one = next_one + 1
+        local name = names[next_one]!
+        local at = self:stat(name, link)
+        if at ~= nil then found[name] = at end
+      end
+    end)
+    return found
+  end
+
+  --- Returns what gives the status of the `i`th of `names` in the directory `dir`, called for each in turn: where a
+  --- program serves them it asks for a few at the same time, as [`Command.stats`] does, but not for all, as the first can be
+  --- enough. It gives nil for one that is not there, and for each of the system's, which answers the caller at once.
+  function ahead(self, dir: string, names: {string}, link: boolean): function(i: integer): sys.Stat?
+    if #names < 2 or not volume_calls.serves(self:path(self:join(dir, names[1]!))) then
+      return unasked
+    end
+    local found: {string: sys.Stat} = {}
+    return function(i: integer): sys.Stat?
+      if i % TOGETHER == 1 then
+        local paths: mut {string} = {}
+        for next_one = i, math.min(i + TOGETHER - 1, #names) do
+          paths[#paths + 1] = self:join(dir, names[next_one]!)
+        end
+        found = self:stats(paths, link)
+      end
+      return found[self:join(dir, names[i]!)]
+    end
+  end
+
   --- What `body` returns, or nil where it was ended after `ns`.
   function limited(self, ns: integer, body: function(): integer): integer?
     local status: integer? = nil
@@ -542,6 +593,11 @@ local class Command
     return found
   end
 
+  --- What `at`, which is at `name`, leads to: itself where it is no link, and nil where it leads to nothing.
+  function behind(self, name: string, at: sys.Stat?): sys.Stat?
+    return if at ~= nil and at.kind == "link" then self:stat(name) else at end
+  end
+
   --- Returns what is at `name`. Returns nil, the reason and an errno if it finds nothing there, or if a server does not answer.
   function look(self, name: string, link?: boolean): (sys.Stat) | (nil, string, integer)
     local ask = if link == true then sys.lstat else sys.stat end
@@ -568,7 +624,13 @@ local class Command
     local open = self.host:descriptor(1)
     local fd = if open ~= nil and open.output == self.out then open.fd else nil end
     if fd == nil then return false end
+    local mounted = Mounts.now
+    -- A file that a program serves is never one of the system's, and to ask for it can be a wait.
+    if name ~= "-" and (mounted == nil or not mounted.holds(fd)) and volume_calls.serves(self:path(name)) then
+      return false
+    end
     local to, _ = sys.fstat(fd)
+    if to == nil or to.kind ~= "file" or to.size == 0 then return false end
     local from: sys.Stat? = nil
     if name == "-" or name == "/dev/stdin" then
       local given = self.host:descriptor(0)
@@ -582,7 +644,7 @@ local class Command
     else
       from = self:stat(name)
     end
-    if to == nil or from == nil or from.kind ~= "file" or from.size == 0 or from.dev ~= to.dev or from.ino ~= to.ino then
+    if from == nil or from.dev ~= to.dev or from.ino ~= to.ino then
       return false
     end
     self:fail(name .. ": input file is output file")
