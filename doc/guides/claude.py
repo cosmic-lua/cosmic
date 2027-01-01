@@ -501,8 +501,8 @@ class Talk:
         """Returns at most `count` bytes of the log."""
         out = b""
         if at < self.size:
-            for start, data in self.db.execute("""SELECT at, bytes FROM pieces WHERE entry = ?1 AND at >=
-                    (SELECT max(at) FROM pieces WHERE entry = ?1 AND at <= ?2) ORDER BY at""", (self.id, at)):
+            for start, data in self.db.execute("""SELECT at, bytes FROM pieces WHERE entry = ? AND at >=
+                    (SELECT max(at) FROM pieces WHERE entry = ? AND at <= ?) ORDER BY at""", (self.id, self.id, at)):
                 out += data[max(at - start, 0):]
                 if len(out) >= count:
                     break
