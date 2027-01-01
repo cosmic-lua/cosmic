@@ -444,7 +444,7 @@ local class Talk
     local service, its_model = parts_of(model)
     local directory, unknown = self.options.service(service)
     if directory == nil then return nil, unknown end
-    local ctl, unread = Fs.read(directory .. "/new/ctl")
+    local ctl, unread = Fs.read(directory .. "/clone")
     if ctl == nil then return nil, Failure.within(unread, "the agent service " .. service) end
     local talk = ctl:match("^id (%S+)")
     if talk == nil then
@@ -1105,7 +1105,7 @@ local class Talk
   --- Whether the service itself is there, and not only the directory where it is mounted at other times.
   function reached(self): boolean
     local directory, _ = self.options.service(self.kept!.service)
-    return directory ~= nil and Fs.stat(directory .. "/new") ~= nil
+    return directory ~= nil and Fs.stat(directory .. "/clone") ~= nil
   end
 
   --- Whether an answer is still to come.
@@ -1717,7 +1717,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       end
       return table.concat(lines)
     end }),
-    new = Service.folder({ ctl = fresh() }),
+    clone = fresh(),
     confirm = confirm,
     archive = Service.folder({}, {
       names = function(): {string} return listed(true) end,

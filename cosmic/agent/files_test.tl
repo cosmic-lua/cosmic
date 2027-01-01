@@ -98,7 +98,7 @@ end
 
 --- Begins a conversation with `model`, and returns its directory.
 local function begin(at: string, model: string): string
-  local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
+  local ctl = assert(sys.open(at .. "/clone", sys.O_RDWR))
   assert(sys.write(ctl, if model ~= "" then "model " .. model .. "\n" else "dir /\n" end))
   local said = assert(sys.read(ctl, 100))
   assert(sys.close(ctl))
@@ -161,15 +161,15 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     assert(ask(talk, "And now?") == "Let me look.Two files, says large")
     local _, why = Fs.write(talk .. "/ctl", "model claude/opus\n")
     assert(tostring(why):find("begin a new one for claude/opus", 1, true) ~= nil, tostring(why))
-    local names: mut {string} = { talk:sub(-8), "confirm", "index", "new", "README" }
+    local names: mut {string} = { talk:sub(-8), "clone", "confirm", "index", "README" }
     names[#names + 1] = "archive"
     table.sort(names)
-    -- To read in new/ leaves nothing in the listing, but the id is good.
-    local id = assert(assert(Fs.read(m.at .. "/new/ctl")):match("^id (%w+)\n$"))
+    -- To read clone leaves nothing in the listing, but the id is good.
+    local id = assert(assert(Fs.read(m.at .. "/clone")):match("^id (%w+)\n$"))
     has(m.at .. "/" .. id .. "/status", IDLE)
     assert(table.concat(assert(Fs.list(m.at)), " ") == table.concat(names, " "))
     local readme = assert(Fs.read(m.at .. "/README"))
-    for _, name in ipairs({ "index", "new/ctl", "archive/", "confirm" }) do
+    for _, name in ipairs({ "index", "clone", "archive/", "confirm" }) do
       assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
     end
     for _, name in ipairs(assert(Fs.list(talk))) do
@@ -178,7 +178,7 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     -- What is archived is out of the listing, and its files are still there.
     assert(Fs.write(talk .. "/ctl", "archive\n"))
     for _ = 1, 2 do
-      assert(table.concat(assert(Fs.list(m.at)), " ") == "README archive confirm index new")
+      assert(table.concat(assert(Fs.list(m.at)), " ") == "README archive clone confirm index")
       has(m.at .. "/index", "")
       has(m.at .. "/archive/" .. talk:sub(-8) .. "/status", IDLE)
       has(talk .. "/status", IDLE)

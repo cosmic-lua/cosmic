@@ -33,7 +33,7 @@ local function test_an_agent_outside_runs_a_snippet(tmp: string)
     local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = tmp, worker = AgentWorkerFixture.set,
       service = function(_: string): string return tmp .. "/n" end }))
     local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
-    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/new/ctl")):match("^id (%w+)")!
+    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^id (%w+)")!
     assert(Fs.write(talk .. "/ctl", "model echo\ntools machine\n"))
     assert(Fs.write(talk .. "/cons", 'local Fs = require("cosmic.fs") assert(Fs.write("here", "x")) print(1 + 1)'))
     local said = assert(Fs.read(talk .. "/cons"))
@@ -63,7 +63,7 @@ local function test_the_api_of_a_model_runs_a_snippet(tmp: string)
       end,
       service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
     local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
-    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/new/ctl")):match("^id (%w+)")!
+    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^id (%w+)")!
     assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\n"))
     assert(Fs.write(talk .. "/cons", "add"))
     assert(Fs.read(talk .. "/cons") == "Two.")
@@ -88,7 +88,7 @@ local function test_a_text_that_comes_while_the_worker_ends(tmp: string)
       end,
       service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
     local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
-    talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/new/ctl")):match("^id (%w+)")!
+    talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^id (%w+)")!
     assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\n"))
     assert(Fs.write(talk .. "/cons", "add"))
     assert(assert(Fs.read(talk .. "/cons")) == "Two.")
