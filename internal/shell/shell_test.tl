@@ -110,6 +110,14 @@ b.c
 a.c b.c
 *.c *.c *.c
 no*match
+$ mkdir d; touch d/x f; ln -s d l; ln -s no dang; echo f/*; echo f/../*; echo */x; echo */no; echo ./d/*; echo no/*; echo [d]ang
+f/*
+f/../*
+d/x l/x
+*/no
+./d/x
+no/*
+dang
 $ set -e; echo a; false; echo b
 a
 [1]

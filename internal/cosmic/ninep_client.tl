@@ -902,7 +902,7 @@ local class Client is FileTree.Tree
 
   --- As [`Client.walked`]. With `again`, for questions that change nothing: if the connection was there before and has
   --- ended, as where the server was started again, it connects and asks once more. An open to read counts as one, also of a
-  --- file that a service makes something new for, such as `new/ctl`: where the connection ended and not the service, an
+  --- file that a service makes something new for, such as `clone`: where the connection ended and not the service, an
   --- unused one can stay.
   function walked_again(self, path: string, again: boolean, ahead: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer) |
       (nil, string, integer, boolean?)
