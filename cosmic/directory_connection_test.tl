@@ -15,12 +15,13 @@ local Server = require("cosmic.http.server")
 local type Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local TestSupport = require("internal.build.test_support_fixture")
 local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local WebSocket = require("cosmic.http.websocket")
 local _ = require("internal.build.directory_child_fake")
 
-Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls/", letters = "r" } } }
+Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls/", letters = "r" } }, requires = { "unix_socket" } }
 
 local LONG <const> = Clock.seconds(30)
 
@@ -105,15 +106,6 @@ local function files(held: Held): Directory.At
   end
 end
 
---- Waits until `is` returns true.
-local function wait_for(is: function(): boolean)
-  local ends = Clock.monotonic_ns() + LONG
-  while not is() do
-    assert(Clock.monotonic_ns() < ends, "it took too long")
-    assert(Clock.sleep(Clock.ms(1)))
-  end
-end
-
 --- Runs `does` with a connection to a server of the files, which speaks TLS if `certs` is given.
 local function connected(does: function(conn: Net.Conn, held: Held), certs?: Tls.Certs)
   Poll.run(function()
@@ -168,12 +160,12 @@ local function use(tmp: string, at: string, mount: Directory.Served, held: Held)
   assert(child("write", "/body", "spam"):find("nobody wants spam", 1, true) ~= nil)
   local followed = ""
   local follows = Poll.spawn(function() followed = child("follow", "/event", "two") end)
-  wait_for(function(): boolean return held.open == 1 end)
+  TestSupport.wait_for(function(): boolean return held.open == 1 end)
   assert(held.events:send("one"))
   assert(held.events:send("two"))
   assert(follows:join())
   assert(followed == "one\ntwo\n", followed)
-  wait_for(function(): boolean return held.open == 0 end)
+  TestSupport.wait_for(function(): boolean return held.open == 0 end)
 
   -- A read that waits holds up no other, and a quiet connection stays.
   local waits = Poll.spawn(function()
@@ -190,11 +182,11 @@ local function use(tmp: string, at: string, mount: Directory.Served, held: Held)
     local event <close> = assert(Fs.open_read(at .. "/event"))
     local _, _ = event:read(100)
   end)
-  wait_for(function(): boolean return held.open == 1 end)
+  TestSupport.wait_for(function(): boolean return held.open == 1 end)
   assert(Clock.sleep(Clock.ms(5)))
   task:kill()
   assert(Fs.read(at .. "/body") == "of a child")
-  wait_for(function(): boolean return held.open == 0 end)
+  TestSupport.wait_for(function(): boolean return held.open == 0 end)
 
   mount:close()
   assert(Fs.stat(at) == nil)
@@ -205,7 +197,7 @@ local function test_files_are_mounted_over_a_socket(tmp: string)
     local mount <close> = assert(Directory.mount_connection(tmp .. "/w", conn))
     use(tmp, tmp .. "/w", mount, held)
     assert(conn:read() == nil, "the connection is still open")
-    wait_for(function(): boolean return held.conns == 0 end)
+    TestSupport.wait_for(function(): boolean return held.conns == 0 end)
   end)
 end
 
@@ -217,7 +209,7 @@ local function test_files_are_mounted_over_a_connection_that_is_no_socket(tmp: s
     coroutine.wrap(function() text, why = Fs.read(tmp .. "/w/body") end)()
     assert(text == nil and tostring(why):find("only by a task of Poll.run", 1, true) ~= nil, tostring(why))
     use(tmp, tmp .. "/w", mount, held)
-    wait_for(function(): boolean return held.conns == 0 end)
+    TestSupport.wait_for(function(): boolean return held.conns == 0 end)
   end)
 end
 
@@ -257,7 +249,7 @@ local function test_a_part_of_a_connection_is_mounted(tmp: string)
     local mount, why = Directory.mount_connection(tmp .. "/w", conn, { part = "none" })
     assert(mount == nil and why.errno == sys.ENOENT, tostring(why))
     assert(Fs.stat(tmp .. "/w") == nil)
-    wait_for(function(): boolean return held.conns == 0 end)
+    TestSupport.wait_for(function(): boolean return held.conns == 0 end)
   end)
 end
 
@@ -284,7 +276,7 @@ local function test_a_connection_without_files_fails_the_mount(tmp: string)
       end
       assert(conn:read() == nil, "the connection is still open")
       assert(Fs.stat(tmp .. "/w") == nil)
-      if says ~= "end" then wait_for(function(): boolean return ended end) end
+      if says ~= "end" then TestSupport.wait_for(function(): boolean return ended end) end
     end)
   end
 end
@@ -301,7 +293,7 @@ local function test_a_connection_that_ends_fails_each_call(tmp: string)
         local mount <close> = assert(Directory.mount_connection(tmp .. "/w", if wraps then wrapped(conn) else conn end))
         assert(Fs.read(tmp .. "/w/body") == "hello\n")
         assert(held.events:send("end"))
-        wait_for(function(): boolean return Fs.read(tmp .. "/w/body") == nil end)
+        TestSupport.wait_for(function(): boolean return Fs.read(tmp .. "/w/body") == nil end)
         local text, why = Fs.read(tmp .. "/w/body")
         assert(text == nil and why.errno == sys.ECONNREFUSED, tostring(why))
         assert(not mount.closed)
@@ -381,7 +373,7 @@ local function test_a_mount_that_is_given_up_leaves_nothing(tmp: string)
             local _, _ = Directory.mount_connection(tmp .. "/w", if over == "wrapped" then wrapped(conn) else conn end)
           end
         end)
-        wait_for(function(): boolean return #conns == 1 end)
+        TestSupport.wait_for(function(): boolean return #conns == 1 end)
         assert(conns[1]!:read(1) ~= nil)
         if way == "kill" then task:kill() else task:cancel() end
         while true do
@@ -450,11 +442,11 @@ local function test_a_mount_that_fails_after_it_connected_hangs_up(tmp: string)
     assert(one == nil and one_why.errno == busy, tostring(one_why))
     local two, two_why = Directory.mount_connection(tmp .. "/w", assert(Net.connect(again)))
     assert(two == nil and two_why.errno == busy, tostring(two_why))
-    wait_for(function(): boolean return held.conns == 1 end)
+    TestSupport.wait_for(function(): boolean return held.conns == 1 end)
     local near = assert(Directory.mount(tmp .. "/near", again, { connect_ns = LONG }))
-    wait_for(function(): boolean return held.conns == 2 end)
+    TestSupport.wait_for(function(): boolean return held.conns == 2 end)
     near:close()
-    wait_for(function(): boolean return held.conns == 1 end)
+    TestSupport.wait_for(function(): boolean return held.conns == 1 end)
     assert(not taken.closed)
   end)
 end
@@ -494,7 +486,7 @@ local function test_a_mount_that_closes_ends_what_waits(tmp: string)
     local task = Poll.spawn(function()
       assert(Fs.read(tmp .. "/w/slow") == nil)
     end)
-    wait_for(function(): boolean return opens == 1 end)
+    TestSupport.wait_for(function(): boolean return opens == 1 end)
     mount:close()
     assert(task:join(Clock.seconds(10)))
     assert(opens == 1, "it asked again")

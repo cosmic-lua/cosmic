@@ -1542,6 +1542,7 @@ end
 function ninep_client.reach(tree: FileTree.Tree, timeout_ns: integer, path: string): (true) | (nil, Failure)
   if not (tree is Client) then return true end
   local trouble: Failure? = nil
+  local late = false
   Poll.within(function()
     local task = Poll.spawn(function()
       local made, why, errno = tree:connection()
@@ -1564,8 +1565,12 @@ function ninep_client.reach(tree: FileTree.Tree, timeout_ns: integer, path: stri
     end
     give_up()
     Poll.shielded(function() local _, _ = task:join() end)
-    trouble = if unjoined.kind == "timeout" then Failure.timeout("the program that serves these files did not answer in time", path) else unjoined end
+    late = unjoined.kind == "timeout"
+    trouble = unjoined
   end)
+  if late then
+    return nil, Failure.timeout("the program that serves these files did not answer in time", path)
+  end
   local why = trouble
   if why == nil then return true end
   return nil, why
