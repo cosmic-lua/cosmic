@@ -1,12 +1,9 @@
 --- A tailnet as files, for [`cosmic.directory`]: a program reads the state of a node, follows its changes, and controls it with
 --- `cat` and `echo`, and needs no client. `cosmic machine` serves one at `/net/tailnet` for its programs.
 ---
+---     cat /net/tailnet/README                     what each file is, and which commands `ctl` takes
 ---     cat /net/tailnet/status                     the state of this node
----     cat /net/tailnet/login                      where a person approves this node; empty where that is not needed
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet
----     ls /net/tailnet/peers                       the other machines
----     cat /net/tailnet/peers/mack                 what is known of one
----     cat /net/tailnet/event                      what changes from now on
 ---     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service at /srv/notes to the other machines
 ---
 --- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
@@ -17,34 +14,8 @@
 ---       assert(Child.run({ "cosmic", "sh", "-c", "cat /tmp/tailnet/status" }, { timeout_ns = Clock.seconds(10) }))
 ---     end)
 ---
---- **status** has a [`Files.State`] as JSON, **peers/NAME** a [`Files.Machine`] and **services/NAME** a [`Files.Service`]. So
---- `cosmic json -r '$.state' /net/tailnet/status` prints one value. NAME is the first label of the machine's name, the whole name
---- for a machine of another tailnet, and the ID for one that has no name in the DNS. There are no services for tailscaled, whose
---- status does not name them.
----
---- **ctl** takes one command in each line. A write fails with the reason if a command does, and the lines after it are not run.
----
---- - `up` joins, and returns once the node runs, `login` has an address, or `state` is `NeedsMachineAuth`, when an admin of the
----   tailnet needs to approve the machine. It can have `name=NAME`, `authkey=KEY` (joins without a person, where the node
----   needs one), `server=URL` and `serverkey=KEY` (another control server, and its public key). A node
----   that is in a tailnet needs `logout` before it joins at another server.
---- - `down` leaves, and keeps the keys of the node, so the next `up` is the same machine.
---- - `logout` leaves, and deletes the keys.
---- - `exit NAME` sends what goes to the internet through that machine, and `exit` alone no longer does.
---- - `serve NAME PORT` offers the service NAME of this computer ([`Service.run`]) on the tailnet at that port, and `serve NAME`
----   alone no longer does. The service gets the login name of each caller as its user ([`cosmic.tailscale.offers`]). Another
----   machine has the files with [`Directory.mount`]. An offer ends with `down` and `logout` here, and with the program that
----   serves these files. If another program moves the computer to another tailnet, end the offer and make it again. With
----   tailscaled, Linux gives this program only ports from 1024, unless it is root's.
----
---- A read of **ctl** gives a line `serve NAME PORT` for each service that is offered.
----
---- **event** has a JSON object in a line for each other file that changes after it was opened, with what the file has now:
---- `{"file":"peers/mack","now":{"online":true, ...}}`. `now` is null for a file that is gone. So open it first and then read the
---- files, to miss nothing. It looks for changes twice in a second, and what changes and changes back between two looks is not in it. While the
---- state cannot be read, `status` has only `health`, with the reason.
----
---- Connections are not files: a program dials a machine by its name, as any other.
+--- `status` has a [`Files.State`] as JSON, `peers/NAME` a [`Files.Machine`] and `services/NAME` a [`Files.Service`].
+--- [`cosmic.tailscale.offers`] does what `serve` in `ctl` asks for.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -55,6 +26,60 @@ local type Offers = require("cosmic.tailscale.offers")
 local Service = require("cosmic.service")
 local type Tailscale = require("cosmic.tailscale")
 local Types = require("cosmic.tailscale.node")
+
+--- The file `README`.
+local README <const> = [[
+The tailnet of this computer: its state, its machines and services, and the commands to join and leave.
+
+# Files
+
+    status           a JSON object with the state of this node
+    login            the address where a person approves this node. Empty if that is not needed
+    ctl              takes one command on each line. The write fails with the reason if a command does, and the lines
+                     after it are not run. A read gives a line `serve NAME PORT` for each service that is offered
+    peers/NAME       a JSON object with what is known of another machine
+    services/NAME    a JSON object with a service of the tailnet. There are none if the node is tailscaled, whose status
+                     does not name them
+    event            a read waits, and gives {"file":"peers/mack","now":{"online":true, ...}} on a line for each other file
+                     that has changed since `event` was opened. `now` is what the file has now, or null if it is gone
+
+NAME is the first label of the machine's name, the whole name for a machine of another tailnet, and the ID for one that
+has no name in the DNS.
+
+To miss nothing, open `event` first and then read the files. `event` looks for changes twice in a second, and leaves out
+what changes and changes back between two looks. While the state cannot be read, a read of `status` fails with the reason,
+and `event` gives a line for `status` whose `now` has only `health`, with the reason.
+
+Connections are not files: a program dials a machine by its name, as any other.
+
+# The lines of ctl
+
+    up             joins, and returns once the node runs, `login` has an address, or `state` is `NeedsMachineAuth`, when an
+                   admin of the tailnet needs to approve the machine. It takes any of these words:
+                     name=NAME        the name that the node asks for
+                     authkey=KEY      joins without a person
+                     server=URL       another control server
+                     serverkey=KEY    the public key of that server. tailscaled refuses it, because it asks the
+                                      server itself
+                   A node that is in a tailnet needs `logout` before it joins at another server
+    down           leaves, and keeps the keys of the node, so the next `up` is the same machine
+    logout         leaves, and deletes the keys
+    exit NAME      sends what goes to the internet through that machine. `exit` alone no longer does
+    serve NAME PORT
+                   offers the service NAME of this computer, which is at /srv/NAME, to the other machines at that port.
+                   The service gets the login name of each caller as the name of its user. `serve NAME` alone ends the
+                   offer. So do `down`, `logout` and the end of the program that serves these files. If another program
+                   moves this computer to another tailnet, end the offer and make it again. With tailscaled, Linux gives
+                   only root's programs a port below 1024. A page cannot offer services
+
+# Examples
+
+    echo 'up name=desk' > ctl
+    echo 'serve notes 5640' > ctl
+    cosmic json -r '$.state' status
+    ls peers
+    cat peers/mack
+]]
 
 --- How long the status that was read last is used again. A listing asks for it once for each name.
 local FRESH <const> = Clock.ms(200)
@@ -412,6 +437,7 @@ function Files.tree(control: Files.Control, offers?: Offers): Service.At
   end
 
   return Service.folder({
+    README = Service.readme(README),
     event = Service.file({ open = follow }),
     ctl = Service.control(function(): string return offered(offers) end, function(verb: string, rest: string): (true) | (nil, Failure)
       local done, why = command(control, offers, verb, rest)

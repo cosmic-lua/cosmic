@@ -67,9 +67,6 @@ local interface Files
   --- those who watch.
   mut told?: function()
 
-  --- Runs `work` with all its changes of these files in one transaction. If `work` returns why and an errno, undoes them and
-  --- returns both. Nil for served files.
-  batch?: function(Files, work: function(): (string, integer) | (nil)): (true) | (false, string, integer)
   --- The mark of each file in `ids`, all of one moment, and of what a directory holds where it is true there. One that
   --- cannot be watched is refused.
   marks: function(Files, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)

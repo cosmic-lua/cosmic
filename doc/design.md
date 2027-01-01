@@ -259,11 +259,14 @@ its functions. Another program asks them over 9P2000.L, on one
 connection for all its tasks: a unix socket, or in a page a loopback
 port ([`internal/cosmic/ninep_client.tl`],
 [`internal/cosmic/ninep_server.tl`]). The requests that a call needs go
-together, so a small read is one trip of four messages. A task that
-waits for a reply is parked, and a read can wait for as long as the
-server has nothing to say. A client and a server that agree on the
-version `9P2000.L.cosmic` differ from the standard in one thing: a
-refusal carries the words of the function that refused. The server also
+together, so a small read is one trip. A task that waits for a reply is
+parked, and a read can wait for as long as the server has nothing to
+say. A client and a server that agree on the version `9P2000.L.cosmic`
+differ from the standard. A refusal carries the words of the function
+that refused. The server says which files are steady: once such a file
+is open, it changes only by who has it open. An open to read asks for
+the beginning of the file at once, by a read at the offset -1, which the
+server refuses for a file that is not steady. The server also
 answers plain 9P2000 (Styx), for the clients of Plan 9, of Inferno and of
 most Go programs. A web server
 can give the same files to other computers, as the bytes of a WebSocket
