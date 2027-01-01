@@ -2,6 +2,7 @@
 --- the test's own server through a proxy of the test, which its environment names. They declare `tool`, as the programs that a
 --- machine runs are cosmic.
 
+local Certificate = require("internal.cosmic.relay_certificate")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -17,6 +18,7 @@ local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local unix_socket = require("internal.build.unix_socket")
 
@@ -45,11 +47,11 @@ end
 --- Runs `body` with a machine, and what asks it: a function that sends requests and gives all that came until a program or a refusal ended. `seen` has the
 --- credentials that the server got, and `stored` what the machine told to store. `answer` may answer a request to the server.
 local function with_machine(tmp: string, body: function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn}),
-                            answer?: function(req: Server.Request): Server.Reply?)
+                            answer?: function(req: Server.Request): Server.Reply?, made?: Certificate.Made, gh_token?: string)
   local stored: mut {Machine.SignIn} = {}
   local seen: mut {string} = {}
   local troubles = assert(Server.serving({
-    tls = TlsFixture.certs(),
+    tls = if made ~= nil then Tls.certs(Tls.static({ made.pair })) else TlsFixture.certs() end,
     handle = function(req: Server.Request): Server.Reply
       local own = if answer ~= nil then answer(req) else nil end
       if own ~= nil then return own end
@@ -64,9 +66,9 @@ local function with_machine(tmp: string, body: function(ask: function(...: Machi
       end })
     end, function(port: integer)
       assert(Fs.write(tmp .. "/get.tl", PROGRAM))
-      assert(Fs.write(tmp .. "/ca.pem", TlsFixture.read("ca.pem")))
+      assert(Fs.write(tmp .. "/ca.pem", if made ~= nil then made.authority else TlsFixture.read("ca.pem") end))
       local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60),
-        env = { https_proxy = "http://127.0.0.1:" .. tostring(port), SSL_CERT_FILE = tmp .. "/ca.pem", XDG_CACHE_HOME = tmp .. "/cache", HOME = tmp .. "/home", no_proxy = "other.test", XDG_CONFIG_HOME = "", XDG_STATE_HOME = "" } })
+        env = { https_proxy = "http://127.0.0.1:" .. tostring(port), SSL_CERT_FILE = tmp .. "/ca.pem", XDG_CACHE_HOME = tmp .. "/cache", HOME = tmp .. "/home", no_proxy = "other.test", XDG_CONFIG_HOME = "", XDG_STATE_HOME = "", GITHUB_TOKEN = "", GH_TOKEN = gh_token or "" } })
       local child <close> = assert(Child.start(started.argv, started.options))
       local lines = Stream.lines(assert(child.stdout_stream), 1 << 24)
       body(function(...: Machine.Request): string
@@ -165,6 +167,52 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
     ask(sh(get_it))
     assert(seen[#seen] == name, seen[#seen])
   end)
+end
+
+--- A program signs the person in to GitHub, and sees the code alone. The names of both hosts stand for the token at both.
+local function test_a_sign_in_by_the_files_is_spent(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local token <const> = "ghu_0123456789abcdef"
+  local renewed = 0
+  local function sh(words: string): Machine.Request
+    return { id = "sh", start = { words = { "sh", "-c", words } } }
+  end
+  local function github(req: Server.Request): Server.Reply?
+    if req.path == "/login/device/code" then
+      return { status = 200, body = '{"device_code":"dc-0123456789","user_code":"AB-12","verification_uri":"https://github.com/login/device","interval":1}' }
+    elseif req.path == "/login/oauth/access_token" then
+      renewed = renewed + 1
+      -- The first token ends at once, so that its first use renews it.
+      return { status = 200, body = if renewed == 1 then '{"access_token":"ghu_first","expires_in":1,"refresh_token":"ghr_0123456789"}'
+        else '{"access_token":"' .. token .. '","expires_in":28800,"refresh_token":"ghr_9876543210"}' end }
+    end
+    return nil
+  end
+  local function get_it(host: string, value: string): string
+    return "; cosmic get.tl https://" .. host .. "/ Authorization '" .. value .. "'"
+  end
+  local stars = ("*"):rep(#token)
+  local made = assert(Certificate.make({ "github.com", "api.github.com" }))
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
+    local said = ask(sh("echo \"[$GITHUB_TOKEN]\"; echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin; grep GITHUB /mnt/factotum/env" ..
+        get_it("api.github.com", "Bearer key:api.github.com") .. get_it("github.com", "Basic " .. Codec.base64("x:key:api.github.com"))))
+    assert(said == [[
+[]
+{"host":"github.com","code":"AB-12","url":"https://github.com/login/device"}
+{"host":"github.com","signed_in":true}
+GITHUB_TOKEN='key:api.github.com'
+200 api.github.com Bearer ]] .. stars .. "\n200 github.com Basic " .. Codec.base64("x:" .. stars) .. "\n", said)
+    assert(seen[1] == "Bearer " .. token and seen[2] == "Basic " .. Codec.base64("x:" .. token) and renewed == 2, seen[1])
+  end, github, made)
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
+    local said = ask(sh("cosmic get.tl https://api.github.com/ Authorization \"Bearer $GITHUB_TOKEN\""))
+    assert(seen[1] == "Bearer " .. token, said)
+  end, github, made)
+  -- A credential of the person's own is the only one.
+  with_machine(tmp, function(ask: function(...: Machine.Request): string)
+    local said = ask(sh("echo \"$GH_TOKEN [$GITHUB_TOKEN]\""))
+    assert(said == "mine []\n", said)
+  end, github, made, "mine")
 end
 
 --- A program cannot open the input of the machine, where the client's keys come.

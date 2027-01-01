@@ -138,9 +138,28 @@ local record Way
   dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
 end
 
---- Returns the answer to `asked` if it asks for the key of `name`, which no header carries because it is `unfit`.
-local function without(name: string, unfit: string, asked: Credential.Asked): Credential.Answer?
-  local put = Credential.put_in(asked.headers, { { name = name, host = name, given = "key:" .. name, value = "", placeholder = "\0" } }, math.maxinteger)
+--- What a store has for a host.
+local record Found
+  --- The key.
+  value: string
+  --- The hosts whose names stand for the key at this host; nil for this host alone.
+  names?: {string}
+  --- Why the key cannot be used now, after "the key for HOST is"; nil if it can.
+  unfit?: string
+end
+
+--- Returns `value` under each of `names`, for requests to `host`.
+local function held_as(host: string, names: {string}, value: string, placeholder: string): mut {Config.Credential}
+  local out: mut {Config.Credential} = {}
+  for i, name in ipairs(names) do
+    out[i] = { name = "key:" .. name, host = host, given = "key:" .. name, value = value, placeholder = placeholder }
+  end
+  return out
+end
+
+--- Returns the answer to `asked` if it asks by one of `names` for the key of `name`, which is `unfit`.
+local function without(name: string, names: {string}, unfit: string, asked: Credential.Asked): Credential.Answer?
+  local put = Credential.put_in(asked.headers, held_as(name, names, "", "\0"), math.maxinteger)
   if #put.names == 0 then return nil end
   return { status = 502, body = assert(Json.encode({ message = "the key for " .. name .. " is " .. unfit })) }
 end
@@ -153,9 +172,9 @@ local class Keys
   --- The keys, by the host.
   values: mut {string: string}
   --- Returns the key that the store has for a host, or false if it has none.
-  find: function(host: string): (string | false) | (nil, Failure)
+  find: function(host: string): (Found | false) | (nil, Failure)
   --- What the store gave last, by the host.
-  found: mut {string: string}
+  found: mut {string: Found}
   --- The services.
   sign_ins: mut {SignIns.SignIn}
   --- Tells the client what to store of a sign-in.
@@ -185,7 +204,10 @@ local class Keys
   function settle(self, name: string): (true) | (nil, Failure)
     local way = self.way
     if way == nil then return true end
-    local value = self.values[name] or self.found[name]
+    local own = self.values[name]
+    local found = if own == nil then self.found[name] else nil end
+    local value = own or (if found ~= nil then found.value else nil end)
+    local names: {string} = if found ~= nil then found.names or { name } else { name } end
     local served: mut {SignIns.SignIn} = {}
     for _, one in ipairs(self.sign_ins) do
       if one:has(name) then served[#served + 1] = one end
@@ -201,12 +223,9 @@ local class Keys
       if signed == nil then return nil, unsigned end
       pair = signed
     end
-    local held: mut {Config.Credential} = {}
     -- The store takes each key that some header can carry, and the client's are checked already.
-    local unfit = if value ~= nil then RelayStart.secret_problem(value) else "" end
-    if value ~= nil and unfit == "" then
-      held[1] = { name = "key:" .. name, host = name, given = "key:" .. name, value = value, placeholder = string.rep("*", #value) }
-    end
+    local unfit = if found ~= nil and found.unfit ~= nil then found.unfit elseif value ~= nil then RelayStart.secret_problem(value) else "" end
+    local held: mut {Config.Credential} = if value ~= nil and unfit == "" then held_as(name, names, value, string.rep("*", #value)) else {} end
     self.hosts[name] = { host = name, held = held, trust = way.trust, pair = pair, certs = if before ~= nil then before.certs else nil end,
       dial = way.dial, head_ns = HEAD_NS, idle_ns = IDLE_NS,
       first = if unfit == "" and #served == 0 then nil else function(asked: Credential.Asked): Credential.Answer?
@@ -214,7 +233,7 @@ local class Keys
           local answer = one:first(name, asked, self.values[name] == nil and value ~= nil)
           if answer ~= nil then return answer end
         end
-        return if unfit ~= "" then without(name, unfit, asked) else nil end
+        return if unfit ~= "" then without(name, names, unfit, asked) else nil end
       end end }
     return true
   end
@@ -303,7 +322,8 @@ local class Keys
       local value, _ = self.find(lower)
       -- If the store cannot be read, the last key of the host stays, and the other hosts need none.
       local now = if value == nil then self.found[lower] elseif value == false then nil else value end
-      if now ~= self.found[lower] then
+      local was = self.found[lower]
+      if (now == nil) ~= (was == nil) or (now ~= nil and was ~= nil and (now.value ~= was.value or now.unfit ~= was.unfit)) then
         if now ~= nil then self.found[lower] = now else self.found[lower] = nil end
         local settled, unsettled = self:settle(lower)
         if settled == nil then return nil, unsettled end
@@ -356,6 +376,7 @@ local record MachineKeys
   type Keys = Keys
   type Asked = Asked
   type Signed = Signed
+  type Found = Found
 end
 
 --- Starts the proxy, except in a page, with no key of a client yet. `tell` receives what the client stores of a sign-in. Each
@@ -363,8 +384,8 @@ end
 --- the proxy whose variables this process has, if it has them: this one then reaches the network as that one does, past it. In
 --- a task of [`Poll.run`].
 function MachineKeys.open(tell: function(host: string, state: string, key?: string),
-                          find?: function(host: string): (string | false) | (nil, Failure), beside?: Keys): (Keys) | (nil, Failure)
-  local finds = find or function(_: string): string | false return false end
+                          find?: function(host: string): (Found | false) | (nil, Failure), beside?: Keys): (Keys) | (nil, Failure)
+  local finds = find or function(_: string): Found | false return false end
   if Pages.browser then
     return { env = {}, way = nil, values = {}, find = finds, found = {}, sign_ins = {}, tell = tell, hosts = {}, tasks = {} }
   end
