@@ -1,0 +1,155 @@
+--- The command `cosmic agent serve agent`: conversations with `cosmic agent` as files, with a stand-in for the API.
+
+local agent_fixture = require("internal.build.agent_fixture")
+local Child = require("cosmic.child")
+local ChildPolicy = require("internal.build.child_policy_fixture")
+local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Net = require("cosmic.net")
+local searchable = require("internal.build.searchable")
+local Server = require("cosmic.http.server")
+local Sessions = require("cosmic.agent.sessions")
+local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+local unix_socket = require("internal.build.unix_socket")
+--- What the command loads, which the store of this module's run must hold.
+local type _ = require("cmd.cosmic.agent")
+local type _ = require("cmd.cosmic.verb_list")
+
+Test.policy{
+  profiles = { "system", "cosmic" },
+  env = { "PATH", "TMPDIR" },
+  loopback = { "127.0.0.1" },
+  grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
+  requires = { "nest" },
+}
+
+--- Waits until something listens at `socket`.
+local function wait_for(socket: string, child: Child.Handle)
+  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+  while true do
+    local near, _ = Net.connect(Net.unix(socket))
+    if near ~= nil then
+      assert(near:close())
+      return
+    end
+    if Clock.monotonic_ns() >= deadline then
+      child:stop()!
+      error("nothing listens at " .. socket .. ": " .. tostring(assert(child:wait()).stderr))
+    end
+    assert(Clock.sleep(Clock.ms(5)))
+  end
+end
+
+--- A conversation is a session of the computer. Its tools are held to the folder that it names, and it waits for no other
+--- run that has the session.
+local function test_a_conversation(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  local home, work, state = base .. "/home", base .. "/work", base .. "/s"
+  for _, folder in ipairs({ home, work, state }) do
+    assert(Fs.mkdirs(folder))
+    searchable.share(folder)
+  end
+  local env = Test.environment()
+  env["HOME"], env["XDG_STATE_HOME"], env["ANTHROPIC_API_KEY"] = home, state, "k"
+  env["XDG_CACHE_HOME"], env["XDG_DATA_HOME"] = nil, nil
+  assert(Fs.mkdirs(base .. "/given"))
+  assert(Fs.write(base .. "/given/note", "granted"))
+  local code = 'local Fs = require("cosmic.fs") print(Fs.write("here", "x")) print((Fs.write("' .. base .. '/there", "x"))) print(Fs.read("' ..
+    base .. '/given/note"))'
+  local replies: {Json.Value} = {
+    { content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } }, stop_reason = "tool_use" },
+    agent_fixture.text_reply("Done.") }
+  local asked = 0
+  local unheld = ""
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    assert(Stream.read_all(req.body))
+    asked = asked + 1
+    local reply = replies[asked]
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(if reply ~= nil then reply else agent_fixture.text_reply("More.") end))) }
+  end }, function(address: Net.Address)
+    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
+    local program = Test.cosmic({ "agent", "serve", "agent", "--grant", "given:r" },
+      { timeout_ns = Clock.seconds(100), cwd = base, env = env, stdout = "capture", stderr = "capture" })
+    local child <close> = assert(Child.start(program.argv, program.options))
+    local socket = state .. "/cosmic/srv/agent.sock"
+    wait_for(socket, child)
+    do
+      local mounted <close> = assert(Directory.mount(base .. "/agent", Net.unix(socket)))
+      assert(not mounted.closed)
+      local id = assert(Fs.read(base .. "/agent/clone")):match("^id (%w+)")!
+      local talk = base .. "/agent/" .. id
+      assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\ndir " .. work .. "\n"))
+      assert(Fs.write(talk .. "/cons", "Write a file"))
+      local said, why = Fs.read(talk .. "/cons")
+      local log = assert(Fs.read(talk .. "/log"))
+      if ChildPolicy.unsandboxable(log) then
+        unheld = log
+      else
+        assert(said == "Done.", tostring(why) .. "\n" .. log)
+        assert(assert(Fs.read(work .. "/here")) == "x", log)
+        assert(Fs.stat(base .. "/there") == nil, "the tools left the folder of the conversation: " .. log)
+        -- A grant is one of the folder where the command runs, not of the conversation's.
+        assert(log:find("granted", 1, true) ~= nil, log)
+        -- A second service ends, and changes nothing of what the first one has.
+        local second = assert(Child.run(program.argv, program.options))
+        assert(second.code == Flags.UNDONE and second.stderr!:find("Address in use", 1, true) ~= nil, second.stderr)
+        -- The command line has the session too, and the two do not use it at once.
+        local data = home .. "/.local/share/cosmic/agent/"
+        do
+          local db <close> = assert(Sessions.open(data .. "sessions.db"))
+          assert(#assert(Sessions.load(db, id)).messages == 4)
+        end
+        local lock = assert(sys.open(data .. "held-" .. id .. ".lock", sys.O_RDWR))
+        -- The service gives the session back soon after the answer.
+        assert(sys.flock(lock, "exclusive", 20000))
+        assert(Fs.write(talk .. "/cons", "And now?"))
+        said, why = Fs.read(talk .. "/cons")
+        assert(said == nil and assert(Fs.read(talk .. "/log")):find("is in use by another run", 1, true) ~= nil, tostring(said))
+        for _, command in ipairs({ "clear", "delete" }) do
+          local done, _ = Fs.write(talk .. "/ctl", command .. "\n")
+          assert(done == nil, command .. " changed a session that another run has")
+        end
+        assert(sys.close(lock))
+        assert(Fs.write(talk .. "/cons", "And now?"))
+        assert(assert(Fs.read(talk .. "/cons")) == "More.")
+        assert(Fs.write(talk .. "/ctl", "clear\n"))
+        assert(Fs.write(talk .. "/ctl", "delete\n"))
+        assert(Fs.stat(talk) == nil)
+      end
+      -- No agent service `claude` runs here.
+      local other = base .. "/agent/" .. assert(Fs.read(base .. "/agent/clone")):match("^id (%w+)")!
+      assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
+      local sent, _ = Fs.write(other .. "/cons", "hi")
+      assert(sent == nil)
+      assert(assert(Fs.read(other .. "/status")):find("cosmic agent serve", 1, true) ~= nil)
+    end
+    assert(sys.kill(child.pid, sys.SIGTERM))
+    local ended = assert(child:wait())
+    assert(ended.code == 0, ended.stderr)
+  end))
+  assert(#troubles == 0, tostring(troubles[1]))
+  if unheld ~= "" then Test.skip(unheld, ChildPolicy.need(unheld)) end
+end
+
+--- A line that the command cannot serve is refused before it listens.
+local function test_what_it_refuses(tmp: string)
+  local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
+  for line, words in pairs({ ["codex"] = "claude or agent", ["--commands"] = "--commands is for `serve agent`",
+      ["--sandbox read"] = "--sandbox is for `serve agent`", ["claude --grant .:r"] = "--grant is for `serve agent`",
+      ["agent --grant .:q"] = "letters must be from rwxc" }) do
+    local argv: mut {string} = { "agent", "serve" }
+    for word in line:gmatch("%S+") do
+      argv[#argv + 1] = word
+    end
+    local program = Test.cosmic(argv, { timeout_ns = Clock.seconds(50), cwd = tmp, env = env, stdout = "capture", stderr = "capture" })
+    local ran = assert(Child.run(program.argv, program.options))
+    assert(ran.code == Flags.REFUSED and ran.stderr!:find(words, 1, true) ~= nil, ran.stderr)
+  end
+end

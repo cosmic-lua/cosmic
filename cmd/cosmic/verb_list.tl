@@ -76,7 +76,7 @@ verb_list.hints = {
   update = RELEASE, upgrade = RELEASE,
   licenses = "`cosmic bom licenses` prints the notices of this binary's components",
   clean = "`cosmic cache clean` removes the build directory and the shared caches",
-  key = "`cosmic agent key` keeps a model provider's key, or signs in to GitHub",
+  key = "`cosmic keys` lists your keys, and `cosmic keys add` keeps one or signs in to GitHub",
   ["-v"] = VERSION, ["-V"] = VERSION,
 }
 
@@ -85,6 +85,7 @@ verb_list.loads = {
   sh = function(): verb_spec.Spec return require("cmd.cosmic.sh").spec end,
   sandbox = function(): verb_spec.Spec return require("cmd.cosmic.sandbox").spec end,
   agent = function(): verb_spec.Spec return require("cmd.cosmic.agent").spec end,
+  keys = function(): verb_spec.Spec return require("cmd.cosmic.keys").spec end,
   test = function(): verb_spec.Spec return require("cmd.cosmic.test").spec end,
   check = function(): verb_spec.Spec return require("cmd.cosmic.check").spec end,
   fix = function(): verb_spec.Spec return require("cmd.cosmic.fix").spec end,

@@ -185,7 +185,7 @@ shell.
 
 ## words for the agent
 
-Once a model key is set ([`cosmic agent key`](agent.md)), the terminal
+Once a model key is set ([`cosmic keys add`](agent.md)), the terminal
 prompt also accepts plain words. Before you press Enter, the prompt sign
 shows where the line goes: `$` is the shell, and `✦` is the agent.
 

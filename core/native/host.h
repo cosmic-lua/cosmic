@@ -57,8 +57,11 @@ extern "C" {
      * URL names and to no other. Where `named` is false then, only a `*`
      * grants the host, which gives no address of a private network. A
      * connection to a Unix socket is `unix:<path>`, with links followed, also
-     * where the system has nothing at that path. NULL for none. It is called
-     * in the program's thread. */
+     * where the system has nothing at that path. NULL for none. For `tcp:` it
+     * is called in a thread of its own, and the program goes on meanwhile. For
+     * any other it is called in the program's thread. `cosmic_host_free` waits
+     * for the calls that still run, so none may need what its caller holds,
+     * and `data` stays valid until it has returned. */
     int (*open_url)(void *data, const char *url, bool held, bool named);
     void *data;
   };
