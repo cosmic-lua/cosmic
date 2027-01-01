@@ -1,4 +1,4 @@
---- Internal: the messages of 9P2000.L, by which a program reads and writes the files that another serves
+--- Internal: the messages of 9P2000.L and of plain 9P2000, by which a program reads and writes the files that another serves
 --- ([`./internal/cosmic/ninep_server.tl`], [`./internal/cosmic/ninep_client.tl`]).
 ---
 --- A message is its size in 4 bytes (the size counts itself), its type in 1 byte, its tag in 2 bytes, and the fields of its
@@ -8,6 +8,10 @@
 --- 9P2000.L has no words for a failure, only an errno. A client that asks for the version [`ninep.WORDED`] and gets it
 --- has each failure as an Rerror of 9P2000.u, which holds words and an errno. A server that does not know this version
 --- answers "unknown", and the client asks for [`ninep.VERSION`].
+---
+--- Plain 9P2000 ([`ninep.PLAIN`]), which Inferno calls Styx, is what the clients of Plan 9, of Inferno and of most Go
+--- programs speak. It has other types for an open and for what a file is, and its failures have only words. The server
+--- answers it too. cosmic's client does not ask for it.
 
 local type Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
@@ -26,6 +30,7 @@ local record ninep
   type Wire = Wire
   VERSION: string
   WORDED: string
+  PLAIN: string
   NOTAG: integer
   NOFID: integer
   MSIZE: integer
@@ -63,8 +68,23 @@ local record ninep
   Rwrite: integer
   Tclunk: integer
   Rclunk: integer
+  Topen: integer
+  Ropen: integer
+  Tcreate: integer
+  Rcreate: integer
+  Tremove: integer
+  Rremove: integer
+  Tstat: integer
+  Rstat: integer
+  Twstat: integer
+  Rwstat: integer
   WALKS: integer
   QTDIR: integer
+  QTAPPEND: integer
+  OTRUNC: integer
+  ORCLOSE: integer
+  DMDIR: integer
+  DMAPPEND: integer
   O_WRONLY: integer
   O_RDWR: integer
   O_TRUNC: integer
@@ -113,18 +133,38 @@ local record ninep
     name: string
   end
 
+  --- The attributes of a file in plain 9P2000. A Twstat leaves a field as it is if the field has all its bits set or is an
+  --- empty string.
+  record Stat
+    --- The kind and the number of the device: of use to a Plan 9 kernel alone.
+    type: integer
+    dev: integer
+    qid: Qid
+    --- The permission bits, with DMDIR and DMAPPEND.
+    mode: integer
+    --- When it was read and when it changed last, in seconds since 1970.
+    atime: integer
+    mtime: integer
+    length: integer
+    name: string
+    uid: string
+    gid: string
+    muid: string
+  end
+
   --- What takes the bytes of a connection and gives its messages.
   interface Frames
     --- Takes the next bytes.
     feed: function(Frames, data: string)
     --- Returns the next whole message, false where more bytes must come first, or nil for bytes that are no message or one
-    --- over `most` bytes: nothing after them can be read.
-    next: function(Frames, most: integer): (Message | false)?
+    --- over `most` bytes: nothing after them can be read. `plain` is for the messages of plain 9P2000.
+    next: function(Frames, most: integer, plain?: boolean): (Message | false)?
   end
 end
 
 ninep.VERSION = "9P2000.L"
 ninep.WORDED = "9P2000.L.cosmic"
+ninep.PLAIN = "9P2000"
 ninep.NOTAG = 0xffff
 ninep.NOFID = 0xffffffff
 --- The size of a message that either end agrees to at most: a read or a write of 1 MiB and its head.
@@ -166,11 +206,30 @@ ninep.Twrite = 118
 ninep.Rwrite = 119
 ninep.Tclunk = 120
 ninep.Rclunk = 121
+--- These are of plain 9P2000 alone, and those below 100 of 9P2000.L alone.
+ninep.Topen = 112
+ninep.Ropen = 113
+ninep.Tcreate = 114
+ninep.Rcreate = 115
+ninep.Tremove = 122
+ninep.Rremove = 123
+ninep.Tstat = 124
+ninep.Rstat = 125
+ninep.Twstat = 126
+ninep.Rwstat = 127
 
 --- The most names in one Twalk.
 ninep.WALKS = 16
 --- The kind of a directory's qid.
 ninep.QTDIR = 0x80
+--- The bit in the kind of a qid, and in the mode of a [`ninep.Stat`], of a file whose writes all go to its end.
+ninep.QTAPPEND = 0x40
+ninep.DMAPPEND = 0x40000000
+--- The bit of a directory in the mode of a [`ninep.Stat`].
+ninep.DMDIR = 0x80000000
+--- The flags of an open of plain 9P2000, beside 0 to read, 1 to write, 2 for both and 3 to execute.
+ninep.OTRUNC = 0x10
+ninep.ORCLOSE = 0x40
 --- Linux's flags of an open.
 ninep.O_WRONLY = 0x1
 ninep.O_RDWR = 0x2
@@ -210,14 +269,31 @@ local FORMATS <const>: {integer: string} = {
   [120] = "<I4", [121] = "<",
 }
 
+--- The same for plain 9P2000. The data of an Rstat and of a Twstat is a [`ninep.Stat`], by [`ninep.stat`].
+local PLAIN_FORMATS <const>: {integer: string} = {
+  [100] = "<I4s2", [101] = "<I4s2",
+  [104] = "<I4I4s2s2", [105] = "<BI4I8",
+  [107] = "<s2",
+  [108] = "<I2", [109] = "<",
+  [112] = "<I4B", [113] = "<BI4I8I4",
+  [114] = "<I4s2I4B", [115] = "<BI4I8I4",
+  [116] = "<I4I8I4", [117] = "<s4",
+  [118] = "<I4I8s4", [119] = "<I4",
+  [120] = "<I4", [121] = "<",
+  [122] = "<I4", [123] = "<",
+  [124] = "<I4", [125] = "<s2",
+  [126] = "<I4s2", [127] = "<",
+}
+
 --- Returns a message of type `kind` with `tag` and `body`, with its size first.
 local function framed(kind: integer, tag: integer, body: string): string
   return string.pack("<I4BI2", #body + 7, kind, tag) .. body
 end
 
---- Returns the message of type `kind` with `tag` and `values`. Raises if a value does not fit its field.
-function ninep.encode(kind: integer, tag: integer, values: {ninep.Value}): string
-  local format = FORMATS[kind]
+--- Returns the message of type `kind` with `tag` and `values`, of plain 9P2000 if `plain`. Raises if a value does not fit
+--- its field.
+function ninep.encode(kind: integer, tag: integer, values: {ninep.Value}, plain?: boolean): string
+  local format = (if plain == true then PLAIN_FORMATS else FORMATS end)[kind]
   if format == nil then error("ninep: no message of type " .. tostring(kind), 2) end
   return framed(kind, tag, string.pack(format, table.unpack(values)))
 end
@@ -276,15 +352,16 @@ local function qid_of(values: {ninep.Value}, at: integer): ninep.Qid
   }
 end
 
---- Returns the message in `frame`, a whole message with its size, or nil if its fields are not those of its type.
-function ninep.decode(frame: string): ninep.Message?
+--- Returns the message in `frame`, a whole message with its size, or nil if its fields are not those of its type. It is one
+--- of plain 9P2000 if `plain`.
+function ninep.decode(frame: string, plain?: boolean): ninep.Message?
   if #frame < 7 then return nil end
   local size, kind, tag, at = string.unpack("<I4BI2", frame)
   if size ~= #frame then return nil end
   local values: {ninep.Value} = {}
   local names: mut {string} = {}
   local qids: mut {ninep.Qid} = {}
-  local format = FORMATS[kind]
+  local format = (if plain == true then PLAIN_FORMATS else FORMATS end)[kind]
   if kind == ninep.Twalk then
     local head, after = fields("<I4I4I2", frame, at)
     if head == nil then return nil end
@@ -342,6 +419,35 @@ function ninep.entry(entry: ninep.Entry): string
   return string.pack("<BI4I8I8Bs2", entry.qid.type, entry.qid.version, entry.qid.path, entry.offset, entry.type, entry.name)
 end
 
+--- The fields of a stat after its size.
+local STAT <const> = "<I2I4BI4I8I4I4I4I8s2s2s2s2"
+
+--- Returns `stat` as the data of an Rstat or a Twstat, and as one entry in the data of a directory's Rread.
+function ninep.stat(stat: ninep.Stat): string
+  return string.pack("<s2", string.pack(STAT, stat.type, stat.dev, stat.qid.type, stat.qid.version, stat.qid.path, stat.mode,
+    stat.atime, stat.mtime, stat.length, stat.name, stat.uid, stat.gid, stat.muid))
+end
+
+--- Returns the stats in `data`, or nil if `data` is not whole stats.
+function ninep.stats(data: string): {ninep.Stat}?
+  local stats: mut {ninep.Stat} = {}
+  local at = 1
+  while at <= #data do
+    local sized, after = fields("<s2", data, at)
+    local body = if sized ~= nil then sized[1] else nil end
+    if not (body is string) then return nil end
+    local got, ends = fields(STAT, body, 1)
+    if got == nil or ends ~= #body + 1 then return nil end
+    local its: Decoded = { type = ninep.Rstat, tag = 0, values = got, names = {}, qids = {} }
+    stats[#stats + 1] = {
+      type = its:int(1), dev = its:int(2), qid = qid_of(got, 3), mode = its:int(6), atime = its:int(7), mtime = its:int(8),
+      length = its:int(9), name = its:str(10), uid = its:str(11), gid = its:str(12), muid = its:str(13),
+    }
+    at = after
+  end
+  return stats
+end
+
 local class Buffer is ninep.Frames
   --- The bytes that no message took yet, in parts, and how many they are.
   mut parts: mut {string}
@@ -352,7 +458,7 @@ local class Buffer is ninep.Frames
     self.held = self.held + #data
   end
 
-  function next(self, most: integer): (ninep.Message | false)?
+  function next(self, most: integer, plain?: boolean): (ninep.Message | false)?
     if self.held < 4 then return false end
     local first = self.parts[1]!
     if #first < 4 then
@@ -374,7 +480,7 @@ local class Buffer is ninep.Frames
       self.parts[1] = first:sub(size + 1)
     end
     self.held = self.held - size
-    return ninep.decode(frame)
+    return ninep.decode(frame, plain)
   end
 end
 

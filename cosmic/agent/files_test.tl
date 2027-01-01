@@ -729,6 +729,7 @@ local function tools_that(log: mut {string}): {Tools.Tool}
   end
   return {
     tool("say", function(input: Tools.Object, context: Tools.Context): Tools.Result
+      if input["slow"] == true then assert(Clock.sleep(Clock.ms(40))) end
       return { text = (Json.string_of(input["word"]) or "") .. " in " .. context.cwd, raw = "all of it", is_error = false }
     end),
     tool("wait", function(_: Tools.Object, context: Tools.Context): Tools.Result
@@ -862,7 +863,7 @@ local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: strin
         if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
       end
     end
-    local said, why = called(turn, "c", if turn.text == "wait" then "wait" else "say" end, { word = "hi" })
+    local said, why = called(turn, "c", if turn.text == "wait" then "wait" else "say" end, { word = "hi", slow = turn.text == "slow" })
     if said == nil then return nil, why end
     return turn:reply("done")
   end, function(m: Machine)
@@ -908,8 +909,8 @@ local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: strin
     assert(sys.close(fd))
     local taken, untaken = Fs.read(talk .. "/cons")
     assert(taken == nil and tostring(untaken):find("another program opened mcp", 1, true) ~= nil, tostring(untaken))
-    -- The call that was lost still ends.
-    assert(ask(talk, "go") == "done")
+    -- The call that was lost still ends, while the next answer makes a call.
+    assert(ask(talk, "slow") == "done")
     -- With no use for them, the machine lets them go.
     assert(Fs.write(talk .. "/ctl", "tools none\n"))
     local none, why: string?, Failure? = "done", nil
