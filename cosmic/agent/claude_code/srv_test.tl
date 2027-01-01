@@ -1,7 +1,7 @@
---- [`cosmic.agent.claude_service`] with a stand-in for the process.
+--- [`cosmic.agent.claude_code.srv`] with a stand-in for the process.
 
 local AgentService = require("cosmic.agent.service")
-local ClaudeService = require("cosmic.agent.claude_service")
+local ClaudeService = require("cosmic.agent.claude_code.srv")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")

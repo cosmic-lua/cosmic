@@ -42,9 +42,6 @@ local record Judge
     done?: {Sessions.Allowed}
     --- The code performing the action, or nil if none is known.
     code?: string
-    --- Brief note of what the person wrote that `messages` omits, so the judge knows a limit may be missing; nil if
-    --- nothing was omitted.
-    left_out?: string
   end
 
   --- The judge's verdict.
@@ -183,20 +180,6 @@ local function words_of(message: {string: Json.Value}): {string}
   return out
 end
 
---- Returns true if `message` contains text other than tool results and turn budget notes.
-local function has_text(message: {string: Json.Value}): boolean
-  local content = message["content"]
-  if content is string then return true end
-  for _, each in ipairs(Json.array_of(content) or {}) do
-    local block = Json.object_of(each) or {}
-    local text = block["text"]
-    if block["type"] == "text" and text is string and not Agent.is_budget_note(text) then
-      return true
-    end
-  end
-  return false
-end
-
 --- Returns how many messages the person wrote in `messages`.
 function Judge.said(messages: {Json.Value}): integer
   local count = 0
@@ -223,7 +206,7 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
   local sizes: mut {integer: integer} = {}
   local cut: mut {integer: boolean} = {}
   local codes = 0
-  -- What the agent told the person since they, or somebody in their place, last wrote.
+  -- What the agent told the person since they last wrote.
   local prose: mut {string} = {}
   local before_it: mut {integer: string} = {}
   -- Requests made before a clear do not carry over after it.
@@ -237,7 +220,6 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
       prose = {}
       if words ~= text then cut[#said] = true end
     end
-    if message["role"] == "user" and has_text(message) then prose = {} end
     if message["role"] == "assistant" then
       for _, each in ipairs(Json.array_of(message["content"]) or {}) do
         local block = Json.object_of(each) or {}
@@ -277,11 +259,6 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
     end
   end
   local out: mut {string} = {}
-  if act.left_out ~= nil then
-    local text, why = line({ left_out = act.left_out })
-    if text == nil then return nil, why end
-    out[1] = text
-  end
   local code, left_out = 0, 0
   for at, fields in ipairs(said) do
     local kept: boolean

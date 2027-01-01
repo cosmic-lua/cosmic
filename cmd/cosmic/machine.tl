@@ -1,20 +1,21 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
 local Clock = require("cosmic.clock")
-local Commands = require("cosmic.service.commands")
+local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
+local Draw = require("cosmic.draw.srv")
 local Env = require("cosmic.env")
-local type Factotum = require("cosmic.service.factotum")
+local type Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
-local Files = require("cosmic.tailscale.files")
+local Files = require("cosmic.tailscale.srv")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
-local Programs = require("cosmic.service.programs")
+local Programs = require("cosmic.proc.srv")
 local Service = require("cosmic.service")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -22,7 +23,7 @@ local Tailscale = require("cosmic.tailscale")
 local Verb = require("cmd.cosmic.help.machine")
 local Volume = require("cosmic.volume")
 local Wasm = require("internal.cosmic.wasm")
-local Unix = require("cosmic.service.unix")
+local Unix = require("cosmic.net.unix.srv")
 local Errnos = require("internal.cosmic.errnos")
 local bare = require("internal.build.bare")
 local type machine_page = require("cmd.cosmic.machine_page")
@@ -84,6 +85,9 @@ local HOME <const> = "/machine"
 --- Where the commands and the Unix sockets of this computer are, as files.
 local COMMANDS <const> = "/cmd"
 local UNIX <const> = "/net/unix"
+
+--- Where the screen of the client is, as files.
+local SCREEN <const> = "/dev/draw"
 
 --- Where the keys of the person are, as files.
 local FACTOTUM <const> = "/mnt/factotum"
@@ -192,7 +196,7 @@ local class Offered
   function opens_keys(self): (Directory.Served) | (nil, Failure)
     local path = self.keys_at
     if path == nil then return nil, Failure.new("HOME is not set, and the keys are kept there") end
-    local keys, why = require("cosmic.service.factotum").open(path)
+    local keys, why = require("cosmic.factotum.srv").open(path)
     if keys == nil then return nil, why end
     self.keys = keys
     local env, unproxied = keys:proxy()
@@ -334,7 +338,7 @@ local function run(read: verb_spec.Read): integer
     sockets = folder
   end
   -- The machine in a page serves no keys, and does not load their module.
-  local keys_at = if Wasm.here then nil else require("cosmic.service.factotum").path(Env.get) end
+  local keys_at = if Wasm.here then nil else require("cosmic.factotum.srv").path(Env.get) end
   local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.
@@ -373,8 +377,15 @@ local function run(read: verb_spec.Read): integer
   Poll.run(function()
     shares:open()
     local _ <close> = Defer.new(function() shares:close() end)
+    -- Also if there is one already: a machine in a machine has a client of its own.
+    local screen = Draw.screen()
+    local drawn, undrawn = Directory.serve(SCREEN, screen:files())
+    if drawn == nil then lacks(SCREEN, undrawn) end
+    local _ <close> = Defer.new(function()
+      if drawn ~= nil then drawn:close() end
+    end)
     local serving = Poll.spawn(function()
-      local ok, why = Machine.serve(requests, events, shares.keys)
+      local ok, why = Machine.serve(requests, events, shares.keys, screen)
       if ok == nil then troubles[#troubles + 1] = why end
     end)
     local watching = Poll.spawn(function()

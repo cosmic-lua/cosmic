@@ -454,6 +454,14 @@ function ninep.stats(data: string): {ninep.Stat}?
   return stats
 end
 
+--- Returns the head of an Rread with `size` bytes of data, which are sent after it. [`ninep.encode`] would copy them.
+function ninep.read_head(tag: integer, size: integer): string
+  return string.pack("<I4BI2I4", size + 11, ninep.Rread, tag, size)
+end
+
+--- How many bytes come before the data of an Rread and of a Twrite, the messages that can be long.
+local BEFORE <const>: {integer: integer} = { [117] = 11, [118] = 23 }
+
 local class Buffer is ninep.Frames
   --- The bytes that no message took yet, in parts, and how many they are.
   mut parts: mut {string}
@@ -462,6 +470,36 @@ local class Buffer is ninep.Frames
   function feed(self, data: string)
     self.parts[#self.parts + 1] = data
     self.held = self.held + #data
+  end
+
+  --- Takes a message of `size` bytes that is in several parts, of which the first `before` bytes are in the first part and the
+  --- rest is its data. The data is copied once, as the parts are joined. Returns nil if it has another size than the message says.
+  function long(self, size: integer, before: integer): ninep.Message?
+    local first = self.parts[1]!
+    local _, kind, tag = string.unpack("<I4BI2", first)
+    local parts: mut {string} = { first:sub(before + 1) }
+    local rest: mut {string} = {}
+    local left = size - #first
+    for i = 2, #self.parts do
+      local part = self.parts[i]!
+      if #part <= left then
+        parts[#parts + 1] = part
+      else
+        if left > 0 then parts[#parts + 1] = part:sub(1, left) end
+        rest[#rest + 1] = if left > 0 then part:sub(left + 1) else part end
+      end
+      left = math.max(left - #part, 0)
+    end
+    self.parts, self.held = rest, self.held - size
+    local data = table.concat(parts)
+    if string.unpack("<I4", first, before - 3) ~= #data then return nil end
+    local values: {ninep.Value} = { data }
+    if kind == ninep.Twrite then
+      local fid, at = string.unpack("<I4I8", first, 8)
+      values = { fid, at, data }
+    end
+    local decoded: Decoded = { type = kind, tag = tag, values = values, names = {}, qids = {} }
+    return decoded
   end
 
   function next(self, most: integer, plain?: boolean): (ninep.Message | false)?
@@ -475,6 +513,9 @@ local class Buffer is ninep.Frames
     if size < 7 or size > most then return nil end
     if self.held < size then return false end
     if #first < size then
+      local kind = first:byte(5)
+      local before = if kind ~= nil then BEFORE[kind] else nil end
+      if before ~= nil and #first >= before then return self:long(size, before) end
       first = table.concat(self.parts)
       self.parts = { first }
     end

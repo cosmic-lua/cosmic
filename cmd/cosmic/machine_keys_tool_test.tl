@@ -5,7 +5,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Factotum = require("cosmic.service.factotum")
+local Factotum = require("cosmic.factotum.srv")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")

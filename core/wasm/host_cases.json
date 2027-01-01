@@ -225,9 +225,10 @@
     "stopped 130"
   ],
   "programs": [
-    "listed 3",
+    "listed 4",
     "child true running /data idle",
     "ns {\"from\":\"127.0.0.1:PORT\",\"path\":\"/prog\"}",
+    "begins again by {\"argv\":[\"cosmic\",\"idle\"],\"dir\":\"/data\"}",
     "ended by 15",
     "then ENOENT"
   ],

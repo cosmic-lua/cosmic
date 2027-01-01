@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
 local Directory = require("cosmic.directory")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -13,7 +14,7 @@ local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local Programs = require("cosmic.service.programs")
+local Programs = require("cosmic.proc.srv")
 local Sandbox = require("cosmic.sandbox")
 local Server = require("cosmic.http.server")
 local Signal = require("cosmic.signal")
@@ -478,10 +479,15 @@ end
 --- Says what `/prog` has of this program and of a child that waits, and ends that one.
 local function lists_programs(): integer
   Poll.run(function()
+    assert(Env.set("XDG_STATE_HOME", "/tmp/state"))
     local _ <close> = assert(Directory.serve("/prog", Programs.open()))
     local argv, env, fds, cwd = Proc.relaunch_command({ "idle" })
     assert(argv ~= nil, tostring(env))
-    local idler <close> = assert(Child.start(argv, { env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
+    local named_env: mut {string: string} = { [Programs.LABEL] = "one" }
+    for name, value in pairs(env!) do
+      named_env[name] = value
+    end
+    local idler <close> = assert(Child.start(argv, { env = named_env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
     local at = "/prog/" .. tostring(idler.pid)
     print("listed " .. tostring(#assert(Fs.list("/prog"))))
     local own = assert(Json.decode_object(assert(Fs.read("/prog/" .. tostring(sys.getpid()) .. "/status"))))
@@ -489,6 +495,8 @@ local function lists_programs(): integer
     local words = assert(Json.array_of(its["words"]))
     print("child " .. tostring(its["parent"] == own["pid"]) .. " " .. tostring(its["state"]) .. " " .. tostring(its["dir"]) .. " " .. tostring(words[#words]))
     print("ns " .. assert(Fs.read(at .. "/ns")):gsub("%d%d%d%d+", "PORT"):gsub("\n", ""))
+    assert(Fs.write(at .. "/resume", '{"dir":"/data","argv":["cosmic","idle"]}'))
+    print("begins again by " .. assert(Fs.read("/prog/resume/one")):gsub("\n", ""))
     assert(Fs.write(at .. "/ctl", "signal 15"))
     print("ended by " .. tostring(assert(idler:wait()).signal))
     local _, gone = Fs.read(at .. "/status")

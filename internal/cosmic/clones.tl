@@ -1,5 +1,5 @@
 --- Internal: a folder of things that programs make by opening its file `clone`, as the folders of Plan 9's /net are
---- ([`cosmic.service.commands`], [`cosmic.service.unix`]). Each thing has an id, and a folder with that name. It is gone once no
+--- ([`cosmic.child.srv`], [`cosmic.net.unix.srv`]). Each thing has an id, and a folder with that name. It is gone once no
 --- program has a file of it open.
 
 local type Directory = require("cosmic.directory")
@@ -21,8 +21,8 @@ local record clones
 end
 
 --- Returns the folder, with `readme` as its README. `make` makes the thing with the id that it is given. A file that did not go through its `keeps` does
---- not keep the thing.
-function clones.folder(readme: string, make: function(id: string, keeps: clones.Keeps): clones.One): Service.At
+--- not keep the thing. `name` is the name of the file that makes one, `clone` if nil.
+function clones.folder(readme: string, make: function(id: string, keeps: clones.Keeps): clones.One, name?: string): Service.At
   local all: mut {string: clones.One} = {}
 
   local function new(): (clones.One) | (nil, Failure)
@@ -63,7 +63,7 @@ function clones.folder(readme: string, make: function(id: string, keeps: clones.
     return assert(assert(made.files["ctl"])("", "")).open!(how)
   end }
 
-  return Service.folder({ README = Service.readme(readme), clone = Service.file(clone) }, {
+  return Service.folder({ README = Service.readme(readme), [name or "clone"] = Service.file(clone) }, {
     names = function(): {string}
       local names: mut {string} = {}
       for id in pairs(all) do

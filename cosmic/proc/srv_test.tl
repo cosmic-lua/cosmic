@@ -1,8 +1,9 @@
---- The programs that run as files ([`cosmic.service.programs`]).
+--- The programs that run as files ([`cosmic.proc.srv`]).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
@@ -10,7 +11,7 @@ local Packed = require("internal.cosmic.packed")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local programs = require("internal.cosmic.programs")
-local Programs = require("cosmic.service.programs")
+local Programs = require("cosmic.proc.srv")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
@@ -58,6 +59,48 @@ local function test_a_child_is_there_until_it_ends(tmp: string)
     mounted:close()
     files:close()
   end)
+end
+
+--- A program writes how it begins again at `self`, and its starter finds that by the label, also after the files were served
+--- anew.
+local function test_how_a_program_begins_again(tmp: string)
+  assert(Env.set("XDG_STATE_HOME", tmp .. "/state"))
+  local prog = tmp .. "/prog"
+  local record_ <const> = '{"argv":["edit","a b"],"dir":"/home"}\n'
+  local script = "local Fs, sys = require('cosmic.fs'), require('cosmic.sys')\n" ..
+    "assert(Fs.read('" .. prog .. "/self/ctl') == tostring(sys.getpid()) .. '\\n')\n" ..
+    "print(Fs.write('" .. prog .. "/self/resume', assert(arg)[1]!))\n"
+  local function run(text: string, label?: string): string
+    local argv, env, fds = Proc.relaunch_command({ "-e", script, text })
+    assert(argv ~= nil, tostring(env))
+    local its = Env.all()
+    for name, value in pairs(env or {}) do
+      its[name] = value
+    end
+    if label ~= nil then its["COSMIC_RESUME"] = label end
+    local ran = assert(Child.run(argv, { env = its, fds = fds, timeout_ns = Clock.seconds(60), stdout = "capture", stderr = "capture" }))
+    assert(ran.code == 0, ran.stderr)
+    return ran.stdout!
+  end
+  for round = 1, 2 do
+    Poll.run(function()
+      local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
+      local _mounted <close> = assert(Directory.mount(prog, files.server!.listener.address))
+      if round == 1 then
+        assert(run('{"dir": "/home", "argv": ["edit", "a b"], "more": 1}', "7"):find("^true"))
+        assert(run(record_):find("gave it no COSMIC_RESUME", 1, true))
+        assert(run('{"dir": "home", "argv": ["edit"]}', "8"):find("use: ", 1, true))
+        assert(run('{"dir": "/", "argv": [1]}', "8"):find("must be a string", 1, true))
+      end
+      assert(table.concat(assert(Fs.list(prog .. "/resume"))) == "7")
+      assert(assert(Fs.read(prog .. "/resume/7")) == record_)
+      if round == 2 then
+        assert(Fs.write(prog .. "/resume/7", ""))
+        local gone, why = Fs.read(prog .. "/resume/7")
+        assert(gone == nil and why.errno == sys.ENOENT, tostring(why))
+      end
+    end)
+  end
 end
 
 --- Each system's own form.

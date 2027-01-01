@@ -202,7 +202,7 @@ continuation lines go to the shell. `set -o nowords` or
 
 ## commands served as files
 
-`os` runs a command through the files of [`cosmic.service.commands`],
+`os` runs a command through the files of [`cosmic.child.srv`],
 as in Inferno. A program must serve them at `/cmd`, or at the directory
 that `-m` names. They can be those of another computer
 ([`Directory.mount`]).
@@ -261,8 +261,8 @@ page's environment lacks a feature, the command reports it: files have
 no links or owners, there is no `umask`, and `ps` and `free` have
 nothing to read.
 
+[`cosmic.child.srv`]: ../../cosmic/child/srv.tl
 [`cosmic.directory`]: ../../cosmic/directory.tl
-[`cosmic.service.commands`]: ../../cosmic/service/commands.tl
 [`Directory.bind`]: ../../cosmic/directory.tl
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Terminal.secret`]: ../../cosmic/terminal.tl

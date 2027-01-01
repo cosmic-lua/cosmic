@@ -40,6 +40,16 @@ local function fuzz_any_bytes_decode_to_a_message_that_encodes_the_same(): Fuzz.
         if encoded ~= nil and encoded ~= input then
           return false, "a message encodes to other bytes"
         end
+        -- The same message comes out of two pieces.
+        if encoded ~= nil then
+          local frames = ninep.frames()
+          frames:feed(input:sub(1, #input // 2))
+          frames:feed(input:sub(#input // 2 + 1))
+          local pieces = frames:next(#input, plain)
+          if pieces == nil or pieces == false or again(pieces, plain) ~= input then
+            return false, "a message in two pieces is another one"
+          end
+        end
       end
       return true, ""
     end,
