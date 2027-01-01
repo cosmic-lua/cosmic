@@ -383,11 +383,11 @@ local function test_all_files_at_one_socket(tmp: string)
   end)
 end
 
---- The first program is given by words. Its machine has only what is drawn on its output, and ends with its status.
-local function test_the_first_program_comes_by_words(tmp: string)
+--- With a screen, the machine has only what is drawn on its output, and ends with the status of its first program.
+local function test_a_first_program_draws_on_the_screen(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local function start(script: string): (Child.Handle, Stream.Lines)
-    local started = Test.cosmic({ "machine", "disk.db", "sh", "-c", script },
+    local started = Test.cosmic({ "machine", "--screen", "disk.db", "sh", "-c", script },
       { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
     local child = assert(Child.start(started.argv, started.options))
     return child, Stream.lines(assert(child.stdout_stream))
@@ -412,7 +412,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
   local own = assert(first:wait())
   assert(own.code == 7 and own.stderr == "", own.stderr)
   -- It stores its state after a client that is gone as a whole, and that said so once nothing drew.
-  local left = Test.cosmic({ "machine", "disk.db", "sh", "-c", draws .. "sleep 0.3; echo kept > kept; exit 3" },
+  local left = Test.cosmic({ "machine", "--screen", "disk.db", "sh", "-c", draws .. "sleep 0.3; echo kept > kept; exit 3" },
     { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local alone <close> = assert(Child.start(left.argv, left.options))
   assert(Stream.lines(assert(alone.stdout_stream)):next() is string)
@@ -425,7 +425,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(assert(reads:wait()).stderr == "kept\n")
   -- A client that reads no more holds nothing once its input has ended.
   local pipe = assert(sys.pipe())
-  local flood = Test.cosmic({ "machine", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]] },
+  local flood = Test.cosmic({ "machine", "--screen", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]] },
     { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
   local unread <close> = assert(Child.start(flood.argv, flood.options))
   assert(sys.close(pipe.writer))
@@ -453,12 +453,67 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(refused.code == 5 and refused.stderr!:find("a line of the client", 1, true) ~= nil, refused.stderr)
 end
 
---- A server has no client: its standard input is empty from the start. It passes a signal to its first program, waits until that has
---- ended, and has its status.
-local function test_a_server_runs_until_a_signal(tmp: string)
+--- The first program has the standard streams of the machine. What it reads comes after the key of the disk.
+local function test_the_first_program_has_the_standard_streams(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local started = Test.cosmic({ "machine", "--encrypted", "disk.db", "sh", "-c", "read one; cat; echo \"$PWD $one\" >&2; ls /dev/draw 2>/dev/null; exit 3" },
+    { cwd = tmp, input = ("k"):rep(32) .. "first\nsecond\n", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 3 and result.stdout == "second\n" and result.stderr == "/machine first\n", result.stderr)
+end
+
+--- On a terminal, the first program reads what a person types, and gets each Ctrl-C once. It can go on after one. A SIGTERM for the machine goes to it,
+--- and so does the end of the terminal, which the system tells the machine alone.
+local function test_the_first_program_has_the_terminal(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local probe, _ = sys.openpty()
+  if probe == nil then Test.skip("this worker has no pty devices to open") end
+  assert(sys.close(probe!.slave))
+  assert(sys.close(probe!.master))
+  local script = "trap 'echo cut' INT; trap 'echo over; exit 5' TERM; [ -t 0 ] && echo tty; read name; echo \"hello $name\"; while :; do sleep 0.1; done"
+  local shown = ""
+  local function start(words: {string}): Child.PtyStart
+    shown = ""
+    local started = Test.cosmic({ "machine", "disk.db", table.unpack(words) }, { cwd = tmp, timeout_ns = Clock.seconds(60) })
+    return assert(Child.start_on_pty(started.argv, started.options, { streams = { 0, 1, 2 }, rows = 24, columns = 80 }))
+  end
+  local function sees(on: Child.PtyStart, text: string)
+    while shown:find(text, 1, true) == nil do
+      assert(Poll.readable(on.master, Clock.seconds(20)), ("%q is not in %q"):format(text, shown))
+      local part, _ = sys.read(on.master, 4096)
+      assert(part ~= nil and part ~= "", ("%q is not in %q"):format(text, shown))
+      shown = shown .. part
+    end
+  end
+  do
+    local on = start({ "sh", "-c", script })
+    local child <close> = on.child
+    sees(on, "tty\r\n")
+    assert(sys.write(on.master, "will\n"))
+    sees(on, "hello will\r\n")
+    assert(sys.write(on.master, "\3"))
+    sees(on, "cut\r\n")
+    assert(Clock.sleep(Clock.ms(500)))
+    assert(sys.kill(child.pid, sys.SIGTERM))
+    sees(on, "over\r\n")
+    local _, times = shown:gsub("cut\r\n", "")
+    assert(times == 1, shown)
+    assert(assert(child:wait()).code == 5, shown)
+    assert(sys.close(on.master))
+  end
+  -- It reads nothing of the terminal, so only the signal can end it.
+  local on = start({ "sh", "-c", "trap 'echo gone > gone; exit 6' HUP; echo up; while :; do sleep 0.1; done" })
+  local child <close> = on.child
+  sees(on, "up\r\n")
+  assert(sys.close(on.master))
+  assert(assert(child:wait()).code == 6)
+end
+
+--- A service has no standard input. The machine passes a signal to its first program, waits until that has ended, and has its status.
+local function test_a_service_runs_until_a_signal(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local function start(script: string): (Child.Handle, Stream.Lines)
-    local started = Test.cosmic({ "machine", "--no-client", "disk.db", "sh", "-c", script },
+    local started = Test.cosmic({ "machine", "disk.db", "sh", "-c", script },
       { cwd = tmp, stdin = "null", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
     local child = assert(Child.start(started.argv, started.options))
     return child, Stream.lines(assert(child.stdout_stream))
@@ -513,14 +568,14 @@ local function test_the_first_program_may_be_built(tmp: string)
   local build = Test.cosmic({ "build", "--host", "cmd/made", "-o", "out" }, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(60) })
   local built = assert(Child.run(build.argv, build.options))
   assert(built.code == 0, built.stderr)
-  local outside = ran({ "--no-client", "disk.db", tmp .. "/out/made", "word" })
+  local outside = ran({ "disk.db", tmp .. "/out/made", "word" })
   assert(outside.code == 4 and outside.stdout == "/machine word\n", outside.stderr)
-  local copied = ran({ "--no-client", "disk.db", "sh", "-c", "mkdir bin && cp " .. tmp .. "/out/made bin/made" })
+  local copied = ran({ "disk.db", "sh", "-c", "mkdir bin && cp " .. tmp .. "/out/made bin/made" })
   assert(copied.code == 0, copied.stderr)
-  local inside = ran({ "--no-client", "disk.db", "bin/made", "word" })
+  local inside = ran({ "disk.db", "bin/made", "word" })
   assert(inside.code == 4 and inside.stdout == "/machine word\n", inside.stderr)
-  -- Also for a client, which ends at once here.
-  local started = Test.cosmic({ "machine", "disk.db", tmp .. "/out/made", "word" }, { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  -- Also with a screen.
+  local started = Test.cosmic({ "machine", "--screen", "disk.db", tmp .. "/out/made", "word" }, { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local hosted <close> = assert(Child.start(started.argv, started.options))
   local result = assert(hosted:wait())
   assert(result.code == 4 and result.stderr == "/machine word\n", result.stderr)
@@ -530,13 +585,13 @@ end
 local function test_where_the_first_program_begins(tmp: string)
   unix_socket.skip_if_refused(tmp)
   for _, words in ipairs({ { "disk.db", "--", "-e", "error('ran')" }, { "--", "disk.db", "-e", "error('ran')" }, { "--site=x", "disk.db", "sh", "-c", "echo ran >&2" },
-      { "disk.db", "--site", "x", "sh" }, { "--page", "8100", "disk.db", "sh" }, { "--no-client", "disk.db", "sh", "-c", "echo ran >&2" },
-      { "--page", "8100", "--no-client" }, { "--no-client", "disk.db" } }) do
+      { "disk.db", "--site", "x", "sh" }, { "--page", "8100", "disk.db", "sh" }, { "--screen", "disk.db", "sh", "-c", "echo ran >&2" },
+      { "--page", "8100", "--screen", "disk.db" }, { "--screen", "disk.db" } }) do
     local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, stdin = "stream", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
     local child <close> = assert(Child.start(started.argv, started.options))
     local ran = assert(child:wait())
     local line = table.concat(words, " ")
-    if words[2] == "--site" or words[1] == "--page" or line == "--no-client disk.db" then
+    if words[2] == "--site" or words[1] == "--page" or line == "--screen disk.db" then
       assert(ran.code == 2, line .. ": " .. ran.stderr!)
     else
       assert(ran.code ~= 2 and ran.stderr!:find("ran", 1, true) ~= nil, line .. ": " .. ran.stderr!)

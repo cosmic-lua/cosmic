@@ -8,19 +8,23 @@
 --- other program, and no second machine, can open it meanwhile.
 ---
 --- If words follow the file, they are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
---- with its status. Then standard output has only what programs draw, and standard input what the person does there
---- ([`Machine.host`]). What the first program writes goes to standard error. Once standard input ends, a
---- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
---- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
+--- with its status. The program has your terminal, or what else the standard input, output and error of the machine are
+--- ([`Machine.console`]): `cosmic machine home.db sh` is a shell there, and `cosmic machine home.db serve.tl` can be a service of
+--- systemd. Options come before the file, and `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
 --- If the first of these words has a `/`, does not end in `.tl` and names an executable file, it is the first program itself, such as one that `cosmic build` made:
 --- `cosmic machine home.db /opt/notes serve`. A path that does not start with `/` begins in `/machine`.
 ---
---- With `--no-client`, the machine has no client, as a service of systemd has none: `cosmic machine --no-client home.db serve.tl`. It
---- reads nothing from standard input after the keys, and the first program writes to the machine's standard output and standard error. There is no `/dev/draw`.
---- The machine runs until the first program ends, and has its status. It passes SIGTERM, SIGINT and SIGHUP to the first program and its process group, and then
---- waits for the first program, however long that takes. Then the commands of `/cmd` and what is left in that process group end. A program
---- in a process group of its own goes on, unless the program that started it ends it.
+--- The machine runs until the first program ends. It passes SIGTERM, SIGINT and SIGHUP to that program and its process group, and then
+--- waits for it, however long that takes. Then the commands of `/cmd` and what is left in that process group end. A program
+--- in a process group of its own goes on, unless the program that started it ends it. If you start the machine from
+--- a terminal, that terminal sends Ctrl-C to the program itself. The machine then passes on SIGTERM and SIGHUP, but no SIGINT, and only to the program, and
+--- what the program left in the background goes on.
+---
+--- With `--screen`, the client is a screen for what programs draw in `/dev/draw`: `cosmic machine --screen home.db windows.tl`. Then standard output
+--- has only what they draw, and standard input what the person does there ([`Machine.host`]). The first program reads nothing, and what it writes goes to
+--- standard error. Once standard input ends, a program that draws has 5 seconds to store its state and end, and another one is killed
+--- (status 137). A signal ends the programs, and then the machine.
 ---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
@@ -39,7 +43,7 @@
 --- refused.
 ---
 --- With `--keys <file>` and a disk, `/mnt/factotum` has the keys in the database `file`, and not your own keys of this computer:
---- `cosmic machine --keys keys.db home.db windows.tl`. An app uses this. Other programs of this computer do not get these keys.
+--- `cosmic machine --screen --keys keys.db home.db windows.tl`. An app uses this. Other programs of this computer do not get these keys.
 ---
 --- The database is always encrypted then, because the programs may be able to read the file. Its key is 32 random bytes that the client
 --- writes to standard input, after the key of the disk if the disk is encrypted. The machine does not start if the key does not open
@@ -52,7 +56,7 @@
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
---- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]). It is always that of this machine.
+--- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]), with `--screen` or without a first program.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
 --- - `/n/dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]). A program makes a snapshot:
 ---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
@@ -91,7 +95,7 @@ local function own_words(argv: {string}, from: integer): integer?
   local slot = from
   while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" and argv[slot] ~= "--" do
     local word = argv[slot]!
-    slot = slot + (if word == "--encrypted" or word == "--no-client" or word:find("=", 1, true) ~= nil then 1 else 2 end)
+    slot = slot + (if word == "--encrypted" or word == "--screen" or word:find("=", 1, true) ~= nil then 1 else 2 end)
   end
   if argv[slot] == "--" then return if argv[slot + 2] ~= nil then slot + 2 else nil end end
   local first = argv[slot + 1]
@@ -101,13 +105,14 @@ end
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--no-client] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file> [<word>...]]",
+  usage = "[--encrypted] [--screen] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file> [<word>...]]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
-    { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
-    { line = "--no-client home.db serve.tl", about = "run serve.tl there as a service, until it ends or a signal arrives" },
-    { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
+    { line = "home.db sh", about = "a shell in the machine, in your terminal" },
+    { line = "home.db serve.tl", about = "run serve.tl there, until it ends or a signal arrives" },
+    { line = "--screen home.db windows.tl", about = "run windows.tl there, for a client that shows what it draws" },
+    { line = "--screen --keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
     { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine at /n/laptop" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
@@ -115,7 +120,7 @@ local command: Flags.Command = {
   rest = own_words,
   spec = {
     ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
-    ["--no-client"] = { about = "there is no client: run the first program until it ends, and pass it the signals" },
+    ["--screen"] = { about = "the client shows what programs draw: standard output and input are its screen, and not those of the first program" },
     ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
