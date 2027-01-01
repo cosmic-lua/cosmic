@@ -28,6 +28,34 @@ local function sh(dir: string, line: string): string
   return table.concat(out) .. tostring(status)
 end
 
+--- `ls` and `grep -r` ask for the files of a directory at the same time, as each can be a wait.
+local function test_the_files_of_a_directory_are_asked_for_together(tmp: string)
+  Poll.run(function()
+    local now, most = 0, 0
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "a", "b", "c", "d" } end }
+      end
+      return {
+        read = function(): string return "in " .. path .. "\n" end,
+        modified = function(): integer
+          now = now + 1
+          most = math.max(most, now)
+          local _, _ = Clock.sleep(Clock.ms(2))
+          now = now - 1
+          return 0
+        end,
+      }
+    end))
+    -- In this program its functions answer, each in the task that asks.
+    assert(sh(tmp, "ls w") == "a\nb\nc\nd\n0")
+    assert(most == 4, tostring(most))
+    most = 0
+    assert(sh(tmp, "grep -r in w") == "w/a:in a\nw/b:in b\nw/c:in c\nw/d:in d\n0")
+    assert(most == 4, tostring(most))
+  end)
+end
+
 local function test_a_shell_uses_the_files(tmp: string)
   Poll.run(function()
     local body = "first\n"
