@@ -1,5 +1,6 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
+local Child = require("cosmic.child")
 local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
@@ -358,6 +359,13 @@ local function run(read: verb_spec.Read): integer
   if #program > 0 and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
   end
+  local server = read.line.set["--server"] == true
+  if server and read.line.integers["--page"] ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page already runs until a signal arrives: give it no --server")
+  end
+  if server and #program == 0 then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--server needs the first program, after the file of the disk: cosmic machine --server home.db serve.tl")
+  end
   if encrypted and file == nil and keys_file == nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
   end
@@ -441,11 +449,25 @@ local function run(read: verb_spec.Read): integer
   local guard <close> = assert(Signal.guard())
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
+  -- Whether the first program of a server ended by itself, and not of a signal that was passed to it.
+  local own_end = false
   Poll.run(function()
     local _ <close> = Defer.new(function() shares:close() end)
     local opened, unopened = shares:open()
     if opened == nil then
       troubles[1] = unopened
+      return
+    end
+    if server then
+      -- A signal that came before the program ends the machine alone.
+      if guard:count() > 0 then return end
+      local result, why = Machine.unattended(program, guard)
+      if result == nil then
+        troubles[1] = why
+        return
+      end
+      status = Child.shell_status(result)
+      own_end = result.signal == nil or result.signal ~= guard:cancelled()
       return
     end
     -- Also if there is one already: a machine in a machine has a client of its own.
@@ -482,6 +504,10 @@ local function run(read: verb_spec.Read): integer
       Poll.closing(1)
     end
   end)
+  if own_end then
+    -- The program has done what the signal asked, and its status says how.
+    local _, _ = guard:release()
+  end
   local why = troubles[1]
   if why == nil then return status end
   if guard:count() > 0 then return bare.undone end
@@ -492,8 +518,8 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
-  passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, with `--server` by the signal that it passed on if its first program did, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  passthrough = "it serves until its client's stream ends, or its first program does, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },
 }

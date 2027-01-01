@@ -41,6 +41,7 @@
 --- processes left in the background by a shell on this computer.
 ---
 --- A client that only shows what programs draw needs none of this but `draw`, `act` and `eof`: [`Machine.host`] starts its first program.
+--- A machine that is a service has no client: [`Machine.unattended`].
 ---
 --- To run commands of this computer from another one, or by files, see [`cosmic.child.srv`].
 
@@ -58,6 +59,7 @@ local type MachineKeys = require("internal.cosmic.machine_keys")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
+local type Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
@@ -477,8 +479,59 @@ local function hears(input: Stream.Reader, screen: Draw.Screen): (true) | (nil, 
   return true
 end
 
+--- Returns how to start the first program of `words`, for [`Child.start`]: its command line, environment and descriptors. A first
+--- word with a `/` that names an executable file, such as a program of `cosmic build`, is the program itself. All other words are
+--- those after `cosmic`.
+local function first_program(words: {string}): ({string}, {string: string}?, {integer: integer | string}?) | (nil, Failure)
+  local first = words[1]
+  if first ~= nil and first:find("/", 1, true) ~= nil and first:sub(-3) ~= ".tl" then
+    local there, _ = sys.stat(first)
+    if there ~= nil and there.kind == "file" and (there.mode & 0x49) ~= 0 then
+      return words, nil, nil
+    end
+  end
+  local argv, env, fds = Proc.relaunch_command(words, Env.all(), nil, false)
+  if argv == nil then return nil, env end
+  return argv, env, fds
+end
+
+--- Hosts the service `words`, which has no client, and returns how it ended. The words are those of [`Machine.host`]. The program
+--- has this process's standard streams, but reads nothing from its input.
+---
+--- Each signal that `guard` catches goes to the program and its process group, and this waits until the program has ended, however long that
+--- takes. The guard stays open. Programs that the first one leaves in its process group get SIGTERM then, and 5 seconds to end. Returns nil
+--- and a [`Failure`] if the program cannot start, or if the task of [`Poll.run`] is cancelled. On Linux this process can no longer be
+--- dumped or traced by its user from then on ([`sys.dumpable`]).
+function Machine.unattended(words: {string}, guard: Signal.Guard): (Child.Result) | (nil, Failure)
+  local _, _ = sys.dumpable(0)
+  local argv, env, fds = first_program(words)
+  if argv == nil then return nil, env end
+  local started, unstarted = Child.start(argv, {
+    env = env, fds = fds, timeout_ns = Child.FOREVER, grace_ns = GRACE_NS, ends_with_parent = true, stdin = "null",
+  })
+  if started == nil then return nil, unstarted end
+  local child <close> = started
+  local passing = Poll.spawn(function()
+    while true do
+      local signal = guard:wait()
+      if signal == nil then return end
+      -- It may have ended just now.
+      local _, _ = child:stop(signal)
+    end
+  end)
+  -- Not `child:wait`, which a caught signal ends together with the child.
+  local over, unwaited = Child.wait_any({ child })
+  Poll.shielded(function()
+    passing:cancel()
+    ended(passing)
+  end)
+  if over == nil then return nil, unwaited end
+  return over:wait()
+end
+
 --- Hosts `cosmic` with `words` for a client that shows a person what is drawn at `screen`, and returns its exit
---- status, as a shell has it. The program reads nothing from its standard input, and what it writes goes to the standard
+--- status, as a shell has it. If the first word has a `/` and names an executable file, such as a program of `cosmic build`, it is that
+--- program and not `cosmic`. The program reads nothing from its standard input, and what it writes goes to the standard
 --- error of this process. It starts others by itself, or through `/cmd` ([`cosmic.child.srv`]).
 ---
 --- `output` gets a line for each message that a program draws, and one when such a program is gone. Each line of `input` is what the
@@ -497,7 +550,7 @@ function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {strin
   -- A client that is gone must not end this process before its program has stored its state.
   local ignored, unignored = process.ignore_sigpipe()
   if not ignored then return nil, Failure.new(unignored) end
-  local argv, env, fds = Proc.relaunch_command(words, Env.all(), nil, false)
+  local argv, env, fds = first_program(words)
   if argv == nil then return nil, env end
   local turn = Poll.lock("machine: outside a task")
   local drew = false
