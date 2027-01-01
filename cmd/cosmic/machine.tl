@@ -268,18 +268,58 @@ local class Offered
   end
 end
 
+--- Serves the keys in the database file `path` to a page, until standard input ends. `key` decrypts the file.
+local function serve_keys(path: string, key: string?, requests: Requests): (true) | (nil, Failure)
+  local events: Events = { output = Stream.to_fd(1), over = false }
+  local troubles: mut {Failure} = {}
+  Poll.run(function()
+    local keys, unopened = require("cosmic.factotum.srv").open(path, { key = key })
+    if keys == nil then
+      troubles[1] = unopened
+      return
+    end
+    local Page = require("cosmic.factotum.page")
+    -- Each user of a computer reaches its loopback. That of a page is for this program alone.
+    local served, why = Page.serve(requests, events, keys, if Wasm.here then Net.tcp("127.0.0.1", Page.PORT) else nil end)
+    if served == nil then troubles[#troubles + 1] = why end
+    local closed, unclosed = keys:close()
+    if closed == nil then troubles[#troubles + 1] = unclosed end
+  end)
+  local trouble = troubles[1]
+  if trouble ~= nil then return nil, trouble end
+  return true
+end
+
 local function run(read: verb_spec.Read): integer
   local file, given = read.line.words[1], read.line.words[2]
   if given ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes one file, given also " .. bare.shown(given))
   end
   local encrypted = read.line.set["--encrypted"] == true
-  if encrypted and file == nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk")
+  local keys_file = read.line.values["--keys"]
+  if keys_file ~= nil and (file ~= nil or read.line.values["--listen"] ~= nil or read.line.integers["--page"] ~= nil) then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys serves no machine: give it no disk, --listen or --page")
+  end
+  if encrypted and file == nil and keys_file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
   end
   local function undone(why: Failure): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
+  end
+  local requests: Requests = { input = Stream.from_fd(0), skip = nil }
+  --- Reads the key from standard input. It is not in a variable or an argument, which the programs of the machine can read.
+  local function given_key(of: string): (string | false) | (nil, Failure)
+    if not encrypted then return false end
+    local bytes, unread = Stream.read_exact(requests, KEY)
+    if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
+    return bytes
+  end
+  if keys_file ~= nil then
+    local key, unread = given_key("the keys")
+    if key == nil then return undone(unread) end
+    local served, unserved = serve_keys(keys_file, if key == false then nil else key end, requests)
+    return if served ~= nil then bare.ok else undone(unserved) end
   end
   local port = read.line.integers["--page"]
   local wanted_services = read.line.all["--service"] or {}
@@ -291,7 +331,6 @@ local function run(read: verb_spec.Read): integer
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
-  local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   local sockets: string? = nil
   if Fs.stat("/n") == nil then
     -- Before the home changes to that of the disk.
@@ -305,16 +344,9 @@ local function run(read: verb_spec.Read): integer
   local keys_at = if Wasm.here then nil else require("cosmic.factotum.srv").path(Env.get) end
   local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys = nil }
   if file ~= nil then
-    -- Not by a variable or an argument, which the programs of the machine can read.
-    local key: string? = nil
-    if encrypted then
-      local given_key, unread = Stream.read_exact(requests, KEY)
-      if given_key == nil then
-        return undone(Failure.new("no key of the disk: " .. unread.message))
-      end
-      key = given_key
-    end
-    local home, homeless = live_in(file, key)
+    local key, unread = given_key("the disk")
+    if key == nil then return undone(unread) end
+    local home, homeless = live_in(file, if key == false then nil else key end)
     if home == nil then return undone(homeless) end
   end
   if port ~= nil and page ~= nil then
