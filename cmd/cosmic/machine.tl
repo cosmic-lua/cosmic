@@ -246,12 +246,13 @@ local class Offered
   function offers_own(self, sockets: string): (true) | (nil, Failure)
     local bound, why = Directory.bind(sockets, MACHINE)
     if bound == nil then return nil, why end
+    -- A machine that was killed can leave one, and this one can have no screen.
+    local _, _ = Fs.remove(sockets .. "/draw")
     local services: mut {string: Service.At} = { cmd = Commands.open(), prog = Programs.open() }
     -- The machine in a page has no keys here, and does not load their module. The host has the tailnet of the page, and its files are all of the page.
     if not Wasm.here then
       local hosted, unhosted = Directory.bind(HOST, MACHINE .. "/host")
       if hosted == nil then return nil, unhosted end
-      assert(Directory.unmount(HOST))
       local offers = Offers.new(Offers.daemon(Tailscale.connect), sockets)
       self.offers = offers
       services["unix"] = Unix.open()
@@ -354,6 +355,7 @@ local class Offered
   function start(self): (true) | (nil, Failure)
     local opened, why = self:open()
     if opened == nil then return nil, why end
+    if Fs.stat(HOST) ~= nil then assert(Directory.unmount(HOST)) end
     local path = self.all_at
     if path == nil then return true end
     local sockets = self.sockets
@@ -480,8 +482,8 @@ local function run(read: verb_spec.Read): integer
   local keys = if page ~= nil then page.keys(Env.get) else nil end
   local sockets: string? = nil
   local directory: string? = nil
-  -- A machine with no disk in another one has the services of that one.
-  local temporary = name == nil and (file ~= nil or Fs.stat(MACHINE) == nil)
+  -- A machine with no disk in another one has the services of that one. With `--serve` it has its own, as it can serve only these.
+  local temporary = name == nil and (file ~= nil or serve ~= nil or Fs.stat(MACHINE) == nil)
   if name ~= nil then
     local own, nowhere = directory_of(name)
     if own == nil then return undone(nowhere) end

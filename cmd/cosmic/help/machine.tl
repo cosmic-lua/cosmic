@@ -34,16 +34,17 @@
 --- - `prog`: each program that runs ([`cosmic.proc.srv`]): `mount /dev/machine/prog /prog; cat /prog/1/status`.
 --- - `cmd`: starts commands ([`cosmic.child.srv`]). Its usual place is `/cmd`.
 --- - `draw`: draws on the screen of the client ([`cosmic.draw.srv`]). Its usual place is `/dev/draw`.
---- - `unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page. Its usual place is `/net/unix`.
---- - `tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]), but not in a page:
+--- - `unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page or an app. Its usual place is `/net/unix`.
+--- - `tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]), but not in a page or an app:
 ---   `mount /dev/machine/tailnet /net/tailnet; cat /net/tailnet/status` tells its state, and `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service
----   in `/dev/machine` to its other machines.
+---   in `/dev/machine` to its other machines. With `cmd` as NAME, they can run programs as you.
 ---
---- The folder `/dev/machine/host` has all files of this computer, but not in a page. `/home/ann/plan.md` is also
+--- The folder `/dev/machine/host` has all files of this computer, but not in a page or an app. `/home/ann/plan.md` is also
 --- `/dev/machine/host/home/ann/plan.md`, and what has no such name is not a file of this computer, such as the disk.
 ---
 --- A program has a service of this computer by its path: `mount ~ann/.local/state/cosmic/srv/notes.sock /n/notes`. In a machine with a
---- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one, but for `draw`.
+--- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one, but for `draw`. With `--serve` it
+--- has its own.
 ---
 --- `cosmic machine --name lab services.tl` starts the machine `lab`. It owns the directory `~/.local/state/cosmic/machines/lab`, which is made
 --- if it does not exist, and all words are the first program:

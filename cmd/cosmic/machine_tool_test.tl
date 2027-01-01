@@ -419,6 +419,15 @@ local function test_all_files_at_one_socket(tmp: string)
       for _, name in ipairs({ "cmd/clone", "prog/self/status", "unix/clone", "draw/clone", "dump/new", "host/etc" }) do
         assert(Fs.stat(far .. "/dev/machine/" .. name) ~= nil, name)
       end
+      -- One in this machine, with no disk, has services of its own then.
+      client:ask({ id = "in", start = { words = { "machine", "--serve", tmp .. "/in.sock" } } })
+      while not assert(Fs.status(tmp .. "/in.sock")).exists do
+        assert(Clock.sleep(Clock.ms(20)))
+      end
+      local _ <close> = assert(Directory.mount(tmp .. "/in", Net.unix(tmp .. "/in.sock"), { disk = true }))
+      for _, name in ipairs({ "cmd/clone", "prog/self/status", "host/etc" }) do
+        assert(Fs.stat(tmp .. "/in/dev/machine/" .. name) ~= nil, name)
+      end
     end
   end)
 end
