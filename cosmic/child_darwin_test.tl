@@ -1,5 +1,5 @@
 --- `ends_with_parent` on macOS, where a watcher process carries it out (core/sandbox_rules.c): it ends the child's whole
---- process group. Linux ends only the child. This module requires macOS, so its test is n/a on Linux. What both do
+--- process group. Linux ends only the child, unless it is isolated. This module requires macOS, so its test is n/a on Linux. What both do
 --- is in cosmic/child_tool_test.tl.
 
 local Child = require("cosmic.child")
