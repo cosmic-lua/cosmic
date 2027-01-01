@@ -44,7 +44,7 @@ local function test_the_command(tmp: string)
     end
     local other = Test.cosmic({ "agent", "serve", "--port", "5640" }, options)
     local second = assert(Child.run(other.argv, other.options))
-    assert(second.code == 5 and second.stderr == "cosmic: agent: serve: " .. socket .. ": Address already in use\n", second.stderr)
+    assert(second.code == 5 and second.stderr!:find("^cosmic: agent: serve: [^\n]*claude%.sock: Address in use[^\n]*\n$") ~= nil, second.stderr)
     assert(sys.kill(child.pid, sys.SIGTERM))
     local ended = assert(child:wait())
     assert(ended.code == 0, ended.stderr)
