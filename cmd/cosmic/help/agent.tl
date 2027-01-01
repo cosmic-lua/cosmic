@@ -31,8 +31,8 @@
 --- - `rpc` runs one session for another program. It reads commands as JSON lines on standard input and writes events
 ---   on standard output. A failed turn does not end the session.
 --- - `serve` gives the Claude Code of this computer, with its own sign-in, to other programs as files, until a signal
----   comes ([`cosmic.agent.claude_code.srv`]). The programs of a `cosmic machine` here have it at `/n/claude`.
----   `serve agent` gives them conversations with `cosmic agent` instead, at `/n/agent` ([`cosmic.agent.srv`]), with your
+---   comes ([`cosmic.agent.claude_code.srv`]). `mount ~/.local/state/cosmic/srv/claude.sock /n/claude` has the files.
+---   `serve agent` gives them conversations with `cosmic agent` instead, as the service `agent` ([`cosmic.agent.srv`]), with your
 ---   keys. They are sessions of sessions.db, so `show` and `chat --session` have them too. Those that `ask`, `chat`
 ---   and `rpc` start are not there. A model such as `opus` answers, or `claude/opus` while `serve` runs too. The sandbox options hold
 ---   the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of

@@ -87,9 +87,6 @@ local CASES <const>: {Case} = {
     line = [[<>/n/mack/cmd/clone { id=`{read}; echo 'exec ["sh","-c","echo $$ > $dir/pid; exec sleep 1000"]' >[1=0]; cat /n/mack/cmd/$id/wait }]] },
 
   { name = "/prog", line = "cat /n/mack/prog/$own/status", has = { '"pid":$own,', '"state":"running"' } },
-  { name = "/mnt/factotum: a key is added, and its secret is not shown",
-    line = [[echo 'key {"proto":"header","host":"api.a.test","!key":"sk-secret"}' > /n/mack/mnt/factotum/ctl; cat /n/mack/mnt/factotum/ctl]],
-    says = 'key {"proto":"header","host":"api.a.test","!key":null}\n' },
 
   { name = "a disk", line = "mkdir /n/mack/machine/d; echo from cosmic > /n/mack/machine/d/a; cat /n/mack/machine/d/a; ls /n/mack/machine/d", says = "from cosmic\n/n/mack/machine/d/a\n" },
   { name = "a write at the end, and a shorter text", line = "echo more >> /n/mack/machine/d/a; cat /n/mack/machine/d/a; echo short > /n/mack/machine/d/a; cat /n/mack/machine/d/a",

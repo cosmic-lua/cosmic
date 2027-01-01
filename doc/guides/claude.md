@@ -42,8 +42,8 @@ Who can connect to the socket can have Claude Code run programs on
 
 ## use it
 
-`cosmic machine` has each socket of that folder at `/n`. In `cosmic sh`,
-run `mount ~/.local/state/cosmic/srv/devbox.sock /n/devbox` first.
+In `cosmic sh`, run
+`mount ~/.local/state/cosmic/srv/devbox.sock /n/devbox` first.
 
 ```text
 cd /n/devbox

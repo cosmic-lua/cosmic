@@ -8,7 +8,7 @@
 --- programs do not inherit them. With `--sandbox off`, tools run with the user's permissions and can read the file.
 --- Environment variables take precedence over the kept keys.
 ---
---- A program of `cosmic machine` has the keys as files ([`Keys.FILES`]), and gets no secret: it sends `key:HOST`, and the
+--- A program of `cosmic machine` has the keys as the service `keys`, which the functions here mount at [`Keys.FILES`], and gets no secret: it sends `key:HOST`, and the
 --- machine puts the key in.
 ---
 ---     local path = assert(Factotum.path(Env.get))
@@ -16,11 +16,14 @@
 ---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
 local Auth = require("cosmic.agent.auth")
+local Directory = require("cosmic.directory")
 local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Service = require("cosmic.service")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
@@ -34,7 +37,7 @@ local record Keys
   PROVIDERS: {string}
   --- Name of the GitHub sign-in ([`Factotum.GITHUB`]); not a model provider.
   GITHUB: string
-  --- Where a program of `cosmic machine` has the keys as files.
+  --- Where the functions here mount the service `keys` of a `cosmic machine`: `/mnt/factotum`. They use what is there already.
   FILES: string
 end
 
@@ -48,7 +51,12 @@ Keys.FILES = "/mnt/factotum"
 
 --- Returns whether this program has the keys as files.
 local function has_files(): boolean
-  return Fs.stat(Keys.FILES .. "/ctl") ~= nil
+  if Fs.stat(Keys.FILES .. "/ctl") ~= nil then return true end
+  -- A machine mounts no service for its programs.
+  local socket = Service.MACHINE .. "/keys"
+  if Fs.stat(socket) == nil then return false end
+  local mounted, _ = Directory.mount(Keys.FILES, Net.unix(socket))
+  return mounted ~= nil
 end
 
 --- Returns whether the requests to `provider` go to the host that its key is for, over https.
@@ -59,9 +67,10 @@ local function goes_home(provider: string, env: function(string): string?): bool
   return url ~= nil and url.scheme == "https" and (url.port or 443) == 443 and url.host:lower() == Keys.HOSTS[provider]
 end
 
---- Returns where [`Keys.add`] keeps a key: [`Keys.FILES`], or the database `path`.
+--- Returns where [`Keys.add`] keeps a key: the service `keys` of the machine, [`Keys.FILES`], or the database `path`.
 function Keys.place(path: string): string
-  return if has_files() then Keys.FILES else path end
+  if not has_files() then return path end
+  return if Fs.stat(Service.MACHINE .. "/keys") ~= nil then Service.MACHINE .. "/keys" else Keys.FILES end
 end
 
 --- Calls `work` with the keys in the database `path`, and closes them. Returns nil and a Failure if the database cannot be
