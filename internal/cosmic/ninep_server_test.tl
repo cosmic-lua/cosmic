@@ -184,6 +184,37 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
   end)
 end
 
+--- One question says that a file is not there, and if the directory that it would be in is.
+local function test_an_absent_file_is_asked_for_once(tmp: string)
+  served(tmp, function(address: Net.Address, _: Held)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local _ <close> = assert(Directory.mount(tmp .. "/m", counted(address, count)))
+    assert(sys.stat(tmp .. "/m/body"))
+    local deep = ("/a"):rep(ninep.WALKS)
+    for _, case in ipairs({
+        { path = "/absent", errno = sys.ENOENT },
+        { path = "/absent/below", errno = sys.ENOENT },
+        { path = "/body/below", errno = sys.ENOTDIR },
+        { path = "/body" .. deep, errno = sys.ENOTDIR },
+        { path = deep .. "/a", errno = sys.ENOENT },
+    }) do
+      count.trips = 0
+      local none, _, errno = sys.stat(tmp .. "/m" .. case.path)
+      assert(none == nil and errno == case.errno, case.path .. ": " .. tostring(errno))
+      assert(count.trips == 1, case.path .. ": " .. tostring(count.trips) .. " trips")
+    end
+    count.trips = 0
+    local fd, _, errno = sys.open(tmp .. "/m/absent", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL)
+    assert(fd == nil and errno == sys.ENOENT and count.trips == 1, tostring(errno) .. " in " .. tostring(count.trips))
+    local tree = ninep_client.new(address, sys.getpid())
+    for path, in_dir in pairs({ ["/absent"] = true, ["/absent/below"] = false, [deep] = false }) do
+      local look, _, look_errno, said = tree:look(path)
+      assert(look == nil and look_errno == sys.ENOENT and said == in_dir, path .. ": " .. tostring(said))
+    end
+    count.passes!:cancel()
+  end)
+end
+
 --- A long file comes in two reads, though the first bytes of it come with the open: the rest is not asked for in pieces.
 local function test_a_long_file_is_read_in_two(tmp: string)
   served(tmp, function(address: Net.Address, held: Held)
@@ -383,6 +414,9 @@ local function test_a_plain_server_that_gives_short_reads()
     for _ = 1, 2 do
       assert(read_whole(tree, "/text") == text)
     end
+    -- It walks one name of any path, to a file.
+    local below, _, errno = tree:look("/text/below")
+    assert(below == nil and errno == sys.ENOTDIR, tostring(errno))
     serves:cancel()
     assert(listener:close())
   end)

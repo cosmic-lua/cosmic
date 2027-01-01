@@ -454,10 +454,12 @@ local class Functions is FileTree.Tree
     return there
   end
 
-  function look(self, path: string): (FileTree.Look) | (nil, string, integer)
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
     local file, why, errno = self:found(path)
-    if file == nil then return nil, why, errno end
-    return look_of(file)
+    if file == nil then return nil, why, errno, nil end
+    local look, look_why, look_errno = look_of(file)
+    if look == nil then return nil, look_why, look_errno, nil end
+    return look
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)

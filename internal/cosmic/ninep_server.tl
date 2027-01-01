@@ -245,8 +245,9 @@ local class Session
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
       if step ~= nil then look, why, errno = tree:look(step) end
       if look == nil then
-        -- A client that hears words hears why; to another, the names that are there say how far it came.
-        if #qids == 0 or self.worded then
+        -- The names that are there say how far it came. A client that hears words hears why instead, but where nothing is
+        -- there: then the names tell it if the directory is, also where there are none.
+        if if self.worded then errno ~= sys.ENOENT else #qids == 0 end then
           self:failed(message.tag, why!, errno!)
         else
           self:say(ninep.walked(message.tag, qids))

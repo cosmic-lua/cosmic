@@ -107,16 +107,23 @@ local class ServedFiles is MountedFiles.Files
     }
   end
 
-  function find(self, path: string): (Node) | (nil, string, integer)
+  function find(self, path: string): (Node) | (nil, string, integer, boolean?)
     local draft = self.drafts[path]
-    local look, why, errno: FileTree.Look?, string?, integer? = nil, nil, nil
+    local look, why, errno, in_dir: FileTree.Look?, string?, integer?, boolean? = nil, nil, nil, nil
     if draft ~= nil then
       look, why, errno = draft:look()
     else
-      look, why, errno = self.tree:look(path)
+      look, why, errno, in_dir = self.tree:look(path)
     end
-    if look == nil then return nil, why!, errno! end
+    if look == nil then return nil, why!, errno!, in_dir end
     return self:node_of(path, look)
+  end
+
+  --- What is at `path`, which was made.
+  function found(self, path: string): (Node) | (nil, string, integer)
+    local node, why, errno = self:find(path)
+    if node == nil then return nil, why, errno end
+    return node
   end
 
   function held(self, id: integer): (Node) | (nil, string, integer)
@@ -158,22 +165,21 @@ local class ServedFiles is MountedFiles.Files
   end
 
   function make(self, path: string, kind: sys.Kind, _: integer, _?: string): (Node) | (nil, string, integer)
+    -- The server says which files there are, and who makes one has just asked.
+    if kind == "file" then return nil, refused(sys.ENOENT) end
     local there, why, errno = self:find(path)
     if there ~= nil then return nil, refused(sys.EEXIST) end
     if errno ~= sys.ENOENT then return nil, why, errno end
-    if kind ~= "dir" then
-      -- The server says which files there are.
-      return nil, refused(if kind == "file" then sys.ENOENT else sys.EPERM end)
-    end
+    if kind ~= "dir" then return nil, refused(sys.EPERM) end
     local made, make_why, make_errno = self.tree:make(path)
     if not made then return nil, make_why, make_errno end
-    return self:find(path)
+    return self:found(path)
   end
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
     if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
     self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes("") }
-    return self:find(path)
+    return self:found(path)
   end
 
   function open(self, node: Node, how: Opening): (integer) | (nil, string, integer)
