@@ -49,8 +49,10 @@ local record Runner
 
   --- The answer to one text. An error or a Failure ends it, and `end` in the log says why.
   interface Turn
-    --- The text, as valid UTF-8.
+    --- The text, as valid UTF-8; "" with `resumes`.
     text: string
+    --- Whether the agent goes on with the answer that [`Runner.unfinished`] spoke of, and gets no new text.
+    resumes: boolean
     --- The conversation's id.
     id: string
     --- The settings by their names: `model`, `effort`, `tools`, `dir` and those of [`Runner.takes`], as the answer began. One that
@@ -87,8 +89,13 @@ local record Runner
     --- Returns the texts that came meanwhile, for an agent that takes them while it works. What the turn says from then on
     --- answers these. A text that no module takes gets a turn of its own.
     steers: function(self: Turn): {string}
+    --- Says that the answer stops here, and goes on once `resume` is written to `ctl`, also after a new start of the service.
+    --- [`Runner.answers`] returns then.
+    pauses: function(self: Turn)
     --- Returns true if the answer must end.
     stopped: function(self: Turn): boolean
+    --- Returns true if the service ends, so that the answer must end but is not over: `resume` can go on with it.
+    closing: function(self: Turn): boolean
     --- Returns the tools of `machine` as functions, for a module that speaks no MCP ([`Turn.mcp`]). Returns false if no program has
     --- them and none can be started.
     machine: function(self: Turn): (Machine | false) | (nil, Failure)
@@ -111,6 +118,11 @@ local record Runner
   --- True if the module looks at [`Turn.stopped`], and ends its answer itself. If not, `stop` cancels the task of the answer, so
   --- its next wait fails.
   stops?: boolean
+  --- Returns whether the last answer of the conversation `id` has more to come: it was paused, or its program ended. Nil for an
+  --- agent that cannot go on with one. No answer runs then.
+  unfinished?: function(id: string): boolean
+  --- Ends what the agent keeps between the answers of the conversation `id`, which this program now closes.
+  ends?: function(id: string)
   --- Has the agent forget the conversation `id`, besides what [`Turn.remember`] kept.
   clear?: function(id: string): (true) | (nil, Failure)
 end

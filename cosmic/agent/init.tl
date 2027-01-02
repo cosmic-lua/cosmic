@@ -438,6 +438,9 @@ local record Agent
     --- Returns true when the user stops the turn. Polled between steps and ten times a second while a request or tool
     --- waits, until it returns true. The caller sets it. The agent sets `stopped` after.
     mut stopping?: function(): boolean
+    --- Returns whether `stopping` is true only because this program ends. The turn is then left unfinished, for a later run to
+    --- resume, and the words of a reply that was not whole are not kept. The caller sets it.
+    mut closing?: function(): boolean
     --- The conversation, each message as the API takes it.
     messages: mut {Json.Value}
     --- The database it is kept in (cosmic.agent.sessions);
@@ -1552,8 +1555,19 @@ local function fail(s: Agent.Session, why: string): (nil, Failure)
   return nil, Failure.new(why)
 end
 
---- Marks the turn stopped by the user and ends it.
+--- Returns whether the stop of `s` comes from the end of this program.
+local function closing(s: Agent.Session): boolean
+  local closes = s.closing
+  return closes ~= nil and closes()
+end
+
+--- Ends the turn, which the user stopped, or leaves it to a later run if this program ends.
 local function stop(s: Agent.Session): (nil, Failure)
+  if closing(s) then
+    -- The resume counts one more.
+    local _, _ = mark(s, s.restarts - 1, false)
+    return nil, Failure.new("the program ends")
+  end
   s.stopped = true
   return fail(s, STOPPED)
 end
@@ -1984,7 +1998,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     spend(spent, request)
     if reply == nil then
       -- Keep the partial reply the user saw before stopping as the model's message.
-      local read = if stopped(s) then String.trim(table.concat(words)) else "" end
+      local read = if stopped(s) and not closing(s) then String.trim(table.concat(words)) else "" end
       if read ~= "" then
         local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = read } }) }, request.served)
         if not added then return nil, add_why end
@@ -2392,7 +2406,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     worker = options.worker, mcp = options.mcp, github = github,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
-    on = nil, before = options.before, after = options.after, judge = options.judge, auto = options.auto, on_failed = nil, steering = nil, stopping = nil, request = options.request,
+    on = nil, before = options.before, after = options.after, judge = options.judge, auto = options.auto, on_failed = nil, steering = nil, stopping = nil, closing = nil, request = options.request,
     pausing = options.pausing, paused = false, last_reply = if replied then nil else "" end,
     sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, no_images = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = sounds, summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,

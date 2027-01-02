@@ -18,7 +18,7 @@ Conversations with agents: start one, send it texts, and read what it answers an
                  at once. If nobody used it, it is gone when this service starts again
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
-    ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `turn` is the
+    ID/status    a JSON object. `state` is `idle`, `works`, `waits` while a call waits for a yes, or `paused`. `turn` is the
                  number of the last text in the log. `waiting` is how many texts wait for their turn. `loop` is
                  there while a program has `ID/loop`, and `why` if the last answer failed or was `stopped`
     ID/loop      for the program that runs the tools of `machine`, such as the window that shows the conversation. One
@@ -74,13 +74,16 @@ id. A setting counts from the next answer that begins, also for a text that wait
     auto on|off     whether a judge, which is a model too, decides in the person's place what the agent may do. Only for a
                     model with an API, if this service has a judge. It counts at once
     budget LIMITS   the most that each answer may use: `tokens=N`, `cost=USD`, `turns=N` or `time=N`, with `s`, `m` or `h`,
-                    and commas between them. Only for a model with an API
+                    and commas between them. An answer that goes on after `resume` begins to count again. Only for a
+                    model with an API
 
 A write takes these commands too, which have no words:
 
     stop            ends the answer that runs. The next text that waits then gets its answer
     clear           ends the answer as `stop` does, and the agent forgets the conversation. The log keeps it. The texts
                     that wait then begin it anew
+    resume          has the agent go on with an answer that is paused, or that the end of this service cut off. Only for a
+                    model with an API, and not if a text waited behind the one that was cut off
     archive         takes the conversation out of the listing. The next text brings it back
 
 # The lines of ID/log
@@ -100,6 +103,9 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
                                      after the last request. What is not known is left out. An
                                      answer that used more models has a line for each. One that ended early can
                                      have none
+    pause                            the answer goes on once someone writes `resume`, also after a new start of this service.
+                                     The texts that wait stay. A new text ends the answer that is paused
+    resume                           the answer goes on. Its `end` comes later, also if an `end` is before this line
     end {why}                        the answer is over. `why` is there only if it failed or was stopped
 
 # The model

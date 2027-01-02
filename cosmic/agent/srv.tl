@@ -82,20 +82,24 @@ local record Files
     --- `runners` its tools, and a model with an API has those of `own`.
     loop?: function(id: string): (true) | (nil, Failure)
     --- Returns what [`Agent.new`] takes for the model `model` of the conversation `id`, which works in the folder `dir`: the
-    --- key, the sandbox and the instructions, say. This is asked for each text, and a Failure ends the answer. Its `tools` are
+    --- key, the sandbox and the instructions, say. This is asked for each text, or with
+    --- [`Files.Options.keeps`] for each new model and folder, and a Failure ends the answer. Its `tools` are
     --- those of `own`, in place of [`Files.Options.tools`]. Its `judge` decides while the setting `auto` is on. If nil, the key is that of the environment ([`Choice.backend`]).
     api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
     --- What an agent can use in this program: [`Tools.all`] if nil. They can do all that this program can.
     tools?: {Tools.Tool}
     --- Returns a new worker that runs the snippets of these tools, which this program closes: [`Worker.new`] if nil.
     worker?: function(): Worker.Set
+    --- Whether that worker and what [`Files.Options.api`] returned stay until the conversation closes or changes its model or folder.
+    --- The next snippet then finds what the one before left. If not true, each answer begins with new ones.
+    keeps?: boolean
   end
 
   type Set = Set
 end
 
 --- The commands of `ctl`, which take no words, and its settings.
-local COMMANDS <const>: {string} = { "stop", "clear", "archive" }
+local COMMANDS <const>: {string} = { "stop", "clear", "resume", "archive" }
 --- Those of each agent. See [`Runner.takes`] for others.
 local SETTINGS <const>: {string} = { "model", "effort", "tools", "dir" }
 
@@ -108,6 +112,8 @@ local DELETED <const> = "the conversation was deleted"
 local LONGEST_PING <const> = Clock.seconds(5)
 --- What a reader of an answer gets, after its words, if this program does not give that answer.
 local ELSEWHERE <const> = "another program gives this answer, or it was cut off: read on in log"
+--- What a reader of an answer gets, after its words, that waits for `resume`.
+local PAUSED <const> = "the answer is paused: write `resume` to ctl, and it goes on"
 --- Why an answer of a module ended that this program did not end.
 local ENDED <const> = "the machine stopped before the end of the answer"
 
@@ -284,10 +290,15 @@ local class Talk
   mut answering: boolean
   mut halted?: string
   mut clears: boolean
+  --- Whether the last answer waits for `resume`, and whether the task is to go on with it now.
+  mut paused: boolean
+  mut resuming: boolean
+  --- Whether the module has left the present answer to a `resume`, so that its end is not the end of the answer.
+  mut left: boolean
   --- The modules that can answer, by their names. That of the APIs is "".
   runners: {string: Runner}
   --- Returns what the module gets for `text`.
-  turn_of: function(talk: Talk, text: string, settings: {string: string}): Runner.Turn
+  turn_of: function(talk: Talk, text: string, settings: {string: string}, resumes: boolean): Runner.Turn
   --- The task in which a module answers now.
   mut task?: Poll.Task
   --- How often the conversation was cleared. An answer that began before the last time keeps nothing.
@@ -339,12 +350,14 @@ local class Talk
       task:cancel()
       local _, _ = task:join()
     end
+    self:rest_module()
     self:drop_loop()
   end
 
   --- How it is, and why the last answer has no normal end, as `status` and `index` have it.
   function status(self): string, string?
     if #self.questions > 0 then return "waits", nil end
+    if self.paused then return "paused", nil end
     if self:owed() then return "works", nil end
     local why = self.ending
     return "idle", if why ~= nil then String.as_utf8(why) else nil end
@@ -485,7 +498,11 @@ local class Talk
     self.last[self.by] = answer
     if kept.open then
       self.current = answer
-      if self.holders == 0 then answer:finish(Failure.new(ELSEWHERE)) end
+      if self.paused then
+        answer:finish(Failure.new(PAUSED))
+      elseif self.holders == 0 then
+        answer:finish(Failure.new(ELSEWHERE))
+      end
     else
       answer:finish(if self.ending ~= nil then Failure.new(self.ending!) else nil end)
     end
@@ -493,7 +510,7 @@ local class Talk
       local asked: Asked = { text = one.text, by = one.by, answer = Service.log(), later = one.later }
       self.asked[#self.asked + 1] = asked
       self.last[asked.by] = asked.answer
-      if self.holders == 0 then asked.answer:finish(Failure.new(ELSEWHERE)) end
+      if self.holders == 0 and not self.paused then asked.answer:finish(Failure.new(ELSEWHERE)) end
     end
     self:changed()
   end
@@ -504,10 +521,15 @@ local class Talk
     if anew ~= true and logged == self.logged and Json.encode_any(kept) == Json.encode_any(self.kept) then
       return true
     end
+    -- Those that waited for the end of a pause, which came in another program.
+    for _, one in ipairs(self.asked) do
+      one.answer:finish(Failure.new(ELSEWHERE))
+    end
     self.kept, self.settings, self.by, self.used, self.ending = kept, Map.copy(kept.settings), kept.by, kept.used, kept.ending
     self.taken, self.recalled, self.current, self.asked, self.last = kept.settled, false, nil, {}, {}
     self.blocks, self.words, self.began = {}, {}, nil
     self:put_away(kept.archived)
+    if kept.archived then self:rest_module() end
     if logged ~= self.logged then
       self.logged = logged
       self.grown:notify_all()
@@ -544,7 +566,7 @@ local class Talk
       local logged, unread = Sessions.logged(db, self.id)
       why = unread
       if logged ~= nil then
-        local _, unrenewed = self:renew(row, logged, row.open or #row.asked > 0)
+        local _, unrenewed = self:renew(row, logged, not self.paused and (row.open or #row.asked > 0))
         why = unrenewed
       end
       if why == nil then
@@ -641,7 +663,19 @@ local class Talk
       self:withdraw(asked)
       return nil, unnoted
     end
-    if self.answering then return true end
+    local dropped, undropped = self:drop_paused("the answer was paused, and another text came")
+    if dropped == nil then
+      self:withdraw(asked)
+      local _, _ = self:keep()
+      return nil, undropped
+    end
+    self:works()
+    return true
+  end
+
+  --- Has a task give the answers to the texts that wait, if none does so already.
+  function works(self)
+    if self.answering then return end
     self.answering, self.halted, self.clears, self.holders = true, nil, false, self.holders + 1
     self:spawn(function()
       do
@@ -650,14 +684,60 @@ local class Talk
           self.answering = false
           self:gives()
         end)
-        while not self.closed do
+        while not self.closed and not self.paused do
+          if self.resuming then
+            self.resuming = false
+            self:answer()
+            continue
+          end
           local at = self:next_at()
           if at == nil then break end
           self:answer(at)
         end
+        if self.archived and not self.closed then self:rest_module() end
       end
       self:rest_tools()
     end)
+  end
+
+  --- Ends an answer that waits for `resume`.
+  function drop_paused(self, why: string): (true) | (nil, Failure)
+    if not self.paused then return true end
+    local marked, unmarked = self:over()
+    if marked == nil then return nil, unmarked end
+    self.paused = false
+    return self:end_answer(why)
+  end
+
+  --- Has no `resume` go on with the last answer. Of the modules here, only that of the APIs can.
+  function over(self): (true) | (nil, Failure)
+    if not self:is_api() then return true end
+    return Sessions.mark(self.options.db, self.id, 0, true)
+  end
+
+  --- Goes on with the last answer, which was paused or cut off.
+  function go_on(self): (true) | (nil, Failure)
+    if self.answering and not self.paused then
+      return nil, Failure.new("resume: an answer runs already")
+    end
+    local module = self.kept.module
+    local runner = if module ~= nil then self.runners[module] else nil end
+    local unfinished = if runner ~= nil then runner.unfinished else nil end
+    if unfinished == nil or not unfinished(self.id) then
+      return nil, Failure.new("resume: there is no answer that can go on")
+    end
+    local answer, before = self:said_last(), { current = self.current, ending = self.ending, paused = self.paused }
+    self.current, self.ending, self.paused = answer, nil, false
+    if not self:awaits(self.by) then self.last[self.by] = answer end
+    self:put_away(false)
+    local put, unput = self:put("resume", {})
+    if put == nil then
+      self.current, self.ending, self.paused = before.current, before.ending, before.paused
+      answer:finish(unput)
+      return nil, unput
+    end
+    self.resuming = true
+    self:works()
     return true
   end
 
@@ -849,6 +929,10 @@ local class Talk
     elseif kind == "end" then
       self:asks_no_more()
       return self:commit(at)
+    elseif kind == "pause" then
+      return self:commit(at)
+    elseif kind == "resume" then
+      return true
     elseif kind ~= "" then
       self:settle()
       local block = Map.copy(line)
@@ -856,6 +940,12 @@ local class Talk
       self.blocks[#self.blocks + 1] = block
     end
     return true
+  end
+
+  --- Ends what the module keeps between the answers.
+  function rest_module(self)
+    local runner = self.runners[self.kept.module or ""]
+    if runner ~= nil and runner.ends ~= nil then runner.ends!(self.id) end
   end
 
   --- Ends the loop that this program started, if no answer is to come.
@@ -1051,7 +1141,7 @@ local class Talk
         local added, why = Sessions.log(db, self.id, self.logged, text)
         if added == nil then return nil, why end
         -- The other lines change nothing of it.
-        if kind ~= "ask" and kind ~= "end" then return true end
+        if kind ~= "ask" and kind ~= "end" and kind ~= "resume" then return true end
         return Sessions.serve(db, row)
       end)
       if not done then return nil, undone end
@@ -1059,7 +1149,7 @@ local class Talk
       self.logged_at = now
       self.grown:notify_all()
       line = text
-      return if kind == "ask" or kind == "end" then row else self.kept end
+      return if kind == "ask" or kind == "end" or kind == "resume" then row else self.kept end
     end)
     if put == nil then return nil, unput end
     return line
@@ -1156,10 +1246,18 @@ local class Talk
     self.words, self.began = {}, nil
   end
 
-  --- Has the module answer the text `at` of those that wait, unless a stop came before.
-  function answer(self, at: integer)
-    local one = self.asked[at]!
-    local begun, unbegun = self:begin_answer(at)
+  --- Has the module answer the text `at` of those that wait, or go on with the last answer if `at` is nil, unless a stop came before.
+  function answer(self, at?: integer)
+    local text = ""
+    local begun, unbegun: true?, Failure? = true, nil
+    self.left = false
+    if at ~= nil then
+      text = self.asked[at]!.text
+      -- First: the agent can fail before it has the text, and could then go on only with the answer before.
+      local marked, unmarked = self:over()
+      begun, unbegun = self:begin_answer(at)
+      if marked == nil then begun, unbegun = nil, unmarked end
+    end
     local why: string? = if begun == nil then tostring(unbegun) else self.halted end
     -- The next start of this program ends the answer in the log.
     if self.closed then return end
@@ -1174,7 +1272,7 @@ local class Talk
         local _, its_model = parts_of(settings["model"] or "")
         settings["model"] = its_model
       end
-      local turn = self:turn_of(one.text, settings)
+      local turn = self:turn_of(text, settings, at == nil)
       local task = self:spawn(function()
         local ran, raised = pcall(function()
           local done, failed = runner.answers(turn)
@@ -1188,6 +1286,8 @@ local class Talk
       self.task = nil
     end
     if self.clears then local _, _ = self:clear_module() end
+    if self.left then return end
+    if self.halted ~= nil and not self.deleted then local _, _ = self:over() end
     if self.closed then return end
     -- The disk can be full. Then the log has no end of this answer, and those who read it from `cons` have one.
     local _, _ = self:end_answer(self.halted or why)
@@ -1290,16 +1390,23 @@ local class Talk
   --- Ends the answer that runs, or the one that is to begin now. The texts behind it keep their turn. With `clears`, the agent
   --- forgets the conversation.
   function halt(self, clears: boolean): (true) | (nil, Failure)
-    local answers = self.answering
+    local answers = self.answering and not self.paused
+    local dropped, undropped = self:drop_paused(STOPPED)
+    if dropped == nil then return nil, undropped end
     if answers then
       self.halted = self.halted or STOPPED
       local runner, task = self.runners[self.kept.module or ""], self.task
       if task ~= nil and runner ~= nil and runner.stops ~= true then task:cancel() end
     end
-    if not clears then return true end
-    -- The answer that runs can still add a message, and is cleared again at its end. This program can end before that.
-    self.clears = answers
-    return self:forget()
+    if clears then
+      -- The answer that runs can still add a message, and is cleared again at its end. This program can end before that.
+      self.clears = answers
+      local forgot, why = self:forget()
+      if forgot == nil then return nil, why end
+    end
+    -- The texts behind a paused answer.
+    if #self.asked > 0 then self:works() end
+    return true
   end
 
   --- Makes the last answer again: [`Talk.take`] has added words to it that it had since [`Talk.recall`].
@@ -1308,6 +1415,7 @@ local class Talk
     if not self:awaits(self.by) then self.last[self.by] = answer end
     if self.current ~= nil then
       self.current = answer
+      if self.paused then answer:finish(Failure.new(PAUSED)) end
     else
       answer:finish(if self.ending ~= nil then Failure.new(self.ending!) else nil end)
     end
@@ -1323,12 +1431,14 @@ local class Talk
       local line = found or {}
       self.logged_at = time_of(line) or self.logged_at
       self.lines, self.turns = Json.integer_of(line["line"]) or 0, Json.integer_of(line["turn"]) or 0
+      self.paused = line["kind"] == "pause"
     end
     return true
   end
 
   --- Whether an answer has no end, or the messages lack a line of the log.
   function is_cut(self): boolean
+    if self.paused then return self:is_untold() end
     return self.kept.open or #self.kept.asked > 0 or self:is_untold()
   end
 
@@ -1347,9 +1457,15 @@ local class Talk
       if caught == nil then return nil, uncaught end
       self:answer_again()
     end
+    if self.paused then return true end
     if self.current ~= nil then
       local ended, why = self:end_answer(ENDED)
       if ended == nil then return nil, why end
+    end
+    if #self.asked > 0 then
+      -- The agent never got these, so it could go on only with the answer to another text.
+      local marked, unmarked = self:over()
+      if marked == nil then return nil, unmarked end
     end
     while true do
       local at = self:next_at()
@@ -1396,8 +1512,10 @@ local class Talk
       self:gone()
       return true
     end
+    if name == "resume" then return self:go_on() end
     if name == "archive" then
       self:put_away(true)
+      if not self.answering then self:rest_module() end
     else
       local done, undone = self:halt(name == "clear")
       if done == nil then return nil, undone end
@@ -1420,6 +1538,8 @@ local class Talk
     end
     self.asked = {}
     self.grown:notify_all()
+    self:rest_module()
+    self:drop_loop()
   end
 
   --- Gives the agent `verdict`, which is `allow` or `deny`, for the call `id`, with the words after it.
@@ -1509,6 +1629,7 @@ end
 --- What a module gets for one text: see [`Runner.Turn`].
 local class Turn is Runner.Turn
   text: string
+  resumes: boolean
   id: string
   settings: {string: string}
   memory: string
@@ -1596,6 +1717,21 @@ local class Turn is Runner.Turn
     return self.talk:steers()
   end
 
+  function pauses(self)
+    local talk = self.talk
+    if talk:is_stopped() then return end
+    local put, _ = talk:says("pause", {})
+    if put == nil or talk:is_stopped() then return end
+    talk.paused, talk.left = true, true
+    local current = talk.current
+    if current ~= nil then current:finish(Failure.new(PAUSED)) end
+    talk:changed()
+  end
+
+  function closing(self): boolean
+    return self.talk.closed and not self.talk.deleted and self.talk.halted == nil
+  end
+
   function stopped(self): boolean
     return self.talk:is_stopped()
   end
@@ -1614,8 +1750,8 @@ local class Turn is Runner.Turn
 end
 
 --- Returns what the module of `talk` gets for `text`.
-local function turn_of(talk: Talk, text: string, settings: {string: string}): Runner.Turn
-  local turn: Turn = { text = text, id = talk.id, settings = settings, cwd = talk.options.cwd, memory = talk.kept.memory, talk = talk, cleared = talk.cleared }
+local function turn_of(talk: Talk, text: string, settings: {string: string}, resumes: boolean): Runner.Turn
+  local turn: Turn = { text = text, resumes = resumes, id = talk.id, settings = settings, cwd = talk.options.cwd, memory = talk.kept.memory, talk = talk, cleared = talk.cleared }
   return turn
 end
 
@@ -1731,7 +1867,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   local confirms = Confirms.new()
   local changes = Service.changes()
   local runners = Map.copy(options.runners or {})
-  runners[""] = ApiAnswers.runner({ db = options.db, cwd = options.cwd, api = options.api, tools = options.tools, worker = options.worker })
+  runners[""] = ApiAnswers.runner({ db = options.db, cwd = options.cwd, api = options.api, tools = options.tools, worker = options.worker, keeps = options.keeps })
   local function add(kept: Sessions.Served, logged: integer): Talk
     local function lock(): Poll.Lock return Poll.lock("a conversation is used outside a task") end
     local id = kept.id
@@ -1739,7 +1875,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       holders = 0, frees = nil, taking = lock(), id = id, options = options, settings = Map.copy(kept.settings), kept = kept, turn = lock(), asked = {}, last = {}, current = nil, by = kept.by, recalled = false,
       closed = false, deleted = false, archived = kept.archived, used = kept.used, blocks = {}, words = {}, began = nil, logged = logged, logged_at = kept.used, taken = kept.settled,
       grown = Poll.notifier(), told = "", told_state = "", touches = 0, touched = {}, changes = changes, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      answering = false, halted = nil, clears = false, runners = runners, turn_of = turn_of, task = nil, cleared = 0, deciding = {}, putting = lock(), coming = nil,
+      answering = false, halted = nil, clears = false, paused = false, resuming = false, left = false, runners = runners, turn_of = turn_of, task = nil, cleared = 0, deciding = {}, putting = lock(), coming = nil,
       first_text = nil, ending = kept.ending, writing = lock(), held = nil, came = Poll.notifier(), starting = lock(), lines = 0, turns = 0,
     }
     made.told, made.told_state = made:status_text()
@@ -1768,7 +1904,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       if free ~= nil then
         done, undone = talk:takes(free)
         if done ~= nil then talk:gives() end
-      elseif done ~= nil and talk:is_cut() then
+      elseif done ~= nil and (talk.paused or talk:is_cut()) then
         talk:recall()
       end
     end

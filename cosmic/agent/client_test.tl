@@ -15,6 +15,18 @@ Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Answers the text in its own way: `fail`, `ask` for a yes, `wait` for a stop, or else with two pieces.
 local function answers(turn: Runner.Turn): (true) | (nil, Failure)
+  -- The second time.
+  if turn.resumes and turn.memory == "" then
+    assert(turn:remember("paused"))
+    turn:pauses()
+    return true
+  end
+  if turn.resumes then return turn:reply("to the end") end
+  if turn.text == "pause" then
+    assert(turn:reply("half, "))
+    turn:pauses()
+    return true
+  end
   if turn.text == "fail" then return nil, Failure.new("no agent today") end
   if turn.text == "ask" then
     local verdict, why = turn:question("c1", "shell", { command = "ls" })
@@ -34,7 +46,9 @@ local function each_way(tmp: string, body: function(where: Client.Where, db: str
   for _, mounts in ipairs({ false, true }) do
     Poll.run(function()
       local path = tmp .. "/" .. tostring(mounts) .. ".db"
-      local agents <close> = assert(Files.open({ db = assert(Sessions.open(path)), cwd = "/home", runners = { echo = { answers = answers } } }))
+      local agents <close> = assert(Files.open({ db = assert(Sessions.open(path)), cwd = "/home", runners = { echo = { answers = answers, unfinished = function(_: string): boolean
+        return true
+      end } } }))
       if mounts then
         local _served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
         body(tmp .. "/agent", path)
@@ -116,6 +130,20 @@ local function test_a_question_and_a_stop_while_a_task_asks(tmp: string)
     same(said, "false: not today")
     local done, why = talk:ask("wait")
     assert(done == nil and tostring(why):find("stopped", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+local function test_an_answer_goes_on_after_a_pause(tmp: string)
+  each_way(tmp, function(where: Client.Where)
+    local talk = assert(Client.begin(where, { model = "echo/tiny" }))
+    local _talk <close> = Defer.new(function() talk:close() end)
+    local lines = keeps(talk)
+    local done, why = talk:ask("pause")
+    assert(done == nil and tostring(why):find("the answer is paused", 1, true) ~= nil, tostring(why))
+    done, why = talk:resume()
+    assert(done == nil and tostring(why):find("the answer is paused again", 1, true) ~= nil, tostring(why))
+    assert(talk:resume())
+    same(lines, "1 ask pause; 1 reply half, ; 1 pause; 1 resume; 1 pause; 1 resume; 1 reply to the end; 1 end")
   end)
 end
 

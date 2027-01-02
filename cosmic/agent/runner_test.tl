@@ -2,23 +2,29 @@
 --- files. The API of a model and the process of Claude Code are stand-ins that follow one script.
 
 local type Agent = require("cosmic.agent")
+local Anthropic = require("cosmic.agent.anthropic")
 local agent_fixture = require("internal.build.agent_fixture")
 local ClaudeAnswers = require("cosmic.agent.claude_answers")
+local Client = require("cosmic.agent.client")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")
 local Fs = require("cosmic.fs")
+local type Http = require("cosmic.http")
 local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local type Program = require("cosmic.agent.program")
 local type Runner = require("cosmic.agent.runner")
 local Sessions = require("cosmic.agent.sessions")
+local type Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Time = require("cosmic.time")
+local Worker = require("cosmic.agent.worker")
 
 Test.policy{ env = { "TMPDIR" }, loopback = { "127.0.0.1" } }
 
@@ -29,6 +35,8 @@ local record Step
   calls?: string
   waits?: boolean
   last?: string
+  --- Has nothing after the call, so that the next step is what the model says then.
+  only?: boolean
   --- Why the agent fails, in place of all that.
   fails?: string
   --- Has Claude Code ask before its own tool Bash.
@@ -44,6 +52,8 @@ local record Kind
   --- What [`Files.open`] gets.
   api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
   runners?: {string: Runner}
+  worker?: function(): Worker.Set
+  keeps?: boolean
   --- Returns all that the agent was given for the text `n`, and with what it knows of the texts before.
   given: function(n: integer): string
 end
@@ -161,7 +171,7 @@ local function api(script: {Step}): Kind
       local call = agent_fixture.say_call("t1", step.calls!, step.waits)
       content[#content + 1] = call
       replies[#replies + 1] = { content = Json.array(content), stop_reason = "tool_use" }
-      if step.waits ~= true then
+      if step.waits ~= true and step.only ~= true then
         replies[#replies + 1] = agent_fixture.text_reply(step.last or "")
       end
     else
@@ -190,7 +200,7 @@ end
 local function with(tmp: string, kind: Kind, body: function(Machine))
   Poll.run(function()
     local function start(): Files.Set, Directory.Served
-      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { agent_fixture.SAY }, api = kind.api, runners = kind.runners }))
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { agent_fixture.SAY }, api = kind.api, runners = kind.runners, worker = kind.worker, keeps = kind.keeps }))
       return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
     end
     local agents, served = start()
@@ -370,6 +380,221 @@ local function test_a_judge_decides_while_auto_mode_is_on(tmp: string)
     assert(ask(talk, "second"):find("Good.", 1, true) ~= nil)
     same(table.concat(judged, ", "), "say 4")
   end)
+end
+
+--- Runs `body` with the API that does the steps of `script` in turn, and that pauses after a call while `paused` returns true.
+local function with_pauses(tmp: string, script: {Step}, paused: function(): boolean, body: function(Machine))
+  local kind = api(script)
+  local plain = assert(kind.api)
+  with(tmp, { ...kind, api = function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+    local made, why = plain(id, model, dir)
+    if made == nil then return nil, why end
+    return { ...made, pausing = paused }
+  end }, body)
+end
+
+local function test_a_paused_answer_goes_on_after_a_new_start(tmp: string)
+  local pauses, status = true, ""
+  with_pauses(tmp, { { calls = "one", only = true }, { calls = "two", last = "Done." }, { words = "Then." } }, function(): boolean
+    -- Until the second text waits.
+    while pauses and not has(status, '"waiting":1') do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    return pauses
+  end, function(m: Machine)
+    local talk = begin(m.at, "opus", "tools machine\n")
+    status = talk .. "/status"
+    assert(Fs.write(talk .. "/cons", "first"))
+    assert(Fs.write(talk .. "/later", "second"))
+    for _ = 1, 2 do
+      waits(function(): boolean return has(status, '{"state":"paused","turn":1,"waiting":1}') end)
+      same(log_of(talk), "ask first\ncall say\nresult one\npause")
+      m.again()
+    end
+    -- The client does not wait for the answer to the second text.
+    local client = assert(Client.open(m.at, talk:match("[^/]+$")!))
+    local _client <close> = Defer.new(function() client:close() end)
+    local done, why = client:resume()
+    assert(done == nil and tostring(why):find("the answer is paused again", 1, true) ~= nil, tostring(why))
+    pauses = false
+    assert(client:resume())
+    same(assert(Fs.read(talk .. "/later")), "Then.")
+    same(log_of(talk), "ask first\ncall say\nresult one\npause\nresume\ncall say\nresult two\npause\nresume\nreply Done.\nend\nask second\nreply Then.\nend")
+    waits(function(): boolean return has(status, '"idle"') end)
+    refuses(talk, "resume", "there is no answer that can go on")
+  end)
+end
+
+--- A stop can come when the agent has looked for one already.
+local function test_a_stop_while_the_answer_pauses(tmp: string)
+  local ctl = ""
+  with_pauses(tmp, { { calls = "one" } }, function(): boolean
+    assert(Fs.write(ctl, "stop\n"))
+    return true
+  end, function(m: Machine)
+    local talk = begin(m.at, "opus", "tools machine\n")
+    ctl = talk .. "/ctl"
+    assert(Fs.write(talk .. "/cons", "first"))
+    waits(function(): boolean return has(talk .. "/status", '"why":"stopped"') end)
+    refuses(talk, "resume", "there is no answer that can go on")
+  end)
+end
+
+--- The text that failed is the last one in the log, and the agent knows only the one before.
+local function test_no_resume_goes_on_with_an_older_answer(tmp: string)
+  with(tmp, api({ { calls = "", waits = true }, { words = "Never." } }), function(m: Machine)
+    local talk = begin(m.at, "opus", "tools machine\n")
+    assert(Fs.write(talk .. "/cons", "first"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    m.again()
+    assert(Fs.write(talk .. "/ctl", "auto on\n"))
+    assert(Fs.write(talk .. "/cons", "second"))
+    waits(function(): boolean return has(talk .. "/status", "no judge is here") end)
+    refuses(talk, "resume", "there is no answer that can go on")
+  end)
+end
+
+--- A reply of the API that stops after the word "Half".
+local class Halves is Stream.Reader
+  mut gave: boolean
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    if not self.gave then
+      self.gave = true
+      return 'data: {"type":"message_start","message":{"role":"assistant"}}\n\n' ..
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' ..
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Half"}}\n\n'
+    end
+    local slept, why = Clock.sleep(Clock.minutes(10))
+    if slept == nil then return nil, why end
+    return false
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.gave = true
+    return true
+  end
+end
+
+--- The words that the model had said are in the log, and the model begins that reply again.
+local function test_a_reply_that_was_cut_off_is_made_again(tmp: string)
+  local kind = api({ { words = "Whole." } })
+  local plain = assert(kind.api)
+  local hangs = true
+  with(tmp, { ...kind, api = function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+    local made, why = plain(id, model, dir)
+    if made == nil then return nil, why end
+    if not hangs then return made end
+    return { ...made, send = function(_: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      local body: Halves = { gave = false, skip = nil }
+      return { status = 200, headers = {}, body = body }
+    end }
+  end }, function(m: Machine)
+    local talk = begin(m.at, "opus", "")
+    assert(Fs.write(talk .. "/cons", "go"))
+    waits(function(): boolean return has(talk .. "/log", "Half") end)
+    hangs = false
+    m.again()
+    assert(Fs.write(talk .. "/ctl", "resume\n"))
+    same(assert(Fs.read(talk .. "/cons")), "HalfWhole.")
+  end)
+end
+
+local function test_the_words_before_a_pause_stay_after_a_new_start(tmp: string)
+  local halves: Runner = { answers = function(turn: Runner.Turn): (true) | (nil, Failure)
+    if turn.resumes then return turn:reply("to the end") end
+    assert(turn:reply("half, "))
+    turn:pauses()
+    return true
+  end, unfinished = function(_: string): boolean return true end }
+  local kind: Kind = { model = "halves", other = "halves", foreign = "opus", runners = { halves = halves }, given = function(_: integer): string
+    return ""
+  end }
+  with(tmp, kind, function(m: Machine)
+    local talk = begin(m.at, "halves", "")
+    assert(Fs.write(talk .. "/cons", "go"))
+    waits(function(): boolean return has(talk .. "/status", '"paused"') end)
+    m.again()
+    assert(Fs.write(talk .. "/ctl", "resume\n"))
+    same(assert(Fs.read(talk .. "/cons")), "half, to the end")
+    waits(function(): boolean return has(talk .. "/status", '"idle"') end)
+    same(body_of(talk), "> go\n\nhalf, \n\nto the end\n")
+  end)
+end
+
+local function test_what_ends_a_paused_answer(tmp: string)
+  local pauses = true
+  with_pauses(tmp, { { calls = "one", last = "Other." }, { calls = "two" } }, function(): boolean
+    return pauses
+  end, function(m: Machine)
+    local talk = begin(m.at, "opus", "tools machine\n")
+    assert(Fs.write(talk .. "/cons", "first"))
+    waits(function(): boolean return has(talk .. "/status", '"paused"') end)
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("the answer is paused", 1, true) ~= nil, tostring(why))
+    same(ask(talk, "other"), "Other.")
+    local log = "ask first\ncall say\nresult one\npause\nend the answer was paused, and another text came\nask other\nreply Other.\nend"
+    same(log_of(talk), log)
+    assert(Fs.write(talk .. "/cons", "third"))
+    waits(function(): boolean return has(talk .. "/status", '"paused"') end)
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    same(log_of(talk), log .. "\nask third\ncall say\nresult two\npause\nend stopped")
+    assert(has(talk .. "/status", '"idle"'))
+    refuses(talk, "resume", "there is no answer that can go on")
+  end)
+end
+
+local function test_an_answer_that_was_cut_off_goes_on(tmp: string)
+  each(tmp, { { words = "Look.", calls = "", waits = true }, { words = "Seen." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    assert(Fs.write(talk .. "/cons", "first"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    refuses(talk, "resume", "an answer runs already")
+    m.again()
+    if m.kind.api == nil then
+      refuses(talk, "resume", "there is no answer that can go on")
+      return
+    end
+    assert(Fs.write(talk .. "/ctl", "resume\n"))
+    same(assert(Fs.read(talk .. "/cons")), "Look.Seen.")
+    same((log_of(talk):gsub("\nresult[^\n]*", "")), "ask first\nreply Look.\ncall say\nend the machine stopped before the end of the answer\nresume\nreply Seen.\nend")
+  end)
+end
+
+--- The worker and what `api` gave are there for more than one answer only with `keeps`.
+local function test_what_an_agent_keeps(tmp: string)
+  for _, keeps in ipairs({ false, true }) do
+    local folder = tmp .. "/" .. tostring(keeps)
+    assert(Fs.mkdirs(folder))
+    local happened: mut {string} = {}
+    local function happens(what: string) happened[#happened + 1] = what end
+    local kind = api({ { words = "1" }, { words = "2" }, { words = "3" }, { words = "4" } })
+    local plain = assert(kind.api)
+    with(folder, { ...kind, keeps = keeps, worker = function(): Worker.Set
+      happens("worker")
+      return Worker.new()
+    end, api = function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+      local made, why = plain(id, model, dir)
+      if made == nil then return nil, why end
+      happens(model)
+      return { ...made, provider = { ...Anthropic.provider, close = function()
+        happens("end of " .. model)
+      end } }
+    end }, function(m: Machine)
+      local talk = begin(m.at, "opus", "tools own\n")
+      for i, line in ipairs({ "effort low", "effort high", "model sonnet", "dir /tmp" }) do
+        assert(Fs.write(talk .. "/ctl", line .. "\n"))
+        same(ask(talk, "go"), tostring(i))
+      end
+      -- Another program deletes the conversation.
+      local db <close> = assert(Sessions.open(folder .. "/agents.db"))
+      assert(Sessions.delete(db, talk:match("[^/]+$")!))
+      same(assert(Fs.read(m.at .. "/index")), "")
+      if keeps then happens("closed") end
+    end)
+    same(table.concat(happened, ", "), if keeps then "opus, worker, sonnet, end of opus, sonnet, end of sonnet, worker, end of sonnet, closed"
+      else "opus, worker, end of opus, opus, worker, end of opus, sonnet, worker, end of sonnet, sonnet, worker, end of sonnet" end)
+  end
 end
 
 local function test_a_budget_ends_an_answer(tmp: string)
