@@ -4,6 +4,7 @@ local Agent = require("cosmic.agent")
 local Ask = require("cmd.cosmic.agent_ask")
 local Auto = require("cmd.cosmic.agent_auto")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -119,6 +120,7 @@ end
 --- The person is asked where the judge is not sure, and once it refused three times in a row; the person's answer holds
 --- for other code too.
 local function test_the_person_is_asked_where_the_judge_is_not_sure()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local s = stage("ask")
   local person = Ask.new()
   local judged = s:judged(person)
@@ -154,6 +156,7 @@ end
 --- Where nobody can be asked, a judge that is not sure refuses, which counts as a refusal. The judge is not asked where no
 --- call runs, nor about ever more hosts of one call.
 local function test_where_nobody_is_there()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local s = stage("ask")
     local judged = s:judged()

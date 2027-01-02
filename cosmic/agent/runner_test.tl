@@ -1,0 +1,483 @@
+--- The contract of a module that runs an agent ([`cosmic.agent.runner`]): each test here runs with each module, and wants the same
+--- files. The API of a model and the process of Claude Code are stand-ins that follow one script.
+
+local type Agent = require("cosmic.agent")
+local agent_fixture = require("internal.build.agent_fixture")
+local ClaudeCode = require("cosmic.agent.claude_code.srv")
+local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Files = require("cosmic.agent.srv")
+local Fs = require("cosmic.fs")
+local Image = require("cosmic.image")
+local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local type Program = require("cosmic.agent.program")
+local type Runner = require("cosmic.agent.runner")
+local Sessions = require("cosmic.agent.sessions")
+local String = require("cosmic.string")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+
+Test.policy{ env = { "TMPDIR" }, loopback = { "127.0.0.1" } }
+
+--- What the agent does with one text. It says `words`. With `calls`, it then uses the tool `say` of the machine, which gives that text,
+--- or which waits for its end if `waits` is true, and says `last`.
+local record Step
+  words?: string
+  calls?: string
+  waits?: boolean
+  last?: string
+  --- Why the agent fails, in place of all that.
+  fails?: string
+  --- Has Claude Code ask before its own tool Bash.
+  asks?: boolean
+end
+
+--- A module with its stand-in.
+local record Kind
+  --- A model of the module, another one, and one that the module does not have.
+  model: string
+  other: string
+  foreign: string
+  --- What [`Files.open`] gets.
+  api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+  runners?: {string: Runner}
+  --- Returns all that the agent was given for the text `n`, and with what it knows of the texts before.
+  given: function(n: integer): string
+end
+
+local function encoded(value: Json.Value): string return assert(Json.encode(value)) end
+
+--- Returns a line of Claude Code with words.
+local function words_line(text: string): string
+  return encoded({ type = "stream_event", event = { type = "content_block_start", index = 0, content_block = { type = "text", text = "" } } }) .. "\n" ..
+    encoded({ type = "stream_event", event = { type = "content_block_delta", index = 0, delta = { type = "text_delta", text = text } } }) .. "\n"
+end
+
+--- Returns the line of Claude Code with the call `id`.
+local function call_line(id: string, name: string, input: Json.Value): string
+  return encoded({ type = "assistant", session_id = "s1", message = { model = "claude-x", content = Json.array({ { type = "tool_use", id = id, name = name, input = input } }) } }) .. "\n"
+end
+
+--- A process of Claude Code that does one step.
+local class Claude is Program.Running
+  step: Step
+  words: {string}
+  mut wrote: string
+  mut out: string
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    while self.out == "" do
+      local slept, why = Clock.sleep(Clock.ms(1))
+      if slept == nil then return nil, why end
+    end
+    local out = self.out
+    self.out = ""
+    return out
+  end
+
+  --- Says what comes last.
+  function ends(self)
+    local last = self.step.last
+    if last ~= nil then self.out = self.out .. words_line(last) end
+    self.out = self.out .. '{"type":"result","is_error":false,"result":"","modelUsage":{"claude-x":{"inputTokens":4,"outputTokens":2}}}\n'
+  end
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    self.wrote = self.wrote .. bytes
+    local line = assert(Json.decode_object(bytes))
+    local step = self.step
+    if line["type"] == "user" then
+      if step.fails ~= nil then
+        self.out = encoded({ type = "result", is_error = true, result = step.fails! }) .. "\n"
+        return true
+      end
+      self.out = '{"type":"assistant","session_id":"s1","message":{"model":"claude-x","content":[]}}\n'
+      if step.words ~= nil then self.out = self.out .. words_line(step.words!) end
+      if step.asks == true then
+        self.out = self.out .. call_line("t1", "Bash", { command = "ls" }) ..
+          '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"t1"}}\n'
+      elseif step.calls ~= nil then
+        local input: Json.Value = { text = step.calls!, wait = step.waits == true }
+        self.out = self.out .. call_line("t1", "mcp__machine__say", input) ..
+          encoded({ type = "control_request", request_id = "r1", request = { subtype = "mcp_message", server_name = "machine",
+            message = { jsonrpc = "2.0", id = 7, method = "tools/call", params = { name = "say", arguments = input } } } }) .. "\n"
+      else
+        self:ends()
+      end
+    elseif line["type"] == "control_response" then
+      local response = assert(Json.object_of(assert(Json.object_of(line["response"]))["response"]))
+      local content: Json.Value = Json.string_of(response["behavior"]) or ""
+      local passed = Json.object_of(response["mcp_response"])
+      if passed ~= nil then
+        assert(passed["id"] == 7, bytes)
+        content = assert(Json.object_of(passed["result"]))["content"]!
+      end
+      self.out = self.out .. encoded({ type = "user", message = { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "t1", content = content, is_error = false } }) } }) .. "\n"
+      self:ends()
+    end
+    return true
+  end
+
+  function last_words(self): string return "" end
+  function close(self): (true) | (nil, Failure) return true end
+end
+
+--- Returns the module of Claude Code, whose process does the steps of `script` in turn.
+local function claude(script: {Step}): Kind
+  local began: mut {Claude} = {}
+  return { model = "claude/opus", other = "claude/haiku", foreign = "opus",
+    runners = { claude = ClaudeCode.runner(function(words: {string}): (Program.Running) | (nil, Failure)
+      local one: Claude = { step = assert(script[#began + 1], "no more steps"), words = words, wrote = "", out = "", skip = nil }
+      began[#began + 1] = one
+      return one
+    end) },
+    given = function(n: integer): string
+      local one = assert(began[n])
+      -- Claude Code has the texts of a conversation that it resumes.
+      for _, word in ipairs(one.words) do
+        if word == "--resume=s1" then return began[n - 1]!.wrote .. one.wrote end
+      end
+      return one.wrote
+    end }
+end
+
+--- Returns the module of the APIs, whose API does the steps of `script` in turn.
+local function api(script: {Step}): Kind
+  local replies: mut {Json.Value} = {}
+  -- The first request of each step.
+  local first: mut {integer} = {}
+  for _, step in ipairs(script) do
+    first[#first + 1] = #replies + 1
+    if step.fails ~= nil then
+      replies[#replies + 1] = "400 " .. step.fails!
+      continue
+    end
+    local content: mut {Json.Value} = {}
+    if step.words ~= nil then content[#content + 1] = { type = "text", text = step.words! } end
+    if step.calls ~= nil then
+      local call = agent_fixture.say_call("t1", step.calls!, step.waits)
+      content[#content + 1] = call
+      replies[#replies + 1] = { content = Json.array(content), stop_reason = "tool_use" }
+      if step.waits ~= true then
+        replies[#replies + 1] = agent_fixture.text_reply(step.last or "")
+      end
+    else
+      if step.last ~= nil then content[#content + 1] = { type = "text", text = step.last! } end
+      replies[#replies + 1] = { content = Json.array(content), stop_reason = "end_turn" }
+    end
+  end
+  local made = agent_fixture.api(replies)
+  return { model = "opus", other = "sonnet", foreign = "claude/opus",
+    api = function(_: string, model: string, _: string): (Agent.Options) | (nil, Failure)
+      return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "Be brief.", cwd = "/", send = made.send }
+    end,
+    given = function(n: integer): string return agent_fixture.said(made, first[n]!) end }
+end
+
+--- What a test has.
+local record Machine
+  --- Where the conversations are.
+  at: string
+  kind: Kind
+  --- Closes the conversations, and opens them again.
+  again: function()
+end
+
+--- Runs `body` with the conversations of `kind`.
+local function with(tmp: string, kind: Kind, body: function(Machine))
+  Poll.run(function()
+    local function start(): Files.Set, Directory.Served
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { agent_fixture.SAY }, api = kind.api, runners = kind.runners,
+        service = function(name: string): (string) | (nil, Failure)
+          return nil, Failure.new("no service " .. name)
+        end }))
+      return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
+    end
+    local agents, served = start()
+    body({ at = tmp .. "/agent", kind = kind, again = function()
+      served:close()
+      agents:close()
+      agents, served = start()
+    end })
+    served:close()
+    agents:close()
+  end)
+end
+
+--- Runs `body` once for each module.
+local function each(tmp: string, script: {Step}, body: function(Machine))
+  for name, kind in pairs({ api = api(script), claude = claude(script) }) do
+    assert(Fs.mkdirs(tmp .. "/" .. name))
+    with(tmp .. "/" .. name, kind, body)
+  end
+end
+
+--- Begins a conversation with `model` and the lines `settings`, and returns its directory.
+local function begin(at: string, model: string, settings: string): string
+  local ctl = assert(sys.open(at .. "/clone", sys.O_RDWR))
+  assert(sys.write(ctl, "model " .. model .. "\n" .. settings))
+  local said = assert(sys.read(ctl, 100))
+  assert(sys.close(ctl))
+  return at .. "/" .. assert(said:match("^(%w+)\n"))
+end
+
+--- Returns the kinds of the lines in the log of `talk`, each with its `text`, `name` or `why`. The pieces of an answer are one line here,
+--- and `usage` is left out. Checks the numbers of the lines.
+local function log_of(talk: string): string
+  local out: mut {string} = {}
+  local count, turn = 0, 0
+  local words = ""
+  local function settle()
+    local said = "reply " .. String.trim(words)
+    if words ~= "" then out[#out + 1] = said end
+    words = ""
+  end
+  for text in assert(Fs.read(talk .. "/log")):gmatch("([^\n]*)\n") do
+    local line = assert(Json.decode_object(text))
+    local kind = Json.string_of(line["kind"]) or ""
+    if kind == "ask" then turn = turn + 1 end
+    count = count + 1
+    assert(line["line"] == count and line["turn"] == turn, text)
+    if kind == "usage" then continue end
+    local says = Json.string_of(line["text"]) or Json.string_of(line["name"]) or Json.string_of(line["why"]) or ""
+    if kind == "reply" then
+      words = words .. says
+    else
+      settle()
+      local whole = String.trim(kind .. " " .. says)
+      out[#out + 1] = whole
+    end
+  end
+  settle()
+  return table.concat(out, "\n")
+end
+
+local waits = agent_fixture.waits
+
+local function has(path: string, want: string): boolean
+  return assert(Fs.read(path)):find(want, 1, true) ~= nil
+end
+
+--- Returns the transcript of `talk` without its times.
+local function body_of(talk: string): string
+  return (assert(Fs.read(talk .. "/body")):gsub("%d+%-%d%d%-%d%dT%d%d:%d%d:%d%dZ\n\n", ""))
+end
+
+local function same(said: string, want: string) assert(said == want, said) end
+
+local ask = agent_fixture.ask
+
+local function test_an_answer_with_a_call(tmp: string)
+  each(tmp, { { words = "Let me see.", calls = "two files", last = "Two." }, { words = "Again." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    same(ask(talk, "how many?"), "Let me see.\n\nTwo.")
+    local body = '> how many?\n\nLet me see.\n\n```call\nsay {"text":"two files","wait":false}\n```\n\n```result\ntwo files\n```\n\nTwo.\n'
+    for _ = 1, 2 do
+      waits(function(): boolean return has(talk .. "/log", '"kind":"end"') end)
+      same(log_of(talk), "ask how many?\nreply Let me see.\ncall say\nresult two files\nreply Two.\nend")
+      assert(has(talk .. "/log", '"kind":"usage"'))
+      same((body_of(talk):gsub("\n\n\n+", "\n\n")), body)
+      same(assert(Fs.read(talk .. "/status")), '{"state":"idle","waiting":0}\n')
+      assert(has(m.at .. "/index", '"text":"how many?"') and has(m.at .. "/index", '"model":"' .. m.kind.model .. '"'))
+      -- After a new start, all is there.
+      m.again()
+    end
+    same(ask(talk, "and now?"), "Again.")
+    local given = m.kind.given(2)
+    assert(given:find("how many?", 1, true) ~= nil and given:find("and now?", 1, true) ~= nil, given)
+    assert(String.ends_with(log_of(talk), "\nend\nask and now?\nreply Again.\nend"), log_of(talk))
+  end)
+end
+
+local function test_a_stop_ends_the_answer_and_what_waits(tmp: string)
+  each(tmp, { { calls = "", waits = true }, { words = "Yes." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    assert(Fs.write(talk .. "/cons", "first"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    assert(has(talk .. "/status", '"works"'))
+    -- The image has it wait for its turn with each module.
+    assert(Fs.write(talk .. "/cons", "second ![](files/no.png)"))
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("stopped", 1, true) ~= nil, tostring(why))
+    waits(function(): boolean return has(talk .. "/status", '"idle"') end)
+    local log = log_of(talk):gsub("\nresult[^\n]*", "")
+    same(log, "ask first\ncall say\nend stopped\nask second ![](files/no.png)\nend stopped")
+    assert(has(talk .. "/status", '"why":"stopped"'))
+    same(ask(talk, "third"), "Yes.")
+    assert(m.kind.given(2):find("first", 1, true) ~= nil)
+  end)
+end
+
+local function test_a_clear_has_the_agent_forget(tmp: string)
+  each(tmp, { { words = "One." }, { calls = "", waits = true }, { words = "Who?" } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    same(ask(talk, "my name is Ann"), "One.")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    assert(Fs.write(talk .. "/ctl", "clear\n"))
+    m.again()
+    same(ask(talk, "who am I?"), "Who?")
+    assert(m.kind.given(3):find("Ann", 1, true) == nil, m.kind.given(3))
+    assert(has(talk .. "/body", "my name is Ann"))
+  end)
+end
+
+--- This program can be killed when the log has the end and the transcript does not have the last words.
+local function test_an_answer_whose_end_is_only_in_the_log(tmp: string)
+  with(tmp, claude({ { words = "One." }, { words = "Two." } }), function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "")
+    same(ask(talk, "first"), "One.")
+    same(ask(talk, "second"), "Two.")
+    waits(function(): boolean
+      return has(talk .. "/body", "Two.") and log_of(talk):find("Two.\nend$") ~= nil
+    end)
+    local body = body_of(talk)
+    do
+      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+      local kept = assert(Sessions.served(db))[1]!
+      assert(kept.settled == #assert(Fs.read(talk .. "/log")))
+      assert(db:run("DELETE FROM messages WHERE seq = (SELECT max(seq) FROM messages)"))
+      -- The line `ask` of the second text was the last one that the transcript had.
+      local _, asked = assert(Fs.read(talk .. "/log")):find('"text":"second"}\n', 1, true)
+      assert(Sessions.serve(db, { ...kept, settled = asked! }))
+    end
+    m.again()
+    same(assert(Fs.read(talk .. "/cons")), "Two.")
+    same(body_of(talk), body)
+  end)
+end
+
+--- An agent that was cleared while it answered can still try to keep something.
+local function test_an_answer_keeps_nothing_after_a_clear(tmp: string)
+  local seen: mut {string} = {}
+  local late: Runner = { stops = true, answers = function(turn: Runner.Turn): (true) | (nil, Failure)
+    seen[#seen + 1] = turn.memory
+    assert(turn:remember("early"))
+    while turn.text == "wait" and not turn:stopped() do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    if turn.text == "wait" then assert(turn:remember("late")) end
+    return turn:reply("ok")
+  end }
+  local kind: Kind = { model = "late", other = "late", foreign = "opus", runners = { late = late }, given = function(_: integer): string
+    return ""
+  end }
+  with(tmp, kind, function(m: Machine)
+    local talk = begin(m.at, "late", "")
+    same(ask(talk, "one"), "ok")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    waits(function(): boolean return #seen == 2 end)
+    assert(Fs.write(talk .. "/ctl", "clear\n"))
+    same(ask(talk, "two"), "ok")
+    same(table.concat(seen, ","), ",early,")
+  end)
+end
+
+local function test_a_failure_has_its_reason(tmp: string)
+  each(tmp, { { fails = "no credit" }, { words = "Yes." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "")
+    assert(Fs.write(talk .. "/cons", "hi"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("no credit", 1, true) ~= nil, tostring(why))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"end"') end)
+    assert(has(talk .. "/status", "no credit") and has(talk .. "/status", '"idle"'))
+    assert(log_of(talk):find("^ask hi\nend [^\n]*no credit") ~= nil, log_of(talk))
+    same(ask(talk, "again"), "Yes.")
+  end)
+end
+
+local function test_an_answer_ends_with_this_program(tmp: string)
+  each(tmp, { { words = "One.", calls = "", waits = true }, { words = "Yes." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    assert(Fs.write(talk .. "/cons", "first"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    assert(Fs.write(talk .. "/cons", "second ![](files/no.png)"))
+    m.again()
+    local ENDED <const> = "end the machine stopped before the end of the answer"
+    same((log_of(talk):gsub("\nresult[^\n]*", "")), "ask first\nreply One.\ncall say\n" .. ENDED .. "\nask second ![](files/no.png)\n" .. ENDED)
+    assert(has(talk .. "/status", '"idle"') and has(talk .. "/body", "One."))
+    same(ask(talk, "third"), "Yes.")
+    assert(m.kind.given(2):find("first", 1, true) ~= nil)
+  end)
+end
+
+--- This program can be killed after a line is in the log and before the transcript has it.
+local function test_the_transcript_gets_the_last_lines_of_the_log(tmp: string)
+  with(tmp, claude({ { words = "One.", calls = "", waits = true } }), function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    assert(Fs.write(talk .. "/cons", "first"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+    local kept = assert(Sessions.served(db))[1]!
+    -- The words and the call are in no message yet.
+    assert(kept.open and kept.settled < #assert(Fs.read(talk .. "/log")))
+    m.again()
+    local none, _ = Fs.read(talk .. "/cons")
+    assert(none == nil)
+    same(body_of(talk), '> first\n\nOne.\n\n```call\nsay {"text":"","wait":true}\n```\n')
+  end)
+end
+
+local function test_settings_that_do_not_fit(tmp: string)
+  each(tmp, { { words = "One." }, { words = "Two." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools mine\n")
+    local done, why = Fs.write(talk .. "/cons", "hi")
+    assert(done == nil and tostring(why):find("no tools 'mine'", 1, true) ~= nil, tostring(why))
+    assert(Fs.write(talk .. "/ctl", "tools none\n"))
+    same(ask(talk, "hi"), "One.")
+    for line, says in pairs({ ["model " .. m.kind.foreign] = "begin a new one", ["dir here"] = "absolute", ["tools mine"] = "no tools" }) do
+      done, why = Fs.write(talk .. "/ctl", line .. "\n")
+      assert(done == nil and tostring(why):find(says, 1, true) ~= nil, tostring(why))
+    end
+    assert(Fs.write(talk .. "/ctl", "model " .. m.kind.other .. "\ntools own machine\ndir /\n"))
+    same(ask(talk, "hi"), "Two.")
+  end)
+end
+
+local function test_a_text_with_an_image(tmp: string)
+  each(tmp, { { words = "Red." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "")
+    assert(Fs.write(talk .. "/files/a.png", assert(Image.encode({ width = 1, height = 1, rgba = "\1\2\3\255" }))))
+    same(ask(talk, "what is ![](files/a.png)?"), "Red.")
+    assert(m.kind.given(1):find('"media_type":"image/png"', 1, true) ~= nil)
+  end)
+end
+
+local function test_a_conversation_is_deleted_in_an_answer(tmp: string)
+  each(tmp, { { calls = "", waits = true } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    assert(Fs.remove_tree(talk))
+    assert(Fs.stat(talk .. "/ctl") == nil and assert(Fs.read(m.at .. "/index")) == "")
+    m.again()
+    assert(Fs.stat(talk .. "/ctl") == nil)
+  end)
+end
+
+--- Only an agent with tools of its own asks.
+local function test_a_call_waits_for_a_yes(tmp: string)
+  with(tmp, claude({ { asks = true, last = "Done." }, { asks = true, last = "Then not." }, { asks = true } }), function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "")
+    local id = talk:match("[^/]+$")!
+    for _, verdict in ipairs({ "allow", "deny" }) do
+      assert(Fs.write(talk .. "/cons", verdict))
+      waits(function(): boolean return has(talk .. "/status", '"waits"') end)
+      assert(Fs.write(m.at .. "/confirm", verdict .. " " .. id .. " t1 no\n"))
+      same(assert(Fs.read(talk .. "/cons")), if verdict == "allow" then "Done." else "Then not." end)
+      local again, _ = Fs.write(m.at .. "/confirm", "allow " .. id .. " t1\n")
+      assert(again == nil)
+    end
+    same(log_of(talk), "ask allow\ncall Bash\nquestion Bash\ndecision\nresult allow\nreply Done.\nend\n" ..
+        "ask deny\ncall Bash\nquestion Bash\ndecision\nresult deny\nreply Then not.\nend")
+    assert(Fs.write(talk .. "/cons", "stop"))
+    waits(function(): boolean return has(talk .. "/status", '"waits"') end)
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    waits(function(): boolean return has(talk .. "/status", '"idle"') end)
+    local late, _ = Fs.write(m.at .. "/confirm", "allow " .. id .. " t1\n")
+    assert(late == nil)
+  end)
+end

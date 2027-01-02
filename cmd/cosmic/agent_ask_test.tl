@@ -2,6 +2,7 @@
 
 local Ask = require("cmd.cosmic.agent_ask")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Env = require("cosmic.env")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -24,6 +25,7 @@ end
 --- A target is asked about once, by however many connections: its answer, yes or no, holds for the later ones, and
 --- for that host and port alone. A line that is neither yes nor no answers nothing.
 local function test_each_target_is_asked_about_once()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local shown: mut {string} = {}
   local asker = Ask.new(function(text: string) shown[#shown + 1] = text end)
   local got: mut {string} = {}
@@ -62,6 +64,7 @@ end
 
 --- A connection that ends takes its question back, once no other waits for it, and the next is asked anew.
 local function test_a_connection_that_ends_takes_its_question_back()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local asker = Ask.new()
   Poll.run(function()
     local one = Poll.spawn(function() local _ = asker:decide("a.test", 443) end)
@@ -112,6 +115,7 @@ end
 
 --- A yes to what the agent wants to do is for that one time: the next request is asked again.
 local function test_a_yes_to_one_act_is_for_one_time()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local asker = Ask.new()
   Poll.run(function()
     for _, line in ipairs({ "y", "n" }) do

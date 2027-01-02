@@ -209,6 +209,19 @@ function agent_fixture.text_reply(text: string, stop?: string): Json.Value
   return { content = { { type = "text", text = text } }, stop_reason = stop or "end_turn" }
 end
 
+--- Waits until `is` returns true.
+function agent_fixture.waits(is: function(): boolean)
+  while not is() do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
+--- Sends `text` to the conversation whose files are in `talk` ([`cosmic.agent.srv`]), and returns the whole answer.
+function agent_fixture.ask(talk: string, text: string): string
+  assert(Fs.write(talk .. "/cons", text))
+  return assert(Fs.read(talk .. "/cons"))
+end
+
 --- Returns a collector that records what the model says and the tools it calls.
 function agent_fixture.events(): Seen
   local texts: mut {string} = {}

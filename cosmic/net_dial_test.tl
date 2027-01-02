@@ -264,6 +264,7 @@ end
 --- With `public_only` an address that is not public is not dialed, given or looked up, and the failure says of each what
 --- it is; without it the same dial connects.
 local function test_public_only_dials_no_address_of_this_machine_or_its_network(tmp: string)
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local live <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.ms(200) }))
   local port = assert(live.address.port)
   local hosts = tmp .. "/hosts"

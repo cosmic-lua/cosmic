@@ -2,8 +2,10 @@
 --- folder `files` of the conversation, and a Markdown image link in a text says where it is: `![a shot](files/shot.png)`.
 
 local Attachment = require("cosmic.agent.attachment")
+local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Rand = require("cosmic.rand")
 local Url = require("cosmic.url")
 
 local record Linked
@@ -12,6 +14,21 @@ end
 --- Returns the link to the image `name`.
 function Linked.link(name: string): string
   return "![](files/" .. Url.escape(name) .. ")"
+end
+
+--- Gives the image in `block`, a content block of the Messages API, a new name, and has `write` keep it. Returns the link to it.
+function Linked.keep_image(block: {string: Json.Value}, write: function(name: string, bytes: string): (true) | (nil, Failure)): (string) | (nil, Failure)
+  local source = Json.object_of(block["source"]) or {}
+  local bytes, garbled = Codec.unbase64(Json.string_of(source["data"]) or "")
+  if bytes == nil then return nil, garbled end
+  local id, undrawn = Rand.id()
+  if id == nil then return nil, undrawn end
+  local kind = (Json.string_of(source["media_type"]) or ""):match("^image/(%w+)$")
+  if kind == nil then return nil, Failure.new("the block has no image") end
+  local name = id .. "." .. kind
+  local kept, unkept = write(name, bytes)
+  if kept == nil then return nil, unkept end
+  return Linked.link(name)
 end
 
 --- Calls `each` for each image link of `text`, with the name of the file and the offset of the last byte of the link.

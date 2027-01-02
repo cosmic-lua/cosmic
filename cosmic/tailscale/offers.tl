@@ -5,7 +5,8 @@
 ---     mount /dev/machine/tailnet /net/tailnet
 ---     echo 'serve notes 5640' > /net/tailnet/ctl
 ---
---- [`Offers.daemon`] is the tailnet of the tailscaled of this computer. A [`cosmic.tailnet`] node is one by two of its methods, once it is up:
+--- [`Offers.daemon`] is the tailnet of the tailscaled of this computer, and [`Member.Membership.offers`] that of a node that a
+--- program controls by files. Any other [`cosmic.tailnet`] node is one by two of its methods, once it is up:
 ---
 ---     local offers <close> = Offers.new({
 ---       listen = function(port: integer): ({Net.Acceptor}) | (nil, Failure)

@@ -387,6 +387,7 @@ end
 --- fails after it, or the connection ends, so does the read. A server that asks for no more ends the wait, and any other
 --- status needs no more of it.
 local function test_the_end_of_a_2xx_waits_for_the_requests_body()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local record Case
     status: string
     --- What the server does once it has sent the whole response.
@@ -912,6 +913,7 @@ end
 --- A connection that times out a read sends PING, and goes on while the
 --- server echoes it; a server that echoes nothing ends the connection.
 local function test_a_quiet_connection_is_kept_by_ping()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   exchange(function(conn: Net.Conn)
     local p = handshake(conn)
     local _, f = read_request(p)
@@ -1076,6 +1078,7 @@ end
 --- An upload that moves is not cut by `low_speed_bytes`, though all that
 --- the client had queued of it takes longer than `low_speed_ns` to go.
 local function test_a_slow_upload_that_moves_is_no_stall()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   slow_upload(512 * 1024, 2500, 1000, Clock.ms(300))
   -- The first piece of a body is a small one: 64 KiB would take 1.6 s.
   slow_upload(64 * 1024, 25000, 10000, Clock.seconds(1))
@@ -1142,6 +1145,7 @@ end
 --- A server that stops taking bytes is found while the caller's Reader is
 --- still giving some: those queued wait for the server.
 local function test_a_stuck_write_is_a_stall_though_the_body_still_comes()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local source: Fed = { data = H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" }), at = 1, wake = Poll.notifier(), skip = nil }
     local sink: Stuck = { wake = Poll.notifier() }
@@ -1250,6 +1254,7 @@ end
 --- A Reader that gives a byte each time, which the server takes one of
 --- at a time, does not begin the count again.
 local function test_a_starved_upload_is_a_stall_whatever_else_is_written()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   starved(("u"):rep(1000))
   starved(Stream.from_string(("u"):rep(1000), 1))
 end
@@ -1258,6 +1263,7 @@ end
 --- where it gives a chunk just before the stream is measured: here the
 --- chunk's write is under way then.
 local function test_a_body_slow_to_come_from_the_caller_is_no_stall()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   exchange(function(conn: Net.Conn)
     local p = handshake(conn)
     local _, f = read_request(p)
@@ -1278,6 +1284,7 @@ end
 --- The response's headers are bytes that moved: a body has the whole of
 --- `low_speed_ns` to begin after them.
 local function test_the_headers_that_came_count_as_moved()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   exchange(function(conn: Net.Conn)
     local p = handshake(conn)
     local _, f = read_request(p)

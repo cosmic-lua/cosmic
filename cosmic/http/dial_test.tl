@@ -181,6 +181,7 @@ end
 --- going out, by an answer that came first or a limit, fails or is
 --- answered alone: its sending task ends too, and the run goes on.
 local function test_an_https_upload_cut_short_leaves_the_run_going()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local asked: mut {string} = {}
   local ca = TlsFixture.read("ca.pem")
   local big = ("x"):rep(8 << 20)
@@ -245,6 +246,7 @@ local function test_dial_is_refused_outside_a_task_and_beside_via()
 end
 
 local function test_the_run_ends_once_an_https_response_is_closed()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local ca = TlsFixture.read("ca.pem")
   local asked: mut {string} = {}
   local began = Clock.monotonic_ns()
@@ -264,6 +266,7 @@ local function test_the_run_ends_once_an_https_response_is_closed()
 end
 
 local function test_a_dial_still_running_ends_with_its_request()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local began = Clock.monotonic_ns()
   local ended = "no"
   Poll.run(function()
@@ -928,6 +931,7 @@ local function test_a_large_body_the_server_refuses_unread_gets_its_answer()
 end
 
 local function test_a_transfer_slower_than_low_speed_bytes_fails_and_a_slow_reader_does_not()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   scripted(function(conn: Net.Conn, n: integer)
     local _ = asked_of(conn)
     assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"))
@@ -1010,6 +1014,7 @@ end
 
 --- The time a write takes, and what it moved, count together.
 local function test_a_body_sent_before_a_slow_answer_counts_as_moved()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   scripted(function(conn: Net.Conn, _: integer)
     local _ = asked_of(conn)
     local _, _ = Clock.sleep(Clock.ms(350))
@@ -1028,6 +1033,7 @@ end
 --- the final body: its connection ends, and so the task that writes its
 --- body, though the peer never closes.
 local function test_a_killed_request_ends_its_connection()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   -- The collector would close what no one holds, and hide a leak.
   collectgarbage("stop")
   local _restart <close> = Defer.new(function() collectgarbage("restart") end)

@@ -71,6 +71,8 @@ local record Proxy
     --- How a target is reached: a [`cosmic.net.router`]'s `dialer`, a
     --- [`cosmic.wireguard`] tunnel's, or any other.
     dial: Dial
+    --- How the target of a plain HTTP request is reached; nil for `dial`.
+    dial_plain?: Dial
     --- The password every connection must present, 1 to 255 bytes (255
     --- is the most RFC 1929 carries); nil to ask for none.
     password?: string
@@ -145,6 +147,7 @@ end
 --- Resolved settings for one connection.
 local record Run
   dial: Proxy.Dial
+  dial_plain: Proxy.Dial
   --- Request limits and credentials, including the password.
   terms: Front.Terms
   pac?: function(): string
@@ -390,7 +393,7 @@ local function chosen(opts: Proxy.Options): Run
   local log = opts.log
   local head = t.head_ns or HEAD_NS
   return {
-    dial = opts.dial, pac = opts.pac, status = opts.status, home = opts.home, own = opts.own, stats = stats,
+    dial = opts.dial, dial_plain = opts.dial_plain or opts.dial, pac = opts.pac, status = opts.status, home = opts.home, own = opts.own, stats = stats,
     -- Every line the proxy logs is of a refusal or a failure.
     log = function(line: string)
       stats.refused = stats.refused + 1
@@ -450,7 +453,8 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
       Wire.connect_refusal(404, "the proxy's own host serves only its home page") end, Clock.seconds(5))
     return
   end
-  local far, why = run.dial(host, port, run.connect)
+  local dial = if forward ~= nil then run.dial_plain else run.dial end
+  local far, why = dial(host, port, run.connect)
   if far == nil then
     run.log(("%s: %s"):format(target(host, port), tostring(why)))
     Front.refuse(conn, protocol, failed(why), run.terms)
