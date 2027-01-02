@@ -509,21 +509,6 @@ Firefox, and Chrome, where cosmic checks and runs a program whose files
 persist across a reload, where a worker that writes to a `Disk` is ended
 at random moments, and where the app starts with its server stopped.
 
-A reload ends every worker of a page. `Host.save` writes the whole
-machine into the pool first, and `Host.resume` goes on from there in the
-next page. A program that waits has nothing on the stack of wasm, since
-its Lua coroutine has yielded, so its linear memory is all of it. The
-host adds what it holds for the programs: descriptors, pipes, locks,
-connections within the page, and files in memory. A program that comes
-to no wait within 2 s after the others is ended: one that computes,
-or waits in another coroutine or under a call of C. A connection that
-leaves the page is reset. An image is used once, only by the same cosmic
-in a page that grants the same, and is gone as soon as a file of a
-mounted pool changes: a program that went on from an older one would
-hold what the files do not, or repeat its random numbers. It is sealed
-with AES-GCM, which browsers do in machine code, by a key derived from
-the pool's.
-
 An app that may start no process, as on a phone, runs programs with the
 native host ([`core/native/host.h`]). `bin/zig build native-host`
 translates the wasm core to C with wabt's wasm2c
