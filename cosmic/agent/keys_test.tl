@@ -51,6 +51,34 @@ local function test_a_key_of_another_provider_is_refused()
   end
 end
 
+--- Claude Code gets the token of a subscription under a name, and only if it has no other credential.
+local function test_claude_code_gets_the_name_of_its_token(tmp: string)
+  local path = tmp .. "/keys.db"
+  Poll.run(function()
+    local function given(env: {string: string}): {string: string}
+      local more, ended = Keys.claude(path, environment(env))
+      assert(more ~= nil)
+      local trusted = more["NODE_EXTRA_CA_CERTS"]
+      assert(trusted == nil or Fs.stat(trusted) ~= nil)
+      ended()
+      assert(trusted == nil or Fs.stat(trusted) == nil, "the certificates of the proxy stay")
+      return more
+    end
+    assert(next(given({})) == nil and Fs.stat(path) == nil)
+    assert(given({ CLAUDE_CODE_OAUTH_TOKEN = "key:claude.ai" })["CLAUDE_CODE_OAUTH_TOKEN"] == "", "the name of a token that is gone")
+    assert(Keys.add(path, "api.anthropic.com", CLAUDE))
+    assert(next(given({})) == nil, "the key of the API is not for Claude Code")
+    assert(Keys.add(path, "claude.ai", "sk-ant-oat01-0123456789"))
+    local more = given({})
+    assert(more["CLAUDE_CODE_OAUTH_TOKEN"] == "key:claude.ai" and more["https_proxy"] ~= nil and more["NODE_EXTRA_CA_CERTS"] ~= nil)
+    assert(given({ CLAUDE_CODE_OAUTH_TOKEN = "key:claude.ai" })["CLAUDE_CODE_OAUTH_TOKEN"] == "key:claude.ai")
+    for _, name in ipairs({ "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN" }) do
+      assert(next(given({ [name] = "mine" })) == nil, name)
+    end
+    assert(next(given({ ANTHROPIC_BASE_URL = "http://127.0.0.1:1" })) == nil)
+  end)
+end
+
 --- In a machine, a program gets a name in place of each key, and can delete only what its own home has.
 local function test_a_program_of_a_machine_gets_names(tmp: string)
   Poll.run(function()
