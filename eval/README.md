@@ -522,7 +522,7 @@ ANTHROPIC_API_KEY=... eval/agent --tool before=/path/to/old/cosmic --tool after=
   --fixture "$fixture" --out ~/.cache/cosmic/evals/agent-$(date +%Y%m%d)    # --tasks all --reps 2 --model sonnet
 ```
 
-Each task ([`Agent.tasks`] in [`eval/agent.tl`]) asks the agent to leave
+Each task ([`AgentTasks.all`] in [`eval/agent_tasks.tl`]) asks the agent to leave
 a result in a fixed form, most often `answer.txt`. A task has two
 commands: `truth`, run in an untouched copy of the fixture, and `check`,
 run in the run's copy once the agent ends. The run passes when their
@@ -532,7 +532,7 @@ from the fixture, a task stays right on any fixture. If `truth` prints
 nothing, such as for a rename of a name the fixture does not have, the
 task is marked unfit and not graded.
 
-A task named `search-<x>` is not in [`Agent.tasks`]; it is a directory
+A task named `search-<x>` is not in [`AgentTasks.all`]; it is a directory
 at `eval/testdata/files/search-<x>`. The directory holds the prompt,
 what the model's program must print, and the starting files. These tasks
 find what in cosmic makes a model fail or lose turns, so `all` leaves
@@ -654,16 +654,17 @@ the model tried, ordered by run count. A recurring name is a candidate
 for an alias, a function or a better hint. Each task row also counts the
 snippets sent again to the letter and the snippets that sort.
 
-To add a task, add it to [`Agent.tasks`]. Its prompt must say exactly
+To add a task, add it to [`AgentTasks.all`]. Its prompt must say exactly
 what to leave and in what form. Its truth must be a plain shell command
 that gives the one right answer. Prefer work of several steps over a
 fixture as large as this repository, where the agent's way of working
 shows in what it spends.
 
-[`Agent.tasks`]: agent.tl
+[`AgentTasks.all`]: agent_tasks.tl
 [`causes.tl`]: causes.tl
 [`cosmic.agent.host`]: ../cosmic/agent/host.tl
 [`eval/agent.tl`]: agent.tl
+[`eval/agent_tasks.tl`]: agent_tasks.tl
 [`eval/agent`]: agent
 [`eval/printed.tl`]: printed.tl
 [`eval/solved.tl`]: solved.tl
