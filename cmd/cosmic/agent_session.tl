@@ -16,7 +16,6 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local sys = require("cosmic.sys")
 local Worker = require("cosmic.agent.worker")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
@@ -29,8 +28,8 @@ local bare = require("internal.build.bare")
 local AgentRun = require("cmd.cosmic.agent_run")
 local type Run = AgentRun.Run
 
---- A session and its lock descriptor ([`hold_session`]), or nil if no lock was held.
-local type Opened = {session: Agent.Session, lock: integer?}
+--- A session and what gives it back to other runs ([`Sessions.hold`]).
+local type Opened = {session: Agent.Session, frees: function()}
 
 --- Why a session does not start and its exit status: 2 for a refused command line, or 5 for a failure outside the
 --- command line (no credential, a session in use).
@@ -98,23 +97,6 @@ local function budget_of(text: string): Agent.Budget?, string
   end
   if next(named) == nil then return nil, usage end
   return { tokens = most_tokens, cost = cost, turns = turns, seconds = seconds }, ""
-end
-
---- Locks session `id` for this run so no other run appends to it at the same time. Returns the lock descriptor, nil
---- and "" if another run holds the lock, or nil and an error. The lock ends when the descriptor closes or the run
---- ends.
-function AgentSession.hold_session(r: Run, id: string): integer?, string
-  local dir, why = Fs.data_dir("cosmic", { environment = r.environment })
-  if dir == nil then return nil, "no data directory: " .. tostring(why) end
-  local path = dir .. "/agent/held-" .. id .. ".lock"
-  local fd, open_why = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x180)
-  if fd == nil then return nil, path .. ": " .. tostring(open_why) end
-  local locked, lock_why, errno = sys.flock(fd, "exclusive", 0)
-  if locked then return fd, "" end
-  local _, _ = sys.close(fd)
-  -- A wait of 0 ms on a held lock ends in ETIMEDOUT.
-  if sys.errno_name(errno) == "ETIMEDOUT" then return nil, "" end
-  return nil, path .. ": " .. tostring(lock_why)
 end
 
 --- Returns the providers that have a credential or a Unix socket with their name, in selection order: those set in the
@@ -379,21 +361,16 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     end
     id = latest
   end
-  local lock: integer? = nil
+  local frees: (function())? = nil
   -- A fork locks the source session while copying it, so it never copies a turn in progress.
   if id ~= nil then
-    local fd, hold_why = AgentSession.hold_session(r, id)
-    if fd == nil then
-      return nil, {
-        why = if hold_why ~= "" then hold_why else "session " .. id .. " is in use by another run" end,
-        code = bare.undone,
-      }
-    end
-    lock = fd
+    local held_by, unheld = Sessions.hold(db, id)
+    if held_by == nil then return nil, { why = tostring(unheld), code = bare.undone } end
+    frees = held_by
   end
   local function refused(why: string, code?: integer): (nil, Stop)
-    local open_lock = lock
-    if open_lock ~= nil then local _, _ = sys.close(open_lock) end
+    local gives_back = frees
+    if gives_back ~= nil then gives_back() end
     return nil, { why = why, code = code or bare.refused }
   end
   local held: {Json.Value} = {}
@@ -461,16 +438,13 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if started == nil then return refused(tostring(why), bare.undone) end
     id = started
     -- Release the source session's lock now that copying is done.
-    if forked ~= nil and lock ~= nil then
-      local _, _ = sys.close(lock)
-      lock = nil
+    if frees ~= nil then
+      frees!()
+      frees = nil
     end
-    local fd, hold_why = AgentSession.hold_session(r, started)
-    if fd == nil then
-      return refused(if hold_why ~= "" then hold_why else "session " .. started ..
-          " is in use by another run" end, bare.undone)
-    end
-    lock = fd
+    local held_by, unheld = Sessions.hold(db, started)
+    if held_by == nil then return refused(tostring(unheld), bare.undone) end
+    frees = held_by
     if forked ~= nil then
       r.io.err("cosmic: agent: session " .. started .. ", forked from session " .. forked)
     end
@@ -552,7 +526,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     s:close()
     return refused(tostring(settle_why), bare.undone)
   end
-  return { session = s, lock = lock }
+  return { session = s, frees = assert(frees) }
 end
 
 function AgentSession.with_session(r: Run, name: string, got: Flags.Parsed, go: function(s: Agent.Session): integer,
@@ -570,8 +544,7 @@ function AgentSession.with_session(r: Run, name: string, got: Flags.Parsed, go: 
   else
     code = go(opened.session)
     opened.session:close()
-    local lock = opened.lock
-    if lock ~= nil then local _, _ = sys.close(lock) end
+    opened.frees()
   end
   local _, _ = db:close()
   return code

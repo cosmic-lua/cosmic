@@ -83,6 +83,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local type Time = require("cosmic.time")
@@ -589,13 +590,38 @@ function Sessions.place(db: Sqlite.Handle, id: string, cwd: string, model: strin
   return db:run("UPDATE sessions SET cwd = ?2, model = ?3 WHERE id = ?1", { { text = id }, { text = cwd }, { text = model } })
 end
 
+--- Takes session `id` for this program, and returns what gives it back. While one has it, each other call for it fails, in this
+--- program and in others. The session is free again when its program ends. Take it to add to a session. Reading needs no hold.
+---
+--- The lock is the file `held-ID.lock` beside the database. One in memory has no other program, so each call has the session.
+function Sessions.hold(db: Sqlite.Handle, id: string): (function()) | (nil, Failure)
+  if db.path == "" then return function() end end
+  local path = Fs.dirname(db.path) .. "/held-" .. id .. ".lock"
+  local fd, unopened, open_errno = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x180)
+  if fd == nil then return nil, Failure.of_errno(open_errno, unopened, path) end
+  local locked, unlocked, errno = sys.flock(fd, "exclusive", 0)
+  if not locked then
+    local _, _ = sys.close(fd)
+    -- A wait of 0 ms for a lock that another one has ends so.
+    if errno == sys.ETIMEDOUT then
+      return nil, Failure.new("session " .. id .. " is in use by another run")
+    end
+    return nil, Failure.of_errno(errno, unlocked, path)
+  end
+  return function()
+    -- Nobody takes a session that was deleted.
+    if Sessions.model(db, id) == false then local _, _ = sys.unlink(path) end
+    local _, _ = sys.close(fd)
+  end
+end
+
 --- Deletes the conversations of [`cosmic.agent.srv`] that nobody used: they have no setting, text or file, and are not in the archive.
---- `hold` takes a session and returns what gives it back, or fails if another program has it. That one stays.
-function Sessions.sweep(db: Sqlite.Handle, hold: function(id: string): (function()) | (nil, Failure)): (true) | (nil, Failure)
+--- One that another program has ([`Sessions.hold`]) stays.
+function Sessions.sweep(db: Sqlite.Handle): (true) | (nil, Failure)
   local ids, why = db:map(UNUSED, {}, function(row: Sqlite.Row): string return row:text(1) end)
   if ids == nil then return nil, why end
   for _, id in ipairs(ids) do
-    local free, _ = hold(id)
+    local free, _ = Sessions.hold(db, id)
     if free == nil then continue end
     local _frees <close> = Defer.new(free)
     local deleted, undeleted = db:transact(function(): (true) | (nil, Failure)
@@ -610,21 +636,22 @@ function Sessions.sweep(db: Sqlite.Handle, hold: function(id: string): (function
   return true
 end
 
---- Returns the conversations of [`cosmic.agent.srv`], the oldest first.
-function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  return db:map("SELECT session, module, settled, open, asked, ending, archived, settings, memory, used, by FROM served ORDER BY rowid", {}, function(row: Sqlite.Row): Sessions.Served
-    local asked: mut {Sessions.Waiting} = {}
-    for _, value in ipairs(assert(Json.decode_array(row:text(5)))) do
-      local one = Json.object_of(value) or {}
-      asked[#asked + 1] = { text = Json.string_of(one["text"]) or "", by = Json.string_of(one["by"]) or "" }
-    end
-    local settings: mut {string: string} = {}
-    for name, value in pairs(assert(Json.decode_object(row:text(8)))) do
-      if value is string then settings[name] = value end
-    end
-    return { id = row:text(1), module = if row:null(2) then nil else row:text(2) end, settled = row:integer(3), open = row:integer(4) == 1, asked = asked,
-      ending = if row:null(6) then nil else row:text(6) end, archived = row:integer(7) == 1, settings = settings, memory = row:text(9), used = row:integer(10), by = row:text(11) }
-  end)
+--- Returns the conversations of [`cosmic.agent.srv`], the oldest first, or only the one of session `id`.
+function Sessions.served(db: Sqlite.Handle, id?: string): ({Sessions.Served}) | (nil, Failure)
+  return db:map([[SELECT session, module, settled, open, asked, ending, archived, settings, memory, used, by FROM served
+    WHERE ?1 IS NULL OR session = ?1 ORDER BY rowid]], { if id ~= nil then { text = id } else {} end }, function(row: Sqlite.Row): Sessions.Served
+      local asked: mut {Sessions.Waiting} = {}
+      for _, value in ipairs(assert(Json.decode_array(row:text(5)))) do
+        local one = Json.object_of(value) or {}
+        asked[#asked + 1] = { text = Json.string_of(one["text"]) or "", by = Json.string_of(one["by"]) or "" }
+      end
+      local settings: mut {string: string} = {}
+      for name, value in pairs(assert(Json.decode_object(row:text(8)))) do
+        if value is string then settings[name] = value end
+      end
+      return { id = row:text(1), module = if row:null(2) then nil else row:text(2) end, settled = row:integer(3), open = row:integer(4) == 1, asked = asked,
+        ending = if row:null(6) then nil else row:text(6) end, archived = row:integer(7) == 1, settings = settings, memory = row:text(9), used = row:integer(10), by = row:text(11) }
+    end)
 end
 
 --- Keeps `bytes` as the file `name` of session `id`, in place of what it had.
@@ -650,6 +677,13 @@ end
 --- Adds `bytes` to the log of session `id`, whose size is `at` before that.
 function Sessions.log(db: Sqlite.Handle, id: string, at: integer, bytes: string): (true) | (nil, Failure)
   return db:run("INSERT INTO logs (session, at, bytes) VALUES (?1, ?2, ?3)", { { text = id }, { integer = at }, Sqlite.blob(bytes) })
+end
+
+--- Returns a number that changes when another connection than `db` has written to the database.
+function Sessions.version(db: Sqlite.Handle): (integer) | (nil, Failure)
+  local row, why = db:one("PRAGMA data_version")
+  if row == nil then return nil, why or Failure.new("the database has no version") end
+  return row:integer(1)
 end
 
 --- Returns the number of bytes in the log of session `id`.

@@ -164,16 +164,6 @@ local function outgoing(r: Run, _: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(answer .. "\n" .. (found.pack or "")))
 end
 
---- Locks the session `id` for a conversation that is served, and returns what unlocks it.
-local function hold_conversation(r: Run, id: string): (function()) | (nil, Failure)
-  local fd, unheld = AgentSession.hold_session(r, id)
-  if fd == nil then
-    if unheld ~= "" then return nil, Failure.new(unheld) end
-    return nil, Failure.new("session " .. id .. " is in use by another run")
-  end
-  return function() local _, _ = sys.close(fd) end
-end
-
 --- Returns what `cosmic serve agent` serves, with the sandbox that `got` names for the tools of each conversation.
 local function conversations(r: Run, got: Flags.Parsed): (AgentServe.Conversations) | (nil, Stop)
   local here = AgentRun.cwd(r)
@@ -197,7 +187,6 @@ local function conversations(r: Run, got: Flags.Parsed): (AgentServe.Conversatio
       return { provider = on.provider, model = on.model, sign = on.sign, base_url = on.base_url, cwd = dir,
         sandbox = if held_to == false then nil else { held_to } end, commands = got.set["--commands"] == true, build = AgentRun.build() }
     end,
-    hold = function(id: string): (function()) | (nil, Failure) return hold_conversation(r, id) end,
   }
 end
 

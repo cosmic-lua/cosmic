@@ -55,6 +55,10 @@ elsewhere stays.
 A read of `event` or `confirm` waits, so a `grep -r` over them does not end. A conversation goes on when nobody reads. It
 has one answer at a time, and more texts wait for their turn, or go to a model that works: see below.
 
+More programs can serve the same conversations. While one gives an answer, the others show its `log`, and a text or a command
+that they get fails: "in use by another run". Their `cons` has the words so far, and then fails. Their `event` tells of what
+the other program did only after a program has opened another file here.
+
 # The lines of ID/ctl
 
 A read gives the id, then a line `NAME VALUE` for each setting that has a value. A write takes such lines too, without the

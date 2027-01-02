@@ -18,8 +18,6 @@ local record AgentServe
     cwd: string
     --- As [`Files.Options.api`].
     api: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
-    --- As [`Files.Options.hold`].
-    hold: function(id: string): (function()) | (nil, Failure)
   end
 end
 
@@ -29,7 +27,7 @@ function AgentServe.conversations(given: AgentServe.Conversations): (true) | (ni
   local set: Files.Set? = nil
   return Service.run("agent", function(): (Service.At) | (nil, Failure)
     local made, unmade = Files.open({ db = given.db, cwd = given.cwd, runners = { claude = ClaudeAnswers.runner(ClaudeCode.start()) },
-      api = given.api, hold = given.hold })
+      api = given.api })
     if made == nil then return nil, unmade end
     set = made
     return made.at
