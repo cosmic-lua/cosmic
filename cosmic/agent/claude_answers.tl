@@ -10,9 +10,10 @@
 ---   `question`, and the call waits for `allow` or `deny`. `tools none` leaves it with words alone.
 --- - `tools machine` gives it the tools of the program that has the loop of the conversation ([`cosmic.agent.loop`]).
 ---   It asks nobody before such a call. `tools own machine` gives it both.
---- - `dir` is the folder that it works in. Without one, it is the folder where the service was started.
----   Claude Code finds no files on the disk of a `cosmic machine`. There, `dir` is a folder of the computer, and the home folder of
----   the computer if there is none. `tools machine` gives it the disk.
+--- - `dir` is the folder that it works in. Without one, it is [`Files.Options.cwd`].
+---   Claude Code finds no files on the disk of a `cosmic machine`. There, `dir` is a folder of the computer. Without one, if
+---   `cwd` is on that disk, Claude Code starts in the folder that [`Program.here`] chooses: the home folder of the computer, if this
+---   process is on that disk too. `tools machine` gives it the disk.
 ---
 --- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` are of its Agent
 --- SDK.
@@ -21,6 +22,7 @@ local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Map = require("cosmic.map")
+local Mounts = require("internal.cosmic.mounts")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
 local Retold = require("cosmic.agent.retold")
@@ -34,7 +36,7 @@ local NOTHING <const>: Object = {}
 local record ClaudeAnswers
 end
 
---- Starts the words after the first one in the folder that the first one names, or here if it is "". Claude Code gets the environment,
+--- Starts the words after the first one in the folder that the first one names, or in the current folder if the first word is "". Claude Code gets the environment,
 --- so it uses an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` there first.
 local IN_FOLDER <const>: {string} = { "sh", "-c", 'if [ -n "$1" ]; then cd -- "$1" || exit; fi; shift; exec "$@"', "sh" }
 local WORDS <const>: {string} = { "claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
@@ -101,10 +103,19 @@ local function has_tools(turn: Runner.Turn, kind: string): boolean
   return (" " .. (turn.settings["tools"] or "") .. " "):find(" " .. kind .. " ", 1, true) ~= nil
 end
 
+--- Returns the folder that Claude Code starts in for `turn`. Returns "" if nobody set one and `cwd` is on a disk that only
+--- programs of cosmic find. [`Program.here`] then chooses the folder.
+local function folder_of(turn: Runner.Turn): string
+  local dir, mounted = turn.settings["dir"], Mounts.now
+  if dir ~= nil then return dir end
+  return if mounted ~= nil and mounted.within(turn.cwd) then "" else turn.cwd end
+end
+
 --- Returns the words that start Claude Code for `turn`.
 local function words_for(turn: Runner.Turn): {string}
+  local folder = folder_of(turn)
   local words: mut {string} = table.move(IN_FOLDER, 1, #IN_FOLDER, 1, {})
-  words[#words + 1] = turn.settings["dir"] or ""
+  words[#words + 1] = folder
   table.move(WORDS, 1, #WORDS, #words + 1, words)
   local own, machine = has_tools(turn, "own"), has_tools(turn, "machine")
   local kind = if own then OWN else NONE end

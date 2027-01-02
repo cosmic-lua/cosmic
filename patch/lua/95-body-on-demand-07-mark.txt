@@ -1,0 +1,8 @@
+file: src/lgc.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). A chunk lives as long as a function whose body is unread.
+--- find
+  markobjectN(g, f->source);
+--- replace
+  markobjectN(g, f->source);
+  markobjectN(g, f->held);
+--- end

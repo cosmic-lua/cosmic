@@ -1,0 +1,9 @@
+file: src/lobject.h
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). Until then the function holds its chunk and where its body is there, and `code` is NULL.
+--- find
+  TString  *source;  /* used for debug information */
+--- replace
+  TString  *source;  /* used for debug information */
+  TString *held;  /* the chunk that holds the body, unread while 'code' is NULL */
+  size_t heldat;  /* where in 'held' the body begins */
+--- end

@@ -1,0 +1,136 @@
+file: src/lundump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). A string is named by its place among those that open the chunk. The places are checked as they are used. The code is read last, so a function has code only once the whole of its body is read.
+--- find
+/*
+** Load a nullable string into slot 'sl' from prototype 'p'. The
+** assignment to the slot and the barrier must be performed before any
+** possible GC activity, to anchor the string. (Both 'loadVector' and
+** 'luaH_setint' can call the GC.)
+*/
+static void loadString (LoadState *S, Proto *p, TString **sl) {
+  lua_State *L = S->L;
+  TString *ts;
+  TValue sv;
+  size_t size = loadSize(S);
+  if (size == 0) {  /* previously saved string? */
+    lua_Unsigned idx = loadVarint(S, LUA_MAXUNSIGNED);  /* get its index */
+    TValue stv;
+    if (idx == 0) {  /* no string? */
+      lua_assert(*sl == NULL);  /* must be prefilled */
+      return;
+    }
+    if (novariant(luaH_getint(S->h, l_castU2S(idx), &stv)) != LUA_TSTRING)
+      error(S, "invalid string index");
+    *sl = ts = tsvalue(&stv);  /* get its value */
+    luaC_objbarrier(L, p, ts);
+    return;  /* do not save it again */
+  }
+  else if ((size -= 1) <= LUAI_MAXSHORTLEN) {  /* short string? */
+    char buff[LUAI_MAXSHORTLEN + 1];  /* extra space for '\0' */
+    loadVector(S, buff, size + 1);  /* load string into buffer */
+    *sl = ts = luaS_newlstr(L, buff, size);  /* create string */
+    luaC_objbarrier(L, p, ts);
+  }
+  else if (S->fixed) {  /* for a fixed buffer, use a fixed string */
+    const char *s = getaddr(S, size + 1, char);  /* get content address */
+    *sl = ts = luaS_newextlstr(L, s, size, NULL, NULL);
+    luaC_objbarrier(L, p, ts);
+  }
+  else {  /* create internal copy */
+    *sl = ts = luaS_createlngstrobj(L, size);  /* create string */
+    luaC_objbarrier(L, p, ts);
+    loadVector(S, getlngstr(ts), size + 1);  /* load directly in final place */
+  }
+  /* add string to list of saved strings */
+  S->nstr++;
+  setsvalue(L, &sv, ts);
+  luaH_setint(L, S->h, l_castU2S(S->nstr), &sv);
+  luaC_objbarrierback(L, obj2gco(S->h), ts);
+}
+
+
+static void loadCode (LoadState *S, Proto *f) {
+  int n = loadInt(S);
+  loadAlign(S, sizeof(f->code[0]));
+  if (S->fixed) {
+    f->code = getaddr(S, n, Instruction);
+    f->sizecode = n;
+  }
+  else {
+    f->code = luaM_newvectorchecked(S->L, n, Instruction);
+    f->sizecode = n;
+    loadVector(S, f->code, n);
+  }
+}
+
+
+static void loadFunction(LoadState *S, Proto *f);
+
+
+static void loadConstants (LoadState *S, Proto *f) {
+  int i;
+  int n = loadInt(S);
+--- replace
+/* One of the four-byte numbers that open the chunk: 0 is the number of
+** strings, 1 where the first begins in the text. */
+static unsigned int opening (LoadState *S, size_t i) {
+  unsigned int x;
+  memcpy(&x, getlngstr(S->held) + i * sizeof(x), sizeof(x));
+  return x;
+}
+
+
+/* Where the text of the strings begins in the chunk */
+#define textat(S)	((cast_sizet((S)->nstr) + 2) * sizeof(unsigned int))
+
+
+/*
+** Load a nullable string. The caller stores it in the prototype, with a
+** barrier, before anything else is allocated.
+*/
+static TString *loadString (LoadState *S) {
+  size_t i = loadSize(S);  /* 0 for no string, else its place + 1 */
+  size_t from, size;
+  const char *s;
+  TString *ts;
+  if (i == 0)
+    return NULL;
+  if (i > S->nstr)
+    error(S, "invalid string index");
+  from = opening(S, i);
+  size = opening(S, i + 1);
+  if (size <= from || size > S->held->u.lnglen - textat(S))
+    error(S, "invalid string");
+  size -= from + 1;  /* without its ending '\0' */
+  s = getlngstr(S->held) + textat(S) + from;
+  if (size <= LUAI_MAXSHORTLEN)
+    return luaS_newlstr(S->L, s, size);
+  ts = luaS_createlngstrobj(S->L, size);
+  memcpy(getlngstr(ts), s, size * sizeof(char));
+  return ts;
+}
+
+
+/* Size of the vector of 'n' elements of 't' that come next, checked against
+** what is left of the chunk before any is allocated. */
+#define checkleft(S,count,t)  \
+  { if ((S)->Z->n / sizeof(t) < cast_sizet(count)) error(S, "truncated chunk"); }
+
+
+/* The code comes last: a function with code is one whose body is read. */
+static void loadCode (LoadState *S, Proto *f) {
+  int n = loadInt(S);
+  if (n == 0)
+    error(S, "function without code");
+  checkleft(S, n, Instruction);
+  f->code = luaM_newvectorchecked(S->L, n, Instruction);
+  f->sizecode = n;
+  loadVector(S, f->code, n);
+}
+
+
+static void loadConstants (LoadState *S, Proto *f) {
+  int i;
+  int n = loadInt(S);
+  checkleft(S, n, char);  /* each is one byte or more, as those below */
+--- end

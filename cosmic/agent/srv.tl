@@ -1508,7 +1508,7 @@ end
 
 --- Returns what the module of `talk` gets for `text`.
 local function turn_of(talk: Talk, text: string, settings: {string: string}): Runner.Turn
-  local turn: Turn = { text = text, id = talk.id, settings = settings, memory = talk.kept.memory, talk = talk, cleared = talk.cleared }
+  local turn: Turn = { text = text, id = talk.id, settings = settings, cwd = talk.options.cwd, memory = talk.kept.memory, talk = talk, cleared = talk.cleared }
   return turn
 end
 

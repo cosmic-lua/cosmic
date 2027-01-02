@@ -1,0 +1,8 @@
+file: src/lgc.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). For luaU_loadbody.
+--- find
+#include "ltm.h"
+--- replace
+#include "ltm.h"
+#include "lundump.h"
+--- end
