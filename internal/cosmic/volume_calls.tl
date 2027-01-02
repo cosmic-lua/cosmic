@@ -855,8 +855,8 @@ local function synced(open: Open, flush: function(integer): (true) | (false, str
 end
 
 --- The files that have no links and hold `path`, its place in them, the whole path and the space that has it; nil where the
---- path must be followed or refused by [`place`].
-local function straight_to(path: string, known?: mut {string: Mount}): (Files, string, string, Space) | (nil)
+--- path must be followed or refused by [`place`]. Nil too for a volume that this program has itself, unless `own`.
+local function straight_to(path: string, known?: mut {string: Mount}, own?: boolean): (Files, string, string, Space) | (nil)
   local whole = path
   if path:byte(1) ~= 47 then
     local current, _, _ = here()
@@ -868,7 +868,7 @@ local function straight_to(path: string, known?: mut {string: Mount}): (Files, s
   whole = inner
   local mount = mount_of(space, whole, known)
   local files = if mount ~= nil then mount.files else nil end
-  if mount == nil or files == nil or files.open_path == nil then return nil end
+  if mount == nil or files == nil or (files.open_path == nil and own ~= true) then return nil end
   -- The directory of a union has the names of each of them.
   for _, other in ipairs(space.mounts) do
     if whole == mount.directory and other ~= mount and other.directory == whole then return nil end
@@ -922,20 +922,18 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
   return open_node(files, at.path, at.node, flags, mode)
 end
 
---- Returns what [`Mounts.Mounted`] says of `whole`: nil and "" for a file that no other program serves as a disk, or that a link
---- leads to. With `opens`, the caller then opens `path` at once to read it, which takes the answers of the unions from here.
+--- Returns what [`Mounts.Mounted`] says of `whole`: nil and "" for a file of the system or of a service, or that a link leads to. With `opens`, the caller then opens `path` at once to read it, which takes the answers of the unions from here.
 local function whole_of(path: string, most: integer, opens?: boolean): (string) | (nil, string, integer)
   local known: mut {string: Mount} = {}
-  local files, inner, _ = straight_to(path, known)
-  if files == nil or files.whole == nil then
-    present.asked = if opens == true then { path = path, known = known } else nil end
-    return nil, "", 0
+  local files, inner, _ = straight_to(path, known, true)
+  if files ~= nil and files.whole ~= nil then
+    local data, why, errno = files:whole(inner, most)
+    if data ~= nil then return data end
+    -- A link is on the way, or at the end.
+    if errno ~= sys.ELOOP then return nil, why, errno end
   end
-  local data, why, errno = files:whole(inner, most)
-  if data ~= nil then return data end
-  -- A link is on the way, or at the end.
-  if errno == sys.ELOOP then return nil, "", 0 end
-  return nil, why, errno
+  present.asked = if opens == true then { path = path, known = known } else nil end
+  return nil, "", 0
 end
 
 local function calls_open_temporary(given: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer)
@@ -2712,7 +2710,7 @@ local function begin()
   Mounts.now = {
     holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, whole = whole_of,
     store = function(path: string, data: string, mode: integer, kept: boolean): (true) | (false, string, integer)
-      local files, inner, whole, space = straight_to(path)
+      local files, inner, whole, space = straight_to(path, nil, true)
       if files == nil or files.store == nil then return false, "", 0 end
       local mount = mount_of(space, whole)
       -- What a bind gave a name is not replaced, and within a union a new file can hide the one that has its name.
