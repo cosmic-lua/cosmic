@@ -153,18 +153,16 @@ local function test_settings_and_keys_that_do_not_fit(tmp: string)
   end)
 end
 
-local function test_a_stop_ends_the_call_and_what_waits(tmp: string)
+local function test_a_clear_ends_the_call_that_runs(tmp: string)
   machine(tmp, { { content = { say_call("t1", "", true) }, stop_reason = "tool_use" }, text_reply("Yes.") }, function(m: Machine)
     local talk = begin(m.at, "model opus\ntools machine\n")
     assert(Fs.write(talk .. "/cons", "wait"))
     waits(function(): boolean return log_of(talk):find("call say", 1, true) ~= nil end)
-    assert(Fs.write(talk .. "/cons", "never"))
+    assert(Fs.write(talk .. "/cons", "there?"))
     assert(Fs.write(talk .. "/ctl", "clear\n"))
     idle(talk)
-    same(log_of(talk):gsub("\nusage[^\n]*", ""), "ask wait\ncall say\nresult Stopped\nend stopped\nask never\nend stopped")
+    same(log_of(talk):gsub("\nusage[^\n]*", ""), "ask wait\ncall say\nresult Stopped\nend stopped\nask there?\nreply Ye\nreply s.\nend")
     -- The model does not have what was said before `clear`.
-    assert(Fs.write(talk .. "/cons", "there?"))
-    same(assert(Fs.read(talk .. "/cons")), "Yes.")
     assert(not agent_fixture.said(m.api, 2):find("wait", 1, true), agent_fixture.said(m.api, 2))
   end)
 end

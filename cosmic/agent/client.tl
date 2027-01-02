@@ -53,8 +53,9 @@ local record Client
     --- [`Client.open`], before the next wait: a line that comes while this is nil is lost.
     mut on?: function(line: Client.Line)
     --- Sends `text` to the agent, and waits until its answer is over and [`on`] has all lines of it. Returns nil and a Failure if
-    --- the answer failed or was stopped, or if the service refuses the text.
-    ask: function(self: Talk, text: string): (true) | (nil, Failure)
+    --- the answer failed or was stopped, or if the service refuses the text. A model that works can take the text before the end of
+    --- its answer, but with `later` the text waits for that end.
+    ask: function(self: Talk, text: string, later?: boolean): (true) | (nil, Failure)
     --- Writes `line` to `ctl`: a command such as `stop`, or a setting such as `model opus`.
     ctl: function(self: Talk, line: string): (true) | (nil, Failure)
     --- Answers the question about the call `call`, whose `id` a line `question` has. The agent gets `words`, such as the reason for
@@ -221,10 +222,10 @@ local class State is Client.Talk
     return true
   end
 
-  function ask(self, text: string): (true) | (nil, Failure)
+  function ask(self, text: string, later?: boolean): (true) | (nil, Failure)
     -- A file that got no text gives the answer to the one before.
     if text == "" then return nil, Failure.new("the text is empty") end
-    local cons, unopened = self.place.open(self.id .. "/cons", true)
+    local cons, unopened = self.place.open(self.id .. (if later == true then "/later" else "/cons" end), true)
     if cons == nil then return nil, unopened end
     local _closes <close> = Defer.new(function() local _, _ = cons.close() end)
     local written, unwritten = cons.write(text)

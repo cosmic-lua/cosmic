@@ -296,13 +296,16 @@ local function test_a_question_and_a_stop(tmp: string)
     has(talk .. "/cons", "no, not now")
     local _, none = Fs.write(m.at .. "/confirm", "allow " .. id .. " c1\n")
     assert(tostring(none):find("no call waits at", 1, true) ~= nil, tostring(none))
-    -- A stop ends the answer and the texts that wait, but not one that comes right after it.
+    -- A stop ends the answer that runs, and no text that waits.
     assert(Fs.write(talk .. "/cons", "two"))
     assert(Fs.write(talk .. "/cons", "three"))
     comes(talk .. "/status", asks(2, 1))
     assert(sys.read(confirm, 1000) == line)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     assert(Fs.write(talk .. "/cons", "four"))
+    comes(talk .. "/status", asks(3, 1))
+    assert(sys.read(confirm, 1000) == line)
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
     comes(talk .. "/status", asks(4, 0))
     assert(sys.read(confirm, 1000) == line)
     assert(sys.close(confirm))
@@ -857,7 +860,7 @@ local function test_a_conversation_whose_agent_is_gone(tmp: string)
   -- A line that was cut is no fault.
   table.insert(lines, 2, '{"line":2,"tu\n')
   assert(Sessions.log(db, "gone1", 0, table.concat(lines)))
-  assert(Sessions.serve(db, { id = "gone1", module = "echo of an older cosmic", settled = #lines[1]!, open = true, asked = { { text = "second", by = "" } },
+  assert(Sessions.serve(db, { id = "gone1", module = "echo of an older cosmic", settled = #lines[1]!, open = true, asked = { { text = "second", by = "", later = false } },
     ending = nil, archived = false, settings = { model = "echo" }, memory = "", used = 7, by = "" }))
   assert(db:close())
   machine(tmp, function(_: Runner.Turn): (true) | (nil, Failure) return true end, function(m: Machine)

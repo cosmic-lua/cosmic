@@ -32,6 +32,8 @@ Conversations with agents: start one, send it texts, and read what it answers an
                  the writer closes the file or reads from it. The read fails if the answer did. A program that
                  only reads gets the answer to the last text that came by `cons`. After a new start of this service,
                  only the last text of all still has its answer there, or in `ID/as/NAME`
+    ID/later     as `cons`, for a text that always waits for the end of the answer that runs. A text of `cons` goes before
+                 it. A read gives the answer to the last text of both files
     ID/files/    the images of the conversation. Takes a file with any name. A text with the Markdown image link
                  `![](files/shot.png)` gives the agent that image, so write the file first. The agent gets what the
                  file has when its turn comes to the text, so give each image a new name. An image that a tool gives
@@ -72,8 +74,9 @@ id. A setting counts from the next answer that begins, also for a text that wait
 
 A write takes these commands too, which have no words:
 
-    stop            ends the answer. The texts that wait get none
-    clear           ends the answer as `stop` does, and the agent forgets the conversation. The log keeps it
+    stop            ends the answer that runs. The next text that waits then gets its answer
+    clear           ends the answer as `stop` does, and the agent forgets the conversation. The log keeps it. The texts
+                    that wait then begin it anew
     archive         takes the conversation out of the listing. The next text brings it back
 
 # The lines of ID/log
@@ -81,7 +84,7 @@ A write takes these commands too, which have no words:
 Each has `line` (from 1), `turn` (the number of the text that it is about, from 1), `at` (the time) and `kind`:
 
     ask {text, by}                   a text for the agent, once its turn comes. `by` is there if the writer gave a
-                                     name. A text that `stop` took away is here too, with an `end` right after it
+                                     name
     reply {text}                     a piece of the answer
     call {id, name, input}           the agent uses a tool
     question {id, name, input}       the call `id` waits for `allow` or `deny`
@@ -109,7 +112,7 @@ set `tools`, and asks by `confirm` before a call if its settings say so. An answ
 of `machine` work in the folder of the program that has `ID/loop`. They fail while there is none. If this service can
 start none, a model with an API has those of `own` from the next text on, and is told so.
 
-A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands
+A text that comes by `cons` while a model with an API works does not wait for the whole answer, unless it links an image or stands
 behind one that does. The model gets it after the call that runs, and the calls after that one are left out. The answer to
 the text before it ends there, and what the agent says from then on is the answer to the new text, with the settings of
 the answer before it. A text that the model never got is in `log` and not in `body`.

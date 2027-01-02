@@ -74,12 +74,14 @@ local function test_a_conversation(tmp: string)
     assert(lines[#lines] == "3 end")
     local none, empty = talk:ask("")
     assert(none == nil and tostring(empty):find("empty", 1, true) ~= nil, tostring(empty))
+    assert(talk:ask("last", true))
+    assert(lines[#lines - 1] == "4 reply last", table.concat(lines, "; "))
     -- Another client hears only what comes from then on.
     local other = assert(Client.open(where, talk.id))
     local _other <close> = Defer.new(function() other:close() end)
     local heard = keeps(other)
     assert(other:ask("more"))
-    same(heard, "4 ask more; 4 reply by large, ; 4 reply more; 4 end")
+    same(heard, "5 ask more; 5 reply by large, ; 5 reply more; 5 end")
   end)
 end
 
