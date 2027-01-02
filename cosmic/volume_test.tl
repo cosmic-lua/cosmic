@@ -37,6 +37,22 @@ local function test_a_volume_opens_while_another_program_writes(tmp: string)
   assert(writer:exec("ROLLBACK"))
 end
 
+--- A new volume has its tables in its log, which takes fewer syncs than a journal. It is whole for another program, and in the file
+--- once it is closed.
+local function test_a_new_volume_begins_in_its_log(tmp: string)
+  local path = tmp .. "/v.db"
+  do
+    local volume <close> = assert(Volume.open(path))
+    assert(volume:mount(tmp .. "/v"))
+    assert(assert(Fs.stat(path)).size == 4096)
+    local other <close> = assert(Volume.open(path))
+    assert(other:mount(tmp .. "/w"))
+    assert(Fs.write(tmp .. "/v/a", "one"))
+    assert(read(tmp .. "/w/a") == "one")
+  end
+  assert(assert(Fs.stat(path)).size > 4096 and not assert(Fs.status(path .. "-wal")).exists)
+end
+
 local function test_files_are_written_read_and_listed(tmp: string)
   local home = tmp .. "/home"
   local volume <close> = mounted(home)
