@@ -49,7 +49,7 @@ struct volume_file {
   /* Where another program serves the files, or this one serves them to
    * others, a database's locks and its shared memory are those of a file of
    * the system beside the volume's own database, opened through SQLite's own
-   * VFS. NULL where the files are this program's alone, where a page has no
+   * VFS. NULL for a volume in memory, where a page has no
    * such file, and where nothing can change the database. The system frees
    * the locks of a program that ends, but the server can still have a last
    * change of it to do. So who means to change the database, or opens its

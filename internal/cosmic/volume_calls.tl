@@ -2177,7 +2177,8 @@ local function lies_within(cwd?: string): boolean
 end
 
 --- Returns the words by which a program that is started finds `mount` ([`./cosmic/volume.tl`] reads them), or nil if only this
---- process has its files. The fourth word is always "".
+--- process has its files. The fourth word is always "": a program of an older
+--- cosmic counts on its place, as on the `;` that the variable begins with.
 local function told_of(mount: Mount): {string}?
   local files = mount.files
   local creates = if mount.creates then "c" else "" end

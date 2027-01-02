@@ -337,8 +337,8 @@ local class Watcher
   end
 
   --- Waits until something changes, at most `timeout_ns` nanoseconds (no limit when nil), and returns the paths that
-  --- did, as [`Watch.open`] was given them. Where another program is writing in a volume, this first waits until that one is
-  --- through, also past `timeout_ns`, and fails after a minute. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
+  --- did, as [`Watch.open`] was given them. Where another program serves the files, this first waits for its
+  --- answer, also past `timeout_ns`. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
   --- kind "timeout" once the time is over, "cancelled" once the task is cancelled, and "closed" once this is closed; or one of the
   --- system, where a file that came may not be watched: the next wait tries again. That the program which serves a disk has ended is
   --- such a failure once, and the next wait is for the other paths. One task at a time waits.

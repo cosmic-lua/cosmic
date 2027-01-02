@@ -67,7 +67,7 @@
 --- - The time of the last access is that of the last change.
 ---
 --- While a volume is open, the locks of the SQLite databases in it are in a folder beside it, such as `home.db-locks`. A program
---- that was killed leaves it, and the next one cleans it. The database has two
+--- that was killed leaves it, and the next one cleans it. Files such as `home.db-lock-7` are of an older cosmic, and can be removed. The database has two
 --- tables: `file` holds one row per file with its `path`, and `piece` holds the file bytes in 16 KiB rows.
 
 local Clock = require("cosmic.clock")
@@ -308,7 +308,7 @@ function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (
     if volume ~= nil then return volume end
     if why.code ~= Sqlite.BUSY then return nil, why end
     if Clock.monotonic_ns() >= last then
-      return nil, Failure.coded("the volume is open already, and has one owner: ask that program for its files, as a machine gives them at /dev/machine/disk", Sqlite.BUSY, nil, nil, path)
+      return nil, Failure.coded("the volume is open already, and has one owner: ask that program for its files (a `cosmic machine` has them at /dev/machine/disk)", Sqlite.BUSY, nil, nil, path)
     end
     -- Two programs that open it at once can each have a lock that the other needs. Each lets go of its lock, and the waits
     -- differ, so that one of them gets both.
