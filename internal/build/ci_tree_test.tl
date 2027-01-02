@@ -228,6 +228,23 @@ local function test_the_paths_that_run_a_check_name_files()
   end
 end
 
+--- A fuzz test that asks which system it is on (`sysname`) has rules for macOS, and a change to what it draws can need
+--- another one. So macos.yml lists each one that its suite holds, and its check runs before the change lands.
+local function test_the_macos_check_runs_for_each_fuzz_test_with_rules_for_macos()
+  local workflow = assert(Fs.read(".github/workflows/macos.yml"))
+  local count = 0
+  for directory in assert(workflow:match("COSMIC_CI_SUITE_DIRECTORIES: \"([^\"]+)\"")):gmatch("%S+") do
+    for _, file in ipairs((assert(Fs.walk(directory)))) do
+      local path = directory .. "/" .. file
+      if String.ends_with(path, "_fuzz_test.tl") and assert(Fs.read(path)):find("sysname", 1, true) ~= nil then
+        count = count + 1
+        assert(workflow:find('"' .. path .. '"', 1, true) ~= nil, path .. " asks for the system: add it to the paths of macos.yml")
+      end
+    end
+  end
+  assert(count > 0)
+end
+
 --- Each directory whose tests macos.yml runs holds some: `cosmic test` refuses one that does not, on macOS alone.
 local function test_the_directories_of_the_macos_check_hold_tests()
   local listed = assert(assert(Fs.read(".github/workflows/macos.yml")):match("COSMIC_CI_SUITE_DIRECTORIES: \"([^\"]+)\""))
