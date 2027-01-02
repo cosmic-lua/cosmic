@@ -575,19 +575,16 @@ page and into an app. So far only its tests use it. Each boot runs them.
 
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
-forwards each request to its listening port. Files under `/data` are
-stored as rows in the object's SQLite database. Writes stay in memory
-until the program waits or sends output, and then commit in one
-transaction. A response therefore never reports unsaved data, stopping
-at any moment leaves a consistent state, and syncs cost nothing. An idle
-object is evicted from memory with no signal and costs nothing until the
-next request starts it, so the host sets no timer for an open-ended
-wait. The clock does not advance while the thread runs, so a sleep
-inside a C call returns at once. With `COPIES` set to `near`, Cloudflare
-creates an object near each location that receives requests, and `/data`
-stays in memory. Running the program directly in the Worker would
-cold-start too often, because startup takes more than the 10 ms of CPU
-time that the free plan allows per request.
+forwards each request to its listening port. The program's files are in
+memory only, and what it keeps goes to a D1 database or a KV namespace.
+An idle object is evicted from memory with no signal and costs nothing
+until the next request starts it, so the host sets no timer for an
+open-ended wait. The clock does not advance while the thread runs, so a
+sleep inside a C call returns at once. With `COPIES` set to `near`,
+Cloudflare creates an object near each location that receives requests.
+Running the program directly in the Worker would cold-start too often,
+because startup takes more than the 10 ms of CPU time that the free plan
+allows per request.
 
 A D1 database or KV namespace bound to the Worker is served at
 `https://stores.internal` ([`core/wasm/worker_stores.mjs`]) using
@@ -601,8 +598,7 @@ stores by name, tags each Worker with its app, and records the content
 hash on each version. It updates only what differs, detects manual
 changes or rollbacks, and never touches a Worker outside the app. It
 deletes nothing unless a line names it. None of this needs JSPI.
-[`core/wasm/worker_check.mjs`] tests this in Cloudflare's own runtime
-and stops the runtime mid-response.
+[`core/wasm/worker_check.mjs`] tests this in Cloudflare's own runtime.
 
 zig's bundled musl is the libc on Linux, and its libSystem stubs are the
 link target on macOS. The zig pin is therefore the libc pin. A file
