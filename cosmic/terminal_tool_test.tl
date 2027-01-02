@@ -38,12 +38,25 @@ local function asked(keys: string): string, Child.Result
   end
   local result = assert(on.child:wait())
   assert(sys.close(on.master))
-  return shown, result
+  -- The program asks the terminal to mark a paste, and no longer once it has its answer.
+  local plain, modes = shown:gsub("\27%[%?2004[hl]", "")
+  local on_at, off_at = shown:find("\27[?2004h", 1, true), shown:find("\27[?2004l", 1, true)
+  assert(modes == 2 and on_at ~= nil and off_at ~= nil and on_at < off_at, ("%q"):format(shown))
+  return plain, result
 end
 
 local function test_a_secret_is_not_shown_and_what_follows_it_is_left()
   local shown, _ = asked("\28\26\21wrong\21hux\127sh\rnext\n")
   assert(shown:find("^key%? \r\n=hush=\r\n") ~= nil and shown:find("+next+", 1, true) ~= nil, ("%q"):format(shown))
+end
+
+local function test_a_paste_of_two_lines_is_one_secret()
+  for _, keys in ipairs({ "\27[200~\r hu\r\n  sh\r\27[201~\r", "h\27[200~us\27[201~h\r", "\27[200~hu\27[201~\27[200~\rsh\27[201~\r",
+      "\27[200~hushh\27[201~\127\r", "\27[200~a\rb\27[201~\21\27[200~hush\27[201~\r", "\27[200~wrong\27[201~\23hu\195\169\127sh\r",
+      "\27[200~" .. ("x"):rep(5000) .. "\27[201~\21hush\r" }) do
+    local shown, _ = asked(keys .. "next\n")
+    assert(shown:find("^key%? \r\n=hush=\r\n") ~= nil and shown:find("+next+", 1, true) ~= nil, ("%q"):format(shown))
+  end
 end
 
 local function test_the_end_of_the_input_is_told()
