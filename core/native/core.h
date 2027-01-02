@@ -32,7 +32,6 @@ extern "C" {
     u32 w2c_g0;
     u32 w2c_cosmic_wasm_waiting;
     u32 w2c_cosmic_wasm_program;
-    u32 w2c_cosmic_wasm_sealed;
     wasm_rt_memory_t w2c_memory;
     wasm_rt_funcref_table_t w2c_T0;
   } w2c_core;
@@ -198,15 +197,6 @@ extern "C" {
 
   /* export: 'cosmic_wasm_resume' */
   u32 w2c_core_cosmic_wasm_resume(w2c_core*);
-
-  /* export: 'cosmic_wasm_seal' */
-  u32 w2c_core_cosmic_wasm_seal(w2c_core*, u32);
-
-  /* export: 'cosmic_wasm_sealed' */
-  u32* w2c_core_cosmic_wasm_sealed(w2c_core* instance);
-
-  /* export: 'cosmic_wasm_open' */
-  u32 w2c_core_cosmic_wasm_open(w2c_core*, u32);
 
 #ifdef __cplusplus
 }
