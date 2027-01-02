@@ -341,6 +341,8 @@ local function test_a_page_that_crashes_fails_each_call_at_once()
     assert(still ~= nil and still.message == "browser: the page crashed", still)
     assert(page:go("http://127.0.0.1:1/") == nil)
     assert(page:run("1 + 1")! == 2)
+    -- The error page is left first: where its process is killed, Chrome 158 on GitHub's machines can begin the next load and never end it.
+    assert(page:go(url))
     crash(page)
     assert(page:go(url))
     crash(page)
