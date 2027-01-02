@@ -16,11 +16,12 @@ local record tool_fixture
 end
 
 --- Runs `cosmic <words>` in `dir`, feeding it `input` if given, and returns how it ended. A child ended by a signal
---- has no exit code, so `code` is -1 (a value no test expects). `words` are the arguments after the program.
-function tool_fixture.cosmic(dir: string, words: {string}, input?: string): tool_fixture.Ran
+--- has no exit code, so `code` is -1 (a value no test expects). `words` are the arguments after the program. It ends
+--- after `limit_s` seconds, 30 by default.
+function tool_fixture.cosmic(dir: string, words: {string}, input?: string, limit_s?: integer): tool_fixture.Ran
   local started = Test.cosmic(words, {
     cwd = dir, stdout = "capture", stderr = "capture", input = input,
-    timeout_ns = Clock.seconds(30),
+    timeout_ns = Clock.seconds(limit_s or 30),
   })
   local result = assert(Child.run(started.argv, started.options))
   return { code = result.code or -1, out = result.stdout or "", err = result.stderr or "" }
