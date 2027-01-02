@@ -44,7 +44,9 @@ local support = require("internal.build.test_support_fixture")
 --- are internal/build/importer_store_test.tl's.
 Test.policy{
   grants = { { path = "core", letters = "r" }, { path = "lang/prelude.d.tl", letters = "r" },
-    { path = "lang/stdlib.d.tl", letters = "r" } },
+    { path = "lang/stdlib.d.tl", letters = "r" },
+    -- Types only, so the modules that name it load nothing of it.
+    { path = "lang/type_forms.tl", letters = "r" } },
 }
 
 --- The modules the source `source` of the file `file` requires, as a parse of it finds them.

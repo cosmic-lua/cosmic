@@ -77,5 +77,11 @@ lang/sql.tl
 lang/syntax_codes.tl
 lang/test_names.tl
 lang/truthy.tl
+lang/type_facts.tl
+lang/type_forms.tl
+lang/type_intern.tl
+lang/type_reader.tl
+lang/type_show.tl
+lang/type_text.tl
 lang/types.tl
 lang/withheld.tl
