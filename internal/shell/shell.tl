@@ -1218,7 +1218,7 @@ local class Shell is Environment.Variables
     local lost = open.lost
     if lost == nil then return true end
     open.lost = nil
-    self:say(lost.message)
+    if lost.errno ~= sys.EINTR then self:say(lost.message) end
     return false
   end
 
