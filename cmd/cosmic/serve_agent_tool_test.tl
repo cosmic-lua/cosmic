@@ -186,7 +186,7 @@ local function test_claude_in_a_machine(tmp: string)
   env["HOME"], env["XDG_STATE_HOME"], env["XDG_CACHE_HOME"] = tmp, nil, nil
   env["PATH"] = tmp .. "/bin:/usr/bin:/bin"
   assert(Fs.mkdirs(tmp .. "/bin"))
-  assert(Fs.write(tmp .. "/bin/claude", '#!/bin/sh\n{ echo "$HOME"; pwd -P; } >&2\n', 0x1ed))
+  assert(Fs.write(tmp .. "/bin/claude", '#!/bin/sh\nread -r _\n{ echo "$HOME"; pwd -P; } >&2\n', 0x1ed))
   local program = Test.cosmic({ "machine", "--name", "lab", "serve", "claude" },
     { timeout_ns = Clock.seconds(60), grace_ns = Clock.seconds(5), cwd = tmp, env = env, stdin = "stream", stdout = "capture", stderr = "capture" })
   local child <close> = assert(Child.start(program.argv, program.options))

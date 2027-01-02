@@ -48,7 +48,9 @@ local function test_a_signal_as_the_shell_starts()
       language = function(): Session.Language
         assert(sys.kill(sys.getpid(), signal))
         return {
-          begin = function() end, prompt = function(): string return "" end, read = function(): Session.Entry return { more = false } end,
+          begin = function() end, prompt = function(): string return "" end, read = function(): Session.Entry
+            return { more = false }
+          end,
           words = function(): Complete.Answer return { kept = 0, words = {} } end,
         }
       end,
