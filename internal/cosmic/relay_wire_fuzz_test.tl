@@ -595,6 +595,10 @@ local function fuzz_a_refusal_reply_is_one_status_line_of_visible_text(): Fuzz.T
       if phrase == nil or phrase == "" or #phrase > 200 or phrase:find("[^\32-\126]") ~= nil then
         return false, ("%q gave the status line of %q"):format(reason, reply)
       end
+      local told = Wire.connect_refusal(status, reason, nil, true)
+      if told:match("\r\nContent%-Length: (%d+)\r\n\r\n") ~= tostring(#phrase + 1) or told:sub(-#phrase - 5) ~= "\r\n\r\n" .. phrase .. "\n" then
+        return false, ("%q gave the text of %q"):format(reason, told)
+      end
       local rest = reply:sub(#phrase + #tostring(status) + 13)
       -- The headers a status adds (`connect_refusal`): the method a 405 allows, and the credentials a 407 asks for.
       local added = if status == 405 then "Allow: CONNECT\r\n"

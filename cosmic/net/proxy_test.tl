@@ -126,12 +126,32 @@ local function test_socks5_tunnels()
   end)
 end
 
+--- What `conn` sends until it ends, and whether it ended within the wait.
+local function read_to_end(conn: Net.Conn): string, boolean
+  local seen = ""
+  conn:set_timeout(WAIT)
+  while true do
+    local data, _ = conn:read(4096)
+    if data == false then return seen, true end
+    if data == nil then return seen, false end
+    seen = seen .. data
+  end
+end
+
 local function test_failed_dial_is_told()
   with_proxy({}, function(port: integer, _: {string}, logged: {string})
     local conn <close> = client(port)
     assert(conn:write("CONNECT gone.example.ts.net:443 HTTP/1.1\r\n\r\n"))
     local got = read_until(conn, "\r\n\r\n")
-    assert(got:find("^HTTP/1.1 502 ") and got:find("no node of the tailnet", 1, true), got)
+    assert(got:find("^HTTP/1.1 502 ") and got:find("no node of the tailnet", 1, true) and got:find("Content-Length: 0\r\n", 1, true), got)
+    -- Most clients do not show the phrase of a plain request.
+    for _, method in ipairs({ "GET", "HEAD" }) do
+      local plain <close> = client(port)
+      assert(plain:write(method .. " http://gone.example.ts.net/ HTTP/1.1\r\nHost: gone.example.ts.net\r\n\r\n"))
+      local told, _ = read_to_end(plain)
+      local text = told:match("\r\n\r\n(.*)$") or ""
+      assert(told:find("^HTTP/1.1 502 ") ~= nil and (text:find("no node of the tailnet", 1, true) ~= nil) == (method == "GET"), told)
+    end
     assert(logged[1]!:find("gone.example.ts.net:443", 1, true), logged[1])
     local socks <close> = client(port)
     local name = "gone.example.ts.net"
@@ -149,18 +169,6 @@ local function test_pac_is_served()
     assert(got:find("^HTTP/1.1 200 OK") and got:find(PAC, 1, true) ~= nil, got)
     assert(#dialed == 0)
   end)
-end
-
---- What `conn` sends until it ends, and whether it ended within the wait.
-local function read_to_end(conn: Net.Conn): string, boolean
-  local seen = ""
-  conn:set_timeout(WAIT)
-  while true do
-    local data, _ = conn:read(4096)
-    if data == false then return seen, true end
-    if data == nil then return seen, false end
-    seen = seen .. data
-  end
 end
 
 --- The PAC file is a script that names the tailnet: a page of another

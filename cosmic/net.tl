@@ -1954,7 +1954,7 @@ end
 --- `host`, so `opts.resolve` and `opts.attempt_delay_ns` are ignored and `opts.public_only` fails. The proxy is asked for each
 --- of `opts.addresses` in order, where 127.0.0.1 is the proxy's own computer. If `host` is `localhost` or a loopback, link-local
 --- or unspecified address, it is dialed directly. The `peer` of the connection is the proxy. If the proxy is not reached or refuses,
---- the failure names it and its variable. `opts.proxy = false` uses no proxy.
+--- the failure names it and its variable, with the errno EACCES if the proxy forbids the host (403). `opts.proxy = false` uses no proxy.
 ---
 ---     local conn = assert(Net.dial("example.com", 443,
 ---       { tls = assert(Tls.client()), timeout_ns = Clock.seconds(10) }))

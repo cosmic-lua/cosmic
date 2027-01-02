@@ -666,6 +666,11 @@ async function parts() {
       host.schemes.tcp = Object.assign((_, stream, held) => { assert(held); stream.opened(); return {write() {}, close() {}}; }, {direct: true});
     });
     assert.equal(held, cases.held);
+    // The proxy of a machine with keys takes the hosts with a key and those of its own network, and the browser the others.
+    const got = [], by = fetching(async (url, how) => { got.push([url, how.headers.get('authorization')]); return new Response(`by the browser from ${url}`); });
+    const told = await run({PWD: '/data'}, undefined, ['asks the machine'], host => { host.schemes.tls = by; host.schemes.tcp = (url, stream) => { got.push([url]); stream.fail('no'); return {write() {}, close() {}}; }; });
+    assert.deepEqual(told, [0, '200 by the browser from https://api.example.com:443/v1\n200 by the browser from https://other.example:443/v1\n200 mack, by http\n502 Connection refused\n\n']);
+    assert.deepEqual(got, [['https://api.example.com:443/v1', 'Bearer sk-typed-0123456789'], ['https://other.example:443/v1', 'Bearer key:api.example.com'], ['tcp:other.example:80']], 'a key goes to its own host alone');
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
