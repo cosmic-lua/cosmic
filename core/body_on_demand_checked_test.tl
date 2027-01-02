@@ -74,8 +74,11 @@ local function test_a_close_and_a_finalizer_first_called_with_no_memory_run()
 local closed, finalized = false, false
 local closing = setmetatable({}, { __close = function() closed = true end })
 setmetatable({}, { __gc = function() finalized = true end })
+local function deep(n) if n > 0 then deep(n - 1) end end
 local function work()
   local held <close> = closing
+  -- Leaves room for more calls: with none, and no memory for it, Lua puts a finalizer off to a later call.
+  deep(60)
   refuse(0)
   return {}
 end
