@@ -332,16 +332,23 @@ local class Offered
     if not Wasm.here then
       local hosted, unhosted = Directory.bind(HOST, MACHINE .. "/host")
       if hosted == nil then return nil, unhosted end
-      -- The person can have files in `/srv`, and start the machine among them. In a machine, they come in the place of that one's services.
-      local computers = MACHINE .. "/host" .. POSTS
-      local beside = Fs.stat(computers) ~= nil
-      if beside then
-        local there, unmade = Directory.bind(computers, POSTS)
-        if there == nil then return nil, unmade end
-      end
-      local taken, untaken = Directory.bind(posted, POSTS, if beside then { order = "before", creates = true } else nil end)
+      local here, _ = sys.getcwd()
+      local taken, untaken = Directory.bind(posted, POSTS)
       if taken == nil then return nil, untaken end
-      local offers = Offers.new(Offers.daemon(Tailscale.connect), posted)
+      -- The person can have files in `/srv`, and start the machine among them.
+      if here ~= nil and (here .. "/"):sub(1, #POSTS + 1) == POSTS .. "/" then
+        local theirs = MACHINE .. "/host" .. here
+        local there, chdir_why, errno = sys.chdir(theirs)
+        if not there then return nil, Failure.of_errno(errno, chdir_why, theirs) end
+      end
+      local offers = Offers.new(Offers.daemon(Tailscale.connect), posted, function(path: string): string
+        -- With `--serve`, this process has files there and no sockets.
+        for place, folder in pairs({ [MACHINE] = sockets, [POSTS] = posted }) do
+          local name = path:match("^" .. place .. "/([^/]+)$")
+          if name ~= nil then return folder .. "/" .. name end
+        end
+        return path
+      end)
       self.offers = offers
       services["unix"] = Unix.open()
       services["tailnet"] = Files.tree(Files.daemon(Tailscale.connect, function(server: string): (string | false) | (nil, Failure)

@@ -107,6 +107,8 @@ local class Offers
   network: Network
   --- The folder with the sockets of the services.
   folder: string
+  --- Returns where this process has the socket that others have at a path. Nil if that is the path itself.
+  find?: function(path: string): string
   --- What is offered, by the name of the service. Leave it to the calls of this class.
   mut open: mut {string: Offer}
   --- The last offer of each name that is asked for and does not listen yet.
@@ -127,7 +129,7 @@ local class Offers
       complain(name, address .. " is no machine of the tailnet")
       return
     end
-    local there, why = reach(self.folder, name)
+    local there, why = reach(self.folder, if self.find ~= nil then self.find!(name) else name end)
     if there == nil then
       if why.kind ~= "cancelled" then complain(name, why.message) end
       return
@@ -212,9 +214,10 @@ local class Offers
   end
 end
 
---- Returns what offers the services whose sockets are in `folder`, such as [`Service.sockets`], on `network`. It offers none at first.
-function Offers.new(network: Network, folder: string): Offers
-  return { network = network, folder = folder, open = {}, coming = {} }
+--- Returns what offers the services whose sockets are in `folder`, such as [`Service.sockets`], on `network`. It offers none at first. `find`
+--- returns where this process has the socket that others have at a path; without it, that is the path itself.
+function Offers.new(network: Network, folder: string, find?: function(path: string): string): Offers
+  return { network = network, folder = folder, find = find, open = {}, coming = {} }
 end
 
 --- Listens at `port` of each address of this computer in its tailnet.
