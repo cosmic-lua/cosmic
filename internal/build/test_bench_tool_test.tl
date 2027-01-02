@@ -68,26 +68,19 @@ local function test_a_bench_run_prints_each_bench_line_and_no_test(tmp: string)
   assert(out:find("tally_test.tl:bench_sum ", 1, true) and out:find(" GB/s", 1, true), out)
 end
 
-local function test_a_bench_run_with_json_prints_one_object_per_bench(tmp: string)
-  local root = project(tmp)
-  local out, code = run(root, { "--bench", "--json", "--rounds", "3", "--target-ms", "1" })
-  assert(code == 0, out)
-  local line = assert(out:match('({"[^\n]*})'), out)
-  local value = assert(Json.decode_object(line))
-  assert(value["name"] == "tally_test.tl:bench_sum" and value["rounds"] == 3 and value["bytes"] == 8, line)
-  assert(#assert(Json.array_of(value["samples"]), line) == 3 and assert(Json.number_of(value["best"]), line) > 0, line)
-end
-
-local function test_a_bench_run_with_json_writes_nothing_but_the_objects_on_stdout(tmp: string)
+local function test_a_bench_run_with_json_writes_one_object_per_bench_and_nothing_else_on_stdout(tmp: string)
   local root = project(tmp)
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
-  local started = Test.cosmic({ "test", "--bench", "--json", "--rounds", "1", "--target-ms", "1" }, { cwd = root,
+  local started = Test.cosmic({ "test", "--bench", "--json", "--rounds", "3", "--target-ms", "1" }, { cwd = root,
     env = env, stdout = "capture", stderr = "capture", process_group = true, timeout_ns = Clock.seconds(60) })
   local ran = assert(Child.run(started.argv, started.options))
   local out, err = ran.stdout or "", ran.stderr or ""
   assert(ran.code == 0, out .. err)
-  assert(out:find("^{[^\n]*}\n$"), out)
+  local line = assert(out:match("^({[^\n]*})\n$"), out)
+  local value = assert(Json.decode_object(line))
+  assert(value["name"] == "tally_test.tl:bench_sum" and value["rounds"] == 3 and value["bytes"] == 8, line)
+  assert(#assert(Json.array_of(value["samples"]), line) == 3 and assert(Json.number_of(value["best"]), line) > 0, line)
   assert(err:find("1 test passed", 1, true), err)
 end
 
@@ -155,17 +148,6 @@ local function test_against_compares_each_bench_on_two_binaries(tmp: string)
   assert(out:find("best of 6", 1, true), out)
   local line = assert(out:match("\n(tally_test%.tl:bench_sum [^\n]*)"), out)
   assert(line:find(" 1000000000 ", 1, true) and line:sub(-6) == "faster", line)
-end
-
-local function test_against_with_json_prints_one_comparison_per_bench(tmp: string)
-  local root = project(tmp)
-  local old = old_cosmic(tmp)
-  local out, code = run(root, { "--bench", "--json", "--against", old, "--rounds", "6", "--target-ms", "1" })
-  assert(code == 0, out)
-  local value = assert(Json.decode_object((assert(out:match('({"[^\n]*})'), out))))
-  assert(value["name"] == "tally_test.tl:bench_sum" and value["rounds"] == 6 and value["verdict"] == "faster", out)
-  local binary = Json.string_of(Json.object_of(value["old"])!["binary"])!
-  assert(binary:sub(-11) == "/old-cosmic", out)
 end
 
 local function test_against_refuses_too_few_rounds_and_a_binary_alone(tmp: string)
@@ -278,7 +260,7 @@ local function test_against_a_checkout_runs_each_side_in_its_own_checkout(tmp: s
   assert(cwd:match("/old%s*$") ~= nil, cwd .. "\n" .. out)
   assert(#copies(own_tmp) == 0, out)
   local value = assert(Json.decode_object((assert(out:match('({"[^\n]*})'), out))))
-  assert(value["name"] == "tally_test.tl:bench_sum" and value["verdict"] == "faster", out)
+  assert(value["name"] == "tally_test.tl:bench_sum" and value["rounds"] == 6 and value["verdict"] == "faster", out)
   local binary = Json.string_of(Json.object_of(value["old"])!["binary"])!
   assert(binary:sub(-15) == "/old/bin/cosmic", out)
   local empty = tmp .. "/empty"
@@ -294,7 +276,8 @@ end
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
 
 -- A commit of the checkout's repository is written into the build directory and run there as a checkout; a second
--- compare against the same commit writes nothing.
+-- compare against the same commit writes nothing. The compare after that names a bench the commit lacks, which
+-- ends it once the commit is written and before its rounds.
 local function test_against_a_commit_runs_it_written_into_the_build_directory(tmp: string)
   local root = project(tmp)
   assert(Fs.mkdirs(root .. "/.git/objects"))
@@ -318,14 +301,14 @@ local function test_against_a_commit_runs_it_written_into_the_build_directory(tm
   assert(Fs.read(dir .. "/against.commit")! == oid .. "\n", out)
   assert(Fs.read(dir .. "/against/tally_test.tl")! == Fs.read(root .. "/tally_test.tl")!, out)
   out, code = run(root, { "--bench", "--against", "main", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
-  assert(code == 0, out)
+  assert(code == 0 and out:find("\ntally_test.tl:bench_sum ", 1, true) ~= nil, out)
   assert(not out:find("writing ", 1, true), out)
   -- Another commit is written over the first.
   assert(Fs.write(root .. "/tally_test.tl", assert(Fs.read(root .. "/tally_test.tl")) .. "\n-- changed\n"))
   assert(repo:add({ "tally_test.tl" }))
   local second = assert(repo:commit({ message = "second", author = WHO, committer = WHO }))
-  out, code = run(root, { "--bench", "--against", "main", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
-  assert(code == 0, out)
+  out, code = run(root, { "--bench", "--against", "main", "tally_test.tl:bench_none" })
+  assert(code ~= 0 and out:find("bench_none", 1, true) ~= nil, out)
   assert(out:find("writing " .. second .. " into ", 1, true), out)
   assert(Fs.read(dir .. "/against.commit")! == second .. "\n", out)
   assert(Fs.read(dir .. "/against/tally_test.tl")!:find("-- changed", 1, true), out)
@@ -357,8 +340,9 @@ local function test_against_a_commit_writes_its_links_and_leaves_out_its_submodu
   local link = GitFixture.loose(root, "blob", "tally_test.tl")
   local oid = GitFixture.loose_commit(root, { { "40000", "bin", bin }, { "120000", "linked.tl", link },
     { "160000", "sub", string.rep("ab", 20) }, { "100644", "tally_test.tl", tally } })
-  local out, code = run(root, { "--bench", "--against", oid, "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
-  assert(code == 0, out)
+  local out, code = run(root, { "--bench", "--against", oid, "tally_test.tl:bench_none" })
+  -- It lacks the bench named, which ends the compare once the commit is written.
+  assert(code ~= 0 and out:find("bench_none", 1, true) ~= nil, out)
   assert(out:find("writing " .. oid .. " into ", 1, true), out)
   local dir = assert(out:match("writing %x+ into ([^\n]+)"), out)
   -- readlink fails on anything but a link.
