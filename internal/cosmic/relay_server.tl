@@ -946,19 +946,21 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
   -- Why the connection is refused outright, "" when it is counted already,
   -- nil until it has authenticated.
   local admitted_over: string? = over
+  --- Whether the request is plain HTTP to an absolute URL, which is passed on with no CONNECT reply.
+  local plain = false
+  -- Whether it gets the reason of a refusal as a text too. A reply to HEAD has none.
+  local told = false
   local function reject(why: Front.Refusal)
     run.refused = run.refused + 1
     local at = if req.host ~= "" then (" " .. target(req.host, req.port)) else "" end
     run.log(("#%d %s%s: refused: %s"):format(id, spoken, at, why.reason))
-    Front.refuse(client, spoken, why, run.terms)
+    Front.refuse(client, spoken, why, run.terms, told)
   end
   local function authenticated()
     if admitted_over == nil then admitted_over = admit(run, slot) end
   end
   local reading_until = Clock.monotonic_ns() + run.terms.first_ns
   local sniffed = ""
-  --- Whether the request is plain HTTP to an absolute URL, which is passed on with no CONNECT reply.
-  local plain = false
   if protocol == "mixed" then
     local data, why = read_before(client, reading_until, 1)
     if data == nil or data == "" then
@@ -983,7 +985,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
   local forward = asked.forward
   if forward ~= nil then
     -- A plain request: the origin is sent its head in place of the client's, and no CONNECT reply.
-    plain = true
+    plain, told = true, forward:sub(1, 5) ~= "HEAD "
     req.protocol = "http"
     req.leftover = forward .. asked.rest
   end

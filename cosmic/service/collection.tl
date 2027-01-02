@@ -298,8 +298,7 @@ function Collection.open(path: string, files: Collection.Files, beside?: {string
   end
 
   --- The entries that were used since the collection was opened.
-  --- TODO: let go of an entry that nobody uses, once the open files of an entry are counted. The conversations of
-  --- cosmic.agent.service go with them.
+  --- TODO: let go of an entry that nobody uses, once the open files of an entry are counted.
   local used: mut {string: Entry} = {}
 
   local changes = Service.changes()

@@ -3,7 +3,7 @@
 
 local type Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
-local ClaudeCode = require("cosmic.agent.claude_code.srv")
+local ClaudeAnswers = require("cosmic.agent.claude_answers")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
@@ -18,6 +18,7 @@ local Sessions = require("cosmic.agent.sessions")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Time = require("cosmic.time")
 
 Test.policy{ env = { "TMPDIR" }, loopback = { "127.0.0.1" } }
 
@@ -128,7 +129,7 @@ end
 local function claude(script: {Step}): Kind
   local began: mut {Claude} = {}
   return { model = "claude/opus", other = "claude/haiku", foreign = "opus",
-    runners = { claude = ClaudeCode.runner(function(words: {string}): (Program.Running) | (nil, Failure)
+    runners = { claude = ClaudeAnswers.runner(function(words: {string}): (Program.Running) | (nil, Failure)
       local one: Claude = { step = assert(script[#began + 1], "no more steps"), words = words, wrote = "", out = "", skip = nil }
       began[#began + 1] = one
       return one
@@ -189,10 +190,7 @@ end
 local function with(tmp: string, kind: Kind, body: function(Machine))
   Poll.run(function()
     local function start(): Files.Set, Directory.Served
-      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { agent_fixture.SAY }, api = kind.api, runners = kind.runners,
-        service = function(name: string): (string) | (nil, Failure)
-          return nil, Failure.new("no service " .. name)
-        end }))
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { agent_fixture.SAY }, api = kind.api, runners = kind.runners }))
       return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
     end
     local agents, served = start()
@@ -567,5 +565,46 @@ local function test_a_text_that_waits_keeps_its_name(tmp: string)
       assert(none == nil and tostring(why):find("the machine stopped", 1, true) ~= nil, tostring(why))
     end
     same(assert(Fs.read(talk .. "/cons")), "")
+  end)
+end
+
+--- A conversation is kept over a new start as soon as anyone used it.
+local function test_what_has_no_text_yet_is_kept(tmp: string)
+  each(tmp, { { words = "Yes." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "effort low\ndir /\n")
+    local function unset(): string
+      return m.at .. "/" .. assert(assert(Fs.read(m.at .. "/clone")):match("^(%w+)\n"))
+    end
+    local filed, away, unused = unset(), unset(), unset()
+    assert(Fs.write(filed .. "/files/a.txt", "a"))
+    assert(Fs.write(away .. "/ctl", "archive\n"))
+    for _ = 1, 2 do
+      m.again()
+      assert(Fs.stat(unused) == nil, "nothing is left of one that nobody used")
+      same(assert(Fs.read(talk .. "/ctl")), talk:match("[^/]+$")! .. "\ndir /\neffort low\nmodel " .. m.kind.model .. "\n")
+      same(assert(Fs.read(filed .. "/files/a.txt")), "a")
+      assert(Fs.stat(m.at .. "/archive/" .. away:match("[^/]+$")!) ~= nil)
+      same(assert(Fs.read(talk .. "/status")), '{"state":"idle","turn":0,"waiting":0}\n')
+    end
+    same(ask(talk, "hi"), "Yes.")
+  end)
+end
+
+--- The file `log` has the time of its last line.
+local function test_the_log_has_its_own_time(tmp: string)
+  each(tmp, { { words = "One." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "")
+    assert(Clock.sleep(Clock.ms(1100)))
+    same(ask(talk, "hi"), "One.")
+    waits(function(): boolean return has(talk .. "/status", '"idle"') end)
+    local last = assert(Fs.read(talk .. "/log")):match('"at":"([^"]*)"[^\n]*\n$')!
+    local want = assert(Time.parse_rfc3339(last)) // Clock.seconds(1)
+    for _ = 1, 2 do
+      assert(assert(Fs.stat(talk .. "/log")).mtime == want)
+      -- A setting is no line.
+      assert(Clock.sleep(Clock.ms(1100)))
+      assert(Fs.write(talk .. "/ctl", "effort low\n"))
+      m.again()
+    end
   end)
 end

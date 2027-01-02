@@ -224,12 +224,11 @@ Known limits:
 - **Whoever connects has all of the service.** With the service of
   [`cosmic.child.srv`], a caller runs any program with the rights of the
   one who serves it. With [`cosmic.net.unix.srv`], a caller reaches each
-  socket that the server can. With `cosmic serve claude`, a caller uses
-  the person's Claude account and can have programs run. With
-  `cosmic serve agent`, a caller uses the person's keys, reads the
-  conversations there, and can have an agent change files in any folder
-  that the sandbox takes as its working directory. With `claude/opus`
-  there, no sandbox holds the tools.
+  socket that the server can. With `cosmic serve agent`, a caller uses
+  the person's keys and Claude account, reads the conversations there,
+  and can have an agent change files in any folder that the sandbox
+  takes as its working directory. With `claude/opus` there, no sandbox
+  holds the tools.
 - **The name of a caller is not checked, but for a process id.** `user`
   in [`Directory.At`] is what the client says. It counts only if every
   caller comes through a program that sets it, as

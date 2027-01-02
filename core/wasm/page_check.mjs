@@ -4,7 +4,7 @@
 //
 // BROWSER is `chrome`, `firefox` or `safari`, and DRIVER the program that drives it by WebDriver: chromedriver, geckodriver or safaridriver.
 // It loads the page twice. Each time a web worker starts cosmic, checks a program, runs it, and reads what the page answers late; the second
-// time the files of the first are still there, with an encrypted volume and keys (keys.mjs) that only their key opens. The page also
+// time the files of the first are still there, on the disk of a machine and with keys (keys.mjs) that only their key opens. The page also
 // makes the changes that cosmic finds between random pages (patch_check.mjs). In Chrome, which can stand in for the device that keeps passkeys,
 // that key is from a passkey: made by the first load and asked for by the second. A browser that cannot pause a program (JSPI) fails. It prints
 // how long each took.
@@ -44,49 +44,39 @@ try { worker.postMessage(await key()); } catch (error) { over({error: String(err
 
 // Run in the page's worker, so all it needs is within it.
 const work = async (program, patched, key) => {
-  const {Host, PrivateFiles, loadProgram} = await import('./host.mjs');
-  const decoder = new TextDecoder(), steps = [], began = performance.now();
+  const {Host, loadProgram} = await import('./host.mjs'), {Disk} = await import('./disk.mjs');
+  const decoder = new TextDecoder(), encoder = new TextEncoder(), steps = [], began = performance.now();
   const {module, bytes} = await loadProgram('.');
-  const files = await PrivateFiles.open('page_check', {key: new Uint8Array(32).fill(7), module, wait: 5000});
+  const disk = await Disk.open('page_check', {wait: 5000});
   steps.push({name: 'load', ms: performance.now() - began});
-  const run = async (input, ...words) => {
+  const run = async (input, name, ...words) => {
     const start = performance.now();
     let text = '';
-    const late = (url, stream) => { setTimeout(() => { stream.opened(); stream.push(new TextEncoder().encode('late')); stream.end(); }, 5); return {unsent: () => 0, close() {}, write() {}}; };
-    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': bytes, '/patch/patched.tl': new TextEncoder().encode(patched)}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
+    const late = (url, stream) => { setTimeout(() => { stream.opened(); stream.push(encoder.encode('late')); stream.end(); }, 5); return {unsent: () => 0, close() {}, write() {}}; };
+    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': bytes, '/given/kept.tl': encoder.encode(program), '/given/patched.tl': encoder.encode(patched)}, env: {HOME: '/root', PWD: '/', PATH: '/bin'},
       schemes: {late}, out: (_, bytes) => { text += decoder.decode(bytes); }});
-    host.parents('/root/'); host.mount('/work', files);
+    host.parents('/root/'); host.mount('/disk', disk);
     host.offer_socket('/late/word', 'late:word');
     host.stdin.opened(); host.stdin.push(input); host.stdin.end();
     const code = await host.run(module);
-    steps.push({name: words[0].slice(0, 9), ms: performance.now() - start, code, text});
+    steps.push({name, ms: performance.now() - start, code, text});
   };
-  const none = new Uint8Array();
-  await run(none, '-e', `print(Fs.read("/work/kept.tl") ~= nil and "kept" or "new") assert(Fs.write("/work/kept.tl", [==[${program}]==]))`);
-  await run(none, 'check', 'kept.tl');
-  await run(none, 'kept.tl');
-  await run(none, '/patch/patched.tl');
+  const none = new Uint8Array(), machine = (key, name, line) => run(key, name, 'machine', ...key.length ? ['--encrypted'] : [], '/disk/disk.db', 'sh', '-c', line);
+  await machine(key, 'first', 'if [ -e kept.tl ]; then echo kept; else echo new; fi; cp /given/kept.tl kept.tl');
+  await machine(key, 'check', 'cosmic check kept.tl');
+  await machine(key, 'kept.tl', 'cosmic kept.tl');
+  await run(none, 'patches', '/given/patched.tl');
   const {text: patches} = steps.at(-1); steps.at(-1).text = '';
-  // A volume's file that is open with one key, then with another, and with none.
-  const volume = `local Volume = require("cosmic.volume")
-    local key = Fs.stdin:read(32)
-    local opened, why = Volume.open("/work/home.db", { key = if type(key) == "string" then key else nil end })
-    if opened == nil then print(why.message) return end
-    local volume <close> = opened
-    assert(volume:mount("/home"))
-    assert(Fs.append("/home/note", "kept"))
-    print(assert(Fs.read("/home/note")))
-    local sealed = assert(Fs.read("/work/home.db"))
-    print("plain on disk: " .. tostring(sealed:find("note", 1, true) ~= nil or sealed:find("SQLite", 1, true) ~= nil))`;
-  await run(key, '-e', volume);
-  await run(key.map(byte => byte ^ 1), '-e', volume);
-  await run(none, '-e', volume);
+  await machine(key.map(byte => byte ^ 1), 'other key', 'echo opened');
+  await machine(none, 'no key', 'echo opened');
+  let plain = false;
+  for (const file of disk.files.values()) { const all = new Uint8Array(file.size); file.read(all, 0); plain ||= /SQLite format|runs kept/.test(new TextDecoder('latin1').decode(all)); }
   const {Keys} = await import('./keys.mjs'), open = key => Keys.open('keys', {module, cosmic: bytes, key, wait: 5000}), keys = await open(key), had = await keys.hosts();
   if (!had.length) await keys.add('api.example.com', 'sk-secret');
   const sent = await new Promise((done, fails) => keys.signed((_, {headers}) => done(headers.get('x-api-key')))('https://api.example.com/', {headers: {'x-api-key': 'key:api.example.com'}}).catch(fails));
   await keys.close();
   const unkeyed = await open();
-  return {steps, patches, had, sent, unkeyed: await unkeyed.hosts().then(() => 'opened', error => error.message)};
+  return {steps, patches, plain, had, sent, unkeyed: await unkeyed.hosts().then(() => 'opened', error => error.message)};
 };
 const text = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const script = `onmessage = ({data}) => (${work})(${JSON.stringify(text('../../internal/ci/testdata/wasm/cmd/kept/main.tl'))}, ${JSON.stringify(text('patch_check.tl'))}, data).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
@@ -169,16 +159,16 @@ try {
     // At one address, or the browser may keep the first page, whose worker has the files.
     await ask('POST', `/session/${session}/url`, {url: address + (browser === 'chrome' ? '?passkey' : '')});
     while (await read('return document.title') !== 'over') { assert.ok(Date.now() < until, `load ${load} took over ${MOST_MS} ms`); await pause(50); }
-    const {error, steps, patched, had, sent, unkeyed: refused} = await read('return window.said');
+    const {error, steps, patched, plain, had, sent, unkeyed: refused} = await read('return window.said');
     assert.equal(error, undefined, `load ${load}: ${error}`);
     console.log(`load ${load}: ${steps.map(({name, ms}) => `${name} ${Math.round(ms)} ms`).join(', ')}`);
-    const [, first, check, run, patch, opened, other, unkeyed] = steps;
+    const [, first, check, run, patch, other, unkeyed] = steps;
     assert.deepEqual([first.code, first.text], [0, load === 1 ? 'new\n' : 'kept\n']);
     assert.equal(check.code, 0, check.text);
     assert.deepEqual([run.code, run.text], [0, `runs kept: ${load}\na child\nlate\n`]);
     assert.equal(patch.code, 0);
     assert.ok(patched > 2000, `${patched} changes of a page were made`);
-    assert.deepEqual([opened.code, opened.text], [0, `${'kept'.repeat(load)}\nplain on disk: false\n`]);
+    assert.equal(plain, false, 'the disk can be read without its key');
     assert.match(other.text, /encrypted with another key/);
     assert.match(unkeyed.text, /encrypted, and no key was given/);
     assert.deepEqual([had, sent], [load === 1 ? [] : ['api.example.com'], 'sk-secret']);

@@ -279,7 +279,7 @@ static uint32_t dials (cosmic_host *host, const char *url, struct way *to, bool 
 
 /* Makes the two ends of a connection within the host. Returns -1 and an errno
  * if the system gives none. */
-int host_pair (int ends[2]) {
+static int socket_pair (int ends[2]) {
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) return -1;
   host_owns(ends[0]);
   host_owns(ends[1]);
@@ -289,7 +289,7 @@ int host_pair (int ends[2]) {
 /* Has `fd` wait for the listener at `port`. Returns false if none is there, if
  * it is another than `serial` where that is not 0, or if as many wait as it
  * lets. */
-bool host_awaits (cosmic_host *host, int port, uint64_t serial, int fd, int pair) {
+static bool awaits (cosmic_host *host, int port, uint64_t serial, int fd) {
   pthread_mutex_lock(&host->lock);
   struct listener *one = host->ports;
   while (one != NULL && one->port != port) one = one->next;
@@ -297,25 +297,24 @@ bool host_awaits (cosmic_host *host, int port, uint64_t serial, int fd, int pair
   if (taken) {
     char byte = 0;
     one->waiting = host_checked(realloc(one->waiting, (one->count + 1) * sizeof *one->waiting));
-    one->waiting[one->count++] = (struct waiting){ fd, pair };
+    one->waiting[one->count++] = fd;
     (void)!write(one->bell, &byte, 1);
   }
   pthread_mutex_unlock(&host->lock);
   return taken;
 }
 
-/* Connects to the listener at `port`, as [`host_awaits`] has it. `pair` is 0
- * for a connection of the app's. */
-static int joins (cosmic_host *host, int port, uint64_t serial, int pair) {
+/* Connects to the listener at `port`, as [`awaits`] has it. */
+static int joins (cosmic_host *host, int port, uint64_t serial) {
   int ends[2];
-  if (host_pair(ends) != 0) return -errno;
-  if (host_awaits(host, port, serial, ends[0], pair)) return ends[1];
+  if (socket_pair(ends) != 0) return -errno;
+  if (awaits(host, port, serial, ends[0])) return ends[1];
   close(ends[0]);
   close(ends[1]);
   return -ECONNREFUSED;
 }
 
-int cosmic_host_connect (cosmic_host *host, int port) { return joins(host, port, 0, 0); }
+int cosmic_host_connect (cosmic_host *host, int port) { return joins(host, port, 0); }
 
 static bool listens (cosmic_host *host, int port) {
   pthread_mutex_lock(&host->lock);
@@ -332,7 +331,7 @@ void host_close_listener (cosmic_host *host, struct open *open) {
   struct listener *one = *at;
   *at = one->next;
   pthread_mutex_unlock(&host->lock);
-  for (size_t i = 0; i < one->count; i++) close(one->waiting[i].fd);
+  for (size_t i = 0; i < one->count; i++) close(one->waiting[i]);
   close(one->bell);
   free(one->policies);
   free(one->waiting);
@@ -342,20 +341,18 @@ void host_close_listener (cosmic_host *host, struct open *open) {
 /* Takes the next connection to the listener at `port`, which is `serial` where
  * that is not 0. */
 static uint32_t accepts (cosmic_host *host, int port, uint64_t serial, struct open **out) {
-  int fd = -1, pair = 0;
+  int fd = -1;
   pthread_mutex_lock(&host->lock);
   struct listener *one = host->ports;
   while (one != NULL && one->port != port) one = one->next;
   if (one != NULL && (serial == 0 || one->serial == serial) && one->count > 0) {
-    fd = one->waiting[0].fd;
-    pair = one->waiting[0].pair;
+    fd = one->waiting[0];
     memmove(one->waiting, one->waiting + 1, --one->count * sizeof *one->waiting);
     host_take_byte(one->ear);
   }
   pthread_mutex_unlock(&host->lock);
   if (fd < 0) return W_AGAIN;
   *out = host_opened(IS_SOCKET, fd, true);
-  (*out)->pair = pair;
   return 0;
 }
 
@@ -378,16 +375,13 @@ static uint32_t listening (const program *p, const char *words, struct open **ou
   unsigned char bytes[4];
   if (end != last || port < 0 || port > INT_MAX || most < 1 || (name[0] != '[' && inet_pton(AF_INET, name, bytes) != 1)) return W_INVAL;
   if (!loopback(name) && strcmp(name, "0.0.0.0") != 0 && strcmp(name, "[::]") != 0) return W_ADDRNOTAVAIL;
-  return host_listens(p->host, (int)port, (size_t)most, p->policies, p->policy_count, out);
-}
-
-uint32_t host_listens (cosmic_host *host, int port, size_t most, struct policy *const *policies, size_t policy_count, struct open **out) {
+  cosmic_host *host = p->host;
   int ends[2];
   if (host_pipe(ends) != 0) return host_errno(errno);
   struct listener *one = host_checked(calloc(1, sizeof *one));
   uint32_t trouble = 0;
   pthread_mutex_lock(&host->lock);
-  int wanted = port == 0 ? 49152 : port;
+  int wanted = port == 0 ? 49152 : (int)port;
   for (struct listener *other = host->ports; other != NULL;) {
     if (other->port != wanted) other = other->next;
     else if (port != 0 || wanted == 65535) { trouble = W_ADDRINUSE; break; }
@@ -397,10 +391,10 @@ uint32_t host_listens (cosmic_host *host, int port, size_t most, struct policy *
     }
   }
   if (trouble == 0) {
-    *one = (struct listener){ .port = wanted, .serial = ++host->last_listener, .most = most, .ear = ends[0], .bell = ends[1], .next = host->ports };
-    one->policies = host_checked(calloc(policy_count + 1, sizeof *one->policies));
-    if (policy_count > 0) memcpy(one->policies, policies, policy_count * sizeof *one->policies);
-    one->policy_count = policy_count;
+    *one = (struct listener){ .port = wanted, .serial = ++host->last_listener, .most = (size_t)most, .ear = ends[0], .bell = ends[1], .next = host->ports };
+    one->policies = host_checked(calloc(p->policy_count + 1, sizeof *one->policies));
+    if (p->policy_count > 0) memcpy(one->policies, p->policies, p->policy_count * sizeof *one->policies);
+    one->policy_count = p->policy_count;
     host->ports = one;
   }
   pthread_mutex_unlock(&host->lock);
@@ -542,11 +536,9 @@ static uint32_t opens_url (program *p, const char *url, struct way *to, struct o
   }
   int fd;
   if (tcp && loopback(to->name) && (to->listener != 0 || listens(host, to->port))) {
-    int number = atomic_fetch_add(&host->next_pair, 1);
-    fd = joins(host, to->port, to->listener, number);
+    fd = joins(host, to->port, to->listener);
     if (fd < 0) return host_errno(-fd);
     *out = host_opened(IS_SOCKET, fd, true);
-    (*out)->pair = number;
   } else {
     /* The port of a socket file, which no system has. */
     if (tcp && to->port > 65535) return host_errno(ECONNREFUSED);

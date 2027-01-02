@@ -1025,7 +1025,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if loaded == nil then return refused(tostring(why), bare.undone) end
     held, restarts, ended = loaded.messages, loaded.restarts, loaded.ended
     -- A session continues with its last model unless another is named.
-    kept_model = loaded.model
+    kept_model = if loaded.model ~= "" then loaded.model else nil end
     -- A restarted session may have changed its model via `/model` since the command line named one.
     if r.again_id ~= nil then got = with_model(r, got, loaded.model) end
     if fork then forked, id, restarts = id, nil, 0 end
@@ -2005,7 +2005,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     if id == nil then id = Sessions.latest(db, here) end
     if not (id is string) then return nil end
     local model, _ = Sessions.model(db, id)
-    return if model is string then model else nil end
+    return if model is string and model ~= "" then model else nil end
   end
   -- Anthropic's is always open. Another provider's is open when it is asked for or its key is set.
   local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER") or
