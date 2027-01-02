@@ -160,6 +160,24 @@ local function test_a_judge_is_asked_while_auto_mode_is_on()
   assert(said(a, 3):find("Blocked: auto mode is on, and there is no judge here", 1, true) ~= nil, said(a, 3))
 end
 
+--- A judge is asked about what a tool's code calls too, where the agent has no `before`.
+local function test_a_judge_is_asked_about_the_calls_of_code()
+  local code: Tools.Tool = { name = "code", snippet = "Code", guidelines = {}, description = "Code.",
+    schema = { type = "object", properties = NONE },
+    run = function(_: Tools.Object, c: Tools.Context): Tools.Result
+      local guard = c.guard
+      return { text = if guard == nil then "no guard" else tostring(guard("git.push", NONE)) end, is_error = false }
+    end }
+  local a = agent_fixture.api({ calling({ { name = "code", input = NONE } }), DONE })
+  local s = Agent.new({ sign = keyed("k"), cwd = assert(Fs.absolute(scratch())), base_url = "https://api.test", send = a.send,
+    system = "", tools = { code }, auto = function(): boolean return true end,
+    judge = function(call: Agent.Call): string?
+      return if call.caller == "code" then "JUDGE-NO " .. call.name else nil end
+    end })
+  assert(s:prompt("go"))
+  assert(said(a, 2):find("JUDGE-NO git.push", 1, true) ~= nil, said(a, 2))
+end
+
 local function test_paths_are_checked_as_granted()
   local check = Check.paths({ grants = { { path = "/a/b", letters = "r" } } })
   local function asked(path: string): string?
