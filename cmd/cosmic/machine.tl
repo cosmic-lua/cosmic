@@ -349,7 +349,9 @@ local class Offered
         -- With `--serve`, this process has files there and no sockets.
         local folder, name = path:match("^(.*)/([^/]+)$")
         -- The computer's own files are first in `/srv`.
-        if folder == MACHINE .. POSTED_SOCKETS or (folder == POSTS and Fs.stat(MACHINE .. "/host" .. path) == nil) then return posted .. "/" .. name! end
+        if folder == MACHINE .. POSTED_SOCKETS or (folder == POSTS and Fs.stat(MACHINE .. "/host" .. path) == nil) then
+          return posted .. "/" .. name!
+        end
         if folder == MACHINE then return sockets .. "/" .. name! end
         return path
       end)
