@@ -17,6 +17,7 @@
 ---
 --- Lua also runs a class's `__tostring` on `tostring` of a value and its `__close` when a `<close>` local ends. A
 --- table literal that makes a value of a class therefore mentions both ([`lang.check`]).
+local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Types = require("lang.types")
 
@@ -255,10 +256,7 @@ local function search(state: LoadOrder.State, fn: integer, seen: mut {integer: b
   end
   for _, read in ipairs(effects.reads) do
     if state.undefined(read.decl, read.name) then
-      local path: mut {string} = {}
-      for i, spelled in ipairs(via) do
-        path[i] = spelled
-      end
+      local path = Array.copy(via)
       return { read = read, via = path }
     end
   end

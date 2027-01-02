@@ -2,6 +2,7 @@
 --- `n` in `"n=" .. n` becomes `tostring(n)`, and a `boolean?` condition `x` becomes `x == true`. `cosmic fix` writes
 --- the rewrites into a file. Cosmic agent's run writes them into a refused snippet before running it, and tells the
 --- model what changed.
+local Array = require("cosmic.array")
 local Codes = require("lang.check_codes")
 
 local record Rewrite
@@ -92,10 +93,7 @@ end
 --- are all applied in byte order. Among insertions that end with a blank line (such as a `require` before the first
 --- statement), only the last keeps the blank line.
 function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
-  local sorted: mut {Rewrite.Edit} = {}
-  for _, e in ipairs(edits) do
-    sorted[#sorted + 1] = e
-  end
+  local sorted = Array.copy(edits)
   table.sort(sorted, function(a: Rewrite.Edit, b: Rewrite.Edit): boolean
     if a.offset ~= b.offset then return a.offset < b.offset end
     if a.length ~= b.length then return a.length > b.length end

@@ -3,6 +3,7 @@
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local analysis_schema = require("lang.analysis_schema")
@@ -703,11 +704,7 @@ end
 
 --- Returns a copy of `writer_left_out`, which internal/build/importer_test.tl checks against the roots' requires.
 function identity.writer_left_out(): {string:string}
-  local copy: mut {string:string} = {}
-  for name, why in pairs(writer_left_out) do
-    copy[name] = why
-  end
-  return copy
+  return Map.copy(writer_left_out)
 end
 
 --- Returns the hash of every tool file that affects a projection besides its rows, excluding most of the core's own
