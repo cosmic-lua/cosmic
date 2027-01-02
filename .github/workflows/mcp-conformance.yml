@@ -15,6 +15,8 @@
     pull_request: {
       paths: ["cosmic/mcp/**", "cosmic/oauth.tl", "test/mcp_conformance/**", ".github/workflows/mcp-conformance.yml"],
     },
+    # Main's, with Sunday's full run (internal/ci/README.md, "the weekly run").
+    schedule: [{cron: "21 4 * * 0"}],
     workflow_dispatch: {},
   },
 

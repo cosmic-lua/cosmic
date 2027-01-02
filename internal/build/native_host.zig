@@ -93,10 +93,12 @@ const phones = [_]struct { name: []const u8, abi: std.Target.Abi }{
     .{ .name = "aarch64-ios-simulator", .abi = .simulator },
 };
 
-/// Adds the step `native-host`. `core` is the wasm core, `tool` what the
+/// Adds the steps `native-host` and, for this machine alone, `native-host-here`, which still compiles the host's own C for
+/// each other target: the core's takes most of the time, and differs by no system. `core` is the wasm core, `tool` what the
 /// translator is built for, and `own_c` the flags of our own C.
 pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarget, comptime own_c: []const []const u8) void {
     const step = b.step("native-host", "build the wasm core as native code, with the host that runs it in one process");
+    const here = b.step("native-host-here", "the same for this machine, and compile the host alone for macOS and iOS");
     const translate = b.addRunArtifact(wasm2c(b, tool));
     translate.addFileArg(core);
     translate.addArgs(&.{ "--num-outputs", b.fmt("{d}", .{PARTS}), "-n", "core", "-o" });
@@ -111,15 +113,17 @@ pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarg
     identify.addFileArg(translated.path(b, "core.h"));
     identify.addFileArg(b.path("core/native/core.h"));
     const id = identify.addOutputFileArg("core_id.c");
-    step.dependOn(&b.addInstallFile(b.path("core/native/host.h"), "native/host.h").step);
+    const header = b.addInstallFile(b.path("core/native/host.h"), "native/host.h");
+    step.dependOn(&header.step);
+    here.dependOn(&header.step);
 
     const Library = struct {
         b: *std.Build,
         translated: std.Build.LazyPath,
         id: std.Build.LazyPath,
 
-        /// The core and its host for `target`.
-        fn build(its: @This(), target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+        /// The host for `target`, and the core where `whole`.
+        fn build(its: @This(), target: std.Build.ResolvedTarget, whole: bool) *std.Build.Step.Compile {
             const own_b = its.b;
             const mod = own_b.createModule(.{ .target = target, .optimize = .fast, .link_libc = target.result.os.tag != .ios, .strip = false, .sanitize_c = .off });
             // What Darwin's systems have in common, which zig gives by itself
@@ -128,7 +132,7 @@ pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarg
                 mod.addSystemIncludePath(std.Build.LazyPath.zig_lib.path(own_b, "libc/include/any-darwin-any"));
             mod.addIncludePath(its.translated);
             for ([_][]const u8{ "vendor/wabt/wasm2c", "vendor/simde", "vendor/aws-lc/include", "core/native" }) |dir| mod.addIncludePath(own_b.path(dir));
-            for (0..PARTS) |i| mod.addCSourceFile(.{ .file = its.translated.path(own_b, own_b.fmt("core_{d}.c", .{i})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
+            if (whole) for (0..PARTS) |i| mod.addCSourceFile(.{ .file = its.translated.path(own_b, own_b.fmt("core_{d}.c", .{i})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
             for ([_][]const u8{ "impl", "exceptions-impl" }) |name|
                 mod.addCSourceFile(.{ .file = own_b.path(own_b.fmt("vendor/wabt/wasm2c/wasm-rt-{s}.c", .{name})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
             mod.addCSourceFile(.{ .file = its.id, .flags = &runtime_flags });
@@ -141,19 +145,26 @@ pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarg
 
     for (phones) |phone| {
         const target = b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .ios, .abi = phone.abi, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } });
-        step.dependOn(&b.addInstallFile(its.build(target).getEmittedBin(), b.fmt("native/{s}/libcosmic-host.a", .{phone.name})).step);
+        step.dependOn(&b.addInstallFile(its.build(target, true).getEmittedBin(), b.fmt("native/{s}/libcosmic-host.a", .{phone.name})).step);
+        here.dependOn(&its.build(target, false).step);
     }
     for (vendor_libs.targets) |t| {
         // Each of macOS, and the Linux that this machine is.
         const target = b.resolveTargetQuery(t.query);
         const macos = target.result.os.tag == .macos;
         if (!macos and target.result.cpu.arch != tool.result.cpu.arch) continue;
-        const library = its.build(target);
-        step.dependOn(&b.addInstallFile(library.getEmittedBin(), b.fmt("native/{s}/libcosmic-host.a", .{t.name})).step);
+        const library = its.build(target, true);
+        const installed = b.addInstallFile(library.getEmittedBin(), b.fmt("native/{s}/libcosmic-host.a", .{t.name}));
+        step.dependOn(&installed.step);
         const main = b.createModule(.{ .target = target, .optimize = .fast, .link_libc = true, .strip = false, .sanitize_c = .off });
         main.addCSourceFile(.{ .file = b.path("core/native/main.c"), .flags = runtime_flags ++ own_c });
         main.linkLibrary(library);
         const exe = b.addExecutable(.{ .name = "cosmic-host", .root_module = main });
-        step.dependOn(&b.addInstallFile(exe.getEmittedBin(), b.fmt("native/{s}/cosmic-host", .{t.name})).step);
+        const program = b.addInstallFile(exe.getEmittedBin(), b.fmt("native/{s}/cosmic-host", .{t.name}));
+        step.dependOn(&program.step);
+        if (target.result.os.tag == tool.result.os.tag and target.result.cpu.arch == tool.result.cpu.arch) {
+            here.dependOn(&installed.step);
+            here.dependOn(&program.step);
+        } else here.dependOn(&its.build(target, false).step);
     }
 }

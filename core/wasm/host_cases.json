@@ -47,8 +47,10 @@
     "a new file: none",
     "a mode: file",
     "a move: dir",
-    "beside them timed out",
-    "the page writes",
+    "beside them timed out"
+  ],
+  "watches others": [
+    "another writes",
     "told of /shared/shared.db"
   ],
   "pipes": [

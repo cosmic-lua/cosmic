@@ -43,6 +43,8 @@ local record Context
     "COSMIC_CI_SELF_BOOT"
     --- `I/N`, the share of its suite this job runs, "" for all of it.
     "COSMIC_CI_SHARD"
+    --- The directories whose tests the native suite is, with spaces between; "" for every test.
+    "COSMIC_CI_SUITE_DIRECTORIES"
     --- For the driver's own tests: "true" fails the replay of a log.
     "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
     --- Arguments `platform named-suite` passes to `cosmic test`, separated by spaces, if COSMIC_CI_NAMED_TESTS names

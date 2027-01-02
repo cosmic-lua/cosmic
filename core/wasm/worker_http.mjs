@@ -108,9 +108,8 @@ const streamed = (pieces, closed) => new ReadableStream({
   cancel: closed,
 });
 
-/** Asks the server that listens at `port` of `host` for `request`, and resolves to its Response. `kept()` runs before any byte
- *  of the answer goes on. */
-export async function ask(host, port, request, kept) {
+/** Asks the server that listens at `port` of `host` for `request`, and resolves to its Response. */
+export async function ask(host, port, request) {
   const url = new URL(request.url), length = request.headers.get('content-length'), chunked = request.body !== null && length === null;
   const came = new Incoming(), conn = host.connect(port, came);
   came.taken = conn.taken;
@@ -134,7 +133,6 @@ export async function ask(host, port, request, kept) {
   if (request.body) send().catch(close);
   try {
     const head = await came.head(), status = Number(head.first.split(' ')[1]);
-    kept();
     // What the program compressed goes on as it is.
     const how = {status, headers: head.headers, encodeBody: head.headers.has('content-encoding') ? 'manual' : 'automatic'};
     if (request.method === 'HEAD' || [204, 205, 304].includes(status)) {
@@ -142,8 +140,7 @@ export async function ask(host, port, request, kept) {
       if (request.method === 'HEAD' && head.length !== null) head.headers.set('content-length', head.length);
       return new Response(null, how);
     }
-    const pieces = (async function* () { for await (const bytes of came.body(head)) { kept(); yield bytes; } })();
-    const body = streamed(pieces, close);
+    const body = streamed(came.body(head), close);
     // Of a body with a known length, whoever asked is told it.
     return new Response(head.length === null ? body : body.pipeThrough(new FixedLengthStream(head.length)), how);
   } catch (error) {

@@ -6,7 +6,7 @@
 --- stores first, then Workers in the app's order. Each step leaves state that a second run continues from.
 ---
 --- Each Worker upload is one request, and Cloudflare switches from the old Worker to the new one in one step. The
---- first upload of a program also creates the durable object class that keeps its files, which Cloudflare refuses to
+--- first upload of a program also creates the durable object class that runs it, which Cloudflare refuses to
 --- create twice.
 ---
 --- [`Cloudflare.main`]: init.tl
@@ -70,7 +70,7 @@ local TIMEOUT_NS <const> = Clock.seconds(300)
 --- Matches the compatibility date tested by core/wasm/worker_check.mjs: update both together.
 local COMPATIBLE <const> = "2026-12-01"
 --- Scripts uploaded beside a program, each from core/wasm.
-local SCRIPTS <const>: {string} = { "worker.mjs", "worker_files.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }
+local SCRIPTS <const>: {string} = { "worker.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }
 
 --- More than any program that a Worker takes.
 local MOST_BYTES <const> = 1 << 28
