@@ -440,10 +440,11 @@ a b
 2
 in q
 a b
-$ y=; set -- "${n:-}" "${n-}" "${n+w}" "${y:+w}" "${n:=}" "${*:-}"; echo $#; set -- ${y:-} ${y:+"w"}; echo $#; set -- "${@+"$@"}"; echo $#
+$ y=; set -- "${n:-}" "${n-}" "${n+w}" "${y:+w}" "${n:=}" "${*:-}"; echo $#; set -- ${y:-} ${y:+"w"}; echo $#; set -- "${@+"$@"}"; echo $#; set -- a; set -- "${@+}"; echo $#
 6
 0
 0
+1
 $ [ -n "${y:-}" ] && echo bug; [ -z "${y:-}" ] && echo empty
 empty
 $ cat <<"A B"
