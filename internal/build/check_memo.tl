@@ -125,8 +125,8 @@ local record check_memo
   --- neither waits on that run nor makes it wait.
   buffer_writes: function(on: boolean)
   --- Returns how a salt names the running core, using `digest` for the digest of the core's exact bytes. Returns nil
-  --- if the bytes are to name it and `digest` returns nil (the tool cannot be read). On CI (`GITHUB_ACTIONS` is `true`), or when
-  --- `COSMIC_CORE_SALT` is `bytes`, uses those bytes: what lands is checked against the exact core. Elsewhere, uses
+  --- if the bytes are to name it and `digest` returns nil (the tool cannot be read). On CI (`GITHUB_ACTIONS` is
+  --- `true`), or when `COSMIC_CORE_SALT` is `bytes`, uses those bytes: what lands is checked against the exact core. Elsewhere, uses
   --- its declarations (`declared`): the global declarations (lang/prelude.d.tl and lang/stdlib.d.tl, as the tool
   --- carries them) here, and each binding module's declaration as each salt's closure holds it, falling back to its
   --- bytes if the tool carries no such text. A rebuild of the core that changes no declaration therefore keeps every
