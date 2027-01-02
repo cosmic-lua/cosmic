@@ -166,3 +166,28 @@ local function test_what_mount_refuses(tmp: string)
     server:close()
   end)
 end
+
+--- A program that served a directory and has ended does not keep `ls` of the directory above from naming it and the others.
+local function test_ls_names_a_mount_whose_program_has_ended(tmp: string)
+  Poll.run(function()
+    local gone = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
+    local ends = Poll.spawn(function()
+      while Fs.stat(tmp .. "/ready") == nil do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      gone:close()
+      assert(Fs.remove(tmp .. "/ready"))
+    end)
+    same(sh(tmp, "mkdir n n/a n/b; mount s n/a; echo > ready; while test -e ready; do sleep 0.01; done; ls n; ls -F n; ls -a n; ls -l n > l || echo failed"),
+      "a\nb\na/\nb/\n.\n..\na\nb\nls: n/a: the program that serves these files has ended\nfailed\n0")
+    assert(ends:join())
+  end)
+end
+
+--- A file that is mounted alone is listed as a file, and a program that does not know that it is one goes on past it.
+local function test_ls_shows_a_file_that_is_mounted_alone(tmp: string)
+  Poll.run(function()
+    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
+    same(sh(tmp, "mkdir n n/b; mount s n/a notes/car; ls -F n; ls -R n"), "a\nb/\nn:\na\nb\n\nn/b:\n0")
+  end)
+end

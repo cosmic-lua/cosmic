@@ -691,7 +691,7 @@ DNS resolution, anything locale-shaped. musl and libSystem agree on
 `open`. They do not agree on `regcomp`'s corners or `getaddrinfo`'s
 ordering.
 
-The regex engine is the core's own C (core/regex.c), compiled the same
+The regex engine is the core's own C (core/regex*.c), compiled the same
 on both OSes ([`cosmic.regex`]). It is a Pike VM. It runs every pattern
 in time linear in the text, so an untrusted pattern cannot make it
 backtrack forever. The core does not use musl's TRE-derived engine

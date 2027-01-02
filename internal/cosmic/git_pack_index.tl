@@ -1,7 +1,7 @@
 --- The pack index format (version 2) of [`cosmic.git`]: a reader that
---- finds an object's offset in a pack, and the writer `index_pack` uses.
---- Kept apart from [`cosmic.git`] so a test reaches offsets of 2 GiB and
---- more, which only a pack of that size has.
+--- finds an object's offset in a pack, and the writer that the keeping of
+--- a pack uses. A module of its own, so that a test reaches offsets of
+--- 2 GiB and more, which only a pack of that size has.
 
 local Hash = require("cosmic.hash")
 

@@ -318,7 +318,7 @@ local record Service
     remove?: function(name: string): (true) | (nil, Failure)
   end
 
-  --- Where a `cosmic machine` has the sockets of what it gives itself, such as `keys`, and the folder `host` with what the computer has: `/dev/machine`.
+  --- Where a `cosmic machine` has the sockets of what it gives itself, such as `factotum`, and the folder `host` with what the computer has: `/dev/machine`.
   --- The services that programs of the machine run are in [`Service.sockets`].
   MACHINE: string
 

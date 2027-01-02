@@ -8,7 +8,7 @@
 --- programs do not inherit them. With `--sandbox off`, tools run with the user's permissions and can read the file.
 --- Environment variables take precedence over the kept keys.
 ---
---- A program of `cosmic machine` has the keys as the service `keys`, which the functions here mount at [`Keys.FILES`], and gets no secret: it sends `key:HOST`, and the
+--- A program of `cosmic machine` has the keys as the service `factotum`, which the functions here mount at [`Keys.FILES`], and gets no secret: it sends `key:HOST`, and the
 --- machine puts the key in.
 ---
 ---     local path = assert(Factotum.path(Env.get))
@@ -37,7 +37,7 @@ local record Keys
   PROVIDERS: {string}
   --- Name of the GitHub sign-in ([`Factotum.GITHUB`]); not a model provider.
   GITHUB: string
-  --- Where the functions here mount the service `keys` of a `cosmic machine`: `/mnt/factotum`. They use what is there already.
+  --- Where the functions here mount the service `factotum` of a `cosmic machine`: `/mnt/factotum`. They use what is there already.
   FILES: string
 end
 
@@ -53,7 +53,7 @@ Keys.FILES = "/mnt/factotum"
 local function has_files(): boolean
   if Fs.stat(Keys.FILES .. "/ctl") ~= nil then return true end
   -- A machine mounts no service for its programs.
-  local socket = Service.MACHINE .. "/keys"
+  local socket = Service.MACHINE .. "/factotum"
   if Fs.stat(socket) == nil then return false end
   local mounted, _ = Directory.mount(Keys.FILES, Net.unix(socket))
   return mounted ~= nil
@@ -67,10 +67,10 @@ local function goes_home(provider: string, env: function(string): string?): bool
   return url ~= nil and url.scheme == "https" and (url.port or 443) == 443 and url.host:lower() == Keys.HOSTS[provider]
 end
 
---- Returns where [`Keys.add`] keeps a key: the service `keys` of the machine, [`Keys.FILES`], or the database `path`.
+--- Returns where [`Keys.add`] keeps a key: the service `factotum` of the machine, [`Keys.FILES`], or the database `path`.
 function Keys.place(path: string): string
   if not has_files() then return path end
-  return if Fs.stat(Service.MACHINE .. "/keys") ~= nil then Service.MACHINE .. "/keys" else Keys.FILES end
+  return if Fs.stat(Service.MACHINE .. "/factotum") ~= nil then Service.MACHINE .. "/factotum" else Keys.FILES end
 end
 
 --- Calls `work` with the keys in the database `path`, and closes them. Returns nil and a Failure if the database cannot be

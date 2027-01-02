@@ -294,7 +294,7 @@ local function test_a_command_starts_a_machine(tmp: string)
         assert(Clock.sleep(Clock.ms(50)))
       end
       local told = assert(Fs.read(tmp .. "/told"))
-      assert(told == "cmd disk dump host keys net prog srv tailnet unix\n/dev/machine/host/etc\n", told)
+      assert(told == "cmd disk dump factotum host net prog srv tailnet unix\n/dev/machine/host/etc\n", told)
     end)
   end)
 end

@@ -62,6 +62,8 @@ local interface Files
   --- The path that the open file `id` has now, where `held` gives the one that it was opened by; nil where it does not.
   where?: function(Files, id: integer): (string) | (nil, string, integer)
   stat: function(Files, node: Node): sys.Stat
+  --- Whether these are known to be one file and no directory, with no question to who serves it. nil where they never are.
+  is_file?: function(Files): boolean
   --- The names in the directory `path` and what each is.
   list: function(Files, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
   --- Makes `path` a new, empty `kind`; EEXIST where something is there.

@@ -47,21 +47,21 @@ end
 
 --- Gives the bytes of `draft` to the file at `to` of `tree`.
 function drafts.give(draft: Draft, tree: FileTree.Tree, to: string): (true) | (false, string, integer)
-  local done, why, errno: boolean, string?, integer? = false, nil, nil
+  local open, why, errno: FileTree.Open?, string?, integer? = nil, nil, nil
+  local wrote = true
+  local before = ninep_client.is_cancelled()
   -- The file is emptied by the open, so a cancel must not come between that and the close.
   ninep_client.wholly(function()
-    local open, open_why, open_errno = tree:open(to, { reads = false, writes = true, appends = false, empties = true })
-    if open == nil then
-      why, errno = open_why, open_errno
-      return
-    end
+    open, why, errno = tree:open(to, { reads = false, writes = true, appends = false, empties = true })
     local text = draft.bytes:whole()
-    local wrote, write_why, write_errno: boolean, string?, integer? = true, nil, nil
-    if text ~= "" then wrote, write_why, write_errno = open:write(0, text) end
-    done, why, errno = open:close(wrote)
-    if not wrote then done, why, errno = false, write_why, write_errno end
+    if open ~= nil and text ~= "" then wrote, why, errno = open!:write(0, text) end
   end)
-  if not done then return false, why!, errno! end
+  if open == nil then return false, why!, errno! end
+  -- A cancel ends the wait for the program that takes the file, and not the close. It can have come by now.
+  if not before and ninep_client.is_cancelled() then ninep_client.hurry(open!) end
+  local closed, close_why, close_errno = open!:close(wrote)
+  if not wrote then return false, why!, errno! end
+  if not closed then return false, close_why!, close_errno! end
   return true
 end
 

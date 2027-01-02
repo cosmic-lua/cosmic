@@ -54,7 +54,7 @@ local function test_the_files_of_a_directory_are_asked_for_together(tmp: string)
       }
     end))
     -- In this program its functions answer, each in the task that asks.
-    assert(sh(tmp, "ls w") == "a\nb\nc\nd\n0")
+    assert(sh(tmp, "ls -t w") == "a\nb\nc\nd\n0")
     assert(most == 4, tostring(most))
     most = 0
     assert(sh(tmp, "grep -r in w") == "w/a:in a\nw/b:in b\nw/c:in c\nw/d:in d\n0")

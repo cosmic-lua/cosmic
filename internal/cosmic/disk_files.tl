@@ -8,6 +8,7 @@ local drafts = require("internal.cosmic.drafts")
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Socket = require("internal.cosmic.socket")
+local ninep_client = require("internal.cosmic.ninep_client")
 local sys = require("cosmic.sys")
 
 local type Node = MountedFiles.Node
@@ -96,6 +97,10 @@ local class DiskFiles is MountedFiles.Files
     -- Nothing has a path through a link. Who asks then follows it.
     if errno == sys.ELOOP then return nil, sys.errno_message(sys.ENOENT), sys.ENOENT, nil end
     return nil, why, errno, in_dir
+  end
+
+  function is_file(self): boolean
+    return ninep_client.is_file(self.disk)
   end
 
   function held(self, id: integer): (Node) | (nil, string, integer)

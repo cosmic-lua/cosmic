@@ -934,7 +934,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, log: string?, snapshot?: integer, views?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, device = device, snapshot = snapshot, views = views or "", statements = {}, placeholder = false, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, log_locks = {}, beside = nil, opens = {}, steady = nil, open_path = nil, begin_in = nil, where = nil, given = nil, cut = nil }
+  return { db = db, device = device, snapshot = snapshot, views = views or "", statements = {}, placeholder = false, is_file = nil, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, log_locks = {}, beside = nil, opens = {}, steady = nil, open_path = nil, begin_in = nil, where = nil, given = nil, cut = nil }
 end
 
 --- Makes the root of a new volume.

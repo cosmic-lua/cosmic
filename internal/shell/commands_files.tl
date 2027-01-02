@@ -145,7 +145,9 @@ local COLORS <const>: {string: string} = { dir = "\27[1;34m", link = "\27[1;36m"
 
 local record Listed
   name: string
-  at: sys.Stat
+  kind: sys.Kind
+  --- More of it, where that is shown or sorted by.
+  at?: sys.Stat
 end
 
 local function ls(command: Command): integer
@@ -157,6 +159,11 @@ local function ls(command: Command): integer
   local colored = width ~= nil and command.host:get("NO_COLOR") == nil
   local zone = When.zone(command.host:get("TZ"))
   local now = Clock.now_ns()
+  local marks = options:has("F")
+  -- The names of a directory come with their kinds. To ask for more of each can be a wait, or a failure where a program that served one
+  -- has ended, which is not to keep the others from being shown.
+  local looks = long or options:has("i") or options:has("s") or options:has("S") or options:has("t") or options:has("L")
+  local programs = (marks or colored) and not Machine.in_page()
 
   local function stat(name: string, named: boolean): (sys.Stat) | (nil, string, integer)
     local follow = options:has("L") or (named and not long and not options:has("d") and not options:has("F")) or (named and options:has("H"))
@@ -172,8 +179,11 @@ local function ls(command: Command): integer
       return When.of(at, if options:has("c") then "c" elseif options:has("u") then "a" else "m" end)
     end
     table.sort(list, function(a: Listed, b: Listed): boolean
-      if options:has("S") and a.at.size ~= b.at.size then return a.at.size > b.at.size end
-      if options:has("t") and time(a.at) ~= time(b.at) then return time(a.at) > time(b.at) end
+      local one, other = a.at, b.at
+      if one ~= nil and other ~= nil then
+        if options:has("S") and one.size ~= other.size then return one.size > other.size end
+        if options:has("t") and time(one) ~= time(other) then return time(one) > time(other) end
+      end
       return a.name < b.name
     end)
     if options:has("r") then
@@ -188,22 +198,25 @@ local function ls(command: Command): integer
   local function shown(one: Listed, place: string): Shown
     local at = one.at
     local before: mut {string} = {}
-    if options:has("i") then before[#before + 1] = tostring(at.ino) end
-    if options:has("s") then before[#before + 1] = tostring((at.size + 1023) // 1024) end
+    if options:has("i") and at ~= nil then before[#before + 1] = tostring(at.ino) end
+    if options:has("s") and at ~= nil then
+      before[#before + 1] = tostring((at.size + 1023) // 1024)
+    end
     local name = one.name
     if width ~= nil then name = name:gsub("%c", "?") end
     local after = ""
-    local color = COLORS[at.kind] or ""
-    local program = at.kind == "file" and (at.mode & 0x49) ~= 0 and not Machine.in_page()
+    local kind = one.kind
+    local color = COLORS[kind] or ""
+    local program = programs and kind == "file" and at ~= nil and (at.mode & 0x49) ~= 0
     if program then color = COLORS["program"] or "" end
-    if options:has("F") or options:has("p") then
-      if at.kind == "dir" then
+    if marks or options:has("p") then
+      if kind == "dir" then
         after = "/"
-      elseif options:has("F") then
-        after = if at.kind == "link" then "@" elseif at.kind == "fifo" then "|" elseif at.kind == "socket" then "=" elseif program then "*" else "" end
+      elseif marks then
+        after = if kind == "link" then "@" elseif kind == "fifo" then "|" elseif kind == "socket" then "=" elseif program then "*" else "" end
       end
     end
-    if long then
+    if long and at ~= nil then
       before[#before + 1] = mode_text(at)
       before[#before + 1] = tostring(at.nlink)
       if not options:has("g") then
@@ -278,9 +291,9 @@ local function ls(command: Command): integer
   end
 
   local first = true
-  local function listed(name: string, header: boolean)
-    local names = command:names(name)
-    if names == nil then return end
+  local function listed(name: string, header: boolean, supposed?: boolean)
+    local kinds = command:kinds(name, supposed)
+    if kinds == nil then return end
     if header then
       command.out:write((if first then "" else "\n" end) .. name .. ":\n")
     end
@@ -288,31 +301,39 @@ local function ls(command: Command): integer
     local list: mut {Listed} = {}
     if options:has("a") then
       for _, one in ipairs({ ".", ".." }) do
-        local at, _, _ = stat(command:join(name, one), false)
-        if at ~= nil then list[#list + 1] = { name = one, at = at } end
+        local at: sys.Stat? = nil
+        if looks then
+          local found, _, _ = stat(command:join(name, one), false)
+          at = found
+        end
+        if at ~= nil or not looks then list[#list + 1] = { name = one, kind = "dir", at = at } end
       end
     end
     local total = 0
     local paths: mut {string} = {}
-    for _, one in ipairs(names) do
-      if hidden or one:sub(1, 1) ~= "." then paths[#paths + 1] = command:join(name, one) end
-    end
-    local stats = command:stats(paths, not options:has("L"))
-    for _, one in ipairs(names) do
+    for one, kind in pairs(kinds) do
       if hidden or one:sub(1, 1) ~= "." then
-        local path = command:join(name, one)
-        local at, why, errno: sys.Stat?, string?, integer? = stats[path], nil, nil
-        -- With -L, a link that leads nowhere is shown as the link.
-        if at == nil then
-          at, why, errno = stat(path, false)
+        if looks or (programs and kind == "file") then
+          paths[#paths + 1] = command:join(name, one)
+        else
+          list[#list + 1] = { name = one, kind = kind, at = nil }
         end
-        if at ~= nil then
-          list[#list + 1] = { name = one, at = at }
-          total = total + ((at.size + 4095) // 4096) * 4
-        elseif errno ~= sys.ENOENT then
-          -- A mount whose server does not answer, for one. A file can also have gone since.
-          command:fail(path .. ": " .. (why or ""))
-        end
+      end
+    end
+    table.sort(paths)
+    local stats = command:stats(paths, not options:has("L"))
+    for _, path in ipairs(paths) do
+      local at, why, errno: sys.Stat?, string?, integer? = stats[path], nil, nil
+      -- With -L, a link that leads nowhere is shown as the link.
+      if at == nil then
+        at, why, errno = stat(path, false)
+      end
+      if at ~= nil then
+        list[#list + 1] = { name = command:base(path), kind = at.kind, at = at }
+        total = total + ((at.size + 4095) // 4096) * 4
+      elseif errno ~= sys.ENOENT then
+        -- A mount whose server does not answer, for one. A file can also have gone since.
+        command:fail(path .. ": " .. (why or ""))
       end
     end
     ordered(list)
@@ -321,8 +342,8 @@ local function ls(command: Command): integer
     Flow.breathe()
     if options:has("R") then
       for _, one in ipairs(list) do
-        if one.at.kind == "dir" and one.name ~= "." and one.name ~= ".." then
-          listed(command:join(name, one.name), true)
+        if one.kind == "dir" and one.name ~= "." and one.name ~= ".." then
+          listed(command:join(name, one.name), true, one.at == nil)
         end
       end
     end
@@ -337,9 +358,9 @@ local function ls(command: Command): integer
     if at == nil then
       command:fail(name .. ": " .. why)
     elseif at.kind == "dir" and not options:has("d") then
-      dirs[#dirs + 1] = { name = name, at = at }
+      dirs[#dirs + 1] = { name = name, kind = at.kind, at = at }
     else
-      files[#files + 1] = { name = name, at = at }
+      files[#files + 1] = { name = name, kind = at.kind, at = at }
     end
   end
   ordered(files)

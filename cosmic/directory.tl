@@ -29,6 +29,8 @@
 ---   that ends before that has written nothing, and so has one whose directory closes first.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
 --- - A task that is cancelled still writes what it wrote so far, as its `<close>` runs.
+--- - A cancel, or Ctrl-C in a shell, ends the wait for a `write` or `append` of a file that another program serves. That
+---   program goes on with it, so look whether it was done.
 --- - `open` is called once for each time that a program opens the file, in place of `read`, `write` and `append`, and returns what
 ---   that program then reads and writes ([`Directory.Open`]). A read there can wait: so a file can tell of each event as
 ---   it comes, or hold a question and then its answer.

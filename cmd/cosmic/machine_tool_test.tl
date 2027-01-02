@@ -216,7 +216,7 @@ local function test_programs_commands_and_services_as_files(tmp: string)
   assert(Fs.write(tmp .. "/serve.tl", [[
 local Service = require("cosmic.service")
 -- A program can take a name that the machine itself has in its own place.
-assert(Service.run("keys", function(): Service.At
+assert(Service.run("factotum", function(): Service.At
   return Service.folder({ it = Service.file({ read = function(): string return "its own\n" end }) })
 end))
 ]]))
@@ -231,7 +231,7 @@ end))
           "echo '{\"dir\":\"/\",\"argv\":[\"notes\"]}' > /prog/self/resume; cat /prog/resume/7; cd /prog; cat [0-9]*/status | grep -c \"\\\"pid\\\":$$,\"",
         "ctl\nns\nresume\nstatus\n1\n1\na note\n9\n1\n{\"argv\":[\"notes\"],\"dir\":\"/\"}\n1\n")
       client:starts({ tmp .. "/serve.tl" }, " >/dev/null &")
-      client:says("until [ -e /srv/keys ]; do sleep 0.05; done; ls /srv | grep -x keys; ls /n /mnt/factotum 2>/dev/null; mount /srv/keys /o; cat /o/it", "keys\nits own\n")
+      client:says("until [ -e /srv/factotum ]; do sleep 0.05; done; ls /srv | grep -x factotum; ls /n /mnt/factotum 2>/dev/null; mount /srv/factotum /o; cat /o/it", "factotum\nits own\n")
       -- The files of this computer have one name, where its disk is not.
       client:says("echo new > /dev/machine/host" .. tmp .. "/made; cat " .. tmp .. "/made; cat /dev/machine/host/machine/disk.db /dev/machine/host/dev/machine/cmd 2>/dev/null || echo none", "new\nnone\n")
       if by_signal then
@@ -268,7 +268,7 @@ end))
       local _ <close> = assert(Directory.mount(far, Net.unix(socket), { disk = true }))
       assert(Fs.read(far .. "/machine/a") == "mine\n")
       assert(Fs.write(far .. "/machine/b", "yours\n"))
-      client:says("cat b; ls /n /mnt/factotum 2>/dev/null; ls /dev/machine", "yours\ncmd\ndisk\ndump\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
+      client:says("cat b; ls /n /mnt/factotum 2>/dev/null; ls /dev/machine", "yours\ncmd\ndisk\ndump\nfactotum\nhost\nnet\nprog\nsrv\ntailnet\nunix\n")
       for _, name in ipairs({ "cmd/clone", "prog/self/status", "unix/clone", "dump/new", "host/etc" }) do
         assert(Fs.stat(far .. "/dev/machine/" .. name) ~= nil, name)
       end
@@ -290,7 +290,7 @@ local function test_a_machine_has_a_disk_by_an_address(tmp: string)
     local port = server.address.port!
     local client <close> = machine(tmp, { ("tcp://127.0.0.1:%d"):format(port) })
     client:says("pwd; echo $HOME; cosmic bin/hello.tl; echo mine > a; cat /dev/machine/host/etc/passwd >/dev/null && mount /dev/machine/prog /prog; cat /prog/self/status >/dev/null && ls; ls /dev/machine",
-      "/machine\n/machine\nhello\na\nbin\ncmd\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
+      "/machine\n/machine\nhello\na\nbin\ncmd\nfactotum\nhost\nnet\nprog\nsrv\ntailnet\nunix\n")
     assert(Fs.read(tmp .. "/there/a") == "mine\n")
     assert(Fs.write(tmp .. "/there/a", "theirs\n"))
     client:says("until grep -q theirs a; do sleep 0.01; done", "")
@@ -325,10 +325,10 @@ assert(db:run("CREATE TABLE IF NOT EXISTS t (n INTEGER)"))
 for _ = 1, 20 do assert(db:run("INSERT INTO t SELECT count(*) FROM t")) end
 ]]))
   local owner <close> = machine(tmp, { "--serve", "./all.sock", "--name", "lab" }, env)
-  owner:says("echo plan > plan; ls /dev/machine", "cmd\ndisk\ndump\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
+  owner:says("echo plan > plan; ls /dev/machine", "cmd\ndisk\ndump\nfactotum\nhost\nnet\nprog\nsrv\ntailnet\nunix\n")
   for _, address in ipairs({ "unix:home/.local/state/cosmic/machines/lab/dev/disk", "unix:all.sock" }) do
     local guest <close> = machine(tmp, { address }, env)
-    guest:says("pwd; cat plan; ls /dev/machine", "/machine\nplan\ncmd\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
+    guest:says("pwd; cat plan; ls /dev/machine", "/machine\nplan\ncmd\nfactotum\nhost\nnet\nprog\nsrv\ntailnet\nunix\n")
     -- Both at the same time.
     owner:starts({ tmp .. "/add.tl" }, " && echo added > own &")
     guest:says("cosmic " .. tmp .. "/add.tl", "")
@@ -369,12 +369,12 @@ return main
       client:starts({ tmp .. "/serve.tl", name }, " >/dev/null &")
       client:says("until [ -e /srv/notes ]; do sleep 0.05; done; pwd; ls /dev/machine; ls /srv | grep -x notes; ls /n /mnt/factotum 2>/dev/null; " ..
           "mount /srv/notes /n/notes; cat /n/notes/who; echo " .. name .. " > file",
-        "/machine\ncmd\ndisk\ndump\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\nnotes\n" .. name .. "\n")
+        "/machine\ncmd\ndisk\ndump\nfactotum\nhost\nnet\nprog\nsrv\ntailnet\nunix\nnotes\n" .. name .. "\n")
       assert(Fs.symlink(state .. "/srv/host.sock", state .. "/machines/" .. name .. "/srv/linked"))
       client:says("mount /srv/linked /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
         "the computer\n" .. name .. "\n" .. name .. "\n")
-      client:says("mount /dev/machine/keys /keys; echo 'key {\"proto\":\"header\",\"host\":\"" .. name .. ".test\",\"!key\":\"0123456789abcdef\"}' > /keys/ctl; cat /keys/ctl; cosmic keys | tail -n 1",
-        ('key {"proto":"header","host":"%s.test","!key":null}\n%s.test: kept in /dev/machine/keys\n'):format(name, name))
+      client:says("mount /dev/machine/factotum /keys; echo 'key {\"proto\":\"header\",\"host\":\"" .. name .. ".test\",\"!key\":\"0123456789abcdef\"}' > /keys/ctl; cat /keys/ctl; cosmic keys | tail -n 1",
+        ('key {"proto":"header","host":"%s.test","!key":null}\n%s.test: kept in /dev/machine/factotum\n'):format(name, name))
       local _ <close> = assert(Directory.mount(tmp .. "/" .. name, Net.unix(state .. "/machines/" .. name .. "/srv/notes")))
       assert(Fs.read(tmp .. "/" .. name .. "/who") == name .. "\n")
     end

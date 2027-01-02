@@ -1,6 +1,9 @@
 --- [`agent.tl`] with a fake System: the command line, the runs it makes, how each is graded, what a session
 --- spent, and the report. No agent is started.
 local Agent = require("eval.agent")
+local AgentTasks = require("eval.agent_tasks")
+local AgentReport = require("eval.agent_report")
+local AgentSpent = require("eval.agent_spent")
 local AgentMcp = require("cosmic.agent.mcp")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
@@ -29,7 +32,7 @@ end
 local function test_the_command_line_names_tools_a_fixture_and_tasks()
   local o = options({ "--tool", "old=/a/cosmic", "--tool", "new=/b/cosmic", "--fixture", "/f", "--out", "/o" })
   assert(#o.tools == 2 and o.tools[2].name == "new" and o.tools[2].path == "/b/cosmic")
-  assert(o.reps == 2 and o.model == "sonnet" and o.timeout == 1200 and #o.tasks == #Agent.tasks - 1)
+  assert(o.reps == 2 and o.model == "sonnet" and o.timeout == 1200 and #o.tasks == #AgentTasks.all - 1)
   -- One that costs far more than the rest is run only by its name.
   for _, task in ipairs(o.tasks) do
     assert(task.apart ~= true, task.name)
@@ -164,7 +167,7 @@ local function test_runs_are_graded_against_the_truth_of_an_untouched_copy()
   local answer = assert(written["/o/bad/todos-1.txt"])
   assert(answer:find("grade: fail\n", 1, true) == 1 and answer:find("--- left\ny.tl:2\n--- truth\nx.tl:1\n", 1, true) ~= nil,
     answer)
-  local report = Agent.report(o, results)
+  local report = AgentReport.report(o, results)
   local want = table.concat({
     "# cosmic agent evals",
     "",
@@ -237,7 +240,7 @@ local function test_a_report_of_no_task_is_its_totals()
     model = "m", timeout = 1 }
   local spent: Agent.Spent = { requests = 1, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = 0.25,
     seconds = 1, tools = 0, runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, compactions = 0, helpers = {}, printed = {} }
-  local report = Agent.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } })
+  local report = AgentReport.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } })
   assert(report == "# cosmic agent evals\n\nModel m; runs of each task with each tool: 1; fixture /f; seed 0. Each number is " ..
       "the mean of a run.\n\n## all tasks\n\n- a: 1 of 1 passed; $0.2500, 3 cache read, 4 cache write, 2 out a run; " ..
       "$0.250 in all\n\n## dollars for each solved task\n\nThe cost of every graded run, the failed ones too, over the runs that " ..
@@ -259,7 +262,7 @@ local function test_a_report_says_which_tool_solves_a_task_for_less()
         helpers = {}, printed = { ["cosmic test"] = 400, files = 4000 } } }
     end
   end
-  local report = Agent.report(o, results)
+  local report = AgentReport.report(o, results)
   assert(report:find("\n- b: $0.5250; 0.51 times a's (95%: 0.5", 1, true) ~= nil and report:find("): cheaper\n", 1, true) ~= nil, report)
   assert(report:find("\n- b: files 1000, cosmic test 100\n", 1, true) ~= nil, report)
 end
@@ -288,7 +291,7 @@ local function test_a_report_puts_a_tool_against_its_controls_and_the_held_out_t
         spent = spent(row.cost, row.refused), wall = 1 }
     end
   end
-  local report = Agent.report(o, results)
+  local report = AgentReport.report(o, results)
   assert(report:find("- v, held out: 0 of 1 passed; $0.2000, 4.00 refused a run\n", 1, true) ~= nil, report)
   assert(report:find("- c1, tuned: 1 of 1 passed;", 1, true) ~= nil, report)
   assert(report:find("  - cost $0.2000 a run; controls $0.1000 to $0.1100: above the controls\n", 1, true) ~= nil, report)
@@ -298,11 +301,11 @@ local function test_a_report_puts_a_tool_against_its_controls_and_the_held_out_t
   -- One control has no spread to be inside of.
   local one: Agent.Options = { tools = o.tools, fixture = "/f", out = "/o", tasks = { tune, held }, reps = 1, model = "m",
     timeout = 1, controls = { "c1" } }
-  assert(Agent.report(one, results):find("one control, no spread", 1, true) ~= nil)
+  assert(AgentReport.report(one, results):find("one control, no spread", 1, true) ~= nil)
   -- With no held-out task there is no set section, and with no control no band.
   local plain_options: Agent.Options = { tools = o.tools, fixture = "/f", out = "/o", tasks = { tune }, reps = 1,
     model = "m", timeout = 1 }
-  local plain = Agent.report(plain_options, results)
+  local plain = AgentReport.report(plain_options, results)
   assert(plain:find("held out", 1, true) == nil and plain:find("against the controls", 1, true) == nil, plain)
 end
 
@@ -329,7 +332,7 @@ INSERT INTO outputs (session, tool, input, text) VALUES ('a2', 'run', '{}', 'The
 -e:3: q (semicolon): r'), ('a2', 'bash', '', ''), ('a2', 'run', '{"code":"Host.bash(\\"ls\\")"}', 'ok'),
   ('a2', 'run', '{"code":"Host.grep(\"a\", Host.find(\".\")) Host.grep(\"b\", {}) local c: {Host.Count} = MyHost.top()\nHost.write(\"x\", \"\")"}', 'ok'), ('z1', 'read', '', '');
 ]]))
-  local s = assert(Agent.spent_in(db, "bench-a-todos-2"))
+  local s = assert(AgentSpent.of(db, "bench-a-todos-2"))
   assert(s.requests == 4 and s.input == 30 and s.output == 3 and s.cache_read == 300 and s.cache_write == 12)
   assert(s.cost == 0.75 and s.seconds == 2 and s.tools == 4 and s.runs == 3)
   assert(s.helpers["bash"] == 1 and s.helpers["grep"] == 1 and s.helpers["find"] == 1 and s.helpers["write"] == 1)
@@ -338,7 +341,7 @@ INSERT INTO outputs (session, tool, input, text) VALUES ('a2', 'run', '{}', 'The
   assert(s.helpers["Count"] == nil and s.helpers["top"] == nil)
   assert(s.refused == 1 and s.codes["view_written"] == 1 and s.codes["semicolon"] == 1 and s.first_read == 100 and s.start == 115)
   assert(s.compactions == 2)
-  assert(Agent.spent_in(db, "bench-b-") == nil)
+  assert(AgentSpent.of(db, "bench-b-") == nil)
   assert(db:close())
 end
 
@@ -353,7 +356,7 @@ local function test_a_task_of_a_server_gives_each_run_the_server(tmp: string)
   assert(server.name == "inventory" and server.source:find("serve_stdio", 1, true) ~= nil)
   local _, items = server.data:gsub("\n", "")
   local listed: Agent.Task? = nil
-  for _, t in ipairs(Agent.tasks) do
+  for _, t in ipairs(AgentTasks.all) do
     if t.name == "mcp-low" then listed = t end
   end
   assert(items == 240 and server.data == assert(assert(assert(listed).servers)[1]).data)
@@ -720,7 +723,7 @@ run.tl:4:1: odd one (not_in_any_rule): x'),
   (1, 'run', '{"code":"Host.sort(Host.find(\"a\"))"}', 'ok'),
   (1, 'run', '{"code":"Host.sort_by(x) my_version_sort(y)"}', 'ok');
 ]]))
-  local s = assert(Agent.spent_in(db, "bench-a-json-1"))
+  local s = assert(AgentSpent.of(db, "bench-a-json-1"))
   assert(s.refused == 2 and s.resends == 1 and s.sorts == 2, tostring(s.resends))
   assert(s.layers["stdlib"] == 2 and s.layers["lang"] == 1 and s.layers["prompt"] == 1 and s.layers["untagged"] == 1)
   assert(s.causes["lang: `!` on a call whose first value may be false"] == 1, tostring((next(s.causes))))
@@ -777,7 +780,7 @@ local function test_a_run_that_ends_before_its_first_request_is_broken_and_ends_
   local stopped = first.stopped or ""
   assert(stopped:find("before a request was answered (exit 2)", 1, true) ~= nil, stopped)
   assert(assert(written["/o/t/todos-1.txt"]):find("grade: broken\n", 1, true) == 1)
-  local report = Agent.report(o, results)
+  local report = AgentReport.report(o, results)
   assert(report:find("- t: 0 of 0 passed (1 broken, left out: the agent ended before a request was answered);", 1, true) ~= nil, report)
   assert(report:find("- t: 0 of 0 passed, 1 broken;", 1, true) ~= nil, report)
   assert(report:find("  - broken: sandbox: $.profiles[0]: there is no profile \"cosmic\"\n", 1, true) ~= nil, report)
@@ -849,7 +852,7 @@ local function test_no_agents_md_leaves_the_instructions_out_of_each_copy()
   assert(#removed == 2 and removed[1]:find("^rm %-f /tmp/truth%-todos%-1/AGENTS%.md /tmp/truth%-todos%-1/CLAUDE%.md$") ~= nil,
     table.concat(removed, "; "))
   assert(removed[2]:find("^rm %-f /tmp/bench%-t%-todos%-1/AGENTS%.md") ~= nil)
-  assert(Agent.report(o, results):find("Fixture: AGENTS.md and CLAUDE.md left out of the fixture.\n", 1, true) ~= nil)
+  assert(AgentReport.report(o, results):find("Fixture: AGENTS.md and CLAUDE.md left out of the fixture.\n", 1, true) ~= nil)
 end
 
 --- A run that timed out is slow, not broken: its first request may have been out when it ended.
@@ -894,14 +897,14 @@ local function test_a_report_sets_its_causes_beside_an_earlier_rounds()
   local spent: Agent.Spent = { requests = 1, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = 0.25,
     seconds = 1, tools = 0, runs = 0, refused = 2, codes = {}, causes = { ["lang: x"] = 1, ["stdlib: new"] = 1 },
     layers = { lang = 1, stdlib = 1 }, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, compactions = 0, helpers = {}, printed = {} }
-  local report = Agent.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } }, before)
+  local report = AgentReport.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } }, before)
   assert(report:find("- a: 2 refused snippets in 1 runs; by layer: lang 1, stdlib 1; before: 4 refused snippets in 2 runs; by layer: lang 3, " ..
       "prompt 1\n", 1, true) ~= nil, report)
   assert(report:find("  - lang: x: 1 (was 3) (one task only, so fitting it is likely: todos 1)\n", 1, true) ~= nil, report)
   assert(report:find("  - stdlib: new: 1 (was 0) (one task only, so fitting it is likely: todos 1)\n", 1, true) ~= nil, report)
   assert(report:find("  - prompt: gone: 0 (was 1)\n", 1, true) ~= nil, report)
   -- Without an earlier round the lines are as before.
-  assert(Agent.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } }):find(
+  assert(AgentReport.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } }):find(
     "  - lang: x: 1 (one task only, so fitting it is likely: todos 1)\n", 1, true) ~= nil)
 end
 
@@ -1108,34 +1111,34 @@ local function test_an_earlier_round_is_matched_by_the_names_given_and_said_when
   local o = options({ "--tool", "new=/a", "--fixture", "/f", "--out", "/o" })
   local e: Agent.Earlier = { refused = 1, runs = 1, causes = {}, layers = {} }
   local earlier: {string: Agent.Earlier} = { old = e }
-  local why = assert(Agent.unmatched(o, earlier))
+  local why = assert(AgentReport.unmatched(o, earlier))
   assert(why:find("--against-as NEW=OLD", 1, true) ~= nil and why:find("old", 1, true) ~= nil, why)
-  local renamed = Agent.renamed(earlier, { new = "old" })
+  local renamed = AgentReport.renamed(earlier, { new = "old" })
   assert(renamed["new"] == e and renamed["old"] == nil)
-  assert(Agent.unmatched(o, renamed) == nil)
+  assert(AgentReport.unmatched(o, renamed) == nil)
 end
 
 local function test_a_report_says_the_bullets_left_out_of_a_tool()
   local o: Agent.Options = { tools = { { name = "a", path = "/a", drop = "Host.sed" }, { name = "b", path = "/b" } },
     fixture = "/f", out = "/o", tasks = {}, reps = 1, model = "m", timeout = 1 }
-  local report = Agent.report(o, {})
+  local report = AgentReport.report(o, {})
   assert(report:find("Run text bullets left out: a: Host.sed.\n", 1, true) ~= nil, report)
 end
 
 local function test_an_earlier_arm_that_ran_the_same_binary_is_set_against_an_arm_renamed_since()
   local e: Agent.Earlier = { refused = 1, runs = 1, causes = {}, layers = {}, sha = "s1" }
   local kept: Agent.Earlier = { refused = 2, runs = 1, causes = {}, layers = {}, sha = "s2" }
-  local matched = Agent.by_sha({ old = e, b = kept }, { new = "s1", b = "s1" })
+  local matched = AgentReport.by_sha({ old = e, b = kept }, { new = "s1", b = "s1" })
   assert(matched["new"] == e and matched["old"] == nil)
   -- An arm of the same name keeps its own, though another binary ran it.
   assert(matched["b"] == kept)
   -- An earlier arm whose name is one of this round's is not taken by another.
-  local same = Agent.by_sha({ a = e }, { a = "s9", c = "s1" })
+  local same = AgentReport.by_sha({ a = e }, { a = "s9", c = "s1" })
   assert(same["a"] == e and same["c"] == nil)
   -- A binary two earlier tools ran, or two tools here, is matched to none.
-  local twice = Agent.by_sha({ x = e, y = { refused = 0, runs = 1, causes = {}, layers = {}, sha = "s1" } }, { new = "s1" })
+  local twice = AgentReport.by_sha({ x = e, y = { refused = 0, runs = 1, causes = {}, layers = {}, sha = "s1" } }, { new = "s1" })
   assert(twice["new"] == nil and twice["x"] == e)
-  local both = Agent.by_sha({ old = e }, { p = "s1", q = "s1" })
+  local both = AgentReport.by_sha({ old = e }, { p = "s1", q = "s1" })
   assert(both["p"] == nil and both["q"] == nil and both["old"] == e)
 end
 
@@ -1212,7 +1215,7 @@ end
 
 local function test_at_least_eight_tasks_are_templates_and_every_target_fills_every_name()
   local templates = 0
-  for _, task in ipairs(Agent.tasks) do
+  for _, task in ipairs(AgentTasks.all) do
     local choices = task.choices
     if choices ~= nil then
       templates = templates + 1
@@ -1276,7 +1279,7 @@ local function test_the_seed_reaches_each_runs_target_and_each_target_has_its_tr
     return truths, prompts, written
   end
   local todos: Agent.Task? = nil
-  for _, t in ipairs(Agent.tasks) do
+  for _, t in ipairs(AgentTasks.all) do
     if t.name == "todos" then todos = t end
   end
   assert(todos ~= nil)
