@@ -22,6 +22,7 @@ Test.policy{
     { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "bin/vendor", letters = "r" },
     { path = "bin/verify-codesign", letters = "r" },
+    { path = "bin/wuffs-parsers", letters = "r" },
     { path = "bin/zig", letters = "r" },
   },
   timeout = 120,
@@ -593,9 +594,9 @@ local function test_each_tool_runs_its_script_through_the_bootstrap(tmp: string)
   local root, _ = bootstrap_root(tmp, string.rep("f", 40), string.rep("0", 64))
   local cosmic = stand_in(tmp)
   assert(Fs.mkdirs(root .. "/internal/build"))
-  assert(Fs.write(root .. "/internal/ci/bootstrap-files.txt", "# listed\ninternal/build/zig.tl\ninternal/build/vendor.tl\ninternal/build/verify_codesign.tl\n"))
+  assert(Fs.write(root .. "/internal/ci/bootstrap-files.txt", "# listed\ninternal/build/zig.tl\ninternal/build/vendor.tl\ninternal/build/verify_codesign.tl\ninternal/build/stage_wuffs_parsers.tl\n"))
   for tool, script in pairs({ ["zig"] = "zig.tl", ["vendor"] = "vendor.tl",
-      ["verify-codesign"] = "verify_codesign.tl" }) do
+      ["verify-codesign"] = "verify_codesign.tl", ["wuffs-parsers"] = "stage_wuffs_parsers.tl" }) do
     assert(Fs.write(root .. "/bin/" .. tool,
       checkout_file("bin/" .. tool), 0x1ed))
     local result = call({ root .. "/bin/" .. tool, "x", "y z" }, tmp,
