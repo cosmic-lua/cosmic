@@ -1259,7 +1259,8 @@ local class Client is FileTree.Disk
       local entries = ninep.entries(data)
       if entries == nil or #entries == 0 then break end
       for _, entry in ipairs(entries) do
-        if entry.name ~= "." and entry.name ~= ".." then
+        -- Who lists joins the name to the path of the folder, so one such as "../x" would lead out of the mount.
+        if FileTree.is_name(entry.name) then
           names[entry.name] = if entry.type == ninep.DT_DIR then "dir" elseif entry.type == ninep.DT_LNK then "link" else "file" end
         end
         offset = entry.offset
@@ -1387,10 +1388,10 @@ local class Client is FileTree.Disk
         most = (last - first + 1) // 2
         continue
       end
-      local text, at = reply:str(1), 1
-      for i = first, last do
-        local name, state, after = string.unpack("<s4s4", text, at)
-        marks[order[i]!], at = { name = name, state = state }, after
+      local came = ninep.marks(reply:str(1), last - first + 1)
+      if came == nil then return nil, "the server did not answer with a mark for each file", 0 end
+      for i, mark in ipairs(came) do
+        marks[order[first + i - 1]!] = mark
       end
       first = last + 1
     end
