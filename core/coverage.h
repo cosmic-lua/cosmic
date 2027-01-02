@@ -40,6 +40,21 @@ int cosmic_open_budget (lua_State *L);
  * reports, so `require` returns it by its name (core/store.c). */
 int cosmic_open_steps (lua_State *L);
 
+/* The most bytes of the path of a file a process tells its reads in. */
+#define COSMIC_LOADS_PATH 4096
+
+/* The file made for a process about to start to tell its reads in. */
+struct cosmic_told {
+  /* Given: the number the process is handed a descriptor of the file at,
+   * where its sandbox may keep it from the path, or -1 for none. */
+  int at;
+  /* Answered: the descriptor to hand it there, the caller's to close, or
+   * -1; and the file's path, or "" for none. Where the start then fails,
+   * no process tells its reads there and the caller removes the file. */
+  int fd;
+  char path[COSMIC_LOADS_PATH];
+};
+
 /* `envp`, or, once processes this one starts are to report their C to a
  * test (`children`) or this process takes a profile (core/profile.h), a
  * new array of the same entries plus the names that tell them where:
@@ -47,19 +62,21 @@ int cosmic_open_steps (lua_State *L);
  * Built before a child starts, since the child, on this process's memory
  * on Linux, may not allocate. It makes the file the process tells its
  * reads of the program in, so one array is for one start. */
-char **cosmic_coverage_environment (char **envp);
+char **cosmic_coverage_environment (char **envp, struct cosmic_told *told);
 
-/* The most bytes of the path of a file a process tells its reads in. */
-#define COSMIC_LOADS_PATH 4096
+/* Tells the test that started this process, where one did, a line of what
+ * it read of its program: `what`, and `name` after it where it is not
+ * NULL. Written to memory the test's file is mapped at, so what was told
+ * stands however the process ends. */
+void cosmic_coverage_tell (const char *what, const char *name);
 
-/* Writes to `path` the file cosmic_coverage_environment made for the
- * process that `given`, its answer for `envp`, is to start, or "" for none: where the start then fails,
- * no process tells its reads there and the caller removes it. */
-void cosmic_coverage_told_in (char **envp, char **given, char path[static COSMIC_LOADS_PATH]);
+/* Tells that this process starts processes whose reads it is to take into
+ * its own account: until it ends, or becomes another program, what it told
+ * is not all it has to tell. */
+void cosmic_coverage_gathers (void);
 
-/* Tells, after a report made for an `execve` that then failed, a read of
- * every module: what this process reads from here is told at its end, and
- * nowhere should it be killed before. */
+/* After a report made for an `execve` that then failed: this process goes
+ * on, and has more to tell if it gathers its processes' reads. */
 void cosmic_coverage_went_on (void);
 
 /* Whether a test gathers what this process reads of its program, in a
@@ -86,8 +103,9 @@ void cosmic_coverage_forked (pid_t pid);
 void cosmic_coverage_prepare (void);
 
 /* In a process a test started, writes the C it has run to the test's
- * directory; does nothing in any other. Runs at exit, and before `_exit`
- * and `execve`, which end this image without it. */
+ * directory, and tells that what it read is all told; does nothing in any
+ * other. Runs at exit, and before `_exit` and `execve`, which end this
+ * image without it. */
 void cosmic_coverage_report (void);
 
 #endif

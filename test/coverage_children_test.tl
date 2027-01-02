@@ -139,7 +139,11 @@ local function test_a_process_of_another_build_does_not_report(tmp: string)
     Test.skip("this core reports no native coverage")
     return
   end
-  for index, value in ipairs({ "0000000000000000:-:" .. tmp .. "/foreign",
+  -- The file it tells its reads in, as the core that starts a process makes one (core/coverage.c's `make_loads`).
+  assert(Fs.mkdirs(tmp .. "/foreign"))
+  local header = "loads\n"
+  assert(Fs.write(tmp .. "/foreign/1.0.loads.made", header .. ("\0"):rep(128 * 1024 - #header)))
+  for index, value in ipairs({ "0000000000000000:1.0.loads.made:" .. tmp .. "/foreign",
       tmp .. "/unsigned" }) do
     local dir = assert(value:match("[^:]*$"), "a value ends in a path")
     assert(Fs.mkdirs(dir))
@@ -156,6 +160,9 @@ local function test_a_process_of_another_build_does_not_report(tmp: string)
     end
     assert(#lines == 0, tostring(index) .. ": a report of another build's core: " ..
         table.concat(lines, ", "))
-    if index == 1 then assert(#names == 1, "a process of another build tells what it read") end
+    if index == 1 then
+      local told = assert(Fs.read(dir .. "/1.0.loads.made"))
+      assert(told:find("\nlive\n", 1, true) ~= nil, "a process of another build told nothing of what it read")
+    end
   end
 end

@@ -841,9 +841,8 @@ COSMIC_SYSCALL(execve, 4) {
    * default, as a spawned child does; ignored again if the exec fails. */
   /* Told before the report. A path not there starts nothing. */
   if (access(path, F_OK) == 0 && !cosmic_coverage_vouched(envp)) cosmic_observe_started(L, path);
-  char **given = cosmic_coverage_environment(envp);
-  char told_in[COSMIC_LOADS_PATH];
-  cosmic_coverage_told_in(envp, given, told_in);
+  struct cosmic_told told = { .at = -1 };
+  char **given = cosmic_coverage_environment(envp, &told);
   /* Lowered before the report, which credits what lowers it; a report
    * whose file finds no room under the lowered limit is left unwritten. */
   struct rlimit raised;
@@ -864,7 +863,7 @@ COSMIC_SYSCALL(execve, 4) {
   }
   if (lowered) setrlimit(RLIMIT_NOFILE, &raised);
   if (sigpipe_ignored_here) signal(SIGPIPE, SIG_IGN);
-  if (told_in[0] != '\0') (void)unlink(told_in);
+  if (told.path[0] != '\0') (void)unlink(told.path);
   cosmic_coverage_went_on();
   if (given != envp) free(given);
   return cosmic_fail_effect(L, number);
