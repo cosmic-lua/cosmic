@@ -99,7 +99,7 @@ local function home_of(stage: ErrorCatalog.Stage): Home
   elseif stage == "generator" then
     return { module = "lang.codegen", file = "lang/syntax_codes.tl" }
   elseif stage == "declarations" then
-    return { module = "lang.declarations", file = "lang/declarations.tl" }
+    return { module = "lang.declarations", file = "lang/declared.tl" }
   elseif stage == "checker" then
     return { module = "lang.check", file = "lang/check_codes.tl" }
   end

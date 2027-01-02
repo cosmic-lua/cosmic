@@ -1791,7 +1791,8 @@ it:
   tree of [`lang/ast.tl`]. They recover after an error, so that one file
   reports many. [`lang/scopes.tl`] resolves each name to its binding.
 - [`lang/declarations.tl`] lowers the types written in a file to the
-  types of [`lang/types.tl`]. It also lowers the declarations of other
+  types of [`lang/types.tl`], with [`lang/declared.tl`] and the files
+  `lang/declaration_*.tl`. It also lowers the declarations of other
   modules: their `.d.tl`, or their own record, class, interface and enum
   declarations. [`lang/relation.tl`] says when one type stands for
   another, and [`lang/generics.tl`] binds a generic's parameters.
@@ -2771,6 +2772,7 @@ with the status `proposed`.
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.computes`]: ../lang/computes.tl
 [`lang.lexer`]: ../lang/lexer.tl
+[`lang/declared.tl`]: ../lang/declared.tl
 [`lang/markers.tl`]: ../lang/markers.tl
 [`lang/positions.tl`]: ../lang/positions.tl
 [`Machine.open`]: ../cosmic/machine.tl
