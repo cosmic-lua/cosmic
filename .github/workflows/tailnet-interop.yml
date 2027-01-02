@@ -7,11 +7,12 @@
   # peers (tailscaled), where every other tailnet test meets stand-ins
   # written from reading Go's code (cosmic/tailnet/interop_test.tl), and
   # cosmic.wireguard against the kernel's WireGuard
-  # (cosmic/wireguard/interop_test.tl). An
-  # integration test run by hand (Will, 2026-12-21: "run when we want
-  # to"): `gh workflow run tailnet-interop.yml --ref <branch>`, or the
-  # Actions tab. No pull request, push or schedule starts it.
+  # (cosmic/wireguard/interop_test.tl). It runs
+  # with Sunday's full run (internal/ci/README.md, "the weekly run"), and by
+  # hand: `gh workflow run tailnet-interop.yml --ref <branch>`, or the
+  # Actions tab. No pull request or push starts it.
   "on": {
+    schedule: [{cron: "31 4 * * 0"}],
     workflow_dispatch: {},
   },
 
