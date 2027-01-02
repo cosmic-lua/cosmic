@@ -1,5 +1,5 @@
 --- A test that runs this program is told what the processes it starts read of the program's own modules
---- (core/coverage.c's `report_observed`), with what its worker read itself, in its report
+--- (core/coverage.c's `observed_path`), with what its worker read itself, in its report
 --- ([`worker.Report`]'s `child_loads`): each module read by name, or why one read every module. A worker started by
 --- hand, as `cosmic test` starts one, on a test of this file says so.
 
@@ -67,8 +67,7 @@ assert(binary:rows("SELECT path, length(source) FROM modules"))
   assert(result.code == 0, tostring(result.stdout))
 end
 
---- Starts this program on a script that reads a module and is then killed, as a process a test stops is: it
---- tells nothing at its end.
+--- Starts this program on a script that reads a module and is then killed, as a process a test stops is.
 local function test_starts_one_that_is_killed()
   local started = Test.cosmic({ "-e",
     "local Cbor = require('cosmic.cbor') local sys = require('cosmic.sys') " ..
@@ -78,12 +77,70 @@ local function test_starts_one_that_is_killed()
   assert(result.code ~= 0, tostring(result.stdout))
 end
 
---- A process killed before its end told nothing of what it read since it started, so its test is told it read
---- every module.
-local function test_a_process_killed_is_a_read_of_every_module(tmp: string)
-  local report = report_of(tmp, "test_starts_one_that_is_killed")
-  local loads = assert(report.child_loads, "the report says nothing of what was read")
-  assert(loads.all == "a process's report of its reads was cut short", loads.all)
+--- Starts this program on a script that holds itself from every file but the program's, and then reads a module.
+local function test_starts_one_that_holds_itself()
+  local started = Test.cosmic({ "-e", "local Sandbox = require('cosmic.sandbox') " ..
+      "local held, why = Sandbox.restrict({ grants = {} }) assert(held, tostring(why)) " ..
+      "local Cbor = require('cosmic.cbor') assert(Cbor.encode(Cbor.integer(1)) == '\\1')" },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- Starts this program held from every file but its own, on a script that reads a module. It sees no descriptor of the
+--- file it tells its reads in.
+local function test_starts_one_that_is_held()
+  local started = Test.cosmic({ "-e", "local sys = require('cosmic.sys') assert(not sys.fstat(3), 'it was left a descriptor') " ..
+      "local Cbor = require('cosmic.cbor') assert(Cbor.encode(Cbor.integer(1)) == '\\1')" },
+    { policy = { grants = {} }, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- Starts this program on a script that closes every descriptor it can, and then reads a module.
+local function test_starts_one_that_closes_its_descriptors()
+  local started = Test.cosmic({ "-e", "local sys = require('cosmic.sys') " ..
+      "for fd = 3, 300 do local _, _ = pcall(sys.close, fd) end " ..
+      "local Cbor = require('cosmic.cbor') assert(Cbor.encode(Cbor.integer(1)) == '\\1')" },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- A process tells each read as it makes it: one that is killed, is held or holds itself from its files,
+--- or closes its descriptors has told its test all it read.
+local function test_a_process_tells_its_reads_however_it_ends(tmp: string)
+  for _, test in ipairs({ "test_starts_one_that_is_killed", "test_starts_one_that_is_held", "test_starts_one_that_holds_itself",
+      "test_starts_one_that_closes_its_descriptors", "test_starts_one_killed_after_a_failed_exec" }) do
+    local loads = assert(report_of(tmp .. "/" .. test, test).child_loads, test .. ": nothing was told")
+    assert(loads.all == "", test .. ": " .. loads.all)
+    local read = false
+    for _, name in ipairs(loads.modules) do
+      read = read or name == "cosmic.cbor"
+    end
+    assert(read, test .. ": cosmic.cbor is not among what was read: " .. table.concat(loads.modules, ", "))
+  end
+end
+
+--- Starts `cosmic test` in a project whose one test kills that run: the run took nothing its worker read into its own
+--- account.
+local function test_starts_a_test_run_that_is_killed(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/kills_test.tl", [[
+local sys = require("cosmic.sys")
+local function test_kills_its_run()
+  local _, _, _ = sys.kill(sys.getppid(), sys.SIGKILL)
+  assert(true)
+end
+]]))
+  local env = Test.environment()
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  env["COSMIC_TEST_ALL"] = nil
+  local started = Test.cosmic({ "test", "--jobs", "1", "kills_test.tl" },
+    { cwd = root, env = env, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.signal == sys.SIGKILL, tostring(result.stdout))
 end
 
 --- Starts a shell, which tells nothing of what it reads or starts.
@@ -103,8 +160,10 @@ end
 
 --- Starts a program that is not there.
 local function test_starts_nothing()
-  local result, _ = Child.run({ "/nowhere/at/all" }, { timeout_ns = Clock.seconds(30) })
-  assert(result == nil, "a program that is not there started")
+  for _, program in ipairs({ "/nowhere/at/all", "no-such-program" }) do
+    local result, _ = Child.run({ program }, { timeout_ns = Clock.seconds(30) })
+    assert(result == nil, "a program that is not there started")
+  end
 end
 
 --- Runs `cosmic test` on a project whose one test reads the program's file, which its worker alone does. Its
@@ -199,17 +258,18 @@ local function test_starts_one_killed_after_a_failed_exec()
   assert(result.signal == sys.SIGKILL, tostring(result.stdout))
 end
 
---- A copy of a process tells what it read as a process of its own does; one killed, a process with nowhere to tell
---- or that tells elsewhere, a report that cannot be read, and one killed once an exec failed, which told what it had read before it, are each a read of every module.
+--- A copy of a process, killed or not, tells what it read as a process of its own does. A `cosmic test` that is
+--- killed, a process with nowhere to tell or that tells elsewhere, and a report that cannot be read are each a read of
+--- every module.
 local function test_what_cannot_be_told_is_a_read_of_every_module(tmp: string)
   local cases: {{string}} = {
     { "test_starts_a_copy", "" },
-    { "test_starts_a_copy_that_is_killed", "a process's report of its reads was cut short" },
+    { "test_starts_a_copy_that_is_killed", "" },
+    { "test_starts_a_test_run_that_is_killed", "a process's report of its reads was cut short" },
     { "test_starts_one_with_nowhere_to_tell", "the worker: a process it started had no file to tell its reads in" },
     { "test_starts_one_that_tells_elsewhere",
       "the worker: it had its processes tell their reads in another directory than it gathers" },
     { "test_leaves_a_report_that_cannot_be_read", "a process's report of its reads was cut short" },
-    { "test_starts_one_killed_after_a_failed_exec", "it went on after a start in its place that failed" },
   }
   for _, case in ipairs(cases) do
     local test, wanted = assert(case[1]), assert(case[2])
@@ -230,7 +290,7 @@ local function test_another_program_is_a_read_of_every_module(tmp: string)
   end
 end
 
---- A start that failed read nothing.
+--- The start of a program that is not there is no read.
 local function test_a_failed_start_reads_nothing(tmp: string)
   local loads = report_of(tmp, "test_starts_nothing").child_loads
   assert(loads == nil or loads.all == "", "a failed start was told as a read: " .. (if loads ~= nil then loads.all else "" end))

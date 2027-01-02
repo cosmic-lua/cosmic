@@ -120,7 +120,7 @@ end
 ---     local done = assert(Child.run({ "cosmic", "sh", "-c", "pwd; ls /dev/machine" }, { timeout_ns = Clock.seconds(5) }))
 ---
 --- With a disk, this changes the current directory to `/machine`, and the variables `HOME`, `PATH`, `PWD`, `XDG_CACHE_HOME` and `COSMIC_HOST_HOME`. The keys
---- add the variables of their proxy, and `GITHUB_TOKEN` if the person is signed in there. A `name` removes `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
+--- add the variables of their proxy, and the one with the GitHub token if the person is signed in there. A `name` removes `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
 --- So paths that do not start with `/` are on the disk from then on. Open one machine at a time in a process.
 ---
 --- The disk and the services answer while the tasks of this process run. Close the machine after the programs that use it have ended.

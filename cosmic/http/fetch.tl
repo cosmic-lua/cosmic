@@ -564,8 +564,12 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   local parts = hop.parts
   local host = parts.host
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
-  if by_browser(hop, opts) then
-    local conn, why = Pages.connect("tls:" .. Ip.authority(host, port), Clock.left(deadline))
+  local function browsed(): (Net.Conn) | (nil, Failure)
+    return Pages.connect("tls:" .. Ip.authority(host, port), Clock.left(deadline))
+  end
+  local browses = by_browser(hop, opts)
+  if browses and proxy == nil then
+    local conn, why = browsed()
     -- A host that is no browser, such as the native one, has no `tls:`, and leaves TLS to this program.
     if conn ~= nil then return conn end
     if why.errno ~= sys.ENOENT then return nil, why end
@@ -592,6 +596,17 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   elseif proxy ~= nil then
     where = "http"
     call.conn, call.why = proxied(proxy, host, port, client == nil and protocol ~= "h2" and Proxy.forwards(proxy), opts, deadline)
+    local why = call.why
+    if browses and why ~= nil and why.errno == sys.EACCES then
+      -- The machine of a page takes the hosts of its tailnet and those with a key, and leaves the others to the browser. A policy can
+      -- also keep this program from the proxy.
+      local conn, unbrowsed = browsed()
+      if conn ~= nil then
+        call.conn = nil
+        return conn
+      end
+      if unbrowsed.errno ~= sys.ENOENT then call.why = unbrowsed end
+    end
   else
     -- Its failure names the host and the port.
     where = "http: cannot connect"
@@ -602,7 +617,7 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
     local why = call.why or Failure.new("no connection")
     return nil, Failure.within(why, where)
   end
-  if client ~= nil and (proxy ~= nil or dial ~= nil or via ~= nil or script ~= nil) then
+  if client ~= nil and (proxy ~= nil or dial ~= nil or via ~= nil or script ~= nil) and not Pages.secured(conn) then
     if conn:tls() ~= nil then
       return nil, Failure.new(("http: opts.dial returned a connection to %s port %d already over TLS"):format(host, port))
     end

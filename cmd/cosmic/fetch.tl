@@ -70,6 +70,9 @@ local Stream = require("cosmic.stream")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local String = require("cosmic.string")
 
+--- The size of the longest text that came with a bad status and is shown.
+local SAID_MOST <const> = 300
+
 --- The `cosmic fetch` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
@@ -317,8 +320,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
   end
   local redirect_protocols = verb.redirect_protocols(url, parsed.set["--allow-downgrade"] == true)
-  local function failed_status(status: integer): integer
-    complain(shown .. ": HTTP " .. tostring(status))
+  local function failed_status(status: integer, said?: string): integer
+    complain(shown .. ": HTTP " .. tostring(status) .. (if said ~= nil and said ~= "" then ": " .. said else "" end))
     return bare.failed
   end
   local function written(ok: boolean, why: string): integer
@@ -420,8 +423,16 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   if not ok2 then
+    -- Such as why the proxy of a machine does not reach the host. A page of HTML says nothing in its first line. A short text comes with
+    -- the status, and another one could keep this waiting.
+    local said = ""
+    local length = math.tointeger(tonumber(response.headers["content-length"] or "")) or math.maxinteger
+    if length <= SAID_MOST and (response.headers["content-type"] or ""):lower():match("^text/plain") ~= nil then
+      local text, _ = Stream.read_up_to(response, SAID_MOST)
+      said = String.trim((text or ""):match("^[^\r\n]*") or "")
+    end
     done(response)
-    return failed_status(response.status)
+    return failed_status(response.status, said)
   end
 
   if next(wants) ~= nil then

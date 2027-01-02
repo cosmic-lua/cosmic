@@ -80,7 +80,7 @@ Connections are not files: a program dials a machine by its name, as any other.
                    offer. So do `down`, `logout` and the end of the program that serves these files, and an `up` that changes
                    something in a node of the machine itself. If another program
                    moves this computer to another tailnet, end the offer and make it again. With tailscaled, Linux gives
-                   only root's programs a port below 1024. A page cannot offer services
+                   only root's programs a port below 1024
 
 # Examples
 

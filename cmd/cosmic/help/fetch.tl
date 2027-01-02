@@ -34,7 +34,7 @@
 --- Status and redirects:
 ---
 --- - A status outside 2xx fails (exit 1, with the status on standard
----   error), as `curl -f` does. Nothing turns this off, so an error page
+---   error, without `-o` also the first line of a short plain text that came with it), as `curl -f` does. Nothing turns this off, so an error page
 ---   never reaches a pipe.
 --- - `fetch head` prints `HTTP <status>` and the headers, with names
 ---   lowercased and sorted. With `--json` it prints an object of `status`,

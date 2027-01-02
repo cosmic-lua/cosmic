@@ -612,7 +612,8 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
    * before the profile, which every line of this function up to now has
    * entered, and the environment it is given carries the report's name. */
   char **given = COSMIC_ENVIRON;
-  if (!failure) given = cosmic_coverage_environment(COSMIC_ENVIRON);
+  struct cosmic_told told = { .at = -1 };
+  if (!failure) given = cosmic_coverage_environment(COSMIC_ENVIRON, &told);
   cosmic_coverage_report();
   if (!failure && profiled && !boot) {
     step = "sandbox_init_with_parameters";
@@ -764,7 +765,9 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  *   a standard stream is often one of them open one way.
  *
  * A directory or a regular file is refused before the start
- * (cosmic/child/hold.tl's `refused_descriptor`). An end of a pipe is handed,
+ * (cosmic/child/hold.tl's `refused_descriptor`), but for the file a test has
+ * the program tell its reads in, which the core closes before any Lua
+ * runs (core/spawn.c). An end of a pipe is handed,
  * and the program may open the other end the same way, where the pipe's
  * owner may: a ruleset would not stop it, since Landlock governs no pipe
  * without a name. doc/threat_model.md says why streams are not relayed. */

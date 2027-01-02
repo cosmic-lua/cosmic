@@ -51,15 +51,15 @@
 ---
 --- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
 ---   tells how to use them. `cosmic agent` mounts them there itself.
---- - `disk`: the files of the disk alone, as a disk for another machine, if its file is on this computer. Not in a page.
+--- - `disk`: the files of the disk alone, as a disk for another machine, if its file is on this computer. Not in a page or an app whose machine has no `--keys`.
 --- - `dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), if there is a disk. A program makes a snapshot:
 ---   `mount /dev/machine/dump /n/dump; { echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
 --- - `prog`: each program that runs ([`cosmic.proc.srv`]): `mount /dev/machine/prog /prog; cat /prog/1/status`.
 --- - `cmd`: starts commands ([`cosmic.child.srv`]). Its usual place is `/cmd`.
 --- - `draw`: draws on the screen of the client ([`cosmic.draw.srv`]), with `--screen`. Its usual place is `/dev/draw`.
 --- - `unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page or an app. Its usual place is `/net/unix`.
---- - `tailnet`: joins a tailnet and controls that ([`cosmic.tailscale.srv`]), but not in a page or an app. The next paragraphs tell more.
---- - `net`: the network of the machine as files ([`cosmic.net.srv`]), its tailnet included, but not in a page or an app. Programs need it only to dial by files.
+--- - `tailnet`: joins a tailnet and controls that ([`cosmic.tailscale.srv`]), but not in a page or an app whose machine has no `--keys`. The next paragraphs tell more.
+--- - `net`: the network of the machine as files ([`cosmic.net.srv`]), its tailnet included, where it has `tailnet`. Programs need it only to dial by files.
 ---
 --- A machine can be in a tailnet, as a node of its own ([`cosmic.tailnet.member`]). It needs no Tailscale on this computer, and does not use one that is there:
 ---

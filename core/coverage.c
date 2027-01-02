@@ -15,12 +15,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(__wasm__)
+#include <sys/mman.h>
+#include <sys/resource.h>
+#endif
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "check.h"
 #include "hook.h"
 #include "meta.h"
 #include "profile.h"
+#include "retry.h"
 #include "surface.h"
 #include "lauxlib.h"
 #include "lapi.h"
@@ -220,11 +226,12 @@ static void native_collect (lua_State *L, int hits, enum native_want want) {
  *
  * Between the two is the name of a file of that directory, which the
  * process that starts another makes for it ahead ([`expect_reads`]) and the
- * one started takes to tell what it read of its program
- * ([`report_observed`]), or `-` where it made none. The file has its header
+ * one started takes to tell what it reads of its program
+ * ([`open_loads`]), or `-` where it made none. The file has its header
  * alone until then, which the test reads as a read of every module: so a
- * process that never tells -- another program, one its sandbox keeps from
- * the directory, one killed -- is never taken for one that read nothing.
+ * process that never tells -- another program, or one its sandbox keeps
+ * from the directory and that is handed no descriptor of the file -- is
+ * never taken for one that read nothing.
  * It is `=` where the program that starts it named the variable empty: that
  * program takes what the process read into its own account another way, as
  * `cosmic test` takes a worker's from its report (internal/build/test_key.tl's
@@ -233,12 +240,20 @@ static void native_collect (lua_State *L, int hits, enum native_want want) {
 #define SIGNATURE_SIZE 16
 #define NO_FILE "-"
 #define VOUCHED "="
+/* Between the file's name and the number of a descriptor of it, where the
+ * process is handed one (core/coverage.h's struct cosmic_told). */
+#define HANDED_AT '@'
+/* What a file of reads starts with, and its size: room for the names of
+ * most of the modules, and a process that reads more is told as one that
+ * read every module. */
+#define LOADS_HEADER "loads\n"
+#define LOADS_ROOM ((size_t)128 * 1024)
 /* The signature and the directory the processes this one starts are given, or NULL. */
 static char children_signature[SIGNATURE_SIZE + 1];
 static char *children_directory;
 static int reports;          /* this process is one a test started */
 /* Where it tells the test what it read of its program
- * ([`report_observed`]): the directory it was started with, which a
+ * ([`open_loads`]): the directory it was started with, which a
  * process that gathers its own children's reports does not change. */
 static char *observed_directory;
 
@@ -298,15 +313,32 @@ static bool names_profile (char **envp) {
 /* Makes a file in `directory` for what a process reads of its program, with
  * its header alone, and writes its path to `path`; false where it cannot. */
 static bool make_loads (const char *directory, char path[static COSMIC_LOADS_PATH]) {
-  static atomic_uint made; /* a process makes one for each it starts, and may tell more than once */
+#if defined(__wasm__)
+  (void)directory; /* no file is mapped there */
+  (void)path;
+  return false;
+#else
+  /* A file past this process's own limit would end it with SIGXFSZ. */
+  struct rlimit limit;
+  if (getrlimit(RLIMIT_FSIZE, &limit) != 0 || limit.rlim_cur < LOADS_ROOM) return false;
+  static atomic_uint made; /* a process makes one for each it starts */
   int length = snprintf(path, COSMIC_LOADS_PATH, "%s/%ld.%u.loads.XXXXXX", directory,
                         (long)getpid(), atomic_fetch_add(&made, 1));
   if (length < 0 || length >= COSMIC_LOADS_PATH) return false;
   int fd = mkostemp(path, O_CLOEXEC);
   if (fd < 0) return false;
-  bool ok = write(fd, "loads\n", 6) == 6;
+  /* Written whole, not made with a hole: a page the disk has no room for
+   * when the process first writes it would end that process with SIGBUS. */
+  char page[4096] = LOADS_HEADER;
+  bool ok = true;
+  for (size_t at = 0; ok && at < LOADS_ROOM; at += sizeof page) {
+    ok = cosmic_write_whole(fd, page, sizeof page) == 0;
+    if (at == 0) memset(page, 0, sizeof LOADS_HEADER);
+  }
   close(fd);
+  if (!ok) (void)unlink(path);
   return ok;
+#endif
 }
 
 /* Makes the file a process about to be started tells its reads in
@@ -326,6 +358,17 @@ static size_t vouched_entry (char **envp) {
   return at;
 }
 
+/* Set once this process starts processes whose reads it is to take into
+ * its own account: until it ends, or becomes another program, what it
+ * told is not all it has to tell. */
+static bool gathering;
+
+static void gathers (void) {
+  if (gathering) return;
+  gathering = true;
+  cosmic_coverage_tell("gathers", NULL);
+}
+
 bool cosmic_coverage_gathered (void) {
   return children_directory != NULL;
 }
@@ -334,7 +377,9 @@ bool cosmic_coverage_vouched (char **envp) {
   return envp[vouched_entry(envp)] != NULL;
 }
 
-char **cosmic_coverage_environment (char **envp) {
+char **cosmic_coverage_environment (char **envp, struct cosmic_told *told) {
+  told->fd = -1;
+  told->path[0] = '\0';
   char *const *profile = NULL;
   size_t profiled = cosmic_profile_entries(&profile);
   size_t vouched = vouched_entry(envp);
@@ -344,18 +389,24 @@ char **cosmic_coverage_environment (char **envp) {
   if (!telling && profiled == 0) return envp;
   size_t count = 0;
   for (; envp[count]; count++) {}
-  char path[COSMIC_LOADS_PATH];
   const char *file = NO_FILE;
+  char handed[16] = ""; /* the number it is handed the file's descriptor at */
+  if (envp[vouched]) gathers();
   if (telling && envp[vouched])
     file = VOUCHED;
-  else if (telling && expect_reads(children_directory, path))
-    file = strrchr(path, '/') + 1;
+  else if (telling && expect_reads(children_directory, told->path)) {
+    file = strrchr(told->path, '/') + 1;
+    if (told->at >= 0) told->fd = open(told->path, O_RDWR | O_CLOEXEC);
+    if (told->fd >= 0) snprintf(handed, sizeof handed, "%c%d", HANDED_AT, told->at);
+  }
   /* The entry of the variable is in the array's own block, past its end, so
    * one free takes both. */
-  size_t entry_size = telling ? sizeof CHILDREN_NAME + SIGNATURE_SIZE + strlen(file) + strlen(children_directory) + 3 : 0;
+  size_t entry_size = telling ? sizeof CHILDREN_NAME + SIGNATURE_SIZE + strlen(file) + strlen(handed) + strlen(children_directory) + 3 : 0;
   size_t slots = count + 2 + profiled;
   char **given = malloc(slots * sizeof *given + entry_size);
   if (!given) {
+    if (told->fd >= 0) close(told->fd);
+    told->fd = -1;
     /* The child goes unreported rather than unstarted. */
     if (telling) cosmic_store_observe_all("a process it started was not told where to tell its reads");
     return envp;
@@ -364,7 +415,7 @@ char **cosmic_coverage_environment (char **envp) {
   size_t at = count;
   if (telling) {
     char *entry = (char *)(given + slots);
-    snprintf(entry, entry_size, "%s=%s:%s:%s", CHILDREN_NAME, children_signature, file, children_directory);
+    snprintf(entry, entry_size, "%s=%s:%s%s:%s", CHILDREN_NAME, children_signature, file, handed, children_directory);
     given[envp[vouched] ? vouched : at++] = entry;
   }
   /* A profile's variables the child's own environment leaves out: the
@@ -387,33 +438,85 @@ char **cosmic_coverage_environment (char **envp) {
   return given;
 }
 
-void cosmic_coverage_told_in (char **envp, char **given, char path[static COSMIC_LOADS_PATH]) {
-  static const char name[] = CHILDREN_NAME "=";
-  path[0] = '\0';
-  /* A file the program named itself is not one made for this start. */
-  if (!children_directory || given == envp || has_entry(envp, name)) return;
-  for (size_t i = 0; given[i]; i++) {
-    if (strncmp(given[i], name, sizeof name - 1) != 0) continue;
-    const char *file = strchr(given[i], ':');
-    const char *end = file ? strchr(file + 1, ':') : NULL;
-    if (!end || end - file < 3) return; /* no name, or one of NO_FILE and VOUCHED */
-    int length = snprintf(path, COSMIC_LOADS_PATH, "%s/%.*s", end + 1, (int)(end - file - 1), file + 1);
-    if (length < 0 || length >= COSMIC_LOADS_PATH) path[0] = '\0';
-    return;
-  }
-}
-
 /* The file this process tells the test that started it what it read of
- * its program in (`cosmic_store_write_observed`, core/store.c), made with its
- * header alone before it started, and the process it is of. A process killed
- * or still running when the test gathers the files leaves it with no
- * `end` line, which the test reads as a read of every module. */
+ * its program in, made with its header alone before it started, and the
+ * process it is of. It is mapped as the process starts ([`open_loads`]),
+ * and each read is written there before anything is done with it
+ * ([`cosmic_coverage_tell`]), as a line: `live` first, once what was read
+ * before the file was mapped is told; then `module NAME` and `all WHY`. So
+ * a process that is killed, that holds itself from its files, or that
+ * closes every descriptor has told all it read, with no call of the
+ * system's. One that takes what its own processes read into its account
+ * (`gathers`) has told nothing of them until it ends (`end`). A file
+ * with neither `live` nor, after a `gathers`, an `end`, or whose last line
+ * is not whole, is a read of every module to the test
+ * (internal/build/test_worker.tl's `child_loads`). */
 static char observed_path[COSMIC_LOADS_PATH];
 static pid_t observed_pid;
+static char *told_text;  /* the mapping, or NULL */
+static size_t told_used;
 
-/* The file it told its reads in last, held open until it ends or becomes
- * another program, or -1. */
-static int told_fd = -1;
+/* The line of a process whose file has no room for what it read, which
+ * the last bytes of the file are kept for. */
+static const char crowded[] = "all it read more names than its report has room for\n";
+
+/* Writes `text` after what is told, and its length after it is whole. */
+static void tell_bytes (const char *text, size_t length) {
+  memcpy(told_text + told_used, text, length);
+  told_used += length;
+}
+
+void cosmic_coverage_tell (const char *what, const char *name) {
+  if (!told_text || told_used == LOADS_ROOM) return;
+  size_t length = strlen(what), named = name ? strlen(name) + 1 : 0;
+  /* The last byte stays 0. */
+  size_t room = LOADS_ROOM - sizeof crowded - told_used;
+  if (length + named + 1 > room) {
+    tell_bytes(crowded, sizeof crowded - 1);
+    told_used = LOADS_ROOM;
+    return;
+  }
+  tell_bytes(what, length);
+  if (name) {
+    tell_bytes(" ", 1);
+    tell_bytes(name, named - 1);
+  }
+  tell_bytes("\n", 1);
+}
+
+static void close_loads (void) {
+#if !defined(__wasm__)
+  if (told_text) (void)munmap(told_text, LOADS_ROOM);
+#endif
+  told_text = NULL;
+}
+
+/* Maps the file this process tells its reads in, by the descriptor of it
+ * `handed`, which it closes, or its path where that is -1, and tells the
+ * reads it has made. Where it cannot, the file keeps its header alone. */
+static void open_loads (int handed) {
+  close_loads();
+#if defined(__wasm__)
+  (void)handed;
+#else
+  if (observed_path[0] == '\0') {
+    if (handed >= 0) close(handed);
+    return;
+  }
+  int fd = handed >= 0 ? handed : open(observed_path, O_RDWR | O_CLOEXEC);
+  if (fd < 0) return;
+  struct stat st;
+  void *mapped = MAP_FAILED;
+  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == LOADS_ROOM)
+    mapped = mmap(NULL, LOADS_ROOM, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
+  if (mapped == MAP_FAILED) return;
+  told_text = mapped;
+  told_used = sizeof LOADS_HEADER - 1;
+  cosmic_store_tell_observed();
+  cosmic_coverage_tell("live", NULL);
+#endif
+}
 
 /* What a fork's child tells its reads in, made before the fork, while a
  * failure can still be told by this process. */
@@ -442,9 +545,13 @@ void cosmic_coverage_forked (pid_t pid) {
   }
   memcpy(observed_path, forked_path, sizeof observed_path);
   observed_pid = getpid();
+  /* The mapping is its parent's until here. What the parent read before the
+   * fork is told again, since the copy has it loaded. */
+  gathering = false;
+  open_loads(-1);
 }
 
-/* Has the exit tell what was read, and the C that ran. */
+/* Has the exit tell the C that ran, and that what was read is all told. */
 static void tell_at_exit (void) {
   static bool told;
   if (told) return;
@@ -460,10 +567,12 @@ static int set_children (const char *directory) {
   if (cosmic_store_unfolded && children_directory && strcmp(children_directory, directory) != 0)
     cosmic_store_observe_all("it had its processes tell their reads in another directory than it gathers");
   cosmic_store_unfolded = true;
+  gathers();
   /* A copy (a fork) that gathers them where it was to tell its own reads
    * reports those itself, as its parent did. */
   if (observed_directory && observed_pid == getpid() && observed_path[0] != '\0' &&
       strcmp(observed_directory, directory) == 0) {
+    close_loads();
     (void)unlink(observed_path);
     observed_path[0] = '\0';
     free(observed_directory);
@@ -473,42 +582,16 @@ static int set_children (const char *directory) {
   return set_children_value(signature(), directory);
 }
 
-/* Tells the test that started this process what it read of its program,
- * in the file it made as it started, or in a new one where it is another
- * process -- a child that shares this one's memory and is about to exec,
- * which changes none of it -- or has told already. */
-static void report_observed (void) {
-  char made[COSMIC_LOADS_PATH];
-  const char *path = made;
-  if (observed_path[0] != '\0' && observed_pid == getpid()) {
-    path = observed_path;
-  } else if (!make_loads(observed_directory, made)) {
-    return;
-  }
-  int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
-  if (path == observed_path) observed_path[0] = '\0';
-  if (fd < 0) return;
-  cosmic_store_write_observed(fd);
-  if (observed_pid != getpid()) {
-    close(fd);
-    return;
-  }
-  if (told_fd >= 0) close(told_fd);
-  told_fd = fd;
-}
-
 void cosmic_coverage_went_on (void) {
-  static const char said[] = "all it went on after a start in its place that failed\n";
-  if (told_fd < 0 || observed_pid != getpid()) return;
-  /* With no room to say it, the file goes without its `end`. */
-  if (write(told_fd, said, sizeof said - 1) != (ssize_t)(sizeof said - 1)) (void)!ftruncate(told_fd, 0);
-  close(told_fd);
-  told_fd = -1;
+  if (gathering) cosmic_coverage_tell("gathers", NULL);
 }
 
 void cosmic_coverage_report (void) {
-  /* What it read of the program, whatever the core. */
-  if (observed_directory) report_observed();
+  /* That it took its processes' reads into its own account, whatever the core. */
+  if (told_text && gathering && observed_pid == getpid()) {
+    cosmic_store_check_folded();
+    cosmic_coverage_tell("end", NULL);
+  }
 #ifdef COSMIC_NATIVE_COVERAGE
   static unsigned reported; /* a process can report more than once: before a failed execve */
   if (!reports || !native_flags || cosmic_native_coverage_blocks != native_count) return;
@@ -837,9 +920,12 @@ void cosmic_coverage_prepare (void) {
      * modules are no build's own. */
     tell_at_exit();
     if (strcmp(file, VOUCHED) != 0) observed_directory = strdup(directory);
+    char *handed = strchr(file, HANDED_AT);
+    if (handed) *handed++ = '\0';
     int length = snprintf(observed_path, sizeof observed_path, "%s/%s", directory, file);
     if (strcmp(file, NO_FILE) == 0 || !observed_directory || length < 0 || (size_t)length >= sizeof observed_path) observed_path[0] = '\0';
     observed_pid = getpid();
+    open_loads(handed ? atoi(handed) : -1);
     /* The C it ran is passed on by any core, but told only by one of the
      * same build, whose lines are the test's. */
     if (strcmp(value, signature()) != 0) goto done;

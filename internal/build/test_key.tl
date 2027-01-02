@@ -1145,7 +1145,7 @@ end
 -- modules, and few read the docs, the index of uses, or the catalog, where an edit shifts the lines of everything
 -- after it.
 --
--- Each program process records which of those parts it read (core/store.c's `cosmic_store_write_observed`), and each
+-- Each program process records which of those parts it read (core/coverage.c's `cosmic_coverage_tell`), and each
 -- test's worker collects those records ([`worker.Report`]'s `child_loads`). A passing test's reads are stored here
 -- under its key without the parts a process reports by name ([`declared_key.program_parts`]). A later run reuses that
 -- pass if the modules the test read have not changed, and stores the verdict under the full key.
@@ -1159,7 +1159,7 @@ end
 --
 -- No test reuses a pass if o/bin holds any other program, because the key would hold that program by its rest alone.
 -- A process that cannot report what it read (core/coverage.c) counts as reading every module: another program (`sh`,
--- `git`), a killed process, or a process whose sandbox blocks access to the report directory.
+-- `git`), a `cosmic test` that is killed, or a process that could not map the file it reports in.
 
 --- How long a row of `observed_passes` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000

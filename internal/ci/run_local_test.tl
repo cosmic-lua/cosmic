@@ -1,5 +1,6 @@
---- The tests of [`internal/ci/run-local`]. Its git calls go to a stand-in git ([`stand_in_git`]), so they need no git: the
---- calls the snapshot makes, and the index each is given, are what the tests check.
+--- The tests of [`internal/ci/run-local`]. Its git calls go to a stand-in git ([`stand_in_git`]), and its phases to
+--- a stand-in tool ([`stand_in_phases`]), both in this process: the calls the snapshot makes, the index each is given,
+--- and what a phase is given are what the tests check.
 --- On a root host the test that hands files to the driver's user for real
 --- runs only unsandboxed (`COSMIC_TEST_SANDBOX=0`): a sandbox maps no other user.
 ---
@@ -223,6 +224,68 @@ local function track(root: string, path: string)
   write_index(root .. "/.git/index", set)
 end
 
+--- What a phase says and ends with, where a test has it end another way than [`traced`].
+local record Phase
+  says: string
+  code: integer
+end
+
+--- The phase the stand-in tool runs, or nil for [`traced`], and whether the tool is stood in for.
+local record FakeTool
+  mut phase?: Phase
+  mut placed: boolean
+end
+
+local tool: FakeTool = { placed = false }
+
+--- A phase that records what it was given beside `TRACE`, and fails if it is named `fail`.
+local function traced(phase: string, options: Child.Options): Phase
+  local env = assert(options.env)
+  local trace = assert(env["TRACE"])
+  local function given(name: string): string return env[name] or "unset" end
+  assert(Fs.append(trace, phase .. "\n"))
+  assert(Fs.write(trace .. ".env", table.concat({
+    assert(env["GITHUB_WORKSPACE"]), assert(env["RUNNER_TEMP"]), assert(env["TARGET"]),
+    assert(env["COSMIC_ZIG_CACHE_FROM"]), assert(env["COSMIC_ZIG_GLOBAL_CACHE"]), assert(env["XDG_CACHE_HOME"]),
+    "fixed_point=" .. (env["COSMIC_CI_FIXED_POINT"] or ""), "core_salt=" .. (env["COSMIC_CORE_SALT"] or ""),
+    "event=" .. given("COSMIC_CI_EVENT"), "declared=" .. given("COSMIC_CI_DECLARED_KEYS"),
+    "verdicts=" .. given("COSMIC_VERDICT_CACHE"), "unheld=" .. given("COSMIC_TEST_NO_SHARED"),
+    "zig=" .. given("COSMIC_ZIG_CACHE_SEED"),
+  }, "\n") .. "\n"))
+  assert(Fs.write(trace .. ".seed", "from=" .. assert(env["COSMIC_ZIG_CACHE_FROM"]) .. " named=" ..
+      assert(env["COSMIC_ZIG_CACHE"])))
+  local seed = assert(env["COSMIC_ZIG_CACHE_SEED"])
+  assert(Fs.mkdirs(seed .. "/zig-cache"))
+  if (env["NO_BOOT"] or "") ~= "" then assert(Fs.write(seed .. ".unfinished", "")) end
+  assert(Fs.append(seed .. "/zig-cache/built", assert(env["GITHUB_WORKSPACE"]) .. "\n"))
+  assert(Fs.write(trace .. ".cwd", assert(options.cwd) .. "\n"))
+  if phase == "fail" then return { says = "error: selected phase failed\n", code = 23 } end
+  return { says = "", code = 0 }
+end
+
+--- Answers the run of a phase in this process, for good, so the tests need no shell. A test's own stand-in for
+--- `child_run` comes before it.
+local function stand_in_phases()
+  if tool.placed then return end
+  tool.placed = true
+  local seams = Local.calls()
+  local run = seams.child_run
+  seams.child_run = function(argv: {string}, options?: Child.Options): Child.Result?, string
+    if argv[2] ~= "cmd/ci/main.tl" then return run(argv, options) end
+    assert(assert(argv[1]):sub(-13) == "/o/bin/cosmic" and argv[3] == "platform" and #argv == 4, table.concat(argv, " "))
+    local given = assert(options)
+    local ended = tool.phase or traced(assert(argv[4]), given)
+    local out = given.stdout
+    if out is integer then
+      assert(given.stderr == out, "a phase's errors go elsewhere than its log")
+      assert(Descriptor.put(out, ended.says))
+    else
+      error("a phase was given no log")
+    end
+    return answered(ended.code, "", ""), ""
+  end
+end
+
 --- A checkout, every file but the ignored ones in its index, and a phase tool that records its inputs. Tests
 --- of snapshot mechanics use the ordinary path; native CI separately
 --- proves the unmodified root entry changes credentials.
@@ -253,25 +316,8 @@ return Paths
   assert(Fs.write(root .. "/tracked", "old\n"))
   assert(Fs.write(root .. "/internal/ci/run_local.tl", "fixture entry\n"))
   assert(Fs.write(root .. "/.gitignore", "o/\nignored\n"))
-  assert(Fs.write(root .. "/o/bin/cosmic", [[#!/bin/sh
-set -eu
-phase=$3
-printf '%s\n' "$phase" >> "$TRACE"
-printf '%s\n' "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$TARGET" "$COSMIC_ZIG_CACHE_FROM" "$COSMIC_ZIG_GLOBAL_CACHE" "$XDG_CACHE_HOME" \
-  "fixed_point=${COSMIC_CI_FIXED_POINT-}" "core_salt=${COSMIC_CORE_SALT-}" \
-  "event=${COSMIC_CI_EVENT-unset}" "declared=${COSMIC_CI_DECLARED_KEYS-unset}" \
-  "verdicts=${COSMIC_VERDICT_CACHE-unset}" "unheld=${COSMIC_TEST_NO_SHARED-unset}" \
-  "zig=${COSMIC_ZIG_CACHE_SEED-unset}" > "$TRACE.env"
-printf '%s' "from=$COSMIC_ZIG_CACHE_FROM named=$COSMIC_ZIG_CACHE" > "$TRACE.seed"
-mkdir -p "$COSMIC_ZIG_CACHE_SEED/zig-cache"
-[ -z "${NO_BOOT-}" ] || printf '' > "$COSMIC_ZIG_CACHE_SEED.unfinished"
-printf '%s\n' "$GITHUB_WORKSPACE" >> "$COSMIC_ZIG_CACHE_SEED/zig-cache/built"
-printf '%s\n' "$PWD" > "$TRACE.cwd"
-if [ "$phase" = fail ]; then
-  printf 'error: selected phase failed\n'
-  exit 23
-fi
-]], 0x1ed))
+  assert(Fs.write(root .. "/o/bin/cosmic", "fixture tool\n", 0x1ed))
+  stand_in_phases()
   assert(Fs.mkdirs(root .. "/.git"))
   assert(add_all(root, root .. "/.git/index") == "")
   local env = Maps.with(Env.all(), { COSMIC_CI_LOCAL = tmp .. "/private state", COSMIC_ZIG_CACHE = tmp .. "/seed",
@@ -647,11 +693,7 @@ end
 
 local function test_failed_log_is_bounded_and_never_read_whole(tmp: string)
   local root, env = checkout(tmp)
-  assert(Fs.write(root .. "/o/bin/cosmic", [[#!/bin/sh
-head -c 200000 /dev/zero | tr '\000' x
-printf '\nerror: too late\n'
-exit 29
-]], 0x1ed))
+  tool.phase = { says = ("x"):rep(200000) .. "\nerror: too late\n", code = 29 }
   local seams = Local.calls()
   local read = seams.fs_read
   seams.fs_read = function(path: string): string?, string
@@ -660,6 +702,7 @@ exit 29
   end
   local tried = trying(root, env, { "build" })
   seams.fs_read = read
+  tool.phase = nil
   assert(tried.ok, tried.raised)
   assert(tried.code == 29 and #tried.diagnostic < 70000 and tried.diagnostic:find("log diagnostics stopped", 1, true) ~= nil)
 end
@@ -757,7 +800,7 @@ local function test_a_default_run_removes_the_state_of_a_checkout_that_is_gone(t
   assert(assert(Fs.status(base .. "/22/candidate/held")).exists and assert(Fs.status(base .. "/33/candidate/held")).exists)
   local own: mut {string} = {}
   for _, name in ipairs(assert(Fs.list(base))) do
-    local key = name:match("^(%d+)%.source$")
+    local key = name:match("^(%x+)%.source$")
     if key ~= nil and states[key] == nil and key ~= "44" then own[#own + 1] = name end
   end
   assert(#own == 1 and assert(Fs.read(base .. "/" .. own[1])) == assert(Fs.absolute(root)) .. "\n", table.concat(own, " "))
@@ -852,12 +895,13 @@ end
 
 local function test_failure_diagnostics_stop_after_twenty_matching_lines(tmp: string)
   local root, env = checkout(tmp)
-  assert(Fs.write(root .. "/o/bin/cosmic", [[#!/bin/sh
-i=1
-while [ "$i" -le 30 ]; do printf 'error: line %s\n' "$i"; i=$((i+1)); done
-exit 31
-]], 0x1ed))
+  local lines: mut {string} = {}
+  for line = 1, 30 do
+    lines[line] = "error: line " .. tostring(line) .. "\n"
+  end
+  tool.phase = { says = table.concat(lines), code = 31 }
   local code, diagnostic = invoke(root, env, { "build" })
+  tool.phase = nil
   assert(code == 31 and diagnostic:find("error: line 20\n", 1, true) ~= nil and
       not diagnostic:find("error: line 21\n", 1, true))
   assert(assert(Fs.read(assert(env["COSMIC_CI_LOCAL"]) .. "/logs/build.log")):find("error: line 30\n", 1, true),
@@ -1081,7 +1125,7 @@ local function test_a_successful_credentialed_run_removes_its_runtime_copy(tmp: 
     local code = assert(words[#words])
     -- The preflight and the phase itself are stood in for; the probe that makes the phase directories runs as is.
     if code:find("getuid", 1, true) ~= nil or code == "success" then
-      return run({ "/bin/true" }, { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(10) })
+      return answered(0, "", ""), ""
     end
     return run(words, { cwd = options.cwd, env = options.env, fds = options.fds, input = options.input,
       stdin = options.stdin, stdout = options.stdout, stderr = options.stderr, timeout_ns = options.timeout_ns,

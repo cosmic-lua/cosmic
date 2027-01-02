@@ -152,7 +152,7 @@ local function test_settings_and_keys_that_do_not_fit(tmp: string)
     idle(talk)
     assert(m.asked[#m.asked] == "meta/llama")
     assert(log_of(talk):find("end no more replies$") ~= nil, log_of(talk))
-    same(assert(Fs.read(talk .. "/status")), '{"state":"idle","waiting":0,"why":"no more replies"}\n')
+    same(assert(Fs.read(talk .. "/status")), '{"state":"idle","turn":3,"waiting":0,"why":"no more replies"}\n')
   end)
 end
 

@@ -79,7 +79,7 @@ static _Noreturn void die_unreadable (sqlite3 *db) {
  * ([`observe_part`]), and whether it read any of the first another
  * way -- a scan, a join, the program's bytes -- with what first did, so
  * that a key of the test could hold only what it read. Told to the test
- * as the process ends ([`cosmic_store_write_observed`]). Names are
+ * as each read is made (core/coverage.c's `cosmic_coverage_tell`). Names are
  * kept once each, in the order first read; a name that does not fit
  * [`OBSERVED_NAME`] is told as a read of every module. */
 #define OBSERVED_NAME 256
@@ -98,6 +98,7 @@ bool cosmic_store_unfolded;
 void cosmic_store_observe_all (const char *why) {
   if (observed.all[0] != '\0') return;
   snprintf(observed.all, sizeof observed.all, "%s", why[0] == '\0' ? "?" : why);
+  cosmic_coverage_tell("all", observed.all);
 }
 
 void cosmic_store_observe_file (void) {
@@ -126,6 +127,7 @@ static void observe (const char *name) {
     observed.capacity = capacity;
   }
   memcpy(observed.names[observed.count++], name, length + 1);
+  cosmic_coverage_tell("module", name);
 }
 
 /* Tells a read of `what` named `name`: "table docs", "list modules", "meta
@@ -192,18 +194,14 @@ static void watch_binary (const char *named, const char *column) {
   cosmic_store_observe_all(why);
 }
 
-void cosmic_store_write_observed (int fd) {
+void cosmic_store_check_folded (void) {
   if (cosmic_store_unfolded)
     cosmic_store_observe_all("a process gathered its own processes' reads and took none into its own");
-  /* After the header, which the file has from the process's start.
-   * Written a line at a time with no allocation, since a child about to
-   * exec may share its parent's memory. */
-  bool ok = true;
-  if (observed.all[0] != '\0') ok = dprintf(fd, "all %s\n", observed.all) >= 0;
-  for (size_t i = 0; ok && i < observed.count; i++) {
-    ok = dprintf(fd, "module %s\n", observed.names[i]) >= 0;
-  }
-  if (ok) (void)dprintf(fd, "end\n");
+}
+
+void cosmic_store_tell_observed (void) {
+  if (observed.all[0] != '\0') cosmic_coverage_tell("all", observed.all);
+  for (size_t i = 0; i < observed.count; i++) cosmic_coverage_tell("module", observed.names[i]);
 }
 
 /* How many times an attached database's busy handler sleeps before it
