@@ -663,7 +663,6 @@ shows in what it spends.
 [`AgentTasks.all`]: agent_tasks.tl
 [`causes.tl`]: causes.tl
 [`cosmic.agent.host`]: ../cosmic/agent/host.tl
-[`eval/agent.tl`]: agent.tl
 [`eval/agent_tasks.tl`]: agent_tasks.tl
 [`eval/agent`]: agent
 [`eval/printed.tl`]: printed.tl
