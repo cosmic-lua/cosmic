@@ -1353,7 +1353,7 @@ local function tree_written(root: string, name: string, before: {string: string}
 end
 
 --- The directories whose tests are this leg's native suite (COSMIC_CI_SUITE_DIRECTORIES, with spaces between): none for
---- every test. macos.yml leaves out the build's and CI's own tests, which no change it runs for reaches.
+--- every test. macos.yml leaves out the build's and CI's own tests, none of which had failed there.
 local function suite_directories(): {string}
   local out: mut {string} = {}
   for directory in (named("COSMIC_CI_SUITE_DIRECTORIES") or ""):gmatch("%S+") do

@@ -3,12 +3,12 @@
 {
   name: "macos",
 
-  # The native suite on macOS, for a pull request that changes what macOS most
+  # Most of the native suite on macOS, for a pull request that changes what macOS most
   # often does otherwise: how a program starts, spawns a child or is
   # sandboxed. Main meets every other change there in the daily run alone
   # (ci.yml), after it landed. A train boards no pull request whose newest
   # check here did not pass (internal/ci/train.tl's `waits`), and one with no such
-  # check as before: about one in eight has one. It takes about 25 minutes,
+  # check as before: about one in eight has one. It takes up to 25 minutes,
   # and the macOS runners are few, so a path goes in the list where failures show it belongs.
   # GitHub starts no run, and the train then waits for none, where the list is
   # first met past the 300th file changed, or by a change of the base branch.
