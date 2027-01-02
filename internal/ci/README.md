@@ -597,8 +597,8 @@ runs nothing.
   proofs, assemble, regressions, attestation and product) and both phases
   of the `checked` job whole. The Linux legs also run the portable suite:
   the native suite's tests again, on the product. A prerelease waits
-  longest for macOS, so that leg skips the portable suite but on
-  Sundays (`COSMIC_CI_PORTABLE_SUITE=skip`) and runs as two parallel jobs. Only
+  longest for macOS, so that leg skips the portable suite
+  (`COSMIC_CI_PORTABLE_SUITE=skip`), except in Sunday's run, and runs as two parallel jobs. Only
   the job with the native suite saves its verdicts and compiles. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes. A job of its own (`native-library`) builds the
