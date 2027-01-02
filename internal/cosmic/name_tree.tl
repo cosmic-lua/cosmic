@@ -15,7 +15,8 @@ local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 
---- An errno that [`cosmic.sys`] does not name. Each system has the same number for it.
+--- Errnos that [`cosmic.sys`] does not name. Each system has the same number for them.
+local EFBIG <const> = 27
 local ENXIO <const> = 6
 
 --- The longest time between two tries to open a pipe that nobody reads yet.
@@ -124,6 +125,10 @@ local class Opened is FileTree.Lockable
   end
 
   function write(self, at: integer, data: string): (true) | (false, string, integer)
+    -- The sums below would raise past the last integer, and a raise here ends the server for all.
+    if self.seeks and not self.how.appends and at > math.maxinteger - #data then
+      return false, refused(EFBIG)
+    end
     local from = 1
     while from <= #data do
       if self.seeks and not self.how.appends then
