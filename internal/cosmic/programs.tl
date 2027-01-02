@@ -46,6 +46,18 @@ local record Mounted
   part?: string
 end
 
+--- The same with what a command needs that makes it.
+local record Bound
+  path: string
+  from: string
+  snapshot?: integer
+  part?: string
+  --- "system" for a directory of the system, "served", "volume" or "empty".
+  kind: string
+  --- Whether a new name of a union is made in it.
+  creates: boolean
+end
+
 --- What `PID/status` of [`cosmic.proc.srv`] says.
 local record Status
   pid: integer
@@ -61,6 +73,7 @@ end
 local record programs
   type About = About
   type Mounted = Mounted
+  type Bound = Bound
   type Status = Status
 end
 
@@ -192,18 +205,18 @@ function programs.has_number(pid: integer, number: string): boolean
 end
 
 --- What a program with the environment `env` was handed ([`Mounts.Handed`]).
-local function handed(env: {string}): {string}
+local function handed(env: {string}): string
   for _, one in ipairs(env) do
     local text = one:match("^" .. Mounts.VARIABLE .. "=[^;]*;(.*)$")
-    if text ~= nil then return Packed.unpack(text) end
+    if text ~= nil then return text end
   end
-  return {}
+  return ""
 end
 
 --- Returns the directory that a program with the environment `env` began in, if it is one of a volume or of served files,
 --- of which the system does not know.
 function programs.began(env: {string}): string?
-  local began = handed(env)[1]
+  local began = Packed.unpack(handed(env))[1]
   return if began ~= nil and began ~= "" then began else nil end
 end
 
@@ -223,30 +236,41 @@ function programs.status(pid: integer): (Status) | (nil, Failure)
   }
 end
 
---- Returns the directories that a program with the environment `env` had at its start: for a union, each one in the order in
---- which a name is looked for.
-function programs.mounts(env: {string}): {Mounted}
-  local mounted: mut {Mounted} = {}
-  local fields = handed(env)
+--- Returns the directories that the text `handed` of [`Mounts.Handed`] has: for a union, each one in the order in which a name is looked for.
+function programs.bound(text: string): {Bound}
+  local mounted: mut {Bound} = {}
+  local fields = Packed.unpack(text)
   for i = 2, #fields - 6, 7 do
-    local path, source, snapshot, kind, base = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!, fields[i + 5]!
+    local path, source, snapshot, kind, base, creates = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!, fields[i + 5]!, fields[i + 6] == "c"
     if kind == "first" then
       -- The program does not find those before by a path.
       mounted = {}
       continue
     end
+    -- A name of its own that a mount has for the programs that this one starts.
+    if path:find("/.cosmic-mount/", 1, true) == 1 then continue end
     local below = if base ~= "/" then base:sub(2) else nil end
     if kind ~= "served" then
-      mounted[#mounted + 1] = { path = path, from = source, snapshot = math.tointeger(tonumber(snapshot)), part = below }
+      mounted[#mounted + 1] = { path = path, from = source, snapshot = math.tointeger(tonumber(snapshot)), part = below, creates = creates,
+        kind = if kind == "system" or kind == "empty" then kind else "volume" end }
       continue
     end
     local served = Packed.unpack(source)
     if served[1] == "volume" then served = Packed.unpack(served[2] or "") end
     local from, port, part = served[2] or "", served[3] or "0", served[5] or ""
     mounted[#mounted + 1] = {
-      path = path, snapshot = nil, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,
+      path = path, snapshot = nil, kind = "served", creates = creates, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,
       from = if served[1] == "services" then from .. "/" elseif port ~= "0" then from .. ":" .. port else from end,
     }
+  end
+  return mounted
+end
+
+--- Returns the directories that a program with the environment `env` had at its start, as [`programs.bound`] does.
+function programs.mounts(env: {string}): {Mounted}
+  local mounted: mut {Mounted} = {}
+  for i, one in ipairs(programs.bound(handed(env))) do
+    mounted[i] = { path = one.path, from = one.from, snapshot = one.snapshot, part = one.part }
   end
   return mounted
 end

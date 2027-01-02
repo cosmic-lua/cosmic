@@ -20,7 +20,9 @@ local Jobs = require("internal.shell.job")
 local type Shells = require("internal.shell.shell")
 local served_files = require("internal.cosmic.served_files")
 local String = require("cosmic.string")
+local programs = require("internal.cosmic.programs")
 local Processes = require("internal.shell.processes")
+local signals = require("internal.cosmic.signals")
 local Syntax = require("internal.shell.syntax")
 local Test = require("internal.shell.test")
 local Unseen = require("internal.cosmic.unseen")
@@ -30,13 +32,7 @@ local sys = require("cosmic.sys")
 local type Command = Commands.Command
 local type Shell = Shells.Shell
 
--- Linux and macOS number some of them differently.
-local linux <const> = sys.SIGUSR1 == 10
-local SIGNALS <const>: {string: integer} = {
-  HUP = 1, INT = 2, QUIT = 3, ILL = 4, TRAP = 5, ABRT = 6, FPE = 8, KILL = 9, SEGV = 11, PIPE = 13, ALRM = 14, TERM = 15,
-  USR1 = sys.SIGUSR1, USR2 = sys.SIGUSR2, CHLD = if linux then 17 else 20 end, CONT = if linux then 18 else 19 end,
-  STOP = if linux then 19 else 17 end, TSTP = if linux then 20 else 18 end, TTIN = 21, TTOU = 22, WINCH = 28,
-}
+local SIGNALS <const> = signals.numbers
 
 --- What `trap` cannot do anything on, and says so.
 local UNCAUGHT <const>: {string: boolean} = {
@@ -360,7 +356,7 @@ end
 
 local function getopts(shell: Shell, command: Command): integer
   local letters, name = command.args[1], command.args[2]
-  if letters == nil or name == nil then command:misused("getopts LETTERS NAME [WORD]...") end
+  if letters == nil or name == nil then command:misused("name the letters and a variable") end
   local args = if #command.args > 2 then Commands.after(command.args, 2) else shell.args end
   local index = Number.number(shell:get("OPTIND") or "1") or 1
   if index == 1 and shell.letter > #(args[1] or "") then shell.letter = 2 end
@@ -521,7 +517,7 @@ local function kill(shell: Shell, command: Command): integer
     signal, called = one.number, one.name or name
   end
   if args[1] == "--" then table.remove(args, 1) end
-  if #args == 0 then command:misused("kill [-SIGNAL] JOB|PID...") end
+  if #args == 0 then command:misused("name a job or a process") end
   for _, word in ipairs(args) do
     local id = math.tointeger(tonumber((word:gsub("^%%", ""))))
     -- `%2` is a job, and so is the number that `$!` gave.
@@ -618,17 +614,17 @@ end
 
 local function bind(shell: Shell, command: Command): integer
   local options = command:options("abc")
-  local old, new = options.words[1], options.words[2]
+  local from, to = options.words[1], options.words[2]
   local before, after = options:has("b"), options:has("a")
-  if old == nil or new == nil or #options.words > 2 or (before and after) then
-    command:misused("bind [-b | -a] [-c] OLD NEW")
+  if from == nil or to == nil or #options.words > 2 or (before and after) then
+    command:misused("name a directory, and the path where it is to be too")
   end
   local order: volume_calls.Order? = if before then "before" elseif after then "after" else nil end
   local names = volume_calls.copy_names(shell.names)
-  local done, why, errno = volume_calls.bind(shell:place(old), normal(shell:whole(new)), names, order, options:has("c"))
+  local done, why, errno = volume_calls.bind(shell:place(from), normal(shell:whole(to)), names, order, options:has("c"))
   if not done then
     heed(errno, why)
-    command:stop(old .. " at " .. new .. ": " .. why)
+    command:stop(from .. " at " .. to .. ": " .. why)
   end
   rename(shell, names)
   return 0
@@ -643,7 +639,7 @@ local function mount(shell: Shell, command: Command): integer
   local options = command:options("l")
   local from, to, part = options.words[1], options.words[2], options.words[3]
   if from == nil or to == nil or #options.words > 3 then
-    command:misused("mount [-l] ADDRESS PATH [PART]")
+    command:misused("name the program that serves the files, and the path where they are to be")
   end
   for name in (part or ""):gmatch("[^/]+") do
     if not FileTree.is_name(name) then
@@ -670,6 +666,11 @@ local function mount(shell: Shell, command: Command): integer
     ninep_client.hang_up(asked)
     if reached == nil then
       if unreached.kind == "cancelled" then Flow.give_up(unreached) end
+      if unreached.errno == sys.ECONNREFUSED and not (address is string) and address.path ~= nil then
+        local socket, missing, errno = sys.stat(Mounts.first(address.path!))
+        if socket == nil and errno == sys.ENOENT then command:stop(from .. ": " .. missing) end
+        command:stop(from .. ": no program serves files there now")
+      end
       command:stop(tostring(unreached))
     end
   end
@@ -687,11 +688,187 @@ end
 local function unmount(shell: Shell, command: Command): integer
   local options = command:options("")
   local path = options.words[1]
-  if path == nil or #options.words > 1 then command:misused("unmount PATH") end
+  if path == nil or #options.words > 1 then command:misused("name the path of a mount") end
   local names = volume_calls.copy_names(shell.names)
   local done, why = volume_calls.unmount_at(normal(shell:whole(path)), names)
   if not done then command:stop(path .. ": " .. why) end
   rename(shell, names)
+  return 0
+end
+
+--- What is at one path: more than one for a union, in the order in which a name is looked for.
+local record Names
+  path: string
+  those: mut {programs.Bound}
+end
+
+--- Returns what follows the directory `above` in `path`: "" for itself, or a text that begins with "/". nil if it is not in it.
+local function below(path: string, above: string): string?
+  if above == "/" then return if path == "/" then "" else path end end
+  if path == above then return "" end
+  return if String.starts_with(path, above .. "/") then path:sub(#above + 1) else nil end
+end
+
+--- Returns the path of `one` in the directory `of`, as [`below`] does, where both have the same files.
+local function part_below(one: programs.Bound, of: programs.Bound): string?
+  if one.kind ~= of.kind or one.snapshot ~= of.snapshot or one.kind == "empty" then return nil end
+  if one.kind == "system" then return below(one.from, of.from) end
+  return if one.from == of.from then below("/" .. (one.part or ""), "/" .. (of.part or "")) else nil end
+end
+
+--- The mounts of a shell as the commands that make them.
+local class Listing
+  command: Command
+  --- The paths with something else than the system has there, each after those that it can need.
+  all: {Names}
+  --- Those of them that the lines do not make whole.
+  unmade: mut {integer: boolean}
+
+  --- Whether the lines before those of the path `at` leave only what `from` made at `name`, 0 for what the system has there. What
+  --- is mounted in the directory `name` goes with it, so the path `at` must have the same.
+  function leads(self, name: string, from: integer, at: integer): boolean
+    local depth = if from == 0 then 0 else #self.all[from]!.path end
+    for i = 1, at - 1 do
+      local path = self.all[i]!.path
+      if i ~= from and #path >= depth and below(name, path) ~= nil then return false end
+      local inner = below(path, name)
+      if inner == nil or inner == "" then continue end
+      local carried = false
+      for _, other in ipairs(self.all) do
+        if other.path == self.all[at]!.path .. inner then carried = true end
+      end
+      if not carried then return false end
+    end
+    return true
+  end
+
+  --- Returns a path that has `those`, and nothing else, once the lines before those of the path `at` are done. nil if none is known.
+  function source(self, those: {programs.Bound}, at: integer): string?
+    local first = those[1]!
+    if #those == 1 and first.kind == "system" and self:leads(first.from, 0, at) then
+      return first.from
+    end
+    for i = 1, at - 1 do
+      local other = self.all[i]!
+      if #other.those ~= #those or self.unmade[i] == true then continue end
+      local rest = part_below(first, other.those[1]!)
+      if rest == nil or (#those > 1 and rest ~= "") then continue end
+      local same = true
+      for j, one in ipairs(those) do
+        if part_below(one, other.those[j]!) ~= rest then same = false end
+      end
+      local name = if other.path == "/" and rest ~= "" then rest else other.path .. rest end
+      if same and self:leads(name, i, at) then return name end
+    end
+    return nil
+  end
+
+  --- Prints that the path `at` has `one`, which no line makes.
+  function tell(self, one: programs.Bound, at: integer)
+    local part = if one.part ~= nil then " " .. Syntax.quote(one.part!) else "" end
+    local has = if one.kind == "empty" then "nothing" else Syntax.quote(one.from) .. part end
+    -- A name can have more than one line.
+    local text = (Syntax.quote(self.all[at]!.path) .. " has " .. has):gsub("\n", "\n# ")
+    self.command.out:write("# " .. text .. "\n")
+    self.unmade[at] = true
+  end
+
+  --- Prints the line for `one` at the path `at`: in place of what is there if `order` is "", and else before or after it. `begun` says
+  --- that a line before this changed what is there, so that nothing in it has its name any more.
+  function add(self, one: programs.Bound, at: integer, order: string, begun: boolean)
+    local path = self.all[at]!.path
+    local name = self:source({ one }, at)
+    if name == path and order == "" then return end
+    if name ~= nil and not (begun and below(name, path) ~= nil) then
+      local flags = if order == "" then "" else "-" .. order .. (if one.creates then "c " else " " end) end
+      self.command.out:write("bind " .. flags .. Syntax.quote(name) .. " " .. Syntax.quote(path) .. "\n")
+    elseif order == "" and one.kind == "served" and not String.ends_with(one.from, "/") and
+        (one.from:byte(1) ~= 47 or self:leads(one.from, 0, at)) then
+      local part = if one.part ~= nil then " " .. Syntax.quote(one.part!) else "" end
+      self.command.out:write("mount " .. Syntax.quote(one.from) .. " " .. Syntax.quote(path) .. part .. "\n")
+    else
+      self:tell(one, at)
+    end
+  end
+
+  --- Prints the lines for the path `at`.
+  function add_all(self, at: integer)
+    local path, those = self.all[at]!.path, self.all[at]!.those
+    -- The one that the others go before and after: the directory itself, one that only `mount` can make, or one that takes new
+    -- names, as the first always does.
+    local own, rank = 1, 0
+    for i, one in ipairs(those) do
+      local worth = if one.kind == "system" and one.from == path then 3
+        elseif one.kind == "served" and self:source({ one }, at) == nil then 2
+        elseif one.creates then 1 else 0 end
+      if worth > rank then own, rank = i, worth end
+    end
+    if rank < 3 then
+      -- What takes the place of a path takes away what the lines before have in it.
+      for i = 1, at - 1 do
+        if below(self.all[i]!.path, path) ~= nil then
+          for _, one in ipairs(those) do
+            self:tell(one, at)
+          end
+          return
+        end
+      end
+      local name = if #those > 1 then self:source(those, at) else nil end
+      if name ~= nil then
+        self.command.out:write("bind " .. Syntax.quote(name) .. " " .. Syntax.quote(path) .. "\n")
+        return
+      end
+      self:add(those[own]!, at, "", false)
+    end
+    local begun = rank < 3
+    for i = own - 1, 1, -1 do
+      self:add(those[i]!, at, "b", begun)
+      begun = true
+    end
+    for i = own + 1, #those do
+      self:add(those[i]!, at, "a", begun)
+      begun = true
+    end
+  end
+end
+
+--- Prints the mounts of `shell` as the commands that make them in a shell that has none. What has no command is in a comment.
+local function ns(shell: Shell, command: Command): integer
+  local options = command:options("")
+  if #options.words > 0 then command:misused("it takes no words") end
+  local mounted = Mounts.now
+  if mounted == nil then return 0 end
+  local handed = mounted.handed(shell:place("/"))
+  if handed.refused ~= nil then command:stop(handed.refused!) end
+  local bound = programs.bound(handed.text)
+  -- A directory that is the root is bound last, with all that is in it: what the other lines need is not in it.
+  local root = "/"
+  for _, one in ipairs(bound) do
+    if one.path == "/" and one.kind == "system" and (root == "/" or one.creates) then
+      root = one.from
+    end
+  end
+  local all: mut {Names} = {}
+  for _, one in ipairs(bound) do
+    local path = if root == "/" then one.path elseif one.path == "/" then root else root .. one.path end
+    local last = all[#all]
+    if last == nil or last.path ~= path then
+      last = { path = path, those = {} }
+      all[#all + 1] = last
+    end
+    last.those[#last.those + 1] = one
+  end
+  for i = #all, 1, -1 do
+    local those = all[i]!.those
+    if #those == 1 and those[1]!.kind == "system" and those[1]!.from == all[i]!.path then
+      table.remove(all, i)
+    end
+  end
+  local listing: Listing = { command = command, all = all, unmade = {} }
+  for at in ipairs(all) do
+    listing:add_all(at)
+  end
+  if root ~= "/" then command.out:write("bind " .. Syntax.quote(root) .. " /\n") end
   return 0
 end
 
@@ -730,7 +907,7 @@ local function limits(shell: Shell, command: Command): integer
     end
     shell.limits[one.letter] = { soft = soft, hard = hard }
   end
-  if asked == 0 then command:misused("ulimit [-H|-S] [-a|-c|-f|-n|-t|-u] [LIMIT]") end
+  if asked == 0 then command:misused("name a limit") end
   return 0
 end
 
@@ -741,7 +918,7 @@ local BUILTINS: {string: Shells.Builtin} = {
   ["["] = test, test = test,
   ["break"] = leave_loop("break"), continue = leave_loop("continue"),
   export = declares(false), readonly = declares(true),
-  read = read, getopts = getopts, set = set, trap = trap, kill = kill, cd = cd, bind = bind, mount = mount, unmount = unmount,
+  read = read, getopts = getopts, set = set, trap = trap, kill = kill, cd = cd, bind = bind, mount = mount, unmount = unmount, ns = ns,
   pwd = function(shell: Shell, command: Command): integer
     local options = command:options("LP")
     command.out:write((if options:has("P") then real(shell:place(shell.cwd)) else shell.cwd end) .. "\n")
@@ -773,7 +950,7 @@ local BUILTINS: {string: Shells.Builtin} = {
       format = command.args[2]
       from = 3
     end
-    if format == nil then command:misused("printf FORMAT [VALUE]...") end
+    if format == nil then command:misused("give a format") end
     local printed = Format.printf(format, Commands.after(command.args, from - 1))
     command.out:write(printed.text)
     for _, fault in ipairs(printed.faults) do
@@ -984,11 +1161,21 @@ local BUILTINS: {string: Shells.Builtin} = {
 local record Builtins
   table: {string: Shells.Builtin}
   signals: {string: integer}
+  --- What follows the name on a line, of the commands that take options or words.
+  usages: {string: string}
   normal: function(string): string
 end
 
 Builtins.table = BUILTINS
 Builtins.signals = SIGNALS
+Builtins.usages = {
+  ["."] = "FILE [WORD]...", source = "FILE [WORD]...", export = "[NAME[=VALUE]]...", readonly = "[NAME[=VALUE]]...",
+  read = "[-rs] [-p PROMPT] [-d END] [-n COUNT] [-N COUNT] [-t SECONDS] [-u FD] [NAME]...", getopts = "LETTERS NAME [WORD]...",
+  kill = "[-SIGNAL] JOB|PID...", cd = "[-L | -P] [DIRECTORY | -]", pwd = "[-L | -P]", bind = "[-b | -a] [-c] SOURCE TARGET",
+  mount = "[-l] ADDRESS PATH [PART]", unmount = "PATH", ns = "", ulimit = "[-H | -S] [-a | -c | -f | -n | -t | -u] [LIMIT]",
+  printf = "FORMAT [VALUE]...", unset = "[-f | -v] NAME...", unalias = "-a | NAME...", command = "[-v | -V] COMMAND [WORD]...",
+  time = "[-p] COMMAND [WORD]...",
+}
 Builtins.normal = normal
 
 return Builtins

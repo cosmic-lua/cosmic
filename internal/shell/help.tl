@@ -75,6 +75,10 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
     return 0
   end
   if shell.builtins[name] ~= nil then
+    local usage = shell.session.usages[name]
+    if usage ~= nil then
+      command.out:write("usage: " .. name .. (if usage == "" then "" else " " .. usage end) .. "\n")
+    end
     command.out:write(name .. " is a command of the shell itself: `cosmic help sh` describes the language\n")
     return 0
   end

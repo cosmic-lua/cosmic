@@ -70,6 +70,8 @@ local record Session
   launch: function(Launch): integer?
   --- Where a program of that name is, or nil.
   find: function(name: string, path: string, cwd: string, names?: Environment.Names): string?
+  --- What follows the name of each command of the shell itself on a line.
+  usages: {string: string}
   --- Whether files are marked as programs.
   marked: boolean
   --- Whether `name`, typed with no words after it, is the page's: its `install` keeps the page, and a file's needs words.
@@ -1404,7 +1406,7 @@ local class Shell is Environment.Variables
   --- What `run` returns for the command `name`, or the status it was ended with, having said why.
   function attempt(self, name: string, applet: Commands.Applet?, run: function(Commands.Command): integer, args?: {string}): integer
     local command = Commands.new(name, args or {}, { input = self:reads(), out = self:writes(1), err = self:writes(2) },
-      self, if applet ~= nil then applet.usage else "" end)
+      self, if applet ~= nil then applet.usage else self.session.usages[name] or "" end)
     local status = 0
     local ok, trouble = pcall(function()
       status = run(command)
