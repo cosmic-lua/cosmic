@@ -1,5 +1,5 @@
 --- @public
---- Serves Claude Code as files, with its own sign-in ([`cosmic.agent.service`]). Run it on the computer that has Claude
+--- Serves Claude Code as files, with the key or the sign-in that it has ([`cosmic.agent.service`]). Run it on the computer that has Claude
 --- Code:
 ---
 ---     cosmic serve claude
@@ -39,9 +39,9 @@ local NOTHING <const>: Object = {}
 local record ClaudeService
 end
 
---- Starts the words after the first one in the folder that the first one names, or here if it is "". Claude Code would use a key of the
---- API in place of its own sign-in, and this program can have one for other models. The address belongs to that key.
-local IN_FOLDER <const>: {string} = { "sh", "-c", 'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL; if [ -n "$1" ]; then cd -- "$1" || exit; fi; shift; exec "$@"', "sh" }
+--- Starts the words after the first one in the folder that the first one names, or here if it is "". Claude Code gets the environment,
+--- so it uses an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` there, and its own sign-in if there is neither.
+local IN_FOLDER <const>: {string} = { "sh", "-c", 'if [ -n "$1" ]; then cd -- "$1" || exit; fi; shift; exec "$@"', "sh" }
 local WORDS <const>: {string} = { "claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
   "--include-partial-messages" }
 --- Its own tools. A question about a call comes on the standard output. Nobody can answer the questions of the tool

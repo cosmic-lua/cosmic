@@ -97,7 +97,7 @@ local MODELS <const> = [[
 
     opus, gpt-6-luna          a model with an API, by its name
     openrouter/VENDOR/NAME    a model of OpenRouter, in the same way
-    claude/opus               the model `opus` of Claude Code, with the sign-in that it has on its computer
+    claude/opus               the model `opus` of Claude Code, with the key or the sign-in that it has on its computer
     echo                      the agent service `echo`
 
 A conversation can change to another model of the same agent, or from one model with an API to another.
