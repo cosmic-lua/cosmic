@@ -165,7 +165,7 @@ function Session.new(request: Session.Request): Shell
     builtins[name] = builtin
   end
   local mask = Machine.umask()
-  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
+  return Shells.new({ launch = Programs.launch, find = Programs.find, usages = Builtins.usages, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
     began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false, interrupted = false }, {
       builtins = request.builtins or builtins, commands = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,

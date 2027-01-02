@@ -66,7 +66,7 @@ the variables: `/bin/cat /env/HOME` fails. `ls /` does not list it.
 
 ## other names for directories
 
-`bind OLD NEW` has the directory `OLD` at `NEW` too, with what is
+`bind SOURCE TARGET` has the directory `SOURCE` at `TARGET` too, with what is
 mounted in it. `unmount PATH` takes what is mounted at `PATH`. Both are
 those of Inferno, and hold for the shell and for the programs that it
 starts after them. A subshell, a part of a pipeline and `sh` each change
@@ -98,16 +98,25 @@ once, so a wrong address fails at the `mount`, and nothing is mounted.
 With `-l` (later) it does not connect: each program connects at its first
 use of a file, so what serves the files can start after the `mount`.
 
-The directories above `NEW` and `PATH` need not be there. A bind or a
-mount takes the place of what was mounted at `NEW` or `PATH`. With a bind on `/`, a
+`ns` lists what is mounted and bound in the shell, as the commands that
+make it:
+
+```text
+$ mount /srv/notes /mnt/notes; bind -b ~/apps /use/apps; ns
+mount /srv/notes /mnt/notes
+bind -b /home/ann/apps /use/apps
+```
+
+The directories above `TARGET` and `PATH` need not be there. A bind or a
+mount takes the place of what was mounted at `TARGET` or `PATH`. With a bind on `/`, a
 path finds only what is in the new root. `PATH` stays as it was, so a
 program is found only if its directory is there too. `/env` stays in the
 shell. What the shell has open stays open.
 
-With `-b` or `-a`, what is at `NEW` stays, and `NEW` has the names of
-both directories. Those of `OLD` come before (`-b`) or after (`-a`) the
+With `-b` or `-a`, what is at `TARGET` stays, and `TARGET` has the names of
+both directories. Those of `SOURCE` come before (`-b`) or after (`-a`) the
 others, and the first directory that has a name gives all that is in it.
-A new file is made in the directory that was at `NEW`, or in `OLD` if it
+A new file is made in the directory that was at `TARGET`, or in `SOURCE` if it
 comes first and the bind had `-c`. So your own programs hide those that
 came with a machine:
 
@@ -122,7 +131,7 @@ starts away from all else: other files, other services and the network
 ([`Directory.bind`]). On a computer they keep nobody out: a program of
 the system, such as `/bin/cat`, does not see them, and a program can
 still connect to a service by its socket.
-What is mounted in `OLD` later does not come to `NEW`, and a file cannot
+What is mounted in `SOURCE` later does not come to `TARGET`, and a file cannot
 be bound.
 
 ### names for every shell
