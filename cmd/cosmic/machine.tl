@@ -273,6 +273,17 @@ local function shows_services(sockets: string, at: string): (true) | (nil, Failu
   return Directory.unmount(place)
 end
 
+--- Has the services that programs run at [`POSTS`]. If the computer has files there, they stay, and come first: the person can keep a home or
+--- the data of a service there, and start the machine among them.
+local function joins_posts(): (true) | (nil, Failure)
+  local posted, computers = MACHINE .. POSTED_SOCKETS, MACHINE .. "/host" .. POSTS
+  if Fs.stat(computers) == nil then return Directory.bind(posted, POSTS) end
+  -- In another machine, that one's services are there until now.
+  local there, why = Directory.bind(computers, POSTS)
+  if there == nil then return nil, why end
+  return Directory.bind(posted, POSTS, { order = "after" })
+end
+
 --- What the programs of this machine have as files.
 local class Offered
   mut served: mut {Directory.Served}
@@ -332,21 +343,15 @@ local class Offered
     if not Wasm.here then
       local hosted, unhosted = Directory.bind(HOST, MACHINE .. "/host")
       if hosted == nil then return nil, unhosted end
-      local here, _ = sys.getcwd()
-      local taken, untaken = Directory.bind(posted, POSTS)
-      if taken == nil then return nil, untaken end
-      -- The person can have files in `/srv`, and start the machine among them.
-      if here ~= nil and (here .. "/"):sub(1, #POSTS + 1) == POSTS .. "/" then
-        local theirs = MACHINE .. "/host" .. here
-        local there, chdir_why, errno = sys.chdir(theirs)
-        if not there then return nil, Failure.of_errno(errno, chdir_why, theirs) end
-      end
+      local there, unmade = Directory.bind(posted, MACHINE .. POSTED_SOCKETS)
+      if there == nil then return nil, unmade end
+      local joined, unjoined = joins_posts()
+      if joined == nil then return nil, unjoined end
       local offers = Offers.new(Offers.daemon(Tailscale.connect), posted, function(path: string): string
         -- With `--serve`, this process has files there and no sockets.
-        for place, folder in pairs({ [MACHINE] = sockets, [POSTS] = posted }) do
-          local name = path:match("^" .. place .. "/([^/]+)$")
-          if name ~= nil then return folder .. "/" .. name end
-        end
+        local folder, name = path:match("^(.*)/([^/]+)$")
+        if folder == POSTS or folder == MACHINE .. POSTED_SOCKETS then return posted .. "/" .. name! end
+        if folder == MACHINE then return sockets .. "/" .. name! end
         return path
       end)
       self.offers = offers
@@ -482,8 +487,10 @@ local class Offered
       local shown, unshown = shows_services(directory .. OWN_SOCKETS, MACHINE)
       if shown == nil then return nil, unshown end
       if not Wasm.here then
-        local posted, unposted = shows_services(directory .. POSTED_SOCKETS, POSTS)
+        local posted, unposted = shows_services(directory .. POSTED_SOCKETS, MACHINE .. POSTED_SOCKETS)
         if posted == nil then return nil, unposted end
+        local joined, unjoined = joins_posts()
+        if joined == nil then return nil, unjoined end
       end
     end
     -- The machine in a page loads each module over the network, and seldom needs this one.

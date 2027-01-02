@@ -338,8 +338,8 @@ end
 
 Service.MACHINE = "/dev/machine"
 
---- Where the programs of a `cosmic machine`, of a web page and of its app have the sockets of their services.
-local POSTS <const> = "/srv"
+--- Where the sockets of the services are in a `cosmic machine` on a computer. They are at `/srv` too, after the computer's own files there.
+local POSTED <const> = Service.MACHINE .. "/srv"
 
 --- Returns the part that is the one file `file`.
 function Service.file(file: Directory.File): Service.At
@@ -590,13 +590,15 @@ end
 
 --- Returns the folder with the sockets of the services:
 ---
---- - `/srv` in a `cosmic machine`, a web page or its app;
+--- - `/srv` in a web page or its app;
+--- - `/dev/machine/srv` in another `cosmic machine`, whose programs find them in `/srv` too;
 --- - else `srv` in the folder `cosmic` of [`Fs.state_dir`], which is `~/.local/state/cosmic`.
 ---
 --- Makes the folder. Returns nil and a Failure if it cannot be made.
 function Service.sockets(): (string) | (nil, Failure)
-  local folder = POSTS
-  if not Wasm.here and Fs.stat(Service.MACHINE) == nil then
+  if not Wasm.here and Fs.stat(POSTED) ~= nil then return POSTED end
+  local folder = "/srv"
+  if not Wasm.here then
     local state, why = Fs.state_dir("cosmic")
     if state == nil then return nil, why end
     folder = state .. "/srv"
@@ -611,7 +613,7 @@ end
 function Service.socket(name: string): (string) | (nil, Failure)
   local folder, why = Service.sockets()
   if folder == nil then return nil, why end
-  return folder .. "/" .. name .. (if folder == POSTS then "" else ".sock" end)
+  return folder .. "/" .. name .. (if Wasm.here or folder == POSTED then "" else ".sock" end)
 end
 
 --- Listens at `address`, or else at [`Service.socket`] of `name`, and serves what `make` returns until SIGHUP, SIGINT or

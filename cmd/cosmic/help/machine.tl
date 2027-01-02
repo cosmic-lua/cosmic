@@ -47,7 +47,8 @@
 ---   `/dev/machine/host/home/ann/plan.md`, and what has no such name is not a file of this computer, such as the disk. In a page, these are the services of the
 ---   computer that it has (`--service`): `mount /dev/machine/host/notes /n/notes`.
 ---
---- If the computer has a `/srv` of its own, it is at `/dev/machine/host/srv` in the machine. Programs that are not cosmic's find it at `/srv`. A program that looks for a service at a
+--- On a computer, the sockets in `/srv` are those of the folder `/dev/machine/srv`. If the computer has files in `/srv`, they stay there, and come first: if
+--- one has the name of a service, the service is only in `/dev/machine/srv`. A program that looks for a service at a
 --- path of its own, such as `ps` at `/prog`, finds it after you mount it there. The machine itself gives these:
 ---
 --- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
