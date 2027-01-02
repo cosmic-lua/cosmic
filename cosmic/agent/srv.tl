@@ -371,11 +371,11 @@ local class Talk
     for task in pairs(self.tasks) do
       tasks[#tasks + 1] = task
     end
-    -- All first: one of them can wait for another one.
+    -- First: the task that gives the answers waits for this one.
+    local answers = self.task
+    if answers ~= nil then answers:cancel() end
     for _, task in ipairs(tasks) do
       task:cancel()
-    end
-    for _, task in ipairs(tasks) do
       local _, _ = task:join()
     end
     self:close_tools()
