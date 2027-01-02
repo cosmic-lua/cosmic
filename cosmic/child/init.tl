@@ -4332,24 +4332,6 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       unwire(wiring, false)
       return refuse("start: cwd: " .. handed.refused)
     end
-    local keys = handed.keys
-    local told = ""
-    if keys ~= nil then
-      local reader, trouble = Mounts.pipe_of(keys)
-      if reader == nil then
-        unwire(wiring, false)
-        return refuse("start: the keys of the mounted volumes: " .. trouble)
-      end
-      wiring.child_ends[#wiring.child_ends + 1] = reader
-      local number = 3
-      while (extra or {})[number] ~= nil do number = number + 1 end
-      told = Mounts.told(reader, number) or ""
-      local more: mut {integer:integer} = { [number] = reader }
-      for given_number, fd in pairs(extra or {}) do
-        more[given_number] = fd
-      end
-      extra = more
-    end
     local made, why, code = mounted.program(path!, cwd)
     if made ~= nil then
       copy, path = made, made.path
@@ -4371,7 +4353,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     for name, value in pairs(env or sys.environ()) do
       given[name] = value
     end
-    given[Mounts.VARIABLE] = told .. ";" .. handed.text
+    given[Mounts.VARIABLE] = ";" .. handed.text
     local reach = handed.reach
     if reach ~= nil and Hold.holds_by_page() then
       local programs: mut {string} = { path! }

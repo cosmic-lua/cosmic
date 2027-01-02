@@ -369,19 +369,6 @@ local function passed_on(fd: integer, asked: {integer:integer}?): (integer) | (n
   return number
 end
 
---- Returns a pipe that holds `keys`, the keys of the mounted volumes, and stays open for the next program
---- ([`passed_on`]). Returns nil and a Failure if it cannot be made.
-local function keys_passed_on(keys: string, asked: {integer:integer}?): (integer) | (nil, Failure)
-  local reader, trouble = Mounts.pipe_of(keys)
-  if reader == nil then
-    return nil, Failure.new("the keys of the mounted volumes: " .. trouble)
-  end
-  local kept, why = passed_on(reader, asked)
-  local _, _ = sys.close(reader)
-  if kept == nil then return nil, why end
-  return kept
-end
-
 --- Has the host of the page or the app hold the next program of this process ([`Proc.exec`]) to the policy `text`, or to
 --- none if it is "". Returns an errno, 0 if it does.
 local function confined(text: string): integer
@@ -410,7 +397,7 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
   local asked = if opts ~= nil then opts.fds else nil end
   local mounted = Mounts.now
-  -- What is open to be passed on: the pipe with the keys of the volumes, and the lock of the copy.
+  -- What is open to be passed on: the lock of the copy.
   local passed: mut {integer} = {}
   local copy: Mounts.Copied? = nil
   local before: string? = nil
@@ -428,18 +415,11 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     local handed = mounted.handed()
     if handed.refused ~= nil then return Failure.new("exec: cwd: " .. handed.refused) end
     reach = handed.reach
-    local told = ""
-    if handed.keys ~= nil then
-      local kept, why = keys_passed_on(handed.keys, asked)
-      if kept == nil then return why end
-      passed[1] = kept
-      told = Mounts.told(kept) or ""
-    end
     local given: mut {string: string} = {}
     for name, value in pairs(environment) do
       given[name] = value
     end
-    given[Mounts.VARIABLE] = told .. ";" .. handed.text
+    given[Mounts.VARIABLE] = ";" .. handed.text
     environment = given
     local copied, why, code = mounted.program(path)
     if copied ~= nil then

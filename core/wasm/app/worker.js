@@ -1,6 +1,6 @@
 // Runs the program of this page. Its disk, the folder /disk, holds one database that stays in this browser, and no other file of the program does:
 //
-//   local volume <close> = assert(Volume.open("/disk/disk.db", { exclusive = true }))
+//   local volume <close> = assert(Volume.open("/disk/disk.db"))
 //   assert(volume:mount("/home"))
 //
 // The program then keeps its files below /home. `cosmic pack --page DIR --app` wrote this file once: it is yours to change.

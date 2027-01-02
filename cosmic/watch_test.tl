@@ -5,6 +5,8 @@ local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local ninep_limiter = require("internal.build.ninep_limiter")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local served_files = require("internal.cosmic.served_files")
@@ -12,6 +14,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local volume_calls = require("internal.cosmic.volume_calls")
+local volume_fixture = require("internal.build.volume_fixture")
 local volume_server = require("internal.cosmic.volume_server")
 local Watch = require("cosmic.watch")
 local _ = require("internal.build.watch_child_fake")
@@ -252,16 +255,18 @@ local function test_changes_that_another_program_makes(tmp: string)
   assert(outer:mount(tmp .. "/v"))
   local inner <close> = assert(Volume.open(tmp .. "/v/inner.db"))
   assert(inner:mount(tmp .. "/w"))
-  assert(Fs.mkdirs(tmp .. "/d"))
-  local paths = { tmp .. "/d", tmp .. "/v/file", tmp .. "/w" }
-  local watch <close> = assert(Watch.open(paths))
-  for i, path in ipairs({ tmp .. "/d/file", tmp .. "/v/file", tmp .. "/w/file" }) do
-    for _, text in ipairs({ "a", "b" }) do
-      assert(assert(Child.run({ program, path, text }, { stdin = "null", timeout_ns = LONG })).ok)
-      told(watch, paths[i]!, path .. " " .. text)
-      assert(Fs.read(path) == text)
+  volume_fixture.serving({ outer, inner }, function()
+    assert(Fs.mkdirs(tmp .. "/d"))
+    local paths = { tmp .. "/d", tmp .. "/v/file", tmp .. "/w" }
+    local watch <close> = assert(Watch.open(paths))
+    for i, path in ipairs({ tmp .. "/d/file", tmp .. "/v/file", tmp .. "/w/file" }) do
+      for _, text in ipairs({ "a", "b" }) do
+        assert(assert(Child.run({ program, path, text }, { stdin = "null", timeout_ns = LONG })).ok)
+        told(watch, paths[i]!, path .. " " .. text)
+        assert(Fs.read(path) == text)
+      end
     end
-  end
+  end)
 end
 
 --- Another program that writes all the time: what is read after the last wait is what it wrote last.
@@ -271,6 +276,7 @@ local function test_no_change_is_missed(tmp: string)
   assert(Fs.mkdirs(tmp .. "/d"))
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.watch_child_fake"))
   Poll.run(function()
+    local _ <close> = assert(volume_server.serve(volume.files))
     for _, path in ipairs({ tmp .. "/d/file", tmp .. "/v/file" }) do
       local watch <close> = assert(Watch.open({ path }))
       local handle = assert(Child.start({ program, path, "300" }, { stdin = "null", stdout = "null", timeout_ns = LONG }))
@@ -396,16 +402,26 @@ local function test_a_volume_that_is_closed_first(tmp: string)
   end
 end
 
---- A look waits for who writes in a volume. Its watch can be closed then, and its task cancelled.
-local function test_ends_of_a_look_that_waits(tmp: string)
-  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(volume:mount(tmp .. "/v"))
-  local writer <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
+--- Runs `does` with the files of a volume that are served at `tmp/v`, and with what can hold what this program asks of them.
+local function served_apart(tmp: string, does: function(between: ninep_limiter.Limiter))
   Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ <close> = assert(volume_server.serve(volume.files, listener))
+    local between <close> = ninep_limiter.start(listener.address, {})
+    local mount <close> = assert(Directory.mount(tmp .. "/v", between.address, { disk = true }))
+    does(between)
+    mount:close()
+  end)
+end
+
+--- A look waits for the program that serves the files. Its watch can be closed then, and its task cancelled.
+local function test_ends_of_a_look_that_waits(tmp: string)
+  served_apart(tmp, function(between: ninep_limiter.Limiter)
     for _, how in ipairs({ "cancelled", "closed" }) do
       local watch = assert(Watch.open({ tmp .. "/v" }))
       assert(Fs.write(tmp .. "/v/file", how))
-      assert(writer:exec("BEGIN IMMEDIATE"))
+      between.gate.shut = true
       local kind = ""
       local waiting = Poll.spawn(function()
         local _, why = watch:wait()
@@ -416,10 +432,9 @@ local function test_ends_of_a_look_that_waits(tmp: string)
         watch:close()
       else
         waiting:cancel()
-        -- Before the writer is through: a look that goes on at this very moment would tell of the change instead.
         assert(waiting:join(LONG))
       end
-      assert(writer:exec("COMMIT"))
+      between.gate.shut = false
       assert(waiting:join(LONG))
       if how == "cancelled" then
         assert(kind == how, kind)
@@ -432,23 +447,20 @@ local function test_ends_of_a_look_that_waits(tmp: string)
   end)
 end
 
---- A volume changes, or is closed, while a look waits for who writes in another one.
+--- A volume changes, or is closed, while a look waits for another one.
 local function test_a_change_during_a_look_that_waits(tmp: string)
-  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(volume:mount(tmp .. "/v"))
-  assert(Fs.mkdirs(tmp .. "/v/sub"))
-  local memory <close> = assert(Volume.memory())
-  assert(memory:mount(tmp .. "/m"))
-  assert(Fs.write(tmp .. "/m/file", "a"))
-  local writer <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
-  for _, how in ipairs({ "written", "closed" }) do
-    Poll.run(function()
+  served_apart(tmp, function(between: ninep_limiter.Limiter)
+    assert(Fs.mkdirs(tmp .. "/v/sub"))
+    local memory <close> = assert(Volume.memory())
+    assert(memory:mount(tmp .. "/m"))
+    assert(Fs.write(tmp .. "/m/file", "a"))
+    for _, how in ipairs({ "written", "closed" }) do
       local watch <close> = assert(Watch.open({ tmp .. "/" .. how .. "/deep", tmp .. "/m/file" }))
       local waiting = Poll.spawn(function()
         assert(assert(watch:wait(LONG))[1] == tmp .. "/m/file")
       end)
       assert(Clock.sleep(Clock.ms(5)))
-      assert(writer:exec("BEGIN IMMEDIATE"))
+      between.gate.shut = true
       assert(Fs.symlink(tmp .. "/v/sub", tmp .. "/" .. how))
       assert(Clock.sleep(Clock.ms(20)))
       if how == "written" then
@@ -457,38 +469,38 @@ local function test_a_change_during_a_look_that_waits(tmp: string)
         assert(memory:close())
       end
       assert(Clock.sleep(Clock.ms(5)))
-      assert(writer:exec("ROLLBACK"))
+      between.gate.shut = false
       assert(waiting:join(LONG))
-    end)
-  end
+    end
+  end)
 end
 
 --- A task that is ended while it looks, or while it opens a watch, leaves no descriptor.
 local function test_a_task_that_is_ended_while_it_looks(tmp: string)
-  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(volume:mount(tmp .. "/v"))
-  local writer <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
-  local first = assert(sys.dup(0))
-  assert(sys.close(first))
-  for _, opens in ipairs({ false, true }) do
-    local _ = Test.raises(function()
-      Poll.run(function()
-        if opens then assert(writer:exec("BEGIN IMMEDIATE")) end
-        Poll.spawn(function()
-          local watch <close> = assert(Watch.open({ tmp .. "/v" }))
-          assert(Fs.write(tmp .. "/v/file", "a"))
-          assert(writer:exec("BEGIN IMMEDIATE"))
-          local _, _ = watch:wait()
-        end)
-        assert(Clock.sleep(Clock.ms(20)))
-        error("ends the other task")
+  served_apart(tmp, function(between: ninep_limiter.Limiter)
+    -- The connections to the server stay.
+    assert(Fs.write(tmp .. "/v/file", ""))
+    assert(Watch.open({ tmp .. "/v" })):close()
+    assert(Clock.sleep(Clock.ms(20)))
+    local first = assert(sys.dup(0))
+    assert(sys.close(first))
+    for _, opens in ipairs({ false, true }) do
+      between.gate.shut = opens
+      local task = Poll.spawn(function()
+        local watch <close> = assert(Watch.open({ tmp .. "/v" }))
+        assert(Fs.write(tmp .. "/v/file", "a"))
+        between.gate.shut = true
+        local _, _ = watch:wait()
       end)
-    end, "ends the other task")
-    assert(writer:exec("ROLLBACK"))
-    local after = assert(sys.dup(0))
-    assert(sys.close(after))
-    assert(after == first, tostring(opens))
-  end
+      assert(Clock.sleep(Clock.ms(20)))
+      task:kill()
+      between.gate.shut = false
+      assert(Clock.sleep(Clock.ms(20)))
+      local after = assert(sys.dup(0))
+      assert(sys.close(after))
+      assert(after == first, ("%s %d %d"):format(tostring(opens), after, first))
+    end
+  end)
 end
 
 --- Names that come and go beside many that are missing hold up neither the end of a wait nor the other tasks.
@@ -512,15 +524,6 @@ local function test_a_wait_ends_while_names_come_and_go(tmp: string)
     making:cancel()
     local _, _ = making:join()
   end)
-end
-
-local function test_a_volume_whose_database_moved(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/d"))
-  local volume <close> = assert(Volume.open(tmp .. "/d/v.db"))
-  assert(volume:mount(tmp .. "/v"))
-  assert(Fs.rename(tmp .. "/d", tmp .. "/e"))
-  local watch, why = Watch.open({ tmp .. "/v" })
-  assert(watch == nil and why.errno == 5, tostring(why))
 end
 
 --- A watch of a directory that holds an open database neither takes the database's locks from this program nor gathers

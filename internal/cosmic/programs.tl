@@ -37,11 +37,9 @@ end
 --- One of the directories that a program had at its start, and from where.
 local record Mounted
   path: string
-  --- The database of a volume; or for files that a program serves, its socket, its address or its URL, or with a slash at
+  --- A directory of the system; or for files that a program serves, its socket, its address or its URL, or with a slash at
   --- the end the folder with the sockets of several.
   from: string
-  --- The snapshot of the volume.
-  snapshot?: integer
   --- What of the served files is there, if it is not all.
   part?: string
 end
@@ -50,9 +48,8 @@ end
 local record Bound
   path: string
   from: string
-  snapshot?: integer
   part?: string
-  --- "system" for a directory of the system, "served", "volume" or "empty".
+  --- "system" for a directory of the system, "served" or "empty".
   kind: string
   --- Whether a new name of a union is made in it.
   creates: boolean
@@ -241,7 +238,7 @@ function programs.bound(text: string): {Bound}
   local mounted: mut {Bound} = {}
   local fields = Packed.unpack(text)
   for i = 2, #fields - 6, 7 do
-    local path, source, snapshot, kind, base, creates = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!, fields[i + 5]!, fields[i + 6] == "c"
+    local path, source, kind, base, creates = fields[i]!, fields[i + 2]!, fields[i + 4]!, fields[i + 5]!, fields[i + 6] == "c"
     if kind == "first" then
       -- The program does not find those before by a path.
       mounted = {}
@@ -251,15 +248,14 @@ function programs.bound(text: string): {Bound}
     if path:find("/.cosmic-mount/", 1, true) == 1 then continue end
     local below = if base ~= "/" then base:sub(2) else nil end
     if kind ~= "served" then
-      mounted[#mounted + 1] = { path = path, from = source, snapshot = math.tointeger(tonumber(snapshot)), part = below, creates = creates,
-        kind = if kind == "system" or kind == "empty" then kind else "volume" end }
+      mounted[#mounted + 1] = { path = path, from = source, part = below, creates = creates, kind = kind }
       continue
     end
     local served = Packed.unpack(source)
     if served[1] == "volume" then served = Packed.unpack(served[2] or "") end
     local from, port, part = served[2] or "", served[3] or "0", served[5] or ""
     mounted[#mounted + 1] = {
-      path = path, snapshot = nil, kind = "served", creates = creates, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,
+      path = path, kind = "served", creates = creates, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,
       from = if served[1] == "services" then from .. "/" elseif port ~= "0" then from .. ":" .. port else from end,
     }
   end
@@ -270,7 +266,7 @@ end
 function programs.mounts(env: {string}): {Mounted}
   local mounted: mut {Mounted} = {}
   for i, one in ipairs(programs.bound(handed(env))) do
-    mounted[i] = { path = one.path, from = one.from, snapshot = one.snapshot, part = one.part }
+    mounted[i] = { path = one.path, from = one.from, part = one.part }
   end
   return mounted
 end

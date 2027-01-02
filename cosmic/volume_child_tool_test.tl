@@ -8,15 +8,19 @@ local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local layout = require("internal.cosmic.artifact_layout")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.volume_child_fake")
+local volume_server = require("internal.cosmic.volume_server")
 
 Test.policy{
   profiles = { "cosmic", "system" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/bin/sh", letters = "r" } },
   requires = { "path:/bin/sh" },
+  loopback = { "127.0.0.1" },
 }
 
 local LONG <const> = Clock.seconds(30)
@@ -84,38 +88,43 @@ local function test_a_program_of_the_same_core_starts_by_it(tmp: string)
   assert(Fs.write(parent, portable(program, fails, core), 0x1ed))
   local volume <close> = assert(Volume.open(tmp .. "/v.db", { key = ("k"):rep(32) }))
   assert(volume:mount(tmp .. "/v"))
-  local env = Env.all()
-  env["COSMIC_PORTABLE_TARGET_ID"] = tostring(core.target)
-  env["COSMIC_PORTABLE_CONFIGURATION_ID"] = tostring(core.configuration)
-  env["COSMIC_PORTABLE_CORE_OFFSET"] = tostring(layout.shell_length)
-  env["COSMIC_PORTABLE_CORE_LENGTH"] = tostring(core.length)
-  env["COSMIC_PORTABLE_CORE_SHA256"] = Codec.hex(core.digest)
-  local words: mut {string} = { assert(Proc.relaunch()).argv[1]!, "--artifact", parent, "starts", tmp .. "/v/run", tmp .. "/v", "made" }
-  local function run(bytes: string, mode?: integer): Child.Result
-    local _, _ = Fs.remove(tmp .. "/v/run")
-    assert(Fs.write(tmp .. "/v/run", bytes, mode or 0x1ed))
-    return assert(Child.run(words, { env = env, input = "text", stdout = "capture", stderr = "capture", timeout_ns = LONG }))
-  end
-  local ran = run(portable(program, fails, core))
-  if core.configuration == 1 then
-    assert(ran.stdout == "started\nin " .. assert(Fs.absolute(tmp)) .. "/v\ntext\n", tostring(ran.stdout) .. tostring(ran.stderr))
-    assert(ran.ok and Fs.read(tmp .. "/v/made") == "text", tostring(ran.code))
-  else
-    -- A checked program holds a release core too.
-    assert(ran.code == 7, tostring(ran.code) .. tostring(ran.stderr))
-  end
-  local none = Hash.sha256("none")
-  local checked = if core.configuration == 1 then { ...core, configuration = 2, length = 4, digest = none } else nil end
-  for _, other in ipairs({ portable(program, fails, { ...core, digest = string.rep("x", 32) }), portable(program, fails, core, checked) }) do
-    local launched = run(other)
-    assert(launched.code == 7, tostring(launched.code) .. tostring(launched.stderr))
-  end
-  -- The group and others may run it, and not its owner.
-  assert(not run(portable(program, fails, core), 0x1b5).ok)
-  -- The core that the parent runs is removed.
-  local own = tmp .. "/bin/core"
-  assert(Fs.write(own, program:sub(1, core.length), 0x1ed))
-  words = { own, "--artifact", parent, "without", own, table.unpack(words, 4) }
-  local alone = run(portable(program, fails, core))
-  assert(alone.code == 7, tostring(alone.code) .. tostring(alone.stderr))
+  Poll.run(function()
+    -- The sandbox of a test that runs programs of the system has no socket with a path.
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ <close> = assert(volume_server.serve(volume.files, listener))
+    local env = Env.all()
+    env["COSMIC_PORTABLE_TARGET_ID"] = tostring(core.target)
+    env["COSMIC_PORTABLE_CONFIGURATION_ID"] = tostring(core.configuration)
+    env["COSMIC_PORTABLE_CORE_OFFSET"] = tostring(layout.shell_length)
+    env["COSMIC_PORTABLE_CORE_LENGTH"] = tostring(core.length)
+    env["COSMIC_PORTABLE_CORE_SHA256"] = Codec.hex(core.digest)
+    local words: mut {string} = { assert(Proc.relaunch()).argv[1]!, "--artifact", parent, "starts", tmp .. "/v/run", tmp .. "/v", "made" }
+    local function run(bytes: string, mode?: integer): Child.Result
+      local _, _ = Fs.remove(tmp .. "/v/run")
+      assert(Fs.write(tmp .. "/v/run", bytes, mode or 0x1ed))
+      return assert(Child.run(words, { env = env, input = "text", stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+    end
+    local ran = run(portable(program, fails, core))
+    if core.configuration == 1 then
+      assert(ran.stdout == "started\nin " .. assert(Fs.absolute(tmp)) .. "/v\ntext\n", tostring(ran.stdout) .. tostring(ran.stderr))
+      assert(ran.ok and Fs.read(tmp .. "/v/made") == "text", tostring(ran.code))
+    else
+      -- A checked program holds a release core too.
+      assert(ran.code == 7, tostring(ran.code) .. tostring(ran.stderr))
+    end
+    local none = Hash.sha256("none")
+    local checked = if core.configuration == 1 then { ...core, configuration = 2, length = 4, digest = none } else nil end
+    for _, other in ipairs({ portable(program, fails, { ...core, digest = string.rep("x", 32) }), portable(program, fails, core, checked) }) do
+      local launched = run(other)
+      assert(launched.code == 7, tostring(launched.code) .. tostring(launched.stderr))
+    end
+    -- The group and others may run it, and not its owner.
+    assert(not run(portable(program, fails, core), 0x1b5).ok)
+    -- The core that the parent runs is removed.
+    local own = tmp .. "/bin/core"
+    assert(Fs.write(own, program:sub(1, core.length), 0x1ed))
+    words = { own, "--artifact", parent, "without", own, table.unpack(words, 4) }
+    local alone = run(portable(program, fails, core))
+    assert(alone.code == 7, tostring(alone.code) .. tostring(alone.stderr))
+  end)
 end

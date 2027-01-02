@@ -92,7 +92,7 @@
 --- - `index.html`, `worker.js`, `app.webmanifest` and `icon.svg`: each written only if missing from the folder (the
 ---   icon only with the manifest). Together they form a page that shows what the program writes and sends typed lines
 ---   to the program. `worker.js` gives the program the folder `/disk`, which keeps one database, `/disk/disk.db`, in the
----   browser. A program that keeps files there opens it as a [`cosmic.volume`] with `exclusive` and mounts it. You can
+---   browser. A program that keeps files there opens it as a [`cosmic.volume`] and mounts it. You can
 ---   edit the files. An iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">`
 ---   names.
 --- - `files.json`: the SHA-256 of every file in the folder. It leaves out what `--online` names,

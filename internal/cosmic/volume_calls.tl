@@ -93,8 +93,6 @@ local record Queue
   --- What is watched, by the number that says so: above every one of the system's.
   watched: mut {integer: Watched}
   mut last: integer
-  --- The volumes whose last commits are in a file that the queue tells of, by its number there.
-  mut logs: mut {integer: mut {Files: boolean}}
   --- The disks that other programs serve, each with the connection that tells of its changes.
   news: mut {Files: FileTree.News}
   --- The volumes that are heard, and of them those that changed since they were looked at. One that cannot say what changed is false.
@@ -707,7 +705,7 @@ end
 local function attach(files: Files, id: integer, how: MountedFiles.Opening, directory: boolean): (integer) | (nil, string, integer)
   local open: Open = {
     files = files, id = id, directory = directory, reads = how.reads, writes = how.writes, appends = how.appends, at = 0, users = 1,
-    holder = { lock = -1 },
+    holder = {},
   }
   local fd, why, errno = reserve()
   local _, _ = open.files:count(open.id, 1)
@@ -724,8 +722,6 @@ end
 local function release(open: Open): (true) | (false, string, integer)
   open.users = open.users - 1
   if open.users > 0 then return true end
-  if open.holder.lock >= 0 then local _, _ = real.close(open.holder.lock) end
-  open.holder.lock = -1
   local _, _, _ = open.files:lock(open.id, open.holder, "unlock")
   return open.files:count(open.id, -1)
 end
@@ -971,11 +967,6 @@ local function calls_close(fd: integer): (true) | (false, string, integer)
   local open = opened[fd]
   local queue = queues[fd]
   if queue ~= nil then
-    local logs = queue.logs
-    queue.logs = {}
-    for id in pairs(logs) do
-      local _, _ = sys.watch_remove(fd, id)
-    end
     queues[fd] = nil
     watch_also.fds[fd] = nil
     for _, news in pairs(queue.news) do
@@ -1538,7 +1529,7 @@ local function calls_ftruncate(fd: integer, length: integer): (true) | (false, s
   return open.files:resize(open.id, length)
 end
 
---- Takes the lock `how` of `open`, or lets go of it, where no file beside a database stands for the lock. Waits
+--- Takes the lock `how` of `open`, or lets go of it. Waits
 --- `timeout_ms` for it, -1 for as long as it takes.
 local function locked_there(open: Open, how: string, timeout_ms: integer): (true) | (false, string, integer)
   local ends = Clock.monotonic_ns() + Clock.ms(timeout_ms)
@@ -1561,17 +1552,7 @@ local function calls_flock(fd: integer, how: string, timeout_ms?: integer): (tru
   local open = opened[fd]
   if open == nil then return real.flock(fd, how, timeout_ms) end
   if not open.files.takes_locks then return false, refused(sys.EOPNOTSUPP) end
-  local locks = open.files.locks
-  if locks == nil then
-    return locked_there(open, how, timeout_ms or 0)
-  end
-  if open.holder.lock < 0 then
-    if how == "unlock" then return true end
-    local file, why, errno = real.open(locks .. tostring(open.id), sys.O_RDWR | sys.O_CREAT, 0x180)
-    if file == nil then return false, why, errno end
-    open.holder.lock = file
-  end
-  return real.flock(open.holder.lock, how, timeout_ms)
+  return locked_there(open, how, timeout_ms or 0)
 end
 
 local function calls_lock_holder(fd: integer, start: integer, length: integer): (integer) | (nil, string, integer)
@@ -1628,7 +1609,7 @@ local function calls_dup2(fd: integer, to: integer): (true) | (false, string, in
   return true
 end
 
---- The volumes that nobody but this process has, and that wake the queues here.
+--- The volumes that wake the queues here.
 local hearing: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
 
 --- Has `queue`, at `fd`, wake as `files` change.
@@ -1636,18 +1617,7 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
   -- What a snapshot holds never changes.
   if queue.heard[files] == true or files.snapshot ~= nil then return true end
   if queue.heard[files] == false then return nil, refused(sys.EOPNOTSUPP) end
-  local log = files.log
-  if log ~= nil then
-    local id, why, errno = sys.watch_add(fd, shown(first, log), true)
-    if id == nil then
-      -- Who watches would take ENOENT for a change of the path that is watched.
-      if errno == sys.ENOENT or errno == sys.ENOTDIR then return nil, refused(volume_files.EIO) end
-      return nil, why, errno
-    end
-    local those = queue.logs[id] or {}
-    those[files] = true
-    queue.logs[id] = those
-  elseif files.listen ~= nil then
+  if files.listen ~= nil then
     local news, why, errno = files:listen()
     if news == nil then return nil, why, errno end
     -- Another task can have done this meanwhile, or closed the queue.
@@ -1706,7 +1676,7 @@ end
 
 local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
   -- Made first: `place` can wait, and the queue can be closed meanwhile.
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
   queues[fd] = queue
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
@@ -1755,8 +1725,6 @@ end
 
 local function calls_watch_remove(fd: integer, id: integer): (true) | (false, string, integer)
   local queue = queues[fd]
-  -- The file of a volume's commits is told of until the queue is closed.
-  if queue ~= nil and queue.logs[id] ~= nil then return true end
   if id <= WATCHED_FROM then return real.watch_remove(fd, id) end
   if queue ~= nil then queue.watched[id] = nil end
   return true
@@ -1808,16 +1776,16 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
   end
   local asked = queue.asked
   if asked ~= nil and queue.heard[asked] == true then queue.woken[asked] = true end
-  local at = 1
-  while true do
-    while at <= #ids do
-      local id = math.abs(ids[at]!)
-      for files in pairs(if id == 0 then queue.heard else queue.logs[id] or {} end) do
-        if queue.heard[files] == true then queue.woken[files] = true end
+  for _, id in ipairs(ids) do
+    -- The system lost some.
+    if id == 0 then
+      for files, heard in pairs(queue.heard) do
+        if heard then queue.woken[files] = true end
       end
-      at = at + 1
+      break
     end
-    -- A volume can lie in another, whose change is then one of its log.
+  end
+  while true do
     local files = next(queue.woken)
     if files == nil then
       queue.came = {}
@@ -1899,7 +1867,7 @@ function VolumeCalls.make_locks(log: string): string?
 end
 
 --- Returns what the names begin with of the files that take SQLite's locks for `files` ([`MountedFiles.Files`]), which can be
---- "". The first call for a volume that no other program opens makes a folder for them. A volume in memory has no file, and
+--- "". The first call for a volume of this process makes a folder for them. A volume in memory has no file, and
 --- needs the folder only if this process `serves` it. All programs must lock in the same way, so the answer stays as it is.
 function VolumeCalls.beside(files: Files, serves: boolean): string
   local known = files.beside
@@ -1951,7 +1919,6 @@ local databases: Raw.FileCalls = {
     if open == nil then return nil end
     local files = open.files
     if files.snapshot ~= nil then return "r" end
-    if files.locks ~= nil then return "s" .. files.locks! .. tostring(open.id) .. "-db" end
     local at = VolumeCalls.beside(files, false)
     return if at == "" then "m" else "b" .. at .. tostring(files:number_of(open.id)) .. "-db" end
   end,
@@ -2209,32 +2176,22 @@ local function lies_within(cwd?: string): boolean
   return at ~= nil and at.files ~= nil
 end
 
---- Whether the files are ones that another program can open.
-local function lasts(files: Files): boolean
-  return files.source ~= nil or files.served ~= nil
-end
-
---- The words by which a program that is started finds `mount` ([`./cosmic/volume.tl`] reads them), and the key among
---- them; nil for one that is this process's own.
-local function told_of(mount: Mount): ({string}, string?) | (nil)
+--- Returns the words by which a program that is started finds `mount` ([`./cosmic/volume.tl`] reads them), or nil if only this
+--- process has its files. The fourth word is always "": a program of an older
+--- cosmic counts on its place, as on the `;` that the variable begins with.
+local function told_of(mount: Mount): {string}?
   local files = mount.files
   local creates = if mount.creates then "c" else "" end
   if files == nil then
-    return { mount.directory, mount.resolved, mount.base, "", "system", "/", creates }, nil
+    return { mount.directory, mount.resolved, mount.base, "", "system", "/", creates }
   end
-  local served, source = files.served, files.source
+  local served = files.served
   if served ~= nil then
-    return { mount.directory, mount.resolved, served, "", "served", mount.base, creates }, nil
-  end
-  if source ~= nil then
-    local key = files.key
-    local kind = if key ~= nil then "key" elseif files.locked then "locked" else "" end
-    local snapshot = if files.snapshot ~= nil then tostring(files.snapshot) else "" end
-    return { mount.directory, mount.resolved, source, snapshot, kind, mount.base, creates }, key
+    return { mount.directory, mount.resolved, served, "", "served", mount.base, creates }
   end
   -- Without a root, it would find all that the system has.
   if mount.directory == "/" or (files.placeholder and not mount.way) then
-    return { mount.directory, mount.resolved, "", "", "empty", "/", creates }, nil
+    return { mount.directory, mount.resolved, "", "", "empty", "/", creates }
   end
   return nil
 end
@@ -2252,15 +2209,13 @@ local function is_in_volume(path: string): boolean
   return mount ~= nil and mount.files ~= nil
 end
 
---- Returns the mounts of [`first`] that the databases of the volumes in `mounts` lie in, each after the one that its own lies in. With
---- `sockets`, those that the sockets of served files lie in too.
-local function ways_to(mounts: {Mount}, sockets: boolean): {Mount}
+--- Returns the mounts of [`first`] that the sockets of the served files in `mounts` lie in, each after the one that its own lies in.
+local function ways_to(mounts: {Mount}): {Mount}
   local ways: mut {Mount} = {}
   local seen: mut {Mount: boolean} = {}
   local function visit(mount: Mount)
     local files = mount.files
-    local source = if files ~= nil then files.source else nil end
-    if source == nil and files ~= nil and sockets then source = socket_of(files) end
+    local source = if files ~= nil then socket_of(files) else nil end
     local outer = if source ~= nil then mount_of(first, source) else nil end
     if outer == nil or seen[outer] == true then return end
     seen[outer] = true
@@ -2297,12 +2252,6 @@ local function reach_of(space: Space, mounts: {Mount}, programs: {string}): Moun
       -- One in a volume has a name that the system may have for something else.
       if socket == nil or not is_in_volume(socket) then
         Reach.served(reach, files.served!, mount.base)
-      end
-    elseif files.source ~= nil then
-      -- TODO: this gives the whole of the volume, also where a directory of it is mounted. A program that serves the
-      -- volume's files could give a part.
-      if not is_in_volume(files.source!) then
-        reach.paths[#reach.paths + 1] = { path = files.source!, letters = "d" }
       end
     end
   end
@@ -2357,7 +2306,7 @@ local function handed(cwd?: string): Mounts.Handed
           return { text = "", refused = sys.errno_message(sys.ENOTDIR) }
         end
       end
-      directory, lasting = at.whole, lasts(files)
+      directory, lasting = at.whole, files.served ~= nil
     else
       system = at.path
       if at.mount ~= nil then directory, lasting = at.whole, true end
@@ -2368,7 +2317,7 @@ local function handed(cwd?: string): Mounts.Handed
     if current == nil and errno ~= sys.ENOENT then return { text = "", refused = why } end
     directory = current
     local at, _, _ = place(".", "follow")
-    lasting = at ~= nil and at.files ~= nil and lasts(at.files!)
+    lasting = at ~= nil and at.files ~= nil and at.files!.served ~= nil
   elseif rooted ~= nil then
     -- The program has the system's directory of this one.
     local current, _, _ = here()
@@ -2381,14 +2330,10 @@ local function handed(cwd?: string): Mounts.Handed
     system = if empty ~= nil then "/dev/fd" else "/" end
   end
   local fields: mut {string} = { if lasting then directory or "" else "" end }
-  local keys: mut {string} = {}
   local function tell(mount: Mount)
-    local words, key = told_of(mount)
-    if words == nil then return end
-    for _, word in ipairs(words) do
+    for _, word in ipairs(told_of(mount) or {}) do
       fields[#fields + 1] = word
     end
-    if key ~= nil then keys[#keys + 1] = key end
   end
   -- A mount at a name that leads through a link has two names, and is told once, by both.
   local linked: mut {string: boolean} = {}
@@ -2404,8 +2349,10 @@ local function handed(cwd?: string): Mounts.Handed
   local beneath = if space == first then present else space end
   local reached: {Mount} = if beneath == space then ordered else beneath.mounts end
   if first ~= space then
-    for _, mount in ipairs(ways_to(ordered, Wasm.here and mount_of(beneath, "/") == nil)) do
-      tell(mount)
+    if Wasm.here and mount_of(beneath, "/") == nil then
+      for _, mount in ipairs(ways_to(ordered)) do
+        tell(mount)
+      end
     end
     for _, word in ipairs({ "", "", "", "", "first", "", "" }) do
       fields[#fields + 1] = word
@@ -2414,14 +2361,9 @@ local function handed(cwd?: string): Mounts.Handed
   for _, mount in ipairs(ordered) do
     tell(mount)
   end
-  return { text = Packed.pack(fields), cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end,
+  return { text = Packed.pack(fields), cwd = system,
     reach = if mount_of(beneath, "/") ~= nil then function(programs: {string}): Mounts.Reach
-      -- With the volumes in which the databases of others lie.
-      local all: mut {Mount} = { table.unpack(reached) }
-      for _, mount in ipairs(ways_to(reached, false)) do
-        if mount.files ~= nil then all[#all + 1] = mount end
-      end
-      return reach_of(beneath, all, programs)
+      return reach_of(beneath, reached, programs)
     end else nil end }
 end
 
@@ -2545,8 +2487,7 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
     if at == nil then return nil, why_not, not_errno end
     if at.files ~= nil and at.node == nil then return nil, refused(sys.ENOENT) end
   end
-  -- What is not there is for the start to refuse, but a volume that is locked can hide a file of the system.
-  if at == nil and not_errno == sys.EACCES then return nil, why_not, not_errno end
+  -- What is not there is for the start to refuse.
   if at == nil then return nil, "", 0 end
   local files, node = at.files, at.node
   if files == nil then
@@ -2670,11 +2611,11 @@ function VolumeCalls.cut(fd: integer)
   if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
 end
 
---- Whether the file `fd` is in a volume that no other program opens. This process then has SQLite's locks for it too, by
+--- Whether the file `fd` is in a volume that this process has open. This process then has SQLite's locks for it too, by
 --- [`VolumeCalls.lock_own`].
 function VolumeCalls.is_own(fd: integer): boolean
   local open = opened[fd]
-  return open ~= nil and open.files.here and open.files.locks == nil and open.files.takes_locks
+  return open ~= nil and open.files.here and open.files.takes_locks
 end
 
 --- Goes to SQLite's lock level `level` for `fd`, a file as [`VolumeCalls.is_own`] has it, among those that this process gave. Returns
@@ -2693,13 +2634,12 @@ function VolumeCalls.reserved_own(fd: integer): (boolean) | (nil, string, intege
 end
 
 --- Returns the path, for `first` of [`Mounts.Mounted`], of the file that has SQLite's locks for the database `fd`, which is in a
---- volume. Returns nil for a volume that only this process has if no file can be made for its locks, for a file of no volume, and where only the program that
+--- volume. Returns nil for a volume of this process if no file can be made for its locks, for a file of no volume, and where only the program that
 --- serves the file has its locks.
 function VolumeCalls.database_lock(fd: integer): string?
   local open = opened[fd]
   if open == nil then return nil end
   local files = open.files
-  if files.locks ~= nil then return files.locks! .. tostring(open.id) .. "-db" end
   -- A program here that opens the database later takes its locks there too.
   local prefix = if VolumeCalls.is_own(fd) then VolumeCalls.beside(files, true) else files.beside end
   return if prefix ~= nil and prefix ~= "" then prefix .. tostring(files:number_of(open.id)) .. "-db" else nil end
@@ -2872,23 +2812,17 @@ local function take(space: Space, goes: function(Mount): boolean): boolean
   return found
 end
 
---- Puts the root of `files` at `directory`, an absolute path as [`named`] takes it. It takes the place of a volume there that
---- is locked, and of a directory of [`VolumeCalls.lead`].
+--- Puts the root of `files` at `directory`, an absolute path as [`named`] takes it. It takes the place of
+--- a directory of [`VolumeCalls.lead`].
 local function mount_in(space: Space, files: Files, directory: string, leads: boolean): (true) | (nil, string, integer)
   local clean, whole, errno = named(space, directory, leads)
   if clean == nil then return nil, whole, errno end
   local before = space.mounts
-  local locked: Files? = nil
-  for _, mount in ipairs(before) do
-    if mount.directory == clean and mount.files ~= nil and mount.files!.locked then
-      locked = mount.files
-    end
-  end
   for _, mount in ipairs(before) do
     local here_too = mount.directory == clean or mount.resolved == clean or
       mount.directory == whole or mount.resolved == whole
     local other = mount.files
-    if here_too and (other == nil or (other ~= locked and not other.placeholder)) then
+    if here_too and (other == nil or not other.placeholder) then
       return nil, refused(volume_files.EBUSY)
     end
   end
@@ -2925,8 +2859,6 @@ local function lead_to(space: Space, path: string, straight: boolean)
     local st, _, _ = calls_stat(shown(space, path))
     if st ~= nil and st.kind == "dir" then return end
   end
-  -- One that is locked tells nothing of what it holds.
-  if mount ~= nil and mount.files ~= nil and mount.files!.locked then return end
   lead_to(space, parent(path), straight)
   if straight then
     local st, _, _ = calls_lstat(shown(space, path))
@@ -3264,17 +3196,6 @@ function VolumeCalls.close(files: Files)
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do
     if not unhear(fd, queue, files) then continue end
-    local ended: mut {integer} = {}
-    for id, those in pairs(queue.logs) do
-      those[files] = nil
-      if next(those) == nil then ended[#ended + 1] = id end
-    end
-    for _, id in ipairs(ended) do
-      if queue.logs[id] ~= nil then
-        queue.logs[id] = nil
-        local _, _ = sys.watch_remove(fd, id)
-      end
-    end
     Poll.answer(fd, sys.POLLIN)
   end
 end

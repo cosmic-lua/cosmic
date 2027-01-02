@@ -1070,9 +1070,7 @@ end
 ---   directory that the program can write: the host refuses it, as the program could put another there. It must not be in a volume.
 --- - It has no network of its own. It can listen, and only it and programs under no new root can connect there. What it starts finds its files where it
 ---   mounts them ([`Directory.serve`]).
---- - Of a [`cosmic.volume`] it can open the database, so it can reach all of the volume, also where a directory of it is bound. So it is for
----   a volume in which the database of another lies. The disk of `cosmic machine FILE` is no such volume, as the machine serves it: a
----   program reaches only the directories of it that are bound.
+--- - Of a [`cosmic.volume`] that another program serves, as the disk of `cosmic machine FILE`, it reaches only the directories that are bound.
 ---   It cannot start a program that is stored there.
 --- - In an app, it cannot use a mount at a `ws://` or `wss://` URL.
 ---

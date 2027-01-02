@@ -23,30 +23,19 @@ local record Node
   on_disk?: boolean
 end
 
---- An open file, as the owner of a lock.
+--- An open file, as the owner of a lock: nothing but itself.
 local record Holder
-  --- The file beside the database whose lock is this one's; -1 where it took none yet.
-  mut lock: integer
 end
 
 local interface Files
-  --- What the names of the files that stand for locks begin with, beside the database; nil for one in memory, which
-  --- nobody but this process has.
-  locks: string?
   --- The file that holds the last commits; nil in memory.
   log: string?
-  --- What the names of the files of the system begin with that take SQLite's locks where `locks` is nil: each program that
+  --- What the names of the files of the system begin with that take SQLite's locks: each program that
   --- opens a database here has those too. "" where the locks are only those of [`lock_database`]; nil where no program has
   --- opened one yet ([`./internal/cosmic/volume_calls.tl`]).
   mut beside: string?
-  --- The database's own file, absolute and with no link on the way; nil for one in memory.
-  source: string?
   --- The snapshot that these are the files of, which nothing changes; nil for those of today.
   snapshot: integer?
-  --- The key that the volume's database is encrypted with; nil for one without, and for served files.
-  mut key: string?
-  --- Whether these stand for an encrypted volume that this program was given no key of.
-  mut locked: boolean
   --- Whether these only stand for a directory that leads to a volume.
   mut placeholder: boolean
   --- Where the program that serves these files is asked, for another process that is to have them; nil for a volume's.
@@ -124,7 +113,7 @@ local interface Files
   resize: function(Files, id: integer, size: integer): (true) | (false, string, integer)
   --- The number in [`Node`] of the open file `id`.
   number_of: function(Files, id: integer): integer
-  --- Whether `owner` gets the lock `how` of the open file `id`. This and the next three are for files with no `locks`.
+  --- Whether `owner` gets the lock `how` of the open file `id`.
   lock: function(Files, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
   --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id`, or goes down to it.
   lock_database: function(Files, id: integer, fd: integer, level: integer): (boolean) | (nil, string, integer)

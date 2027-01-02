@@ -179,20 +179,14 @@
     "  /sub/key ENOENT",
     "  /tmp/private/key ENOENT",
     "  /.cosmic-names/0/tmp/private/key EACCES",
-    "  /.cosmic-names/0/data/rooted.db EACCES",
     "  /.cosmic-names/0/tmp/bound/covered/key EACCES",
     "  exit 0",
     "finds in the old names",
     "  /sub/key ENOENT",
     "  /tmp/private/key EACCES",
     "  /.cosmic-names/0/tmp/private/key ENOENT",
-    "  /.cosmic-names/0/data/rooted.db ENOENT",
     "  /.cosmic-names/0/tmp/bound/covered/key ENOENT",
-    "  exit 0",
-    "plants a disk",
-    "  exit 0",
-    "finds",
-    "  exit 1"
+    "  exit 0"
   ],
   "names of sockets": [
     "s.sock allowed",

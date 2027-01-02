@@ -175,7 +175,7 @@ local class VolumeTree is FileTree.Disk
     if not counted then return nil, count_why, count_errno end
     last_key = last_key - 1
     local opened: Opened = {
-      is_dir = node.kind == "dir", files = self.files, id = id, how = how, number = id, holder = { lock = -1 }, key = last_key, beside = self.beside,
+      is_dir = node.kind == "dir", files = self.files, id = id, how = how, number = id, holder = {}, key = last_key, beside = self.beside,
       taken = nil, locks = nil, asked = nil,
     }
     opened.locks = opened

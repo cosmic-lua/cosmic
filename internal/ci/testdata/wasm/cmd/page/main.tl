@@ -9,6 +9,7 @@ local Env = require("cosmic.env")
 local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local FsSrv = require("cosmic.fs.srv")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local KeysPage = require("cosmic.factotum.page")
@@ -40,6 +41,27 @@ local class Requests is Stream.Reader
   function close(self): (true) | (nil, Failure)
     return true
   end
+end
+
+--- The files of a volume, as the programs that this one starts have them.
+local class Shared
+  server: FsSrv.Served
+  mount: Directory.Served
+
+  function close(self)
+    self.mount:close()
+    self.server:close()
+  end
+
+  function __close(self)
+    self:close()
+  end
+end
+
+--- Serves what is mounted at `directory`, and mounts that at `at` for the programs that this one starts.
+local function shared_at(directory: string, at: string): Shared
+  local server = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0), nil, directory))
+  return { server = server, mount = assert(Directory.mount(at, server.address, { disk = true })) }
 end
 
 --- Runs this program again as a child, with the word `word`.
@@ -166,12 +188,16 @@ local function family(): integer
   print("unlinked " .. tostring(gone == true) .. ", a terminal " .. tostring(sys.isatty(null)))
   assert(sys.close(null))
   print("mode " .. string.format("%o", assert(sys.stat("/tmp/held")).mode) .. " through " .. assert(sys.readlink("/tmp/link")))
-  -- A child has the volumes of its parent, and is given the key of one that is encrypted. So is a program that it becomes.
+  -- A child has the volumes that its parent serves, with no key. So has a program that it becomes.
   local safe <close> = assert(Volume.open("/tmp/safe.db", { key = string.rep("k", 32) }))
-  assert(safe:mount("/safe"))
-  assert(Fs.write("/safe/word", "of its parent"))
-  local _ = child("safe", { timeout_ns = Clock.seconds(20) })
-  local _ = child("becomes safe", { timeout_ns = Clock.seconds(20) })
+  assert(safe:mount("/kept"))
+  assert(Fs.write("/kept/word", "of its parent"))
+  Poll.run(function()
+    local files <close> = shared_at("/kept", "/safe")
+    local _ = child("safe", { timeout_ns = Clock.seconds(20) })
+    local _ = child("becomes safe", { timeout_ns = Clock.seconds(20) })
+    files:close()
+  end)
   -- What a child is given stays open in each program that it becomes.
   assert(Fs.write("/tmp/word", "of its parent"))
   local word = assert(sys.open("/tmp/word", sys.O_RDONLY, 0))
@@ -834,7 +860,9 @@ local function watches(): integer
   local volume <close> = assert(Volume.open("/tmp/watched.db"))
   assert(volume:mount("/tmp/volume"))
   Poll.run(function()
+    local shared <close> = shared_at("/tmp/volume", "/tmp/shared")
     for _, at in ipairs({ "/tmp/watched", "/tmp/volume" }) do
+      local of_child = if at == "/tmp/volume" then "/tmp/shared" else at end
       assert(Fs.mkdirs(at .. "/dir"))
       assert(Fs.write(at .. "/file", "one"))
       local watch <close> = assert(Watch.open({ at .. "/file", at .. "/dir", at .. "/none" }))
@@ -856,9 +884,9 @@ local function watches(): integer
       told("an append")
       assert(Fs.write(at .. "/file", "three"))
       told("another file in its place")
-      local _ = child(at .. "/file", { timeout_ns = Clock.seconds(20) })
+      local _ = child(of_child .. "/file", { timeout_ns = Clock.seconds(20) })
       told("a child's")
-      local _ = child(at .. "/dir/new", { timeout_ns = Clock.seconds(20) })
+      local _ = child(of_child .. "/dir/new", { timeout_ns = Clock.seconds(20) })
       told("a child's in the directory")
       assert(Fs.append(at .. "/dir/new", "more"))
       told("an append there")
@@ -872,6 +900,7 @@ local function watches(): integer
       local _, quiet = watch:wait(Clock.ms(50))
       print("beside them " .. tostring(quiet))
     end
+    shared:close()
   end)
   return 0
 end
@@ -1090,19 +1119,25 @@ local function plants(): integer
   return 0
 end
 
---- Puts a link to another volume in the place of the one that it has.
-local function plants_a_disk(): integer
-  assert(sys.unlink(SYSTEM .. "/data/spare.db"))
-  assert(sys.symlink("/data/rooted.db", SYSTEM .. "/data/spare.db"))
-  return 0
-end
-
 --- What the next program has of that.
 local function finds(): integer
-  for _, path in ipairs({ "/sub/key", "/tmp/private/key", SYSTEM .. "/tmp/private/key", SYSTEM .. "/data/rooted.db", SYSTEM .. "/tmp/bound/covered/key" }) do
+  for _, path in ipairs({ "/sub/key", "/tmp/private/key", SYSTEM .. "/tmp/private/key", SYSTEM .. "/tmp/bound/covered/key" }) do
     local _, why = Fs.read(path)
     print("  " .. path .. " " .. named(if why ~= nil then why.errno else nil end))
   end
+  return 0
+end
+
+--- Has a volume, and gives its files to who asks at the port that it prints, until it is stopped.
+local function owns_a_disk(): integer
+  local volume <close> = assert(Volume.open("/data/rooted.db"))
+  assert(volume:mount("/data/disk"))
+  assert(Fs.write("/data/disk/word", "a word"))
+  Poll.run(function()
+    local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0), nil, "/data/disk"))
+    print(server.address.port)
+    local _, _ = Poll.readable(0)
+  end)
   return 0
 end
 
@@ -1121,7 +1156,7 @@ local function roots(becomes: boolean): integer
         return nil
       end))
     end
-    local volume: Volume.Open? = nil
+    local owns: Child.Handle? = nil
     local servers: mut {Directory.Served} = {}
     if not becomes then
       assert(Fs.mkdirs("/srv"))
@@ -1136,10 +1171,11 @@ local function roots(becomes: boolean): integer
       servers[#servers + 1] = assert(Directory.listen(Net.tcp("127.0.0.1", 564), function(_: string): Directory.File?
         return nil
       end))
-      local opened = assert(Volume.open("/data/rooted.db"))
-      assert(opened:mount("/disk"))
-      assert(Fs.write("/disk/word", "a word"))
-      volume = opened
+      local argv, env, fds, cwd = Proc.relaunch_command({ "owns a disk" })
+      assert(argv ~= nil, tostring(env))
+      local owner = assert(Child.start(argv, { env = env, fds = fds, cwd = cwd, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(20) }))
+      owns = owner
+      assert(Directory.mount("/disk", Net.tcp("127.0.0.1", math.tointeger(tonumber(Stream.lines(assert(owner.stdout_stream)):next()!))!), { disk = true }))
     end
     local port = assert(Fs.read("/srv/third.sock")):match("%d+")!
     local argv, env, fds, cwd = Proc.relaunch_command({ "roams", port, "1" })
@@ -1172,7 +1208,7 @@ local function roots(becomes: boolean): integer
     for _, server in ipairs(servers) do
       server:close()
     end
-    if volume ~= nil then assert(volume:close()) end
+    if owns ~= nil then assert(owns:stop()) end
   end)
   return 0
 end
@@ -1184,16 +1220,14 @@ local function roots_twice(): integer
   assert(Fs.mkdirs("/tmp/empty"))
   assert(Fs.mkdirs("/tmp/private"))
   assert(Fs.write("/tmp/private/key", "a key"))
-  local _ <close> = assert(Volume.open("/data/rooted.db"))
-  local spare <close> = assert(Volume.open("/data/spare.db"))
-  assert(spare:mount("/disk"))
+  assert(Fs.mkdirs("/tmp/disk"))
   assert(Fs.mkdirs("/tmp/bound/covered"))
   assert(Fs.write("/tmp/bound/covered/key", "a key"))
   assert(Directory.bind("/tmp/bound", "/ns/bound"))
   assert(Directory.bind("/tmp/box", "/ns/box"))
   assert(Directory.bind("/tmp/box/sub", "/ns/sub"))
   assert(Directory.bind("/tmp/empty", "/ns/box/covered"))
-  assert(Directory.bind("/disk", "/ns/disk"))
+  assert(Directory.bind("/tmp/disk", "/ns/disk"))
   assert(Directory.bind("/ns", "/"))
   -- A cover by the plain name of what was bound by a link.
   assert(Fs.mkdirs("/box/real"))
@@ -1201,7 +1235,7 @@ local function roots_twice(): integer
   assert(Directory.bind("/bound", "/box/link/sub"))
   assert(Directory.bind("/disk", "/box/real/sub/covered"))
   assert(Directory.unmount("/bound"))
-  for _, word in ipairs({ "plants", "finds", "finds in the old names", "plants a disk", "finds" }) do
+  for _, word in ipairs({ "plants", "finds", "finds in the old names" }) do
     local argv, env, fds, cwd = Proc.relaunch_command({ word })
     assert(argv ~= nil, tostring(env))
     print(word)
@@ -1316,7 +1350,7 @@ local TIMES <const> = 4000
 --- Writes files in a volume that has the disk of core/wasm/disk.mjs for itself, until it is stopped or has written `times`. At its start it
 --- holds what an earlier run left to what that one can have written.
 local function has_a_disk(times: integer): integer
-  local volume <close> = assert(Volume.open("/disk/disk.db", { key = string.rep("k", 32), exclusive = true }))
+  local volume <close> = assert(Volume.open("/disk/disk.db", { key = string.rep("k", 32) }))
   for _, row in ipairs(assert(volume.files.db:rows("PRAGMA integrity_check"))) do
     assert(row:text(1) == "ok", row:text(1))
   end
@@ -1343,13 +1377,13 @@ end
 local function copies_a_disk(): integer
   local key, other = string.rep("k", 32), string.rep("o", 32)
   do
-    local volume <close> = assert(Volume.open("/disk/disk.db", { key = key, exclusive = true }))
+    local volume <close> = assert(Volume.open("/disk/disk.db", { key = key }))
     assert(volume:copy("/to/disk.db", { key = other }))
     local _, twice = volume:copy("/to/disk.db", { key = other })
     local _, beside = volume:copy("/to/more.db", { key = other })
     assert(twice!.errno == sys.EACCES and beside!.errno == sys.EACCES)
   end
-  local copy <close> = assert(Volume.open("/to/disk.db", { key = other, exclusive = true }))
+  local copy <close> = assert(Volume.open("/to/disk.db", { key = other }))
   assert(copy:mount("/files"))
   print("copied " .. assert(Fs.read("/files/n")))
   return 0
@@ -1451,7 +1485,7 @@ local function main(words: {string}): integer
   if word == "directory" then return uses_directory() end
   if word == "rooted" or word == "roots" then return roots(word == "roots") end
   if word == "rooted twice" then return roots_twice() end
-  if word == "plants a disk" then return plants_a_disk() end
+  if word == "owns a disk" then return owns_a_disk() end
   if word == "plants" then return plants() end
   if word == "finds" or word == "finds in the old names" then return finds() end
   if word == "names of sockets" then return names_sockets() end

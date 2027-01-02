@@ -50,9 +50,8 @@ enum { K_NONE = 0, K_DEVICE = 2, K_DIRECTORY = 3, K_FILE = 4, K_STREAM = 6, K_LI
 #define CRASHED 6
 #define KILLED 9
 
-/* The letters of a policy. `d` is for a database, with what SQLite has beside
- * it. */
-enum { GIVES_R = 1, GIVES_W = 2, GIVES_X = 4, GIVES_C = 8, GIVES_D = 16 };
+/* The letters of a policy. */
+enum { GIVES_R = 1, GIVES_W = 2, GIVES_X = 4, GIVES_C = 8 };
 
 struct granted {
   char *path;

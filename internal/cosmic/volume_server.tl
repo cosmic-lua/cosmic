@@ -70,12 +70,10 @@ local record volume_server
   type Served = Served
 end
 
---- Serves `files` in tasks of [`Poll.run`], until what it returns is closed. Close it before the volume. Raises for a volume
---- that another program can open: that one and this would not see each other's locks. The programs that this one starts ask at
+--- Serves `files` in tasks of [`Poll.run`], until what it returns is closed. Close it before the volume. The programs that this one starts ask at
 --- `listener`, which the caller closes, or at a socket of its own.
 function volume_server.serve(files: volume_files.VolumeFiles, listener?: Net.Listener): (Served) | (nil, Failure)
   if not Poll.in_task() then error("volume_server: serve outside a task of Poll.run", 2) end
-  if files.locks ~= nil then error("volume_server: the volume is opened without `exclusive`", 2) end
   local socket: private_socket.Private? = nil
   local at = listener
   if at == nil then

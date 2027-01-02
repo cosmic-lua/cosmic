@@ -703,7 +703,7 @@ end
 
 --- Returns the path of `one` in the directory `of`, as [`below`] does, where both have the same files.
 local function part_below(one: programs.Bound, of: programs.Bound): string?
-  if one.kind ~= of.kind or one.snapshot ~= of.snapshot or one.kind == "empty" then return nil end
+  if one.kind ~= of.kind or one.kind == "empty" then return nil end
   if one.kind == "system" then return below(one.from, of.from) end
   return if one.from == of.from then below("/" .. (one.part or ""), "/" .. (of.part or "")) else nil end
 end

@@ -39,6 +39,8 @@ local function main(given: {string}): integer
     env["COSMIC_PORTABLE_CORE_HASHED"] = "1"
     env["COSMIC_PORTABLE_ARTIFACT_FD"] = "254"
     env["COSMIC_PORTABLE_CORE_FD"] = "255"
+    -- The connection to who serves the files stays open.
+    assert(Fs.stat(words[2]!))
     local before = free()
     local started = assert(Child.start({ words[2]!, table.unpack(words, 4) }, { env = env, cwd = words[3]!, timeout_ns = Child.FOREVER }))
     assert(Fs.stdout:write("started\n"))

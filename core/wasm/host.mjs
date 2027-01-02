@@ -263,8 +263,6 @@ function reached(scheme, url) {
   return {host, port, sent: socket ? read.href : `${scheme}:${host}:${port}`};
 }
 
-/** Whether `path` is the database `of`, or what is beside it: SQLite's journal, its log and the index of that, and the locks of a volume's files (`cosmic.volume`). */
-const beside = (path, of) => path.startsWith(of) && /^(-journal|-wal|-shm|-lock-[^\/]*)?$/.test(path.slice(of.length));
 /** The address `url` in one form, for a comparison. */
 const plain_url = url => reached(url.slice(0, url.indexOf(':')), url)?.sent ?? url;
 /** The policy that a program gives for another. */
@@ -279,7 +277,7 @@ function limit(parts) {
 }
 
 /** What a program may do, with all that it starts, as `cosmic.sandbox` has it. `text` is JSON: `paths`, each `{path,
- *  letters}` with a real path, no link on it, and letters of `rwxc`, or `d` for a database that it may open, with what is beside it, and no letters take away what the directories above it give; `caps`, each the most that is left at a path and beneath it; `calls`, of `fork` and
+ *  letters}` with a real path, no link on it, and letters of `rwxc`, and no letters take away what the directories above it give; `caps`, each the most that is left at a path and beneath it; `calls`, of `fork` and
  *  `fattr`; and `connect`, each `host:port`, where either may be `*`. The page may add to `connect` as the program runs.
  *  `mounts` is there for a program under a new root (`Directory.bind`), and then is all that it may connect to: each is a URL, `tcp:`, `unix:` or a
  *  WebSocket's, a line end, and the directory of the server's files that it is given, `/` for all. `unix:` also gives each socket beneath its path. Such a program may listen, and
@@ -290,7 +288,7 @@ export class Policy {
   constructor(text) {
     const {paths = [], caps = [], calls = [], connect = [], mounts = null, ...rest} = JSON.parse(text);
     const plain = ({path, letters}, of) => typeof path === 'string' && /^\/$|^(\/(?!\.\.?(\/|$))[^\/]+)+$/.test(path) && new RegExp(`^[${of}]*$`).test(letters);
-    if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxcd')) || !caps.every(one => plain(one, 'rx'))
+    if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxc')) || !caps.every(one => plain(one, 'rx'))
       || !calls.every(one => one === 'fork' || one === 'fattr') || ![...connect, ...(mounts ?? [])].every(one => typeof one === 'string')) throw new TypeError('no policy that a page holds: ' + text);
     Object.assign(this, {paths, caps, calls, connect, mounts: mounts?.map(one => { const at = one.indexOf('\n'); return {url: plain_url(one.slice(0, at)), part: one.slice(at + 1)}; })});
   }
@@ -299,7 +297,6 @@ export class Policy {
     const covers = this.paths.filter(one => one.letters === '' && within(path, one.path));
     const given = this.paths.filter(one => within(path, one.path) && !(strictly && one.path === path) && !covers.some(other => other.path !== one.path && within(other.path, one.path)));
     const caps = this.caps.filter(one => within(path, one.path));
-    if (this.paths.some(one => one.letters.includes('d') && beside(path, one.path)) && /^[rwc]*$/.test(letters)) return true;
     return [...letters].every(letter => given.some(one => one.letters.includes(letter)) && caps.every(one => one.letters.includes(letter)));
   }
   /** Whether what is at `path` may be made, removed or renamed: it holds no cap, and as a directory that is renamed, no grant. */

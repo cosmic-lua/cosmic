@@ -279,7 +279,7 @@ local function test_the_files_of_a_served_disk_are_read(tmp: string)
     assert(got == wanted, ("%s\n  must print: %q\n  prints:     %q"):format(line, wanted, got))
   end
   Poll.run(function()
-    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    local volume <close> = assert(Volume.open(tmp .. "/v.db"))
     assert(volume:mount(tmp .. "/v"))
     local _ <close> = assert(volume_server.serve(volume.files))
     assert(volume_calls.mount(served_files.at(volume.files.served!), tmp .. "/w"))

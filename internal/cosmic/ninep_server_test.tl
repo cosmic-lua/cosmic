@@ -188,7 +188,7 @@ end
 --- All of a small file of a served disk comes in one trip, and of a longer one in two. A link is followed, and a limit kept.
 local function test_a_whole_file_of_a_disk_is_one_trip(tmp: string)
   Poll.run(function()
-    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    local volume <close> = assert(Volume.open(tmp .. "/v.db"))
     assert(volume:mount(tmp .. "/v"))
     local room = (64 << 10)
     local long = ("0123456789abcdef"):rep(3 << 16)
@@ -240,7 +240,7 @@ end
 --- A whole read that a cancel or the end of the connection cuts short fails. It never gives a part as the whole.
 local function test_a_whole_file_is_never_cut_short(tmp: string)
   Poll.run(function()
-    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    local volume <close> = assert(Volume.open(tmp .. "/v.db"))
     assert(volume:mount(tmp .. "/v"))
     local long = ("0123456789abcdef"):rep(3 << 18)
     assert(Fs.write(tmp .. "/v/long", long))

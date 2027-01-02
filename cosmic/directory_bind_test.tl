@@ -183,8 +183,8 @@ local function test_where_a_new_name_is_made(tmp: string)
   local at = prepared(tmp)
   assert(Fs.mkdirs(at .. "/own"))
   local makes = { "put", "@/b/n", "x", "mkdir", "@/b/d", "link", "n", "@/b/l", "volume", "@/b/v.db", "@/v", "ls", "@/own", "clear", "@/b/n", "clear", "@/b/d", "clear", "@/b/l",
-    "clear", "@/b/v.db", "clear", "@/b/v.db-wal", "clear", "@/b/v.db-shm" }
-  local made = "d l n v.db v.db-shm v.db-wal"
+    "clear", "@/b/v.db", "clear", "@/b/v.db-wal", "clear", "@/b/v.db-locks" }
+  local made = "d l n v.db v.db-locks v.db-wal"
   both(at, { "join", "b", "@/own", "@/b" }, makes, { "" })
   both(at, { "join", "bc", "@/own", "@/b" }, makes, { made })
   both(at, { "join", "ac", "@/own", "@/b" }, makes, { "" })
@@ -210,7 +210,7 @@ local function test_a_rename_in_a_union(tmp: string)
   steps("@/v/own", "@/v/a")
   assert(Fs.remove_tree(at .. "/v.db"))
   assert(Fs.remove_tree(at .. "/v.db-wal"))
-  assert(Fs.remove_tree(at .. "/v.db-shm"))
+  assert(Fs.remove_tree(at .. "/v.db-locks"))
   assert(Fs.remove_tree(at .. "/ns"))
   assert(Fs.mkdirs(at .. "/ns"))
   steps("@/v/own", "@/ns")

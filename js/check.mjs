@@ -265,9 +265,8 @@ async function tool() {
   }
   assert.equal(await run(['sh', '-c', 'cosmic -e \'require("cosmic.proc").exit(5)\'']), 5, said);
   // What the program cannot be given in the shell's place: a file of a volume.
-  const volume = 'local Child = require("cosmic.child") local Fs = require("cosmic.fs") local safe <close> = assert(require("cosmic.volume").open("/v.db")) assert(safe:mount("/v")) assert(Fs.write("/v/in", "INPUT")) ' +
-    'local ran = assert(Child.run({ assert(require("cosmic.proc").executable()), "sh", "-c", [[cosmic -e \'local Fs = require("cosmic.fs") assert(Fs.stdout:write(tostring(Fs.stdin:read(9)!)))\' < /v/in > /v/out]] }, { stderr = "inherit", timeout_ns = 20000000000 })) print(ran.code, assert(Fs.read("/v/out")))';
-  assert.equal(await run(['-e', volume]), 0, said); assert.equal(said, '0\tINPUT\n');
+  const reads = `'local Fs = require("cosmic.fs") assert(Fs.stdout:write(tostring(Fs.stdin:read(9)!)))'`;
+  assert.equal(await run(['machine', '/v.db', 'sh', '-c', `echo INPUT > in; READS=${reads} sh -c 'cosmic -e "$READS" < in > out'; echo $?; cat out`]), 0, said); assert.equal(said, '0\nINPUT\n');
   // A signal that has come ends the shell, which then starts the program beside it.
   let sent = false; assert.equal(await run(['sh', '-c', `echo first; ${pid}`], '', null, {}, host => { if (!sent) { sent = true; host.guards(15) || host.stop(15); } }), -1, said);
   // A file run in a tree builds first. Its program then starts anew, without the Lua that the build held, some 7 MB; all else is as it was.

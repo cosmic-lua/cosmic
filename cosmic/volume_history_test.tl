@@ -128,7 +128,7 @@ local function test_nothing_is_kept_of_a_file_that_a_snapshot_leaves_out(tmp: st
   assert(volume:snapshot("", { "/secret" }))
   assert(Fs.append(tmp .. "/v/kept", ", and more"))
   assert(Fs.append(tmp .. "/v/secret", ", and more"))
-  local db <close> = assert(Sqlite.open(tmp .. "/v.db"))
+  local db = volume.files.db
   local all = assert(db:map("SELECT CAST(bytes AS TEXT) FROM piece_was WHERE bytes IS NOT NULL", nil, function(row: Sqlite.Row): string
     return row:text(1)
   end))
@@ -143,7 +143,7 @@ end
 
 local function test_what_snapshots_keep_is_packed_by_its_hash(tmp: string)
   local home = tmp .. "/v"
-  local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(home))
   local text = ("a line of text\n"):rep(3000)
   assert(Fs.write(home .. "/one", text))
@@ -184,7 +184,7 @@ local function test_an_older_volume_gets_what_it_lacks(tmp: string)
   local path = tmp .. "/v.db"
   local id = 0
   do
-    local volume <close> = assert(Volume.open(path, { exclusive = true }))
+    local volume <close> = assert(Volume.open(path))
     assert(volume:mount(tmp .. "/v"))
     assert(Fs.write(tmp .. "/v/plan", ("old "):rep(1000)))
     id = assert(volume:snapshot()).id
@@ -195,7 +195,6 @@ local function test_an_older_volume_gets_what_it_lacks(tmp: string)
     assert(db:exec("DROP TRIGGER block_unused; DROP INDEX piece_was_block; DROP TABLE block; ALTER TABLE piece_was DROP COLUMN block"))
   end
   local volume <close> = assert(Volume.open(path))
-  -- Another program that opened the old one at the same time finds that it has them, and opens it too.
   assert(volume_files.renew(volume.files.db) == true)
   do
     local other <close> = assert(Sqlite.memory())
@@ -224,7 +223,7 @@ local function test_the_bytes_of_a_left_out_file_go_with_the_last_snapshot_that_
     assert(Fs.read(tmp .. "/whole/secret") == "1")
   end
   assert(volume:drop(whole.id))
-  local db <close> = assert(Sqlite.open(tmp .. "/v.db"))
+  local db = volume.files.db
   assert(assert(db:one("SELECT count(*) FROM piece_was")):integer(1) == 0)
   -- So too if an earlier snapshot left it out.
   local later = assert(volume:snapshot())
@@ -239,7 +238,7 @@ local function test_the_bytes_of_a_left_out_file_go_with_the_last_snapshot_that_
   assert(#assert(volume:snapshots()) == 3)
 end
 
---- [`Volume.mounted`] opens the volume at a directory again, also that of a snapshot, and leaves the mount.
+--- [`Volume.mounted`] gives the volume at a directory again, but no snapshot, and leaves the mount.
 local function test_a_mounted_volume_is_opened_again(tmp: string)
   local key = ("k"):rep(32)
   local volume <close> = assert(Volume.open(tmp .. "/v.db", { key = key }))
@@ -254,18 +253,15 @@ local function test_a_mounted_volume_is_opened_again(tmp: string)
   assert(Fs.write(tmp .. "/v/f", "now"))
   local past <close> = assert(volume:at(taken.id))
   assert(past:mount(tmp .. "/past"))
-  local same <close> = assert(Volume.mounted(tmp .. "/past"))
-  assert(same:mount(tmp .. "/same"))
-  assert(Fs.read(tmp .. "/same/f") == "then" and Fs.read(tmp .. "/v/f") == "now")
-  for _, place in ipairs({ tmp, tmp .. "/v/d", tmp .. "/none" }) do
+  for _, place in ipairs({ tmp, tmp .. "/past", tmp .. "/v/d", tmp .. "/none" }) do
     local none, why = Volume.mounted(place)
     assert(none == nil and why.message:find("no volume", 1, true) ~= nil, tostring(why))
   end
 end
 
---- A volume that no other program can open shows its snapshots by the connection that it has.
-local function test_a_snapshot_of_a_volume_of_this_process_alone(tmp: string)
-  for i, volume in ipairs({ assert(Volume.memory()), assert(Volume.open(tmp .. "/v.db", { exclusive = true })) }) do
+--- A volume shows its snapshots by the connection that it has.
+local function test_snapshots_end_with_their_volume(tmp: string)
+  for i, volume in ipairs({ assert(Volume.memory()), assert(Volume.open(tmp .. "/v.db")) }) do
     local home, old = ("%s/v%d"):format(tmp, i), ("%s/old%d"):format(tmp, i)
     assert(volume:mount(home))
     assert(Fs.mkdirs(home .. "/d"))
@@ -329,13 +325,9 @@ local function test_an_open_file_is_not_changed_by_a_return(tmp: string)
   assert(sys.pread(fd, 10, 0) == "2wo")
   assert(sys.write(fd, "3"))
   assert(Fs.read(home .. "/f") == "one")
-  -- Another program's volume lets go of files that lost their name long ago, but not of this one.
-  local db <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
-  assert(db:exec("UPDATE file SET changed = 1 WHERE path IS NULL"))
-  local other <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(other:mount(tmp .. "/w"))
-  assert(Fs.write(tmp .. "/w/h", ""))
-  assert(Fs.remove(tmp .. "/w/h"))
+  -- The volume lets go of files that lost their name, but not of this one.
+  assert(Fs.write(home .. "/h", ""))
+  assert(Fs.remove(home .. "/h"))
   assert(sys.pread(fd, 10, 0) == "23o")
   assert(sys.close(fd))
   assert(told(assert(volume:changes(marked.id))) == "")

@@ -833,6 +833,7 @@ local function test_a_child_has_served_files_beside_an_encrypted_volume(tmp: str
     local volume <close> = assert(Volume.open(tmp .. "/volume.db", { key = ("k"):rep(32) }))
     assert(volume:mount(tmp .. "/v"))
     assert(Fs.write(tmp .. "/v/note", "sealed"))
+    local _ <close> = assert(volume_server.serve(volume.files))
     local within <close> = assert(Directory.serve(tmp .. "/v/w", function(path: string): Directory.File?
       if path == "" then return { names = function(): {string} return {} end } end
       return { read = function(): string return "within " .. path end }
@@ -886,6 +887,7 @@ local function test_a_program_starts_there(tmp: string)
     end))
     local volume <close> = assert(Volume.open(tmp .. "/volume.db"))
     assert(volume:mount(at .. "/sub"))
+    local _ <close> = assert(volume_server.serve(volume.files))
     local where: Child.Options = { cwd = at, stdout = "capture", timeout_ns = LONG }
     local read = assert(Child.run({ program, "read", "body" }, where))
     assert(read.stdout == "text\n", read.stdout)

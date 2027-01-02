@@ -378,7 +378,7 @@ function policies() {
     assert.equal(reaches(['a.example:443'], url), 2, url);
   for (const url of ['tcp:127.0.0.1:80', 'tcp:0x7f000001:80', 'tcp:localhost:80', 'tcp:a.localhost:80', 'tcp:localhost.:80', 'tcp:localhost..:80', 'ws://localhost../', 'tcp:[::1]:80', 'tcp:2130706433:80', 'tcp:192.0.2.1:80', 'ws://[::1]/']) assert.equal(reaches(['*:*'], url), 2, url);
   assert.equal(reaches(['a.example:443'], 'tls:a.example:443', false), 2, 'a scheme that may lead elsewhere');
-  for (const wrong of ['', 'null', '{"more":[]}', '{"calls":["jit"]}', '{"paths":[{"path":"x","letters":"r"}]}', '{"paths":[{"path":"/x","letters":"u"}]}', '{"caps":[{"path":"/x"}]}',
+  for (const wrong of ['', 'null', '{"more":[]}', '{"calls":["jit"]}', '{"paths":[{"path":"x","letters":"r"}]}', '{"paths":[{"path":"/x","letters":"u"}]}', '{"paths":[{"path":"/x","letters":"d"}]}', '{"caps":[{"path":"/x"}]}',
     ...['/x/', '/x//y', '/x/./y', '/x/../y', '/..', '//x'].map(path => JSON.stringify({caps: [{path, letters: 'r'}]}))])
     assert.throws(() => new Policy(wrong), Error, wrong);
   // What is mounted is given, and the server is told the parts before the program says anything.
@@ -393,8 +393,6 @@ function policies() {
   for (const url of ['tcp:notes.example:565', 'tcp:127.0.0.1:564', 'tls:notes.example:564', 'unix:/srv/notes.sock', 'exec:1:a', 'notes.example:564', '']) assert.equal(mounted(['tcp:notes.example:564\n/'], url), 2, url);
   assert.equal(mounted(['tcp:notes.example:564\n/'], 'tcp:notes.example:564', [new Policy('{}')]), 2, 'each policy gives it');
   assert.equal(mounted([], 'accept:80'), 6, 'no listener');
-  const disk = new Policy('{"paths":[{"path":"/d/a.db","letters":"d"}],"mounts":[]}');
-  assert(['', '-wal', '-journal', '-shm', '-lock-7-open'].every(end => disk.gives('/d/a.db' + end, 'rwc') && disk.changes('/d/a.db' + end)) && !disk.gives('/d/a.db', 'x') && !disk.gives('/d/a.db-other', 'r') && !disk.gives('/d/a.db-lock-7/x', 'r') && !disk.gives('/d', 'r'));
   const over = new Policy('{"paths":[{"path":"/a","letters":"rwxc"},{"path":"/a/b","letters":""},{"path":"/a/b/c","letters":"r"}]}');
   assert(over.gives('/a/bc', 'rwxc') && !over.gives('/a/b', 'r') && !over.gives('/a/b/d', 'r') && over.gives('/a/b/c/d', 'r') && !over.gives('/a/b/c', 'w') && !over.changes('/a/b') && over.changes('/a/d', true) && !over.changes('/a/b/c', true));
   const one = new Policy('{"paths":[{"path":"/a","letters":"rwc"},{"path":"/a/b","letters":"x"}],"caps":[{"path":"/a/c/d","letters":"r"}]}');

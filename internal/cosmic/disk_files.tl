@@ -465,8 +465,8 @@ end
 --- answer for them. `beside` is as [`MountedFiles.Files`] has it.
 function disk_files.new(disk: FileTree.Disk, served: string, here: boolean, beside: string): MountedFiles.Files
   local made: DiskFiles = {
-    disk = disk, served = served, here = here, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
-    log = nil, beside = beside, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = {},
+    disk = disk, served = served, here = here, takes_locks = true, device = (3 << 60) | FileTree.number_of(served),
+    log = nil, beside = beside, snapshot = nil, placeholder = false, told = {},
     handles = {}, last = 0, drafts = {},
   }
   return made
