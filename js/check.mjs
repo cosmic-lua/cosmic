@@ -265,7 +265,7 @@ async function tool() {
   }
   assert.equal(await run(['sh', '-c', 'cosmic -e \'require("cosmic.proc").exit(5)\'']), 5, said);
   // What the program cannot be given in the shell's place: a file of a volume.
-  const reads = `'local Fs = require("cosmic.fs") assert(Fs.stdout:write(assert(Fs.stdin:read(9))))'`;
+  const reads = `'local Fs = require("cosmic.fs") assert(Fs.stdout:write(tostring(Fs.stdin:read(9)!)))'`;
   assert.equal(await run(['machine', '/v.db', 'sh', '-c', `echo INPUT > in; READS=${reads} sh -c 'cosmic -e "$READS" < in > out'; echo $?; cat out`]), 0, said); assert.equal(said, '0\nINPUT\n');
   // A signal that has come ends the shell, which then starts the program beside it.
   let sent = false; assert.equal(await run(['sh', '-c', `echo first; ${pid}`], '', null, {}, host => { if (!sent) { sent = true; host.guards(15) || host.stop(15); } }), -1, said);

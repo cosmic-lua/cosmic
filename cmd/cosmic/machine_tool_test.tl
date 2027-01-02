@@ -111,7 +111,7 @@ print(tostring(assert(db:one("SELECT count(*) FROM t")):integer(1)))
         "cosmic " .. tmp .. "/db.tl; cosmic " .. tmp .. "/db.tl; ls",
       "one\ntwo\nnot kept\n1\n2\nnote\nown.db\n")
     local refused = ran(tmp, { "machine", words[1]!, words[2] or "sh", "sh" }, key)
-    assert(refused.code ~= 0 and refused.stderr!:find("another program has the volume open", 1, true) ~= nil, refused.stderr)
+    assert(refused.code ~= 0 and refused.stderr!:find("the volume is open already", 1, true) ~= nil, refused.stderr)
   end
 end
 
