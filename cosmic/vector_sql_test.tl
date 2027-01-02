@@ -1,4 +1,4 @@
---- Proves the vector functions core/vector.c registers on every SQLite
+--- Proves the vector functions core/vector_sql.c registers on every SQLite
 --- handle: each distance against a hand-computed result, the text and
 --- blob forms agreeing, the refusals, and a whole search -- store,
 --- filter, rank, rerank and blend with full-text search -- in SQL alone.
