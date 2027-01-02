@@ -37,3 +37,31 @@ local function test_at_blames_its_caller()
   local why = refused({ 1 }, 2)
   assert(why:find("cosmic.array_test:", 1, true), why)
 end
+
+local function test_a_change_of_a_copy_leaves_the_array_as_it_was()
+  local xs: {integer} = { 10, 20 }
+  local copy = Array.copy(xs)
+  assert(#copy == 2 and copy[1] == 10 and copy[2] == 20)
+  copy[#copy + 1] = 30
+  copy[1] = 1
+  assert(#xs == 2 and xs[1] == 10)
+  local none: {integer} = {}
+  assert(#Array.copy(none) == 0)
+end
+
+local function test_a_copy_holds_the_same_elements()
+  local inner: {integer} = { 1 }
+  local xs: {{integer}} = { inner }
+  assert(Array.copy(xs)[1] == inner)
+end
+
+local function test_contains_compares_with_equality()
+  assert(Array.contains({ "a", "b" }, "b"))
+  assert(not Array.contains({ "a", "b" }, "c"))
+  assert(Array.contains({ true, false }, false))
+  local none: {integer} = {}
+  assert(not Array.contains(none, 1))
+  local one, other = { 1 }, { 1 }
+  assert(Array.contains({ one }, one))
+  assert(not Array.contains({ one }, other), "two tables of equal content are not equal")
+end
