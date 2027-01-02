@@ -46,7 +46,8 @@ local function test_plain_rows_beside_escaped_ones_and_empty_fields_come_back_as
 end
 
 --- On CI, or with `COSMIC_CORE_SALT=bytes`, a salt names the core by its bytes; elsewhere by its declarations, so a
---- core rebuilt with the same declarations keeps the rows. A core whose bytes cannot be read is named nowhere.
+--- core rebuilt with the same declarations keeps the rows. Where its bytes name it, a core whose
+--- bytes cannot be read has no name.
 local function test_the_core_is_named_by_its_bytes_on_ci_and_by_its_declarations_elsewhere()
   local function digest(): string?
     return "abc"
@@ -66,7 +67,10 @@ local function test_the_core_is_named_by_its_bytes_on_ci_and_by_its_declarations
   assert(check_memo.core_name(digest, { COSMIC_CORE_SALT = "bytes" }) == "abc")
   local function none(): string? return nil end
   assert(check_memo.core_name(none, { GITHUB_ACTIONS = "true" }) == nil)
-  assert(check_memo.core_name(none, {}) == nil)
+  assert(check_memo.core_name(none, { COSMIC_CORE_SALT = "bytes" }) == nil)
+  -- Where the declarations name the core, its bytes are not read.
+  local named = check_memo.core_name(none, {})
+  assert(named == (if here == "abc" then nil else here end), tostring(named))
 end
 
 local function test_a_key_moves_with_the_salt_the_dialect_and_the_bytes()
