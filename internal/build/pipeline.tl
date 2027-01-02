@@ -139,7 +139,7 @@ local record Pipeline
   --- error line covered by the docs includes a pointer to them. The module is retired from the build when written
   --- ([`Driver.Build.retire`]), so a build writes each module once. The caller asks for modules in the order they
   --- require one another: the build then holds the declarations of written modules and the syntax of the module being
-  --- written. The collector is generational from the first module.
+  --- written. The collector is generational once a process has written a few modules.
   generate: function(m: Module, built: Built, facts?: boolean, judged?: boolean, hints?: function(): {Sqlite.Handle}, {boolean}):
       Plans.Generated?, string
 
@@ -726,7 +726,10 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, UNREFUSED
 end
 
---- The number of modules [`Pipeline.generate`] has written. The first switches the collector.
+--- The number of modules [`Pipeline.generate`] writes before it switches the collector.
+local FEW_MODULES <const> = 8
+
+--- The number of modules [`Pipeline.generate`] has written.
 local record Written
   mut modules: integer
 end
@@ -748,8 +751,8 @@ function Pipeline.generate(m: Module, built: Pipeline.Built, facts?: boolean, ju
   -- each module's garbage as it is created, whereas the default collector waits until the heap doubles and freed
   -- memory is not given back. This keeps the run's resident set near the live data rather than the garbage. The
   -- caller writes modules until done, with no call after the last, so the collector stays in generational mode for
-  -- the rest of the process.
-  if written.modules == 0 then
+  -- the rest of the process. The switch collects the whole heap, so a run that writes a few modules goes without.
+  if written.modules == FEW_MODULES then
     collectgarbage("generational")
   end
   local made, refused = generated_of(m, built, facts, judged, hints)

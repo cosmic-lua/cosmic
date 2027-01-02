@@ -115,7 +115,11 @@ local function told(file: string, problem: SourceParse.Problem, source: string):
   return file .. ":" .. tostring(place.line) .. ":" .. tostring(place.column) .. ": " .. said
 end
 
---- Restores the garbage collector to the `previous` mode returned when switching to generational mode.
+--- The most sources that are parsed without the generational collector.
+local FEW_SOURCES <const> = 8
+
+--- Restores the garbage collector to the `previous` mode returned when switching to generational mode, or leaves it as
+--- it is if `previous` is "".
 local function restore_collector(previous: string)
   if previous == "incremental" then
     collectgarbage("incremental")
@@ -144,8 +148,9 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
     by_file[named] = source
   end
   -- Each source is read once and its rows kept: the garbage of one is freed as the next is read, and not when the heap has
-  -- doubled. The collector goes back to the mode it was in.
-  local previous = collectgarbage("generational")
+  -- doubled. The collector goes back to the mode it was in. Each switch collects the whole heap, which costs more than
+  -- it saves when there are few sources.
+  local previous = if #fresh > FEW_SOURCES then collectgarbage("generational") else "" end
   for _, one in ipairs(fresh) do
     -- A file the program leaves out (a fixture of a test) is read as written, as a module of its own.
     local source = by_file[one.file]

@@ -58,7 +58,7 @@ local check_memo = require("internal.build.check_memo")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local identity = require("internal.build.identity")
-local c_check = require("internal.build.c")
+local type c_check = require("internal.build.c")
 local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
@@ -70,7 +70,7 @@ local Diff = require("cosmic.diff")
 local Doc = require("cosmic.doc")
 local flow = require("internal.build.flow")
 local laid = require("internal.build.fix.laid")
-local Landed = require("internal.build.landed")
+local type Landed = require("internal.build.landed")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
@@ -528,7 +528,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
     local c_files: {string} = {}
     local flow_files: {string} = {}
     if own then
-      local found, c_trouble = c_check.sources(root)
+      local found, c_trouble = require("internal.build.c").sources(root)
       if found == nil then
         return nil, c_trouble
       end
@@ -599,7 +599,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
         templates_out[#templates_out + 1] = path .. "/" .. file
       end
       if own then
-        local c_under, c_trouble = c_check.sources(path)
+        local c_under, c_trouble = require("internal.build.c").sources(path)
         if c_under == nil then
           return nil, c_trouble
         end
@@ -895,7 +895,7 @@ end
 --- laid-out Teal file stays laid out ([`internal/build/fix/grammar_tool_test.tl`] checks this).
 local function relaid(kind: string, linked: string): string?, string
   if kind == "c" then
-    local out, trouble = c_check.laid_out(linked)
+    local out, trouble = require("internal.build.c").laid_out(linked)
     if out == nil then return nil, trouble end
     if out ~= linked then return nil, "linking its spans changes its layout" end
   end
@@ -1659,7 +1659,7 @@ end
 local function landed_of(ctx: Fix): Landed?
   if ctx.landed_asked ~= true then
     ctx.landed_asked = true
-    ctx.landed = Landed.at(assert(ctx.root))
+    ctx.landed = require("internal.build.landed").at(assert(ctx.root))
   end
   return ctx.landed
 end
@@ -1704,7 +1704,7 @@ local function lay_out_c(ctx: Fix)
     local source, read_trouble = Fs.read(root .. "/" .. file)
     local out, layout_trouble: string?, string
     if source ~= nil then
-      out, layout_trouble = laid.lay_out_c(kept, source, c_check.laid_out)
+      out, layout_trouble = laid.lay_out_c(kept, source, require("internal.build.c").laid_out)
       if out == nil then layout_failed = true end
     else
       layout_trouble = tostring(read_trouble)
@@ -1737,13 +1737,16 @@ local function lay_out_c(ctx: Fix)
   -- The core's own C is also run through clang's static analyzer.
   local analyze: mut {string: boolean} = {}
   for _, file in ipairs(compiled) do
-    if c_check.analyzed(under(root, file) or file) then analyze[file] = true end
+    if require("internal.build.c").analyzed(under(root, file) or file) then analyze[file] = true end
   end
   -- Every variant's dump is made under the core's warnings, so a warning in a macOS or aarch64 branch fails here
   -- instead of only in that leg's CI.
-  local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze, true, function(): Landed?
-    return if ctx.standing ~= nil and assert(ctx.standing).own then landed_of(ctx) else nil end
-  end)
+  local outcomes: {c_check.Outcome} = {}
+  if #compiled > 0 then
+    outcomes = require("internal.build.c").check(root, compiled, nil, nil, memo, analyze, true, function(): Landed?
+      return if ctx.standing ~= nil and assert(ctx.standing).own then landed_of(ctx) else nil end
+    end)
+  end
   if memo ~= nil then
     local _, _ = memo:close()
   end
