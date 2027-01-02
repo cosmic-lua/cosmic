@@ -442,7 +442,8 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   return store:map(key, value, true)
 end
 
---- Returns the type of `e`, a literal with no expected type or given to `any` (`to_any`). If `e` is a united literal
+--- Returns the type of `e`, a literal with no expected type or given to `any` (`to_any`: each item
+--- is checked as given to `any`, and the items are not joined). If `e` is a united literal
 --- given to a type parameter (`ctx.united_literals`), any literal used as an item's key or value (alone, in
 --- parentheses or as an arm of an `if`) is united too. Items in those literals with no common type form their union
 --- as well (`Json.array({ { 1, Json.null } })`).

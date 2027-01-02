@@ -213,7 +213,7 @@ end
 --- that call is inert, the C iterator it returns runs no program code either. A loop over another iterator and a
 --- `<close>` local run program code and wait in `pending` too, because that code may be unable to reach the array
 --- ([`Writes.may_reach`]). The caller walks the body quietly with the proof and keeps the proof only if each call in
---- `pending` that may reach the array is inert (lang/check/init.tl's `for_numeric` and `if_statement`).
+--- `pending` that may reach the array is inert (`for_numeric` of lang/check/loops.tl, `if_statement` of lang/check/init.tl).
 function Writes.scalar_math(call: Ast.Call, var: integer): boolean
   local callee = call.callee
   if not ((callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.binding == nil and callee.object.text == "math") then
