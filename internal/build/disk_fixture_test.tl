@@ -1,5 +1,6 @@
 --- What [`internal.build.disk_fixture`] says a loss of power leaves, of the ways [`cosmic.fs`] writes a file.
 
+local Map = require("cosmic.map")
 local Disk = require("internal.build.disk_fixture")
 local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
@@ -23,12 +24,7 @@ local function left(disk: Disk.Record, tmp: string, last: integer): {string}
     local text, _ = Fs.read(into .. "/f")
     seen[text or "-"] = true
   end
-  local out: mut {string} = {}
-  for text in pairs(seen) do
-    out[#out + 1] = text
-  end
-  table.sort(out)
-  return out
+  return Map.sorted_keys(seen)
 end
 
 local function same(got: {string}, want: {string})

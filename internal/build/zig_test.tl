@@ -8,6 +8,7 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
@@ -297,11 +298,7 @@ end
 
 local function test_snapshot_holds_what_a_build_reads_and_nothing_else(tmp: string)
   local seen = assert(Zig.snapshot(sources(tmp)))
-  local paths: mut {string} = {}
-  for path in pairs(seen) do
-    paths[#paths + 1] = path
-  end
-  table.sort(paths)
+  local paths = Map.sorted_keys(seen)
   assert(table.concat(paths, " ") == "bin/zig.pin build.zig core/a.c doc/guides/internal/how.md doc/guides/start.md " ..
       "internal/ci/run.tl test/portable/probe.c test/unit_test.tl vendor/lua/lua.c", table.concat(paths, " "))
 end

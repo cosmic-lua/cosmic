@@ -1,5 +1,6 @@
 --- Checks a table literal against its expected type, and infers its type when none is written.
 
+local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local LoadOrder = require("lang.load_order")
@@ -52,10 +53,7 @@ end
 --- ([`Types.inferred_record`]).
 function TableLiterals.inferred_of(ctx: Ctx, list: {Types.Field}): Type
   local store = ctx.store
-  local fields: mut {Types.Field} = {}
-  for _, f in ipairs(list) do
-    fields[#fields + 1] = f
-  end
+  local fields = Array.copy(list)
   table.sort(fields, function(a: Types.Field, b: Types.Field): boolean return a.name < b.name end)
   local function key_of(given: {Types.Field}): string
     local out: mut {string} = {}

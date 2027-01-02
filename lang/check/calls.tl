@@ -1,5 +1,6 @@
 --- The checks of calls: the arguments against the parameters, overloads, methods, and the types of the library's functions.
 
+local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Generics = require("lang.generics")
 local Literals = require("lang.literals")
@@ -229,12 +230,7 @@ local function enum_holds(m: Named, value: string): boolean
   if body == nil then
     return true
   end
-  for _, v in ipairs(body.values) do
-    if v == value then
-      return true
-    end
-  end
-  return false
+  return Array.contains(body.values, value)
 end
 
 --- Returns whether `lit` writes no return lists (taking `g`'s) or each return list `lit` writes has the same number
@@ -646,10 +642,7 @@ function Calls.shown(ctx: Ctx, declared: Fn, t: Type): string
   for i = 1, #declared.tparams do
     letters[i] = Types.letter(i - 1)
   end
-  local binders: mut {{string}} = {}
-  for i, b in ipairs(ctx.binders) do
-    binders[i] = b
-  end
+  local binders = Array.copy(ctx.binders)
   local names: {string} = letters
   local own = ctx.fn_names[declared.id]
   if own ~= nil and #own == #declared.tparams and Naming.free_of(binders, own) then

@@ -16,6 +16,7 @@
 --- column, and whether it is the first token on its line, so moving a token on its line, joining two lines, or
 --- breaking a line changes the digest. Each lexical error is recorded by its code, message, and fix, so a long
 --- comment (which the grammar refuses and the lexer check counts) is recorded for what it is.
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Digests = require("internal.cosmic.digests")
 local Lexer = require("lang.lexer")
@@ -128,12 +129,7 @@ local record Words
 end
 
 local function listed(words: Words, between: string): string
-  local out: mut {string} = {}
-  for word in pairs(words.held) do
-    out[#out + 1] = word
-  end
-  table.sort(out)
-  return table.concat(out, between)
+  return table.concat(Map.sorted_keys(words.held), between)
 end
 
 --- What the names of a source are bound to by its requires.

@@ -23,7 +23,7 @@ local function run(home: string, words: {string}, typed?: string, env?: {string:
   end)
 end
 
-local EMPTY <const> = "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\ngithub: none\n"
+local EMPTY <const> = "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\nclaude: none\ngithub: none\n"
 
 local function test_a_key_is_kept_listed_and_deleted_and_never_shown(tmp: string)
   local secret <const> = "sk-proj-0123456789abcdef"
@@ -39,7 +39,7 @@ local function test_a_key_is_kept_listed_and_deleted_and_never_shown(tmp: string
   end))["OPENAI_API_KEY"] == secret)
   local listed = run(tmp, {}, nil, { ANTHROPIC_API_KEY = "k" })
   assert(listed.out == "anthropic: set by ANTHROPIC_API_KEY\nopenai: kept in " .. tmp ..
-      "/.config/cosmic/keys.db\ngemini: none\nopenrouter: none\ngithub: none\n", listed.out)
+      "/.config/cosmic/keys.db\ngemini: none\nopenrouter: none\nclaude: none\ngithub: none\n", listed.out)
   assert(run(tmp, { "delete", "openai" }).code == 0)
   assert(run(tmp, {}).out == EMPTY)
 end
@@ -73,6 +73,20 @@ local function test_what_is_refused_keeps_nothing_and_shows_no_key(tmp: string)
   local few = run(tmp, { "add", "api.example.com" }, "short")
   assert(few.code == Flags.UNDONE and few.err:find("it is not 16 to", 1, true) ~= nil, few.err)
   assert(run(tmp, { "add", "openai" }).code == Flags.UNDONE, "the input ended")
+  assert(run(tmp, {}).out == EMPTY)
+end
+
+local function test_the_token_of_a_claude_subscription_is_kept(tmp: string)
+  local token <const> = "sk-ant-oat01-0123456789abcdef"
+  local wrong = run(tmp, { "add", "anthropic" }, token)
+  assert(wrong.code == Flags.UNDONE and wrong.err:find("cosmic keys add claude", 1, true) ~= nil and wrong.err:find(token, 1, true) == nil, wrong.err)
+  assert(run(tmp, { "add", "claude" }, "sk-ant-api03-0123456789").code == Flags.UNDONE)
+  local kept = run(tmp, { "add", "claude" }, token)
+  assert(kept.code == 0 and kept.out:find("only to anthropic", 1, true) ~= nil, kept.out .. kept.err)
+  assert(run(tmp, {}).out:find("anthropic: none\n.*\nclaude: kept in ") ~= nil)
+  assert(run(tmp, {}, nil, { CLAUDE_CODE_OAUTH_TOKEN = "key:claude.ai" }).out:find("claude: kept in ", 1, true) ~= nil)
+  assert(run(tmp, {}, nil, { CLAUDE_CODE_OAUTH_TOKEN = "t" }).out:find("claude: set by CLAUDE_CODE_OAUTH_TOKEN", 1, true) ~= nil)
+  assert(run(tmp, { "delete", "claude" }).code == 0)
   assert(run(tmp, {}).out == EMPTY)
 end
 

@@ -1,5 +1,6 @@
 --- A pack that arrives, for [`cosmic.git`]: checks and hashes each object, then keeps the pack with an index.
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -247,10 +248,7 @@ local function keep_pack_from(store: GitStore.Store, pack: Fs.Positional, first:
     local children: {integer} = by_base_offset[e.offset] or {}
     local more = by_base_oid[oid]
     if more ~= nil then
-      local all: mut {integer} = {}
-      for _, c in ipairs(children) do
-        all[#all + 1] = c
-      end
+      local all = Array.copy(children)
       for _, c in ipairs(more) do
         all[#all + 1] = c
       end

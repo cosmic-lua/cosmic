@@ -1,4 +1,5 @@
 --- Tests of [`internal.build.checkout`], over a repository each test writes.
+local Map = require("cosmic.map")
 local Checkout = require("internal.build.checkout")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
@@ -38,10 +39,6 @@ local function test_the_checkout_tells_the_files_it_holds_as_the_commit_does(tmp
   local listed = assert(source:paths(commit))
   assert(listed["internal/build/gone.tl"] == true and listed["internal/build/new.tl"] == nil)
   local same = source:same(commit, root, { "internal/build/a.tl", "internal/build/b.tl", "internal/build/c.tl", "internal/build/gone.tl", "internal/build/new.tl" })
-  local found: mut {string} = {}
-  for path in pairs(same) do
-    found[#found + 1] = path
-  end
-  table.sort(found)
+  local found = Map.sorted_keys(same)
   assert(table.concat(found, " ") == "internal/build/a.tl", table.concat(found, " "))
 end

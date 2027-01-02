@@ -1,5 +1,6 @@
 --- Commands about the shell's machine, its time, its variables and other commands.
 
+local Map = require("cosmic.map")
 local Arithmetic = require("internal.shell.arithmetic")
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
@@ -37,12 +38,7 @@ local function env(command: Command): integer
     table.remove(words, 1)
   end
   if #words > 0 then return command.host:start(words, {}, vars) end
-  local names: mut {string} = {}
-  for name in pairs(vars) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(vars)) do
     command.out:write(name .. "=" .. (vars[name] or "") .. (if options:has("0") then "\0" else "\n" end))
   end
   return 0

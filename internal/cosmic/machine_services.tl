@@ -406,8 +406,9 @@ local class Services
       self:sets(name, value)
     end
     -- A credential that the person set comes first.
-    if (Env.get("GITHUB_TOKEN") or "") .. (Env.get("GH_TOKEN") or "") .. (Env.get("GITHUB_APP_CLIENT_ID") or "") == "" then
-      for name, value in pairs(tokens) do
+    local github = (Env.get("GH_TOKEN") or "") .. (Env.get("GITHUB_APP_CLIENT_ID") or "") ~= ""
+    for name, value in pairs(tokens) do
+      if (Env.get(name) or "") == "" and not (github and name == require("cosmic.factotum.srv").GITHUB.variable) then
         self:sets(name, value)
       end
     end

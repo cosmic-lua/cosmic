@@ -4,6 +4,8 @@
 
 local type Coverage = require("cosmic.coverage")
 local type Sqlite = require("cosmic.sqlite")
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local bind = require("internal.build.bind")
 local hashing = require("internal.build.digest")
 local type importer = require("internal.build.importer")
@@ -245,19 +247,12 @@ local function credit_key(credited: TestHits.Credited, identities: {string:strin
   table.sort(runs)
   local parts: mut {string} = { "credit-v2" }
   for _, run_at_ns in ipairs(runs) do
-    local ids: mut {string} = {}
-    for index, id in ipairs(credited[run_at_ns] or {}) do
-      ids[index] = id
-    end
+    local ids = Array.copy(credited[run_at_ns] or {})
     table.sort(ids)
     parts[#parts + 1] = tostring(run_at_ns) .. "\t" .. table.concat(ids, "\0")
   end
   for _, map in ipairs({ identities, codes }) do
-    local names: mut {string} = {}
-    for path in pairs(map) do
-      names[#names + 1] = path
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(map)
     local rows: mut {string} = {}
     for index, path in ipairs(names) do
       rows[index] = path .. "\0" .. (map[path] or "")
@@ -322,11 +317,7 @@ function TestHits.credit_hits(handle: Sqlite.Handle, credited: TestHits.Credited
     local left: mut {string:string} = {}
     local trouble = fold_credits(handle, credited, fresh, identities, left, lines_of, codes)
     if trouble ~= "" then return nil, trouble end
-    local paths: mut {string} = {}
-    for path in pairs(fresh) do
-      paths[#paths + 1] = path
-    end
-    table.sort(paths)
+    local paths = Map.sorted_keys(fresh)
     local notes: mut {string} = {}
     local lines: mut {string} = {}
     local plain = true
@@ -442,11 +433,7 @@ end
 --- Returns the error messages, sorted by path, for the modules in `unplaced` whose reported hits [`TestHits.take`]
 --- could not place, each with the reason.
 function TestHits.unplaced_errors(unplaced: {string:string}): {string}
-  local paths: mut {string} = {}
-  for path in pairs(unplaced) do
-    paths[#paths + 1] = path
-  end
-  table.sort(paths)
+  local paths = Map.sorted_keys(unplaced)
   local out: mut {string} = {}
   for _, path in ipairs(paths) do
     local why = assert(unplaced[path], "a path listed from unplaced is in it")

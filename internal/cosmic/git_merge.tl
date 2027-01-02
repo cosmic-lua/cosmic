@@ -1,7 +1,9 @@
 --- The merge of two trees from a base, for [`cosmic.git`], with renames followed.
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Diff = require("cosmic.diff")
+local Map = require("cosmic.map")
 local GitTypes = require("internal.cosmic.git_types")
 local GitIndex = require("internal.cosmic.git_index")
 local GitStore = require("internal.cosmic.git_store")
@@ -246,16 +248,9 @@ function GitMerge.merge_files(store: GitStore.Store, base: {string:GitTypes.Tree
       paths[path] = true
     end
   end
-  local names: mut {string} = {}
-  for path in pairs(paths) do
-    names[#names + 1] = path
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(paths)
   local merged: mut {string:GitTypes.TreeEntry} = {}
-  local conflicts: mut {string} = {}
-  for _, path in ipairs(renames.clashes) do
-    conflicts[#conflicts + 1] = path
-  end
+  local conflicts = Array.copy(renames.clashes)
   for _, path in ipairs(names) do
     local b, o, t = base[path], ours[path], theirs[path]
     local took: GitTypes.TreeEntry? = nil

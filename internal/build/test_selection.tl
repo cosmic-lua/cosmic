@@ -1,6 +1,7 @@
 --- Test selection for `cosmic test`: how the runner reads command-line selectors, which tests and compile refusals
 --- they match, what is shown beside a name that matches nothing, and the share `--shard` runs.
 
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Refusals = require("internal.build.refusals")
@@ -160,10 +161,7 @@ function TestSelection.near(selector: string, root: string): {string}
   table.sort(named)
   table.sort(requiring)
   table.sort(alike)
-  local near: mut {string} = {}
-  for _, file in ipairs(named) do
-    near[#near + 1] = file
-  end
+  local near = Array.copy(named)
   for _, file in ipairs(requiring) do
     near[#near + 1] = file
   end
@@ -269,10 +267,7 @@ function TestSelection.nearest(name: string, names: {string}): {string}
     end
     return length
   end
-  local ranked: mut {string} = {}
-  for i, other in ipairs(names) do
-    ranked[i] = other
-  end
+  local ranked = Array.copy(names)
   table.sort(ranked, function(a: string, b: string): boolean
     local left, right = shared(a), shared(b)
     if left ~= right then return left > right end
@@ -314,10 +309,7 @@ end
 
 --- Returns the selectors in `index` that match one test module ([`TestSelection.matches`]).
 function TestSelection.matching(index: TestSelection.Index, path: string, file: string): {TestSelection.Named}
-  local out: mut {TestSelection.Named} = {}
-  for _, one in ipairs(index.named[path] or {}) do
-    out[#out + 1] = one
-  end
+  local out = Array.copy(index.named[path] or {})
   for _, one in ipairs(index.named[file] or {}) do
     out[#out + 1] = one
   end

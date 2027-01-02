@@ -25,6 +25,7 @@ local Archive = require("cosmic.archive")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
+local Map = require("cosmic.map")
 local Shape = require("cosmic.shape")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
@@ -495,11 +496,7 @@ local revocations: refresh.Dataset = {
 
 --- The sha256 of `zones`: see [`refresh.zones_sha256`].
 function refresh.zones_sha256(zones: {string:string}): string
-  local names: mut {string} = {}
-  for name in pairs(zones) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(zones)
   local parts: mut {string} = {}
   for _, name in ipairs(names) do
     local data = zones[name] or ""

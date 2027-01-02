@@ -41,7 +41,9 @@
 --- the first snippet that requires it, the worker asks the agent for the server's tools, and the checker reads the
 --- module's types from then on. If a server's tools cannot be listed, the worker refuses the snippet.
 
+local Array = require("cosmic.array")
 local Defer = require("cosmic.defer")
+local Map = require("cosmic.map")
 local Driver = require("lang.driver")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -392,10 +394,7 @@ local type Call = function(arguments?: {string: Json.Value}): Json.Value
 
 --- Converts `result` into the table a snippet reads as a [`Host.Result`].
 local function result_value(result: Host.Result): Json.Value
-  local content: mut {Json.Value} = {}
-  for i, block in ipairs(result.content) do
-    content[i] = block
-  end
+  local content = Array.copy(result.content)
   local out: mut {string: Json.Value} = { text = result.text, content = Json.array(content) }
   local structured = result.structured
   if structured ~= nil then out["structured"] = structured end
@@ -771,10 +770,7 @@ local function checks_of(loading: Loading): Host.Checks
       end
     end
     if #wanted == 0 then return made.lines end
-    local lines: mut {string} = {}
-    for _, line in ipairs(made.lines) do
-      lines[#lines + 1] = line
-    end
+    local lines = Array.copy(made.lines)
     lines[#lines + 1] = path .. ": a file must require each cosmic.* module it uses. If you meant these, add at the top: " .. table.concat(wanted, ", ")
     return lines
   end
@@ -819,10 +815,7 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
   local made, fixed = checked_fixed(loading, code)
   local lua = made.code
   if lua == nil then
-    local lines: mut {string} = {}
-    for _, said in ipairs(made.lines) do
-      lines[#lines + 1] = said
-    end
+    local lines = Array.copy(made.lines)
     for _, said in ipairs(shadowed(loading, code)) do
       lines[#lines + 1] = said
     end
@@ -836,10 +829,7 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
   -- Give each snippet its own copy of the module tables so overwriting a function does not affect later snippets.
   local values: mut {string: {string: Call}} = {}
   for module, functions in pairs(modules.values) do
-    local copy: mut {string: Call} = {}
-    for name, call in pairs(functions) do
-      copy[name] = call
-    end
+    local copy = Map.copy(functions)
     values[module] = copy
   end
   local nearby: mut {string: OwnRequire.Near} = {}

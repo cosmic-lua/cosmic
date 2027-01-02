@@ -5,13 +5,13 @@
 --- that need a file of the host are in
 --- internal/build/test_sandbox_system_hint_test.tl.
 
+local Array = require("cosmic.array")
 local Sandbox = require("cosmic.sandbox")
 local Fs = require("cosmic.fs")
 local test_inputs = require("internal.build.test_inputs")
 local test_policy = require("internal.build.test_policy")
 local test_sandbox = require("internal.build.test_sandbox")
 local Test = require("cosmic.test")
-local support = require("internal.build.test_support_fixture")
 
 --- The system's own paths, which the plan looks for where the host has
 --- them, beside what it gives every worker; `nests`, since the plan reads
@@ -35,7 +35,7 @@ local function test_a_module_that_declares_system_is_given_the_system_profile(tm
     network = {}, tool = false, store = false, system = true }
   local plan = test_sandbox.plan(root, scratch, inputs, {})
   assert(plan.trouble == "", plan.trouble)
-  assert(not support.holds(plan.reads, "/usr"))
+  assert(not Array.contains(plan.reads, "/usr"))
   local policy = assert(test_policy.worker(plan, inputs))
-  assert(support.holds(Sandbox.profiles(policy), "system"))
+  assert(Array.contains(Sandbox.profiles(policy), "system"))
 end

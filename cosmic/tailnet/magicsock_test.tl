@@ -1307,6 +1307,34 @@ local function test_a_network_change_rebinds()
   end)
 end
 
+--- A socket without UDP reads no interfaces. It rebinds after a gap in
+--- its ticks, as of an app that a phone suspended, and not when they come in time.
+--- The socket's own clock stands still here, as that of a page does while the device sleeps.
+local function test_a_suspended_program_rebinds()
+  local _time <close> = HeldClock.hold()
+  local _ <close> = Defer.new(function() Pages.web_socket = nil end)
+  Pages.web_socket = function(_: string, _: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("no network")
+  end
+  local k = keys()
+  local why_rebound: mut {string} = {}
+  local sock = assert(Magicsock.new{
+    node = k.node, disco = k.disco, clock = clock, seed = 1,
+    receive = function(_: string, _: string, _?: string) end,
+    on_rebind = function(why: string) why_rebound[#why_rebound + 1] = why end,
+  })
+  for _ = 1, 3 do
+    assert(Clock.sleep(Clock.seconds(6)))
+    sock:tick()
+  end
+  assert(sock:rebinds() == 0)
+  assert(Clock.sleep(Clock.seconds(30)))
+  sock:tick()
+  sock:tick()
+  assert(sock:rebinds() == 1 and why_rebound[1] == "the program was suspended", why_rebound[1])
+  sock:close()
+end
+
 --- A rebind keeps a DERP connection whose local address the machine
 --- still has, pinging its server; one whose server answers no ping within
 --- 3 s is closed, and the home region's made anew.

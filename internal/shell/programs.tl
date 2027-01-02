@@ -1,8 +1,10 @@
 --- The programs a shell starts. In a system's process they are its programs, found on `PATH`; `cosmic` is this program,
 --- whatever `PATH` has. A web page has some of its own, which it names in `COSMIC_SHELL_PAGE`.
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
+local Map = require("cosmic.map")
 local Descriptor = require("internal.shell.descriptor")
 local Env = require("cosmic.env")
 local Environment = require("internal.shell.environment")
@@ -270,10 +272,7 @@ local function become(words: {string}, env: {string: string}, cwd: string, stand
     end
     return
   end
-  local given: mut {integer: integer} = {}
-  for number, fd in pairs(fds) do
-    given[number] = fd
-  end
+  local given = Map.copy(fds)
   for number = 0, 2 do
     local fd = standard[number]
     if fd == nil then
@@ -296,10 +295,7 @@ local function start(asked: Shells.Launch): integer?
     launch = held(asked)
     name = "cosmic"
   end
-  local words: mut {string} = {}
-  for _, word in ipairs(launch.argv) do
-    words[#words + 1] = word
-  end
+  local words = Array.copy(launch.argv)
   local env: mut {string: string}? = nil
   local fds: mut {integer: integer} = {}
   local path = found(name, launch)
@@ -313,10 +309,7 @@ local function start(asked: Shells.Launch): integer?
     for _, word in ipairs(argv) do
       words[#words + 1] = word
     end
-    local given: mut {string: string} = {}
-    for var, value in pairs(own_env or launch.env) do
-      given[var] = value
-    end
+    local given = Map.copy(own_env or launch.env)
     env = given
     for fd, to in pairs(own_fds) do
       if to is integer then fds[fd] = to end

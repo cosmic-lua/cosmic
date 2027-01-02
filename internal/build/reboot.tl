@@ -20,6 +20,7 @@
 --- [`reboot.guard`] returning nil ("go on") leaves the handle open. [`reboot.boot_into`] takes no handle and requires
 --- the database to be closed already.
 
+local Map = require("cosmic.map")
 local build_paths = require("internal.build.paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -221,10 +222,7 @@ local RETRY_NS <const> = Clock.seconds(120)
 --- it first to allow the replacement and add its entries. Returns an error message only if it cannot replace the
 --- process.
 local function enter(program: string, argv: {string}, given: {string:string}): string
-  local environment: mut {string:string} = {}
-  for name, value in pairs(given) do
-    environment[name] = value
-  end
+  local environment = Map.copy(given)
   local hook = entering
   if hook ~= nil then
     local extra, why = hook()
@@ -303,10 +301,7 @@ end
 --- Returns a copy of this process's environment for a boot and the tool it enters, omitting `marker` if this process
 --- released it ([`reboot.release_entry`]).
 local function running_in(): mut {string:string}
-  local run_in: mut {string:string} = {}
-  for name, value in pairs(sys.environ()) do
-    run_in[name] = value
-  end
+  local run_in = Map.copy(sys.environ())
   if released then
     run_in[marker], run_in[marker_process] = nil, nil
   end
@@ -972,10 +967,7 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   log:complain(why .. "; running " .. command .. " (a cold rebuild takes a few minutes)")
   -- The boot takes the rebuild lock (internal/build/zig.tl), which a calling guard already holds. Pass the lock to
   -- the boot process instead of waiting for it.
-  local boot_environment: mut {string:string} = {}
-  for name, value in pairs(if rebuild_lock.holds(root) then rebuild_lock.hand(run_in, root) else run_in end) do
-    boot_environment[name] = value
-  end
+  local boot_environment = Map.copy(if rebuild_lock.holds(root) then rebuild_lock.hand(run_in, root) else run_in end)
   local FixMend = require("internal.build.fix.mend")
   boot_environment[FixMend.handed] = FixMend.text(FixMend.words(root, argv))
   boot_environment[boot_tests] = if reboot.names_tests(argv) then "0" else "" end

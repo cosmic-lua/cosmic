@@ -3,6 +3,7 @@
 
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local c = require("internal.build.c")
@@ -825,10 +826,7 @@ end
 --- A file that could not be read leaves what it refers to unknown, so
 --- nothing is said of sharing.
 local function test_an_unreadable_file_says_nothing_of_sharing(tmp: string)
-  local sources: mut {string: string} = {}
-  for name, source in pairs(two_files) do
-    sources[name] = source
-  end
+  local sources = Map.copy(two_files)
   sources["b.c"] = "int total (void) { return undeclared; }\n"
   files_fixture.write(tmp, sources)
   local outcomes = c.check(root, { "a.c", "b.c" }, tmp)

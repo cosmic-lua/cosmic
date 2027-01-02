@@ -12,10 +12,12 @@
 --- of a main of the tree's: both read the store's modules, which the grant
 --- of o/cosmic.db and the program's own database give.
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
@@ -102,10 +104,7 @@ local function test_a_signal_leaves_no_directory_of_a_sealed_program(tmp: string
   assert(Fs.write(tmp .. "/run.tl", WAITS))
   searchable.share(tmp .. "/run.tl")
   searchable.open(tmp)
-  local env: mut {string:string} = {}
-  for name, value in pairs(Test.environment()) do
-    env[name] = value
-  end
+  local env = Map.copy(Test.environment())
   env["XDG_CACHE_HOME"] = top
   local starts = fixture.starts(top)
   local words = { "sandbox", "--closure", "--", assert(Proc.executable()), "run.tl" }
@@ -148,10 +147,7 @@ local function test_a_signal_passed_on_leaves_no_directory(tmp: string)
   assert(Fs.write(tmp .. "/run.tl", WAITS))
   searchable.share(tmp .. "/run.tl")
   searchable.open(tmp)
-  local env: mut {string:string} = {}
-  for name, value in pairs(Test.environment()) do
-    env[name] = value
-  end
+  local env = Map.copy(Test.environment())
   env["XDG_CACHE_HOME"] = top
   local starts = fixture.starts(top)
   -- The running programs first: a host that gives no sandbox skips the test there.
@@ -344,10 +340,7 @@ end
   local ran = cosmic(tmp, { "sandbox", "--promise=fattr", "--cwd", tmp, "--grant", tmp .. "/run.tl:r", "--grant",
     top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top }, top .. "/way")
   assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
-  local left: mut {string} = {}
-  for _, name in ipairs(assert(Fs.list(top))) do
-    left[#left + 1] = name
-  end
+  local left = Array.copy(assert(Fs.list(top)))
   table.sort(left)
   assert(table.concat(left, " ") == "kept made was way", table.concat(left, " "))
   local stays = assert(Fs.list(kept))

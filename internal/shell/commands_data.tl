@@ -2,6 +2,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Map = require("cosmic.map")
 local Commands = require("internal.shell.command")
 local Diff = require("cosmic.diff")
 local Flow = require("internal.shell.flow")
@@ -562,12 +563,7 @@ local function diff(command: Command): integer
       for _, name in ipairs(names_of(second, b ~= nil)) do
         all[name] = true
       end
-      local sorted: mut {string} = {}
-      for name in pairs(all) do
-        sorted[#sorted + 1] = name
-      end
-      table.sort(sorted)
-      for _, name in ipairs(sorted) do
+      for _, name in ipairs(Map.sorted_keys(all)) do
         local x, y = command:join(first, name), command:join(second, name)
         local p, q = command:stat(x), command:stat(y)
         if (p == nil or q == nil) and not options:has("N") then

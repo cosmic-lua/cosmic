@@ -2,10 +2,16 @@
 
 local Agent = require("cosmic.agent")
 local ClaudeCode = require("cosmic.agent.claude_code")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Keys = require("cosmic.agent.keys")
+local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
+local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 local type Object = {string: Json.Value}
 local NONE <const>: Object = {}
@@ -279,4 +285,17 @@ local function test_a_process_that_died_between_turns()
   it.dies = true
   assert(s:prompt("again"))
   assert(#it.starts == 2 and table.concat(it.starts[2]!, " "):find("--resume=s1", 1, true) ~= nil, tostring(#it.starts))
+end
+
+--- If Claude Code does not start, the proxy for it ends. Else the run would go on.
+local function test_a_start_that_fails_ends_the_proxy(tmp: string)
+  assert(Keys.add(tmp .. "/cosmic/keys.db", "claude.ai", "sk-ant-oat01-0123456789"))
+  assert(Env.with("XDG_CONFIG_HOME", tmp, function()
+    assert(Env.with("PATH", tmp, function()
+      Poll.run(function()
+        local none, why = ClaudeCode.start()({ "claude" })
+        assert(none == nil and tostring(why):find("claude: No such file", 1, true) ~= nil, tostring(why))
+      end)
+    end))
+  end))
 end

@@ -10,6 +10,7 @@
 --- try; where it runs from no portable artifact, there is none, and
 --- each returns unchecked.
 
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -286,8 +287,7 @@ local function test_spawn_hands_the_artifact_descriptor_on_only_to_a_relaunch()
   local fd = artifact_fd_or_skip()
   local relaunch = Test.relaunch()
   local core = assert(relaunch.argv[1])
-  local env: mut {string: string} = {}
-  for name, value in pairs(relaunch.env) do env[name] = value end
+  local env = Map.copy(relaunch.env)
   local slot = math.tointeger(tonumber(env["COSMIC_PORTABLE_ARTIFACT_FD"])) as integer -- checked: cast_refused
   refused("a map to another slot", function()
     local _, _ = process.spawn({ path = core, argv = { core }, environment = env, fds = { [slot - 1] = fd } })

@@ -12,6 +12,7 @@
 --- its last statement, what a loop steps through, an index that is not a string literal, or a string built from other
 --- strings.
 
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local SyntaxNode = require("lang.syntax_node")
 
@@ -256,12 +257,7 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
       end
     end
   end
-  local out: mut {string} = {}
-  for name in pairs(answer.strings) do
-    out[#out + 1] = name
-  end
-  table.sort(out)
-  return out
+  return Map.sorted_keys(answer.strings)
 end
 
 return PagesNamed

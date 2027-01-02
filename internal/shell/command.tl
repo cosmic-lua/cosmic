@@ -297,8 +297,13 @@ local class Command
   end
 
   --- Ends a command whose line is wrong.
+  --- The line that says how it is used.
+  function use(self): string
+    return "usage: " .. self.name .. (if self.usage == "" then "" else " " .. self.usage end)
+  end
+
   function misused(self, why: string): never
-    self:say(why .. "\nusage: " .. self.name .. " " .. self.usage)
+    self:say(why .. "\n" .. self:use())
     Flow.quit(2)
   end
 
@@ -343,7 +348,7 @@ local class Command
         local name, value = word:match("^%-%-([^=]+)=(.*)$")
         local asked = name or word:sub(3)
         if asked == "help" and names["help"] == nil then
-          self.out:write("usage: " .. self.name .. " " .. self.usage .. "\n")
+          self.out:write(self:use() .. "\n")
           Flow.quit(0)
         end
         local letter = names[asked]

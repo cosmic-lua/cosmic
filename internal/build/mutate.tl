@@ -46,6 +46,8 @@
 --- restores that file first if it still holds the mutant. Editing the file ends the run; no other file is watched, so
 --- leave the tree alone while it runs.
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -704,11 +706,7 @@ function mutate.failed_tests(tests: {string}, ran: mutate.Ran): {string}?
     if seen[selector] ~= true then out[#out + 1] = selector end
     seen[selector] = true
   end
-  local names: mut {string} = {}
-  for selector in pairs(failed) do
-    names[#names + 1] = selector
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(failed)
   for _, selector in ipairs(tests) do
     local file = selector:match("^(.+%.%a+):") or selector
     -- A module that did not load failed each of its tests.
@@ -853,10 +851,7 @@ local function run_mutant(work: Work, text: string, tests: {string}, bail: boole
   while true do
     if not ours(work.path, work.original, written) then return nil, changed(options.file) end
     if written[#written] ~= now then written[#written + 1] = now end
-    local mutants: mut {Json.Value} = {}
-    for _, kept_text in ipairs(written) do
-      mutants[#mutants + 1] = kept_text
-    end
+    local mutants = Array.copy(written)
     local kept: {string: Json.Value} = { path = options.file, original = work.original, mutants = Json.array(mutants) }
     local wrote_record, record_why = Fs.write(work.record, Json.encode(kept)!)
     if not wrote_record then return nil, tostring(record_why) end

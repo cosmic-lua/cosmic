@@ -86,6 +86,7 @@ local programs = require("internal.cosmic.programs")
 local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
+local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
 local type WebSocket = require("cosmic.http.websocket")
 
@@ -237,9 +238,9 @@ local record Directory
 
   --- What [`Directory.bind`] takes.
   record BindOptions
-    --- Where the names of `old` are among those that are at `new`: "before" them or "after" them. If nil, `old` takes the place of what is there.
+    --- Where the names of `source` are among those that are at `target`: "before" them or "after" them. If nil, `source` takes the place of what is there.
     order?: volume_calls.Order
-    --- Whether a new name at `new` is made in `old` rather than in a directory after it. Without an `order`, `old` is the only one.
+    --- Whether a new name at `target` is made in `source` rather than in a directory after it. Without an `order`, `source` is the only one.
     creates?: boolean
   end
 
@@ -270,9 +271,15 @@ local record Directory
   --- A file as one program has it open. Its functions run in tasks: while one waits, the program can use this file and
   --- others. A wait in `read` fails once the program closes the file, gives up the read or ends.
   record Open
-    --- Returns at most `count` bytes for a read at `at`, "" at the end. A file of events ignores `at`, and waits until it
-    --- has one.
+    --- Returns at most `count` bytes for a read at `at`, "" at the end.
     read?: function(at: integer, count: integer): (string) | (nil, Failure)
+    --- In place of `read`, for a file whose bytes come one after another, such as events or the output of a command. Returns the
+    --- next ones, and waits until there are some, or returns "" at the end. What is more than the program reads, about `most` bytes, is
+    --- kept for its next read. If the answer to a read does not reach the program, as where that was interrupted, the
+    --- program asks again and has the same bytes again. `next` is called once at a time.
+    next?: function(most: integer): (string) | (nil, Failure)
+    --- Whether a write begins the file again, so that what is kept for the next read goes.
+    restarts?: boolean
     --- Takes the bytes of one write.
     write?: function(data: string): (true) | (nil, Failure)
     --- Called once, after the program closed the file or ended, and after each `read` that waited then. `whole` is false
@@ -352,21 +359,33 @@ local class OpenByProgram is FileTree.Open
   mut closed: boolean
   --- Whether a write was refused, so that not all is there.
   mut lacks: boolean
+  --- What `next` gave and no read had yet, what the last read had, and at which offset.
+  mut left: string
+  mut gave: string
+  mut gave_at: integer
+  --- Held by the read that is next, until its call of `next` has ended too: so what a read that was given up would have had is
+  --- in `left` before the one after it looks there.
+  turn: Poll.Lock
 
-  function look(self): (FileTree.Look) | (nil, string, integer)
-    return look_of(self.file)
+  --- Has the last bytes given again if a read at `at` comes, where they were given: the offset of who did not get them stayed
+  --- there. A read that came before they were given is another one, which waits for what is next.
+  function asked(self, at: integer)
+    if at == self.gave_at then self.left = self.gave .. self.left end
+    self.gave, self.gave_at = "", -1
   end
 
-  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
-    local read = self.its.read
-    if read == nil then return nil, refused(sys.EACCES) end
-    if self.closed then return nil, refused(sys.EBADF) end
+  --- Returns what `does` returns, which can wait for as long as it likes: a cancel of the calling task or the close of the file ends
+  --- the wait, and then `does` by a cancel. `after` is called once `does` has ended.
+  function apart(self, does: function(): (string) | (nil, Failure), after?: function(string?)): (string) | (nil, string, integer)
     local got, why, errno: string?, string?, integer? = nil, nil, nil
-    local function reads()
-      got, why, errno = guarded(function(): (string) | (nil, Failure) return read(at, count) end)
+    local function runs()
+      local _ <close> = Defer.new(function()
+        if after ~= nil then after(got) end
+      end)
+      got, why, errno = guarded(does)
     end
     if ninep_client.parks() then
-      local task = Poll.spawn(reads)
+      local task = Poll.spawn(runs)
       self.reads[task] = true
       local _ <close> = Defer.new(function()
         self.reads[task] = nil
@@ -374,14 +393,61 @@ local class OpenByProgram is FileTree.Open
       end)
       local _, _ = task:join()
     else
-      reads()
+      runs()
     end
     local data = got
-    if data == nil then
-      if self.closed then return nil, refused(sys.EBADF) end
-      if why == nil then return nil, refused(sys.EINTR) end
-      return nil, why!, errno!
+    if data ~= nil then return data end
+    if self.closed then return nil, refused(sys.EBADF) end
+    if why == nil then return nil, refused(sys.EINTR) end
+    return nil, why!, errno!
+  end
+
+  --- Returns the next bytes for a read at `at`.
+  function following(self, at: integer, count: integer, more: function(most: integer): (string) | (nil, Failure)): (string) | (nil, string, integer)
+    -- A caller that is no task cannot wait for its turn.
+    local held = ninep_client.parks()
+    if held and self.turn:acquire() == nil then return nil, refused(sys.EINTR) end
+    local reads, calls = true, false
+    local function let_go()
+      if held and not reads and not calls then self.turn:release() end
     end
+    local _ <close> = Defer.new(function()
+      reads = false
+      let_go()
+    end)
+    if self.closed then return nil, refused(sys.EBADF) end
+    if self.left == "" then
+      calls = true
+      local got, why, errno = self:apart(function(): (string) | (nil, Failure)
+        return more(count)
+      end, function(came: string?)
+        self.left = came or ""
+        calls = false
+        let_go()
+      end)
+      if got == nil then return nil, why, errno end
+      -- Who was given up as the bytes came does not take them.
+      local cancelled = Waits.cancelled
+      if cancelled ~= nil and cancelled() then return nil, refused(sys.EINTR) end
+    end
+    self.gave, self.gave_at = self.left:sub(1, count), at
+    self.left = self.left:sub(count + 1)
+    return self.gave
+  end
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    return look_of(self.file)
+  end
+
+  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local read, more = self.its.read, self.its.next
+    if read == nil and more == nil then return nil, refused(sys.EACCES) end
+    if self.closed then return nil, refused(sys.EBADF) end
+    if more ~= nil then return self:following(at, count, more) end
+    local data, why, errno = self:apart(function(): (string) | (nil, Failure)
+      return read!(at, count)
+    end)
+    if data == nil then return nil, why, errno end
     if #data > count then
       return nil, ("the program that serves the file gave %d bytes to a read of %d"):format(#data, count), 0
     end
@@ -391,6 +457,7 @@ local class OpenByProgram is FileTree.Open
   function write(self, _: integer, data: string): (true) | (false, string, integer)
     local write = self.its.write
     if write == nil then return false, refused(sys.EACCES) end
+    if self.its.restarts == true then self.left, self.gave, self.gave_at = "", "", -1 end
     local done, why, errno = guarded(function(): (true) | (nil, Failure) return write(data) end)
     if done == nil then
       self.lacks = true
@@ -605,8 +672,8 @@ local class Functions is FileTree.Tree
         return open(asked)
       end)
       if its == nil then return nil, open_why, open_errno end
-      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false, set = nil, where = nil, locks = nil }
-      if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
+      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false, left = "", gave = "", gave_at = -1, turn = Poll.lock("a file is read outside a task"), set = nil, where = nil, locks = nil }
+      if (how.reads and its.read == nil and its.next == nil) or (how.writes and its.write == nil) then
         local _, _ = opened:close(false)
         return nil, refused(sys.EACCES)
       end
@@ -628,7 +695,7 @@ local class Functions is FileTree.Tree
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil, set = nil, where = nil, locks = nil,
+      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil, set = nil, asked = nil, where = nil, locks = nil,
     }
     return whole
   end
@@ -963,12 +1030,12 @@ function Directory.mount_services(directory: string, folder: string, options?: D
   return mounted(served_files.services(if Wasm.here then system_path(whole) else Mounts.first_name(whole) end, if options ~= nil then options.without else nil end), directory)
 end
 
---- Has the directory `old` at `new` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
---- what is mounted in it. Both are absolute paths. `old` can be a directory of the system, of a [`cosmic.volume`] or of a
---- program that serves it. The directories above `new` need not be there. What was at `new` is hidden, and what was mounted
+--- Has the directory `source` at `target` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
+--- what is mounted in it. Both are absolute paths. `source` can be a directory of the system, of a [`cosmic.volume`] or of a
+--- program that serves it. The directories above `target` need not be there. What was at `target` is hidden, and what was mounted
 --- there, or in it, is taken away.
 ---
---- With [`Directory.BindOptions.order`], what was at `new` stays, and `new` is a union: it has the names of both directories. So
+--- With [`Directory.BindOptions.order`], what was at `target` stays, and `target` is a union: it has the names of both directories. So
 --- a program finds its user's own apps beside those that came with it, and one of its user's hides the one of the same name:
 ---
 ---     assert(Directory.bind("/home/apps", "/use/apps", { order = "before", creates = true }))
@@ -976,14 +1043,14 @@ end
 --- - A name is that of the first directory that has it, with all that is in it. Two directories of one name do not become one.
 --- - A directory that gets a name later has it in the union at once. So a path in the union can lead elsewhere from then on, also
 ---   one from the current directory. What was mounted in the directories at the bind comes before such a name.
---- - A new name is made in the first directory that takes them: `old` if `creates` is true, and what was at `new` always. What is
+--- - A new name is made in the first directory that takes them: `source` if `creates` is true, and what was at `target` always. What is
 ---   there is written and removed where it is. A name that was removed can then be that of a later directory.
 --- - A name that is renamed in the union stays in its directory, and hides the new name of a later one. If an earlier one has
 ---   the new name, it is replaced there.
 --- - A directory that cannot be asked, as its service is not there, has no names.
 --- - [`Fs.dir`] refuses a union, as it holds one directory.
 ---
---- If `new` is `/`, `old` is the new root: a path then finds only what is in `old`. So a program keeps some names and lets
+--- If `target` is `/`, `source` is the new root: a path then finds only what is in `source`. So a program keeps some names and lets
 --- go of the others, for itself and for those that it starts:
 ---
 ---     assert(Directory.bind("/mnt/acme", "/tmp/ns/mnt/acme"))
@@ -1014,17 +1081,17 @@ end
 --- On a computer, a new root says what a program finds by its paths, and not what it may do. The program can still connect to the socket of a
 --- service, whose name is the system's, and a program that is not cosmic's finds all that the system has.
 ---
---- A program that a policy holds ([`Child.Options`]) finds all that the system has, as far as the policy gives it. `old` must have the
+--- A program that a policy holds ([`Child.Options`]) finds all that the system has, as far as the policy gives it. `source` must have the
 --- directories of the system that such a program needs, such as `/usr` and `/lib`, by their own names, and the one it starts in.
 ---
---- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
+--- `target` can be neither removed nor renamed: [`Directory.unmount`] takes it.
 ---
---- What differs from Inferno: what is mounted in `old` later is not in `new`, a file cannot be bound, and
+--- What differs from Inferno: what is mounted in `source` later is not in `target`, a file cannot be bound, and
 --- [`Directory.unmount`] takes all that is at a path, and does not bring back what a bind took away.
-function Directory.bind(old: string, new: string, options?: Directory.BindOptions): (true) | (nil, Failure)
+function Directory.bind(source: string, target: string, options?: Directory.BindOptions): (true) | (nil, Failure)
   local order = if options ~= nil then options.order else nil end
-  local done, why, errno = volume_calls.bind(old, new, nil, order, options ~= nil and options.creates == true)
-  if not done then return nil, Failure.of_errno(errno, why, "bind " .. old .. " " .. new) end
+  local done, why, errno = volume_calls.bind(source, target, nil, order, options ~= nil and options.creates == true)
+  if not done then return nil, Failure.of_errno(errno, why, "bind " .. source .. " " .. target) end
   return true
 end
 

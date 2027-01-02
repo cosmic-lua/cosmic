@@ -13,6 +13,7 @@ local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
@@ -96,12 +97,7 @@ end
 local function sdist(path: string, version: string, files: {string:string})
   local out = Stream.collect()
   local w = Tar.writer(out, { deterministic = true })
-  local names: mut {string} = {}
-  for name in pairs(files) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(files)) do
     local data = assert(files[name], name .. " is a file of the archive")
     assert(w:add_file(("tzdata-%s/src/tzdata/%s"):format(version, name), data))
   end

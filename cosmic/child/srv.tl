@@ -22,6 +22,7 @@ local Proc = require("cosmic.proc")
 local Service = require("cosmic.service")
 local clones = require("internal.cosmic.clones")
 local shared_stream = require("internal.cosmic.shared_stream")
+local signals = require("internal.cosmic.signals")
 local sys = require("cosmic.sys")
 
 --- The file `README`.
@@ -53,7 +54,7 @@ read waits, as it does at a pipe.
     exec WORD...       starts the command. The words are divided at blanks. A JSON list can have any words, as in
                        `exec ["grep", "a b"]`. `cosmic` as the first word is the cosmic of this service, and any other
                        is looked up in the `PATH` that the command gets. The write fails if the command cannot start
-    signal NUMBER      sends a signal to the command and to those that it started in its process group
+    signal NAME        sends a signal, such as TERM or 15, to the command and to those that it started in its process group
     kill               ends them at once
 
 `signal` and `kill` do nothing once the command has ended.
@@ -220,9 +221,9 @@ local class Command
         return self:signal(sys.SIGKILL)
       end),
       signal = function(value: string): (true) | (nil, Failure)
-        local number = math.tointeger(tonumber(value))
-        if number == nil or number < 1 or number > 64 then
-          return nil, Failure.new("use: signal NUMBER, from 1 to 64")
+        local number = signals.number(value)
+        if number == nil or number < 1 then
+          return nil, Failure.new("use: signal NAME, such as TERM, or a number from 1 to 64")
         end
         return self:signal(number)
       end,
@@ -303,7 +304,7 @@ function Commands.open(): Service.At
         data = keeps({ mode = 0x180, open = function(how: Directory.How): Directory.Open
           if how.writes then command.writers = command.writers + 1 end
           return {
-            read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
+            next = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
               return command:started(function(): shared_stream.SharedStream? return command.data end, "exec starts the command first")
             end),
             write = function(bytes: string): (true) | (nil, Failure) return command:feed(bytes) end,
@@ -320,7 +321,7 @@ function Commands.open(): Service.At
         stderr = keeps({ mode = 0x100, open = function(_: Directory.How): Directory.Open
           command.listeners = command.listeners + 1
           return {
-            read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
+            next = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
               return command:started(function(): shared_stream.SharedStream?
                 return command.stderr
               end,

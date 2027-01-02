@@ -1,5 +1,6 @@
 --- `test`, `[` and `[[`: what is asked of files, texts and numbers.
 
+local Array = require("cosmic.array")
 local Arithmetic = require("internal.shell.arithmetic")
 local type Commands = require("internal.shell.command")
 local type Syntax = require("internal.shell.syntax")
@@ -265,10 +266,7 @@ end
 
 --- The status of `test` with the words of `command`.
 function Test.run(command: Command): integer
-  local words: mut {string} = {}
-  for _, word in ipairs(command.args) do
-    words[#words + 1] = word
-  end
+  local words = Array.copy(command.args)
   if command.name == "[" then
     if words[#words] ~= "]" then command:stop("the closing ] is missing", 2) end
     table.remove(words)

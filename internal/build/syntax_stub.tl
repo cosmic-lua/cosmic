@@ -17,6 +17,8 @@
 --- bodies read, whose requires would make a project's checker load modules that no visible type names ([`unneeded`]).
 --- Any other module keeps every statement, which cosmic's own build refuses for a standard-library module
 --- ([`Stub.Made`]'s `pruned`).
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Declarations = require("lang.declarations")
@@ -302,10 +304,7 @@ function Stub.made(chunk: Ast.Chunk, every?: boolean): Stub.Made
   for _, s in ipairs(chunk.body.stats) do
     bodies_of(chunk, s, bodies)
   end
-  local spans: mut {Span} = {}
-  for _, span in ipairs(bodies) do
-    spans[#spans + 1] = span
-  end
+  local spans = Array.copy(bodies)
   local dropped: {Span}? = nil
   if every ~= true then dropped = unneeded(chunk, bodies) end
   for _, span in ipairs(dropped or {}) do
@@ -408,11 +407,7 @@ local function reached(program: Declarations.Program, module: string): Reached
     end
     -- The functions written `function R.f(...)` are members of the declaration used as a value.
     local statics = program.statics[d] or {}
-    local names: mut {string} = {}
-    for name in pairs(statics) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(statics)
     local texts: mut {string: string} = {}
     for _, name in ipairs(names) do
       local static = assert(statics[name], "the names are the keys of statics")

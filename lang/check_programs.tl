@@ -1,5 +1,6 @@
 --- Test helpers for [`lang.check`]. They lex, parse, scope, lower and check source code like project modules, against
 --- a small standard library written in the grammar.
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Compiled = require("internal.cosmic.compiled")
 local Check = require("lang.check")
@@ -340,16 +341,6 @@ local function lower(program: Declarations.Program, module: string, source: stri
   }
 end
 
---- Returns the keys of `named` in sorted order.
-local function sorted_names<V>(named: {string: V}): {string}
-  local names: mut {string} = {}
-  for name in pairs(named) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
-end
-
 --- Returns the names of `sources` with each module after the modules it requires, and otherwise sorted by name.
 local function in_order(sources: {string: string}): {string}
   local out: mut {string} = {}
@@ -365,7 +356,7 @@ local function in_order(sources: {string: string}): {string}
     end
     out[#out + 1] = name
   end
-  for _, name in ipairs(sorted_names(sources)) do
+  for _, name in ipairs(Map.sorted_keys(sources)) do
     visit(name)
   end
   return out
@@ -397,7 +388,7 @@ function Programs.runner(): function(source: string, module?: string, modules?: 
   local program, globals = library_program()
   return function(source: string, module?: string, modules?: {string: string}, declared?: {string: string}): Programs.Run
     local files = declared or {}
-    for _, name in ipairs(sorted_names(files)) do
+    for _, name in ipairs(Map.sorted_keys(files)) do
       local _ = lower(program, name, assert(files[name]), "decl", globals)
     end
     local sources = modules or {}
@@ -447,7 +438,7 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
   local names: mut {string} = {}
   shared.names = names
   local files = declared or {}
-  for _, name in ipairs(sorted_names(files)) do
+  for _, name in ipairs(Map.sorted_keys(files)) do
     names[#names + 1] = name
     local _ = lower(program, name, assert(files[name]), "decl", globals)
   end
@@ -509,7 +500,7 @@ end
 function Programs.dump(prelude: string, stdlib: string): string
   local program, _, _, _ = standard_program(prelude, stdlib)
   local text = ""
-  for _, name in ipairs(sorted_names(program.globals)) do
+  for _, name in ipairs(Map.sorted_keys(program.globals)) do
     local decl = assert(program.globals[name]).decl
     if decl == nil then
       text = text .. "global " .. name .. " none\n"
@@ -526,7 +517,7 @@ function Programs.dump(prelude: string, stdlib: string): string
       end
     end
   end
-  for _, name in ipairs(sorted_names(program.values)) do
+  for _, name in ipairs(Map.sorted_keys(program.values)) do
     for _, t in ipairs(assert(program.values[name])) do
       text = text .. "value " .. name .. ": " .. Types.display(t) .. "\n"
     end

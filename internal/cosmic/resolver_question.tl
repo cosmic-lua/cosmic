@@ -10,6 +10,7 @@
 --- A server that is silent has a while before the next is asked too, and may still answer then. Every server is asked
 --- twice. Each step reads a bounded count of datagrams, so a flood of them holds nobody.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local type Dns = require("cosmic.dns")
 local DnsAnswer = require("internal.cosmic.dns_answer")
@@ -212,10 +213,7 @@ local class Question
   function step(self, had: {integer: integer})
     if self.done then return end
     -- A try that ends takes itself off the list, and one that begins joins it.
-    local tries: mut {Try} = {}
-    for i, try in ipairs(self.tries) do
-      tries[i] = try
-    end
+    local tries = Array.copy(self.tries)
     for _, try in ipairs(tries) do
       local events = had[try.socket:fd()] or 0
       if events ~= 0 then

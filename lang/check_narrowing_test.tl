@@ -9,6 +9,7 @@
 --- something writes to it, so the programs that held "a field narrows nothing" are taken here, and the programs that
 --- write to the place after the test are refused ([`lang/check_flow_test.tl`] holds the rules). Where a program was changed
 --- or a result differs from the fork's, the comment of its test says why.
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
@@ -40,10 +41,7 @@ end
 local function codes_of(source: string): string
   held.counter = held.counter + 1
   local r = session()(source, "n" .. tostring(held.counter))
-  local all: mut {string} = {}
-  for _, code in ipairs(r.before) do
-    all[#all + 1] = code
-  end
+  local all = Array.copy(r.before)
   local after = Programs.codes(r)
   if after ~= "" then
     all[#all + 1] = after
