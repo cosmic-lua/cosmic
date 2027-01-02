@@ -71,19 +71,8 @@ local record Credential
     head_ns: integer
     --- How long either side may send nothing.
     idle_ns: integer
-    --- Sees each request first. It may answer it, and the host then gets nothing of it.
-    first?: function(asked: Credential.Asked): Credential.Answer?
-  end
-
-  --- A request of a program, before its credential is put in.
-  record Asked
-    method: string
-    --- The path, still %-escaped, with no query.
-    path: string
-    --- The headers, by lowercased name. A change to them is a change to the request.
-    headers: mut {string: string}
-    --- Reads the body: nil if it fails or has more bytes than `most`. Who reads it has to answer.
-    body: function(most: integer): string?
+    --- Sees the headers of each request first, by lowercased name. It may answer the request, and the host then gets nothing of it.
+    first?: function(headers: {string: string}): Credential.Answer?
   end
 
   --- What [`Credential.put_in`] put into headers.
@@ -469,26 +458,15 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
       local _, _ = client:write("HTTP/1.1 100 Continue\r\n\r\n")
     end
   end
-  local given = head.headers
   local first_look = to.first
   if first_look ~= nil then
-    local copy: mut {string: string} = {}
-    for name, value in pairs(given) do
-      copy[name] = value
-    end
-    local asked: Credential.Asked = { method = method, path = head.path, headers = copy, body = function(most: integer): string?
-      if head.length == 0 then return "" end
-      local text, more = Stream.read_at_most(wire.body(input, head, continues), most)
-      return if text == nil or more then nil else text end
-    end }
-    local answer = first_look(asked)
+    local answer = first_look(head.headers)
     if answer ~= nil then
       answered(answer.status, "application/json", answer.body)
       return ("answered %s: status %d"):format(method, answer.status)
     end
-    given = asked.headers
   end
-  local headers, names, encoded = headers_to_send(given, to.held)
+  local headers, names, encoded = headers_to_send(head.headers, to.held)
   for _, form in ipairs(encoded) do
     secrets[#secrets + 1] = form
   end

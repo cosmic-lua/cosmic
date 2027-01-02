@@ -4,10 +4,7 @@
 --- ([`internal.cosmic.relay_credential`]). Any other connection passes through as it is, to where this process would have
 --- connected.
 ---
---- The services that a person signs in to ([`Machine.Service`] of [`cosmic.machine`]) go the same way: their tokens become keys
---- ([`internal.cosmic.machine_sign_ins`]).
----
---- The keys come from the client of a machine, or from a store that each connection asks ([`cosmic.factotum.srv`]).
+--- The keys come from a store that each connection asks ([`cosmic.factotum.srv`]).
 ---
 --- The programs trust an authority of the machine's own, which signs for the hosts that have a key and is kept in memory
 --- alone. The proxy asks for a password, as each user of this computer reaches its port.
@@ -19,7 +16,6 @@ local Certificate = require("internal.cosmic.relay_certificate")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local type Config = require("internal.cosmic.relay_config")
-local SignIns = require("internal.cosmic.machine_sign_ins")
 local Connection = require("internal.cosmic.connection")
 local Credential = require("internal.cosmic.relay_credential")
 local Env = require("cosmic.env")
@@ -91,8 +87,6 @@ local function joined(): Net.Conn?, Net.Conn?, Failure
   return near, far, none
 end
 
-local UNNAMED <const> = "a key is for the name of a host, such as api.example.com"
-
 --- Whether `name` can be that of a host with a key.
 local function nameable(name: string): boolean
   return name:find("^[%w.-]+$") ~= nil and Ip.address(name) == nil
@@ -130,9 +124,13 @@ local function held_as(host: string, names: {string}, value: string, placeholder
   return out
 end
 
---- Returns the answer to `asked` if it asks by one of `names` for the key of `name`, which is `unfit`.
-local function without(name: string, names: {string}, unfit: string, asked: Credential.Asked): Credential.Answer?
-  local put = Credential.put_in(asked.headers, held_as(name, names, "", "\0"), math.maxinteger)
+--- Returns the answer to a request with `headers` if it asks by one of `names` for the key of `name`, which is `unfit`.
+local function without(name: string, names: {string}, unfit: string, headers: {string: string}): Credential.Answer?
+  local copy: mut {string: string} = {}
+  for one, value in pairs(headers) do
+    copy[one] = value
+  end
+  local put = Credential.put_in(copy, held_as(name, names, "", "\0"), math.maxinteger)
   if #put.names == 0 then return nil end
   return { status = 502, body = assert(Json.encode({ message = "the key for " .. name .. " is " .. unfit })) }
 end
@@ -141,50 +139,24 @@ local class Keys
   --- What a program's environment has beside the machine's, to use the keys.
   env: {string: string}
   way: Way
-  --- The keys, by the host.
-  values: mut {string: string}
   --- Returns the key that the store has for a host, or false if it has none.
   find: function(host: string): (Found | false) | (nil, Failure)
   --- What the store gave last, by the host.
   found: mut {string: Found}
-  --- The services.
-  sign_ins: mut {SignIns.SignIn}
-  --- Tells the client what to store of a sign-in.
-  tell: function(host: string, state: string, key?: string)
   --- Where a request goes that ends here, by the host.
   hosts: mut {string: Credential.To}
   --- What accepts connections, and the task of each connection.
   tasks: mut {Poll.Task: boolean}
 
-  --- Keeps `value` as the key for `host`, or with nil forgets the one that is there.
-  function keep(self, host: string, value?: string): (true) | (nil, Failure)
-    local name = host:lower()
-    if not nameable(name) then return nil, Failure.new(UNNAMED) end
-    if value == nil then
-      self.values[name] = nil
-      return self:settle(name)
-    end
-    local unfit = RelayStart.secret_problem(value)
-    if unfit ~= "" then return nil, Failure.new("the key for " .. name .. " is " .. unfit) end
-    self.values[name] = value
-    return self:settle(name)
-  end
-
-  --- Has the requests to `name` end here if the host has a key or is one of a service.
+  --- Has the requests to `name` end here if the store has a key for the host.
   function settle(self, name: string): (true) | (nil, Failure)
     local way = self.way
-    local own = self.values[name]
-    local found = if own == nil then self.found[name] else nil end
-    local value = own or (if found ~= nil then found.value else nil end)
-    local names: {string} = if found ~= nil then found.names or { name } else { name } end
-    local served: mut {SignIns.SignIn} = {}
-    for _, one in ipairs(self.sign_ins) do
-      if one:has(name) then served[#served + 1] = one end
-    end
-    if value == nil and #served == 0 then
+    local found = self.found[name]
+    if found == nil then
       self.hosts[name] = nil
       return true
     end
+    local names = found.names or { name }
     local before = self.hosts[name]
     local pair = if before ~= nil then before.pair else nil end
     if pair == nil then
@@ -192,52 +164,14 @@ local class Keys
       if signed == nil then return nil, unsigned end
       pair = signed
     end
-    -- The store takes each key that some header can carry, and the client's are checked already.
-    local unfit = if found ~= nil and found.unfit ~= nil then found.unfit elseif value ~= nil then RelayStart.secret_problem(value) else "" end
-    local held: mut {Config.Credential} = if value ~= nil and unfit == "" then held_as(name, names, value, string.rep("*", #value)) else {} end
+    -- The store takes each key that some header can carry.
+    local unfit = found.unfit or RelayStart.secret_problem(found.value)
+    local held: mut {Config.Credential} = if unfit == "" then held_as(name, names, found.value, string.rep("*", #found.value)) else {} end
     self.hosts[name] = { host = name, held = held, trust = way.trust, pair = pair, certs = if before ~= nil then before.certs else nil end,
       dial = way.dial, head_ns = HEAD_NS, idle_ns = IDLE_NS,
-      first = if unfit == "" and #served == 0 then nil else function(asked: Credential.Asked): Credential.Answer?
-        for _, one in ipairs(served) do
-          local answer = one:first(name, asked, self.values[name] == nil and value ~= nil)
-          if answer ~= nil then return answer end
-        end
-        return if unfit ~= "" then without(name, names, unfit, asked) else nil end
+      first = if unfit == "" then nil else function(headers: {string: string}): Credential.Answer?
+        return without(name, names, unfit, headers)
       end end }
-    return true
-  end
-
-  --- Takes a service, in place of the one with the same host.
-  function serve(self, service: SignIns.Service): (true) | (nil, Failure)
-    local way = self.way
-    local made, why = SignIns.new(service, {
-      trust = way.trust,
-      dial = way.dial,
-      key = function(host: string): string? return self.values[host] end,
-      keep = function(host: string, state: string, key?: string): (true) | (nil, Failure)
-        local kept, unkept = self:keep(host, key)
-        if kept == nil then return nil, unkept end
-        self.tell(host, state, key)
-        return true
-      end,
-    })
-    if made == nil then return nil, why end
-    if not nameable(made.host) then return nil, Failure.new(UNNAMED) end
-    local names = made:hosts()
-    for i, one in ipairs(self.sign_ins) do
-      if one.host == made.host then
-        for _, name in ipairs(one:hosts()) do
-          names[#names + 1] = name
-        end
-        table.remove(self.sign_ins, i)
-        break
-      end
-    end
-    self.sign_ins[#self.sign_ins + 1] = made
-    for _, name in ipairs(names) do
-      local settled, unsettled = self:settle(name)
-      if settled == nil then return nil, unsettled end
-    end
     return true
   end
 
@@ -274,30 +208,13 @@ local class Keys
     if near == nil or far == nil then return nil, why end
     self:runs(function()
       local held <close> = far
-      local name = host:lower()
-      for _, one in ipairs(self.sign_ins) do
-        -- A new token gives the host a new place.
-        if one.host == name then one:renew() end
-      end
-      local _ = Credential.exchange(held, "", self.hosts[name] or to, true)
+      local _ = Credential.exchange(held, "", to, true)
     end)
     return near
   end
 
-  --- Ends the proxy and what goes through it, and removes the certificates.
+  --- Ends the proxy and what goes through it, and removes the certificates. Safe to call more than once.
   function close(self)
-    -- A token for renewal works only once, so the client must hear of the new one.
-    for _, one in ipairs(self.sign_ins) do
-      one.ending = true
-    end
-    for _, one in ipairs(self.sign_ins) do
-      one:rests()
-    end
-    self:drop()
-  end
-
-  --- Does what `close` does, but waits for no sign-in, as a task that is killed cannot wait. Safe to call more than once.
-  function drop(self)
     local way = self.way
     local _, _ = way.listener:close()
     for task in pairs(self.tasks) do
@@ -312,20 +229,10 @@ local record MachineKeys
   type Found = Found
 end
 
---- Starts the proxy, with no key of a client yet. `tell` receives what the client stores of a sign-in. Each
---- connection to a host asks `find` for the key of the host, if `find` is given: it returns false if there is none. `beside` is
---- the proxy whose variables this process has, if it has them: this one then reaches the network as that one does, past it. In
---- a task of [`Poll.run`].
-function MachineKeys.open(tell: function(host: string, state: string, key?: string),
-                          find?: function(host: string): (Found | false) | (nil, Failure), beside?: Keys): (Keys) | (nil, Failure)
-  local finds = find or function(_: string): Found | false return false end
-  local outside = if beside ~= nil then beside.way else nil end
-  local trust, untrusted: string?, string = nil, ""
-  if outside ~= nil then
-    trust = outside.trust
-  else
-    trust, untrusted = RelayStart.trust()
-  end
+--- Starts the proxy, in a task of [`Poll.run`]. Each connection to a host asks `find` for the key of the host: it returns false if
+--- there is none.
+function MachineKeys.open(find: function(host: string): (Found | false) | (nil, Failure)): (Keys) | (nil, Failure)
+  local trust, untrusted = RelayStart.trust()
   if trust == nil then return nil, Failure.new(untrusted) end
   local authority, unmade = Certificate.authority()
   if authority == nil then return nil, unmade end
@@ -339,7 +246,7 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
     local _, _ = listener:close()
     return nil, Failure.new(unwritten)
   end
-  local own = if outside ~= nil then outside.env else Env.all() end
+  local own = Env.all()
   local function dial(host: string, port: integer): (Net.Conn) | (nil, Failure)
     return direct(own, host, port, CONNECT_NS)
   end
@@ -361,9 +268,8 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
   for _, name in ipairs(Certificate.VARIABLES) do
     env[name] = dir .. "/" .. RelayStart.TRUSTED
   end
-  local keys: Keys = { env = env, way = { authority = authority, trust = trust, dir = dir, listener = listener, env = own, dial = dial }, values = {},
-    find = finds, found = {}, sign_ins = {}, tell = tell,
-    hosts = {}, tasks = {} }
+  local keys: Keys = { env = env, way = { authority = authority, trust = trust, dir = dir, listener = listener, env = own, dial = dial },
+    find = find, found = {}, hosts = {}, tasks = {} }
   local options: Proxy.Options = { password = password, timeouts = { idle_ns = IDLE_NS },
     dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
       return keys:reach(host, port, timeout_ns)

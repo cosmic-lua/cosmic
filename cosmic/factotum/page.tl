@@ -157,7 +157,7 @@ local function answer(keys: Factotum.Keys, request: Page.Request): (Page.Event) 
 end
 
 --- Serves `keys` to the page: reads requests from `input` and writes events to `output` until `input` ends, in a task of
---- [`Poll.run`]. A read from `input` with no data must wait with [`Poll.wait`], as one of [`Machine.serve`] does. It does not
+--- [`Poll.run`]. A read from `input` with no data must wait with [`Poll.wait`], as one of [`Machine.host`] does. It does not
 --- close the keys. `files` is the address for the files of the keys, which any program that reaches it can use; nil for none.
 --- Returns nil and a Failure if `input` fails, if nothing can listen at `files`, or if its task is cancelled.
 function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.Keys, files?: Net.Address): (true) | (nil, Failure)

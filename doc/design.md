@@ -344,20 +344,14 @@ connection to it, with a question that the server answers
 once its volume has changed. The program then asks for the marks of the
 files that it watches, as it does with a volume of its own.
 
-A client can give `cosmic machine` a person's API keys
-([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
-https hosts through its proxy on the loopback. The program sends
-`key:HOST` in an authorization header, and the machine makes that
-request again with the key, as a sandbox's relay does for a `credential`
-grant.
-
-On a computer, the person's own keys are a service,
+On a computer, a person's API keys are a service,
 [`cosmic.factotum.srv`], with the database
-`~/.config/cosmic/keys.db`. `cosmic machine` runs it, and gives it a
-proxy of the same kind, which asks the database at each connection. All
-programs of the machine have the variables of that proxy. A machine that
-gets keys from its client starts another proxy, which has both kinds of
-keys and does not go through the first one. A machine with a name
+`~/.config/cosmic/keys.db`. `cosmic machine` runs it. The machine's
+programs reach https hosts through a proxy on the loopback
+([`internal/cosmic/machine_keys.tl`]), whose variables all of them have.
+The program sends `key:HOST` in an authorization header, and the proxy
+makes that request again with the key, as a sandbox's relay does for a
+`credential` grant. It asks the database at each connection. A machine with a name
 (`--name`) has a database of its own in its directory, and not the
 person's. The service also signs the
 person in to GitHub by OAuth's device flow, when a program writes the
@@ -368,13 +362,6 @@ An app runs the same service for its machine with `--keys FILE`, on a
 database that is always encrypted, because the machine's programs may
 be able to read the file. The app writes the key of the database to the
 machine's input, after the key of the disk.
-
-The client can also name services that the person signs in to
-([`internal/cosmic/machine_sign_ins.tl`]). A program then makes the
-sign-in by OAuth's device flow, and the machine takes the token out of
-the service's answer, keeps it as the key for the service's host, and
-renews it. The client stores what the machine tells it, for the next
-machine.
 
 [`cosmic.watch`] waits for files to change, with one queue of the system
 ([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
@@ -2816,7 +2803,6 @@ with the status `proposed`.
 [`internal/cosmic/cache_tree.tl`]: ../internal/cosmic/cache_tree.tl
 [`internal/cosmic/disk_files.tl`]: ../internal/cosmic/disk_files.tl
 [`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
-[`internal/cosmic/machine_sign_ins.tl`]: ../internal/cosmic/machine_sign_ins.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/name_watch.tl`]: ../internal/cosmic/name_watch.tl
 [`internal/cosmic/ninep_client.tl`]: ../internal/cosmic/ninep_client.tl

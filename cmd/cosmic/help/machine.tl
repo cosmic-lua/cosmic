@@ -1,10 +1,8 @@
---- `cosmic machine`: runs programs for a client that asks by messages ([`cosmic.machine`]). It reads requests from
---- standard input and writes what happens to standard output, one JSON object per line, until its input ends. A user
---- interface starts it, in a web page or on this machine.
+--- `cosmic machine`: runs a program with a disk, keys and services of its own ([`cosmic.machine`]). You start it in a terminal, or a
+--- user interface does, in a web page or in an app.
 ---
---- If you pass a file, it is the machine's disk: a volume ([`cosmic.volume`]), created if it does not exist. Programs
---- have it at `/machine`, their home and the directory they start in. Without a file, they have the files of the
---- directory where the machine was started. On a computer, only the machine opens the file, and gives its files to the programs: no
+--- The file is the machine's disk: a volume ([`cosmic.volume`]), created if it does not exist. Programs
+--- have it at `/machine`, their home and the directory they start in. On a computer, only the machine opens the file, and gives its files to the programs: no
 --- other program, and no second machine, can open it meanwhile.
 ---
 --- The disk can also be that of a machine on another computer: `cosmic machine tcp://mack:5640 sh`. The programs run here, and have that
@@ -20,7 +18,7 @@
 --- - The machine here has no `dump`, and does not start if nobody answers at the address in 30 seconds.
 --- - Who can connect to the disk can read and write all of it, also the programs that run there.
 ---
---- If words follow the file, they are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
+--- The words after the file are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
 --- with its status. The program has your terminal, or what else the standard input, output and error of the machine are
 --- ([`Machine.console`]): `cosmic machine home.db sh` is a shell there, and `cosmic machine home.db serve.tl` can be a service of
 --- systemd. Options come before the file, and `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
@@ -58,15 +56,14 @@
 ---   `mount /dev/machine/dump /n/dump; { echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
 --- - `prog`: each program that runs ([`cosmic.proc.srv`]): `mount /dev/machine/prog /prog; cat /prog/1/status`.
 --- - `cmd`: starts commands ([`cosmic.child.srv`]). Its usual place is `/cmd`.
---- - `draw`: draws on the screen of the client ([`cosmic.draw.srv`]), with `--screen` or without a first program. Its usual place is `/dev/draw`.
+--- - `draw`: draws on the screen of the client ([`cosmic.draw.srv`]), with `--screen`. Its usual place is `/dev/draw`.
 --- - `unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page or an app. Its usual place is `/net/unix`.
 --- - `tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]), but not in a page or an app:
 ---   `mount /dev/machine/tailnet /net/tailnet; cat /net/tailnet/status` tells its state, and `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service
 ---   in `/srv` to its other machines. NAME can also be the path of a socket. With `/dev/machine/cmd`, they can run programs as you.
 ---
 --- A program has a service of this computer by its path: `mount ~ann/.local/state/cosmic/srv/notes.sock /n/notes`. In a machine with a
---- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one, but for `draw`. With `--serve` it
---- has its own, also its keys.
+--- disk, `~` alone is the disk.
 ---
 --- `cosmic machine --name lab services.tl` starts the machine `lab`. It owns the directory `~/.local/state/cosmic/machines/lab`, which is made
 --- if it does not exist, and all words are the first program:
@@ -79,16 +76,13 @@
 --- can also link a socket of this computer into the folder:
 --- `ln -s ~/.local/state/cosmic/srv/claude.sock ~/.local/state/cosmic/machines/lab/srv/claude`. Delete the directory to delete the machine.
 ---
---- The name is no boundary: the programs have your rights. They also have your variables, but for `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. A
---- machine with a name that starts in a machine without a disk sends its requests through that one's proxy, which puts its keys in
---- too. In a machine with a disk, no other one with a disk can start, so none with a name. A program that is left in the background goes on
+--- The name is no boundary: the programs have your rights. They also have your variables, but for `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. In
+--- a machine with a disk, no other one can start. A program that is left in the background goes on
 --- after the machine ends, and keeps the name of its service.
 ---
---- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
---- and the machine puts the key there as the request leaves. The key is in no file and no variable.
----
---- On a computer, the programs of a machine with no `--name` can also use your own keys in the same way, and add one for a host that has none
---- ([`cosmic.factotum.srv`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The https requests of all
+--- On a computer, the programs of a machine with no `--name` can use your own keys, and add one for a host that has none
+--- ([`cosmic.factotum.srv`]). A program sends `key:HOST` in an authorization header, and the machine puts the key there as the request
+--- leaves. The keys are in `~/.config/cosmic/keys.db`, which you alone can read. The https requests of all
 --- programs go through the proxy that puts the keys in. If this computer has a proxy for plain HTTP too, a host in `no_proxy`
 --- gets no key.
 ---
@@ -97,7 +91,7 @@
 --- that starts after that has it in `GITHUB_TOKEN`, if you set no other credential of GitHub.
 ---
 --- With `--encrypted`, only the key opens the disk, and a new disk is created with that key. The key is 32 random
---- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
+--- bytes that the client writes to standard input before all else. An existing disk that is not encrypted is
 --- refused.
 ---
 --- With `--keys <file>` and a disk, the service `keys` has the keys in the database `file`, and not your own keys of this computer:
@@ -153,17 +147,15 @@ local function own_words(argv: {string}, from: integer): integer?
 end
 
 local command: Flags.Command = {
-  about = "run programs for a client, by messages",
+  about = "run a program with a disk, keys and services of its own",
   usage = "[--encrypted] [--screen] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name> | <file>] [<word>...]",
   examples = {
-    { line = "", about = "serve one client over standard input and output" },
-    { line = "home.db", about = "the same, with the files of the machine in home.db" },
-    { line = "home.db sh", about = "a shell in the machine, in your terminal" },
+    { line = "home.db sh", about = "a shell in the machine with the disk home.db, in your terminal" },
     { line = "home.db serve.tl", about = "run serve.tl there, until it ends or a signal arrives" },
     { line = "--screen home.db windows.tl", about = "run windows.tl there, for a client that shows what it draws" },
     { line = "--screen --keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
     { line = "tcp://mack:5640 sh", about = "a shell here, with the disk of the machine that serves it at that address" },
-    { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine, as the service laptop" },
+    { line = "--serve laptop home.db sh", about = "a shell there, and give your other programs all files of the machine, as the service laptop" },
     { line = "--name lab services.tl", about = "run services.tl in the machine lab, which has a disk, keys and services of its own" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes of this computer" },

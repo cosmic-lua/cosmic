@@ -1,4 +1,4 @@
---- The `machine` verb: [`cosmic.machine`] on the standard streams.
+--- The `machine` verb: [`cosmic.machine`] with its disk, keys and services.
 
 local Child = require("cosmic.child")
 local Commands = require("cosmic.child.srv")
@@ -407,14 +407,7 @@ local class Offered
 
   --- Gives the programs the screen of the client, as the service `draw`.
   function offers_screen(self, at: Service.At): (true) | (nil, Failure)
-    if self.directory == nil then
-      -- A machine in a machine has a client of its own, and all else from that one.
-      self.temporary = true
-      local directory, why = self:makes_directory()
-      if directory == nil then return nil, why end
-      local bound, unbound = Directory.bind(directory .. OWN_SOCKETS, MACHINE, { order = "before" })
-      if bound == nil then return nil, unbound end
-    end
+    if self.directory == nil then return nil, Failure.new("the machine has no services") end
     return self:offers_as("draw", at)
   end
 
@@ -561,15 +554,10 @@ local function run(read: verb_spec.Read): integer
   if keys_file ~= nil and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the page of --page has keys of its own: give it no --keys")
   end
-  if #program > 0 and read.line.integers["--page"] ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it none")
-  end
   local drawn_by_client = read.line.set["--screen"] == true
-  if drawn_by_client and #program == 0 then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--screen needs the first program, after the file of the disk: cosmic machine --screen home.db windows.tl")
+  if (#program > 0 or drawn_by_client) and read.line.integers["--page"] ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it none, and no --screen")
   end
-  -- Whether the first program has the standard streams of this one.
-  local console = #program > 0 and not drawn_by_client
   if encrypted and file == nil and keys_file == nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
   end
@@ -616,13 +604,16 @@ local function run(read: verb_spec.Read): integer
   if port == nil and #wanted_services > 0 then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--service is for a page: give --page too")
   end
+  if #program == 0 and port == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("a machine needs its first program, after the file of the disk: cosmic machine " .. (if name ~= nil then "--name " .. bare.shown(name) else bare.shown(file or "home.db") end) .. " sh")
+  end
   local services, unshared = shared(wanted_services)
   if services == nil then return undone(unshared) end
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
   local directory: string? = nil
-  -- A machine with no disk in another one has the services of that one. With `--serve` it has its own, as it can serve only these.
+  -- With `--page` and no disk in another machine, it has the services of that one. With `--serve` it has its own, as it can serve only these.
   local temporary = name == nil and (file ~= nil or serve ~= nil or Fs.stat(MACHINE .. "/prog") == nil)
   if name ~= nil then
     local own, nowhere = directory_of(name)
@@ -689,7 +680,7 @@ local function run(read: verb_spec.Read): integer
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
   -- If the first program has the standard streams, this passes each one on, and serves the programs as before until the first has ended.
-  local guard <close> = assert(Signal.guard({ ends_waits = not console }))
+  local guard <close> = assert(Signal.guard({ ends_waits = drawn_by_client }))
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
   -- How a first program that has the standard streams ended.
@@ -701,7 +692,7 @@ local function run(read: verb_spec.Read): integer
       troubles[1] = unopened
       return
     end
-    if console then
+    if not drawn_by_client then
       -- A signal that came before the program ends the machine alone.
       if guard:count() > 0 then return end
       local result, why = Machine.console(program, guard)
@@ -717,17 +708,12 @@ local function run(read: verb_spec.Read): integer
     local drawn, undrawn = shares:offers_screen(screen:files())
     if drawn == nil then lacks(MACHINE .. "/draw", undrawn) end
     local serving = Poll.spawn(function()
-      if #program > 0 then
-        local code, why = Machine.host(requests, events, program, screen)
-        if code == nil then
-          troubles[#troubles + 1] = why
-        else
-          status = code
-        end
-        return
+      local code, why = Machine.host(requests, events, program, screen)
+      if code == nil then
+        troubles[#troubles + 1] = why
+      else
+        status = code
       end
-      local ok, why = Machine.serve(requests, events, shares.keys, screen)
-      if ok == nil then troubles[#troubles + 1] = why end
     end)
     local watching = Poll.spawn(function()
       if guard:wait() == nil then return end
@@ -737,11 +723,9 @@ local function run(read: verb_spec.Read): integer
     end)
     local _, _ = serving:join()
     watching:cancel()
-    if #program > 0 then
-      -- What an ended program drew is out. What is left waits for a client that does not read.
-      events.over = true
-      Poll.closing(1)
-    end
+    -- What an ended program drew is out. What is left waits for a client that does not read.
+    events.over = true
+    Poll.closing(1)
   end)
   local result = ended
   if result ~= nil then
@@ -762,8 +746,8 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, by the signal that ended that program if it came to the machine too and there is no `--screen`, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
-  passthrough = "it serves until its client's stream ends, or its first program does, and its events are those of the programs it runs",
+  exits = "`machine` exits with the status of its first program, by the signal that ended that program if it came to the machine too and there is no `--screen`, 0 when its input ends with `--keys` and no disk or when a signal arrives with `--page`, 5 when that fails, and 2 for a command line it refuses.",
+  passthrough = "it runs until its first program ends, and its output is that of the program",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },
 }
