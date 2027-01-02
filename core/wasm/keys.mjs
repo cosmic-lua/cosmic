@@ -131,7 +131,8 @@ export class Keys {
   /**
    * Returns `reach`, which makes a request as `fetch` does, with the key of the request's host in place of its name. If there is no key, it waits
    * while a program reads `needkey`. Otherwise the answer is the status 401 with the reason as `message` of a JSON object, and nothing is sent. `fetching` of worker_http.mjs follows no redirect of a request with a key. The browser follows
-   * that of a service, such as to a repository with a new name, and takes `authorization` away if the host changes.
+   * that of a service, such as to a repository with a new name, and takes `authorization` away if the host changes. It takes no other header away, so a
+   * request with its key in another one is not led on. Nor is one of a program that is `held` to some hosts.
    */
   signed(reach) {
     return async (url, how) => {
@@ -149,7 +150,7 @@ export class Keys {
         }
         for (const name of has) if (given[name] === undefined) headers.delete(name); else headers.set(name, given[name]);
       }
-      return reach(url, {...how, headers, ...service && {redirect: 'follow'}});
+      return reach(url, {...how, headers, ...service && !how.held && has.every(name => name === 'authorization') && {redirect: 'follow'}});
     };
   }
 }

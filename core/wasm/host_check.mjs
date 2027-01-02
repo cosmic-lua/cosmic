@@ -1166,6 +1166,14 @@ async function keysOfPage() {
   assert.equal(code, 0);
   assert.deepEqual(posted.map(line => line.replace(/client_id=\w+/, 'client_id=').split(' ')[0]), ['https://github.com/login/device/code', 'https://github.com/login/oauth/access_token']);
   assert.deepEqual(await sent(keys, {authorization: 'Bearer key:github.com', 'x-dropped': '1'}, 'https://api.github.com/user', {method: 'post'}), [{authorization: 'Bearer ghu-secret'}, 'follow']);
+  assert.deepEqual(await sent(keys, {'x-api-key': 'key:github.com'}, 'https://api.github.com/user'), [{'x-api-key': 'ghu-secret'}, 'manual'], 'a browser takes this header along to another host');
+  for (const [policies, redirect] of [[undefined, 'follow'], [[new Policy(JSON.stringify({connect: ['api.github.com:443']}))], 'manual']]) {
+    reached.length = 0;
+    const stream = new Host({policies, schemes: {tls: fetching(keys.signed(reach))}}).openUrl('tls:api.github.com:443');
+    stream.write(Buffer.from('GET /user HTTP/1.1\r\nAuthorization: Bearer key:github.com\r\n\r\n'));
+    while (!stream.ended) await new Promise(done => setTimeout(done, 1));
+    assert.deepEqual(reached, [[{authorization: 'Bearer ghu-secret'}, redirect]], 'a program that is held is not led on');
+  }
   await keys.delete('github.com');
   assert.deepEqual(await keys.hosts(), [HOST, 'typed.example']);
   assert.deepEqual((await sent(keys, {authorization: 'Bearer key:github.com'}, 'https://api.github.com/user'))[0], {}, 'a read of what is public goes with no key');
