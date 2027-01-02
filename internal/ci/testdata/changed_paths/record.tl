@@ -1,6 +1,6 @@
 --- Records what the system's git prints for internal/ci/changed_paths.tl, for internal/ci/changed_paths_test.tl to replay:
 ---
----     bin/cosmic internal/ci/testdata/changed_paths/record.tl
+---     bin/cosmic - < internal/ci/testdata/changed_paths/record.tl
 ---
 --- A branch off main's base commit, with fixed names and dates (so the base is the same hash each time), is diffed
 --- against that base as the driver does, `git diff --no-renames --name-only -z <base> HEAD --`, once for each change the

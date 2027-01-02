@@ -1,6 +1,6 @@
 --- Records what the system's git prints, for internal/build/todos_git_test.tl to replay, into this directory's scenarios:
 ---
----     bin/cosmic testdata/todos_git/record.tl
+---     bin/cosmic - < testdata/todos_git/record.tl
 ---
 --- Each scenario is a repository built with fixed names and dates, so a run records the same hashes again. Each step it
 --- records holds what `cosmic todos` asks of git at that HEAD:
