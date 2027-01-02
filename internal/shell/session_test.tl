@@ -3,6 +3,7 @@
 local type Complete = require("internal.shell.complete")
 local Flow = require("internal.shell.flow")
 local Session = require("internal.shell.session")
+local type Shells = require("internal.shell.shell")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 local type Failure = require("cosmic.failure")
@@ -58,5 +59,44 @@ local function test_a_signal_as_the_shell_starts()
     assert(status == 130, tostring(status))
     assert(guard:take() == signal)
     assert(guard:release())
+  end
+end
+
+--- The status of a shell that reads two lines, the first of which sends the shell SIGINT, and how many of them ran.
+local function interrupted_after_one(interactive: boolean): integer, integer
+  local ran = 0
+  local sent = false
+  local input <const> = Flow.input(function(): (string | false) | (nil, Failure)
+    if sent then return false end
+    sent = true
+    return "stop\ngo on\n"
+  end)
+  local printed <const> = Flow.output(function(_: string): (true) | (nil, Failure) return true end)
+  local status = Session.run({
+    name = "sh", args = {}, interactive = interactive, options = {},
+    apart = { cwd = "/", vars = { PATH = "" }, fds = { [0] = Flow.reader(input), [1] = Flow.writer(printed), [2] = Flow.writer(printed) } },
+    language = function(_: Shells.Shell): Session.Language
+      return {
+        begin = function() end,
+        prompt = function(_: boolean): string return "" end,
+        read = function(_: string): Session.Entry
+          return { more = false, run = function()
+            ran = ran + 1
+            if ran == 1 then assert(sys.kill(sys.getpid(), sys.SIGINT)) end
+          end }
+        end,
+        words = function(_: string): Complete.Answer return { kept = 0, words = {} } end,
+      }
+    end,
+  })
+  return status, ran
+end
+
+--- A signal that comes as a command ends, before the shell reads the next one: the next one, which is there already, does
+--- not run, in a script or at a prompt.
+local function test_a_signal_between_commands_runs_no_other()
+  for _, interactive in ipairs({ false, true }) do
+    local status, ran = interrupted_after_one(interactive)
+    assert(status == 130 and ran == 1, tostring(status) .. " after " .. tostring(ran))
   end
 end
