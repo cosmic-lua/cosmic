@@ -470,21 +470,25 @@ local class Store
   end
 
   --- Returns the entries in commit `oid`'s tree, keyed by path. Returns an empty table when `oid` is false (a HEAD
-  --- with no commit yet).
-  function recorded_at(self, oid: string | false): ({string:GitFiles.Recorded}) | (nil, Failure)
+  --- with no commit yet). Does not read a directory for which `skip` returns true, given its path (`""`, `src/`) and the
+  --- raw oid of its tree.
+  function recorded_at(self, oid: string | false,
+                       skip?: function(dir: string, oid: string): boolean): ({string:GitFiles.Recorded}) | (nil, Failure)
     local into: mut {string:GitFiles.Recorded} = {}
     if oid == false then return into end
     local commit, trouble = self:commit_info(oid)
     if commit == nil then return nil, trouble end
-    local ok, ftrouble = self:flatten(commit.tree, "", into)
+    if skip ~= nil and skip("", GitNames.raw_of(commit.tree)) then return into end
+    local ok, ftrouble = self:flatten(commit.tree, "", into, 0, skip)
     if not ok then return nil, ftrouble end
     return into
   end
 
   --- Collects every blob, link and submodule under `tree_oid` into `into`, keyed by path. `depth` is the directory
-  --- depth. Fails if the tree is deeper than git's default (core.maxTreeDepth), as git does.
+  --- depth. Fails if the tree is deeper than git's default (core.maxTreeDepth), as git does. `skip` is as for
+  --- [`recorded_at`].
   function flatten(self, tree_oid: string, prefix: string, into: mut {string:GitFiles.Recorded},
-                   depth?: integer): (true) | (nil, Failure)
+                   depth?: integer, skip?: function(dir: string, oid: string): boolean): (true) | (nil, Failure)
     local above = depth or 0
     if above > GitObjects.MAX_TREE_DEPTH then
       return refuse("a tree is more than " .. tostring(GitObjects.MAX_TREE_DEPTH) .. " directories deep")
@@ -506,8 +510,11 @@ local class Store
       local oid = data:sub(nul + 1, nul + 20)
       at = nul + 21
       if mode == 0x4000 then
-        local ok, ftrouble = self:flatten(Codec.hex(oid), prefix .. name .. "/", into, above + 1)
-        if not ok then return nil, ftrouble end
+        local dir = prefix .. name .. "/"
+        if skip == nil or not skip(dir, oid) then
+          local ok, ftrouble = self:flatten(Codec.hex(oid), dir, into, above + 1, skip)
+          if not ok then return nil, ftrouble end
+        end
       else
         into[prefix .. name] = { mode = mode, oid = oid }
       end

@@ -150,7 +150,7 @@ local class Screen
             -- The pieces of a line that has not ended.
             local pieces: mut {string} = {}
             return {
-              read = shared_stream.reads(function(): shared_stream.SharedStream return stream end),
+              next = shared_stream.reads(function(): shared_stream.SharedStream return stream end),
               write = function(bytes: string): (true) | (nil, Failure)
                 pieces[#pieces + 1] = bytes
                 if bytes:find("\n", 1, true) == nil then return true end

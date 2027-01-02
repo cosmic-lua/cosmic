@@ -103,7 +103,7 @@ local class Link
       self.writers = self.writers + 1
     end
     return {
-      read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
+      next = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
         return said
       end),
       write = function(bytes: string): (true) | (nil, Failure)

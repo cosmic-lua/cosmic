@@ -447,19 +447,17 @@ function Files.tree(control: Files.Control, offers?: Offers): Service.At
     if how.writes then return nil, Failure.new("event is only read") end
     local start, unread = look({})
     if start == nil then return nil, unread end
-    local before, rest = start, ""
-    return { read = function(_: integer, count: integer): (string) | (nil, Failure)
-      while rest == "" do
+    local before = start
+    return { next = function(_: integer): (string) | (nil, Failure)
+      while true do
         local slept, why = Clock.sleep(LOOKS)
         if slept == nil then return nil, why end
         local now, ended = look(before)
         if now == nil then return nil, ended end
-        rest = changes(before, now)
+        local told = changes(before, now)
         before = now
+        if told ~= "" then return told end
       end
-      local given = rest:sub(1, count)
-      rest = rest:sub(count + 1)
-      return given
     end }
   end
 
