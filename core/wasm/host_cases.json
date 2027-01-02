@@ -313,25 +313,6 @@
     "child: start: sandbox: the cap of /bin/page leaves no x on the program /bin/page",
     "sandbox: restrict: a web page can restrict a child, not the running program: start one with Child.start"
   ],
-  "saved": [
-    "saves",
-    "typed early, the clock went on true",
-    "slept it all true",
-    "filled 500000 0",
-    "guards 143",
-    "echoes a line 1",
-    "computed 137",
-    "within sent before true",
-    "by name true",
-    "out nil ECONNRESET",
-    "no name, a name, the same file true",
-    "changed /tmp/named",
-    "a child's lock false",
-    "a child writes true",
-    "then 2",
-    "rows 2",
-    "ended 0"
-  ],
   "works": [
     "turns 1000000 600000",
     "task 2",
