@@ -558,7 +558,7 @@ int mark_unix_binds (const struct spawn_options *o, char *const *resolved_paths,
  * what it made (`r->root_dir` is then empty). `*path_given` and
  * `*cwd_given` are pointed at `r`'s copies where they are made absolute. */
 int resolve_root (const char **path_given, const char **cwd_given, struct spawn_options *o,
-                         struct spawn_root *r) {
+                  struct spawn_root *r) {
   const char *path = *path_given, *cwd = *cwd_given;
   int prepare_error = 0;
   char here[PATH_MAX];

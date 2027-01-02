@@ -31,10 +31,11 @@ pub const target = vendor_libs.Target{
 /// `libraries` links, and allocation by core/wasm/memory.c, which refuses a
 /// size that the allocator zig links would wrap.
 pub const flags = [_][]const u8{
-    "-mllvm",                  "-wasm-enable-sjlj",
-    "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_PROCESS_CLOCKS",
-    "-D_WASI_EMULATED_MMAN",   "-D_WASI_EMULATED_GETPID",
-    "-Dmalloc=cosmic_wasm_malloc", "-Dcalloc=cosmic_wasm_calloc", "-Drealloc=cosmic_wasm_realloc",
+    "-mllvm",                        "-wasm-enable-sjlj",
+    "-D_WASI_EMULATED_SIGNAL",       "-D_WASI_EMULATED_PROCESS_CLOCKS",
+    "-D_WASI_EMULATED_MMAN",         "-D_WASI_EMULATED_GETPID",
+    "-Dmalloc=cosmic_wasm_malloc",   "-Dcalloc=cosmic_wasm_calloc",
+    "-Drealloc=cosmic_wasm_realloc",
 };
 
 pub const libraries = [_][]const u8{
@@ -45,11 +46,10 @@ pub const libraries = [_][]const u8{
 /// and core/wasm/entry.c stand: processes, sockets, the sandbox and the
 /// start of a program from a file.
 pub const left_out = [_][]const u8{
-    "address.c", "boot.c",         "cache_owner.c",   "namespace_calls.c",
-    "profile.c", "sandbox_root.c", "sandbox_rules.c", "signals.c",
-    "socket.c",  "spawn.c",        "spawn_options.c", "spawn_root.c",
-    "startup.c", "syscalls.c",
-    "watch.c",
+    "address.c", "boot.c",          "cache_owner.c",   "namespace_calls.c",
+    "profile.c", "sandbox_root.c",  "sandbox_rules.c", "socket.c",
+    "spawn.c",   "spawn_options.c", "spawn_root.c",    "spawn_signals.c",
+    "startup.c", "syscalls.c",      "watch.c",
 };
 
 fn leaves(names: []const []const u8, name: []const u8) bool {

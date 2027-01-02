@@ -88,7 +88,7 @@ int cosmic_sys_epoll_create (lua_State *L) { return cosmic_wasm_without(L); }
 int cosmic_sys_epoll_closed (lua_State *L) { lua_newtable(L); return 1; }
 int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
 
-/* A guard holds SIGHUP, SIGINT and SIGTERM as core/spawn.c's does. While one is open the host has the file of this
+/* A guard holds SIGHUP, SIGINT and SIGTERM as core/spawn_signals.c's does. While one is open the host has the file of this
  * program's signals open (core/wasm/process.c): it hands them on there and ends the program by none of them. In a
  * host with no processes none comes, and a wait names a descriptor that is never ready, which no file has. */
 static int guards, signals = -1;

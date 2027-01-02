@@ -30,7 +30,6 @@ static int child_guard_depth;
  * refuses while any is. */
 static int watches_open;
 
-
 bool cosmic_signals_held (void) {
   return child_guard_depth > 0 || watches_open > 0;
 }

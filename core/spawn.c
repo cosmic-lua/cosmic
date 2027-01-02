@@ -2,7 +2,7 @@
  * child it starts (by clone on Linux, posix_spawn on Darwin), `spawn`,
  * waiting, `kill`, `relaunch`, `fork` and the subreaper. Its options are
  * read in core/spawn_options.c, a sandbox's root is made ready in
- * core/spawn_root.c, and signals are watched in core/signals.c. */
+ * core/spawn_root.c, and signals are watched in core/spawn_signals.c. */
 
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -1646,7 +1646,7 @@ COSMIC_SYSCALL(exit_watch, 1) {
    * process a zombie, as its source reads, so the queue can be readable
    * a moment before waitpid can reap the child: a wait in cosmic.child
    * that finds the watch readable and no status waits for the status
-   * (cosmic/child/init.tl's `exited`), the exit being underway. */
+   * (`exited` of cosmic.child), the exit being underway. */
   struct kevent change;
   EV_SET(&change, (uintptr_t)value, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
   if (fcntl(watch, F_SETFD, FD_CLOEXEC) != 0 || kevent(watch, &change, 1, NULL, 0, NULL) != 0) {
