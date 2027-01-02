@@ -139,7 +139,7 @@ local record Pipeline
   --- error line covered by the docs includes a pointer to them. The module is retired from the build when written
   --- ([`Driver.Build.retire`]), so a build writes each module once. The caller asks for modules in the order they
   --- require one another: the build then holds the declarations of written modules and the syntax of the module being
-  --- written. The collector is generational from the first module.
+  --- written. The collector is generational once a process has written a few modules.
   generate: function(m: Module, built: Built, facts?: boolean, judged?: boolean, hints?: function(): {Sqlite.Handle}, {boolean}):
       Plans.Generated?, string
 
