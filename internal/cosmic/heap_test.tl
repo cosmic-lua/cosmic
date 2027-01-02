@@ -1,3 +1,4 @@
+local Array = require("cosmic.array")
 local Heap = require("internal.cosmic.heap")
 local Rand = require("cosmic.rand")
 
@@ -16,10 +17,7 @@ local function drained(heap: mut {integer: integer}, size: integer): {integer}
 end
 
 local function sorted(items: {integer}): {integer}
-  local copy: mut {integer} = {}
-  for i, item in ipairs(items) do
-    copy[i] = item
-  end
+  local copy = Array.copy(items)
   table.sort(copy)
   return copy
 end

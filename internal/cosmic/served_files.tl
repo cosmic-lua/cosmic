@@ -2,6 +2,7 @@
 --- program its functions answer, and in the programs that it starts a connection to it does
 --- ([`./internal/cosmic/ninep_client.tl`]).
 
+local Map = require("cosmic.map")
 local disk_files = require("internal.cosmic.disk_files")
 local drafts = require("internal.cosmic.drafts")
 local FileTree = require("internal.cosmic.file_tree")
@@ -131,11 +132,7 @@ local class ServedFiles is MountedFiles.Files
   function list(self, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
     local found, why, errno = self.tree:list(path)
     if found == nil then return nil, why, errno end
-    local names: mut {string: sys.Kind} = {}
-    for name, kind in pairs(found) do
-      names[name] = kind
-    end
-    return names
+    return Map.copy(found)
   end
 
   function make(self, path: string, kind: sys.Kind, _: integer, _?: string): (Node) | (nil, string, integer)

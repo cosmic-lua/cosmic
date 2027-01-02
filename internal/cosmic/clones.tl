@@ -4,6 +4,7 @@
 
 local type Directory = require("cosmic.directory")
 local type Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local Rand = require("cosmic.rand")
 local Service = require("cosmic.service")
 
@@ -65,12 +66,7 @@ function clones.folder(readme: string, make: function(id: string, keeps: clones.
 
   return Service.folder({ README = Service.readme(readme), clone = Service.file(clone) }, {
     names = function(): {string}
-      local names: mut {string} = {}
-      for id in pairs(all) do
-        names[#names + 1] = id
-      end
-      table.sort(names)
-      return names
+      return Map.sorted_keys(all)
     end,
     find = function(id: string): Service.At?
       local one = all[id]

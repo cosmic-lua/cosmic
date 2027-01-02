@@ -12,6 +12,7 @@
 --- with its connection. There is no Tauth. A program makes, removes and renames only what the tree lets it, and a link is never
 --- followed here: the client reads it, and walks on by itself.
 
+local Map = require("cosmic.map")
 local connections = require("internal.cosmic.connections")
 local Defer = require("cosmic.defer")
 local FileTree = require("internal.cosmic.file_tree")
@@ -741,11 +742,7 @@ local class Session
         self:failed(message.tag, why, errno)
         return
       end
-      local sorted: mut {string} = {}
-      for name in pairs(names) do
-        sorted[#sorted + 1] = name
-      end
-      table.sort(sorted)
+      local sorted = Map.sorted_keys(names)
       local made: mut {string} = {}
       for _, name in ipairs(sorted) do
         local its = stepped(path, name)!
@@ -787,11 +784,7 @@ local class Session
         self:failed(message.tag, why, errno)
         return
       end
-      local sorted: mut {string} = {}
-      for name in pairs(names) do
-        sorted[#sorted + 1] = name
-      end
-      table.sort(sorted)
+      local sorted = Map.sorted_keys(names)
       local made: mut {ninep.Entry} = {}
       for i, name in ipairs(sorted) do
         local its = names[name]!

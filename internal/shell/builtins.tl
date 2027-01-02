@@ -2,6 +2,7 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local Commands = require("internal.shell.command")
 local Environment = require("internal.shell.environment")
 local Failure = require("cosmic.failure")
@@ -120,15 +121,6 @@ local function pair_of(command: Command, word: string): string, string?
   return word, nil
 end
 
-local function sorted<V>(map: {string: V}): {string}
-  local names: mut {string} = {}
-  for name in pairs(map) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
-end
-
 local function leave_loop(how: "break" | "continue"): Shells.Builtin
   return function(shell: Shell, command: Command): integer
     local levels = whole(command, command.args[1] or "1")
@@ -164,7 +156,7 @@ local function declares(fixed: boolean): Shells.Builtin
   return function(shell: Shell, command: Command): integer
     local options = command:options("pn")
     if #options.words == 0 then
-      for _, name in ipairs(sorted(shell.vars)) do
+      for _, name in ipairs(Map.sorted_keys(shell.vars)) do
         local held = shell.vars[name]
         if held ~= nil and (if fixed then held.fixed else held.exported end) then
           local value = held.value
@@ -416,7 +408,7 @@ end
 local function set(shell: Shell, command: Command): integer
   local args = command.args
   if #args == 0 then
-    for _, name in ipairs(sorted(shell.vars)) do
+    for _, name in ipairs(Map.sorted_keys(shell.vars)) do
       local held = shell.vars[name]
       local value = if held ~= nil then held.value else nil end
       if value ~= nil then command.out:write(name .. "=" .. Syntax.quote(value) .. "\n") end
@@ -440,7 +432,7 @@ local function set(shell: Shell, command: Command): integer
         i = i + 1
         local name = args[i]
         if name == nil then
-          for _, one in ipairs(sorted(OPTIONS)) do
+          for _, one in ipairs(Map.sorted_keys(OPTIONS)) do
             command.out:write(String.cut(one .. "               ", 16) .. (if shell.options[OPTIONS[one] or ""] == true then "on" else "off" end) .. "\n")
           end
           return 0
@@ -464,7 +456,7 @@ end
 local function trap(shell: Shell, command: Command): integer
   local args = command.args
   if #args == 0 then
-    for _, name in ipairs(sorted(shell.traps)) do
+    for _, name in ipairs(Map.sorted_keys(shell.traps)) do
       command.out:write("trap -- " .. Syntax.quote(shell.traps[name] or "") .. " " .. name .. "\n")
     end
     return 0
@@ -507,7 +499,7 @@ local function kill(shell: Shell, command: Command): integer
     return command.status
   end
   if first == "-l" then
-    for _, name in ipairs(sorted(SIGNALS)) do
+    for _, name in ipairs(Map.sorted_keys(SIGNALS)) do
       command.out:write(tostring(SIGNALS[name]) .. ") SIG" .. name .. "\n")
     end
     return 0
@@ -837,7 +829,7 @@ local BUILTINS: {string: Shells.Builtin} = {
   end,
   alias = function(shell: Shell, command: Command): integer
     if #command.args == 0 then
-      for _, name in ipairs(sorted(shell.aliases)) do
+      for _, name in ipairs(Map.sorted_keys(shell.aliases)) do
         command.out:write("alias " .. name .. "=" .. Syntax.quote(shell.aliases[name] or "") .. "\n")
       end
     end
@@ -856,7 +848,7 @@ local BUILTINS: {string: Shells.Builtin} = {
   unalias = function(shell: Shell, command: Command): integer
     local options = command:options("a")
     if options:has("a") then
-      for _, name in ipairs(sorted(shell.aliases)) do
+      for _, name in ipairs(Map.sorted_keys(shell.aliases)) do
         shell.aliases[name] = nil
       end
     end

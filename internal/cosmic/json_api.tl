@@ -2,6 +2,7 @@
 --- no redirect, cuts the token out of a transport's error, refuses a status the caller does not take, and reads the
 --- reply's JSON. An error names the method and the path, never the token or what was sent.
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -63,10 +64,7 @@ end
 --- Whether `status` is one of `want`, or `want` is nil.
 local function takes(want: {integer}?, status: integer): boolean
   if want == nil then return true end
-  for _, w in ipairs(want) do
-    if w == status then return true end
-  end
-  return false
+  return Array.contains(want, status)
 end
 
 --- How the API answered `ask`, or a failure where the request could not be made or its status is not one `ask`

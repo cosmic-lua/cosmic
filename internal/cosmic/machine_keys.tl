@@ -13,6 +13,7 @@
 --- takes, and the program then asks the browser itself ([`internal.cosmic.page_stream`]). The proxy has the browser make the
 --- requests with a key. A page can also put the keys in by itself ([`cosmic.factotum.page`]).
 
+local Map = require("cosmic.map")
 local Certificate = require("internal.cosmic.relay_certificate")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -154,10 +155,7 @@ end
 
 --- Returns the answer to a request with `headers` if it asks by one of `names` for the key of `name`, which is `unfit`.
 local function without(name: string, names: {string}, unfit: string, headers: {string: string}): Credential.Answer?
-  local copy: mut {string: string} = {}
-  for one, value in pairs(headers) do
-    copy[one] = value
-  end
+  local copy = Map.copy(headers)
   local put = Credential.put_in(copy, held_as(name, names, "", "\0"), math.maxinteger)
   if #put.names == 0 then return nil end
   return { status = 502, body = assert(Json.encode({ message = "the key for " .. name .. " is " .. unfit })) }

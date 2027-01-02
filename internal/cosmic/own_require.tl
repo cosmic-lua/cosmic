@@ -1,6 +1,7 @@
 --- Runs Lua that the checker wrote, in globals whose `require` finds more modules than the program holds: the files that a
 --- chunk of `cosmic -e`, a snippet of cosmic agent or a file of [`cosmic.load`] is checked with.
 
+local Map = require("cosmic.map")
 local Compiled = require("internal.cosmic.compiled")
 local Globals = require("internal.cosmic.globals")
 
@@ -47,10 +48,7 @@ end
 function OwnRequire.globals<M>(modules: {string: M}, nearby?: {string: OwnRequire.Near}, allowed?: function(name: string): boolean,
                                other?: any): mut {string: any}?, string
   local globals = Globals.table()
-  local own: mut {string: any} = {}
-  for k, v in pairs(globals) do
-    own[k] = v
-  end
+  local own = Map.copy(globals)
   local loaders: mut {string: OwnRequire.Main} = {}
   for name, near in pairs(nearby or {}) do
     local chunk, trouble = OwnRequire.load(near.file, near.code, own)

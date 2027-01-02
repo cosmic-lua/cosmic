@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
 local ninep_limiter = require("internal.build.ninep_limiter")
@@ -61,11 +62,7 @@ local function tree(done: mut {string}): Directory.At
 end
 
 local function list(path: string): string
-  local names: mut {string} = {}
-  for name in pairs(assert(sys.readdir(path))) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(assert(sys.readdir(path)))
   return table.concat(names, " ")
 end
 
