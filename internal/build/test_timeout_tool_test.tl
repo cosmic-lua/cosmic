@@ -20,9 +20,9 @@ Test.policy{
   timeout = 180,
 }
 
---- A project of three modules whose one test each sleeps two seconds:
---- one declares no timeout, one declares 100 seconds and one declares 1.
-local function project(tmp: string): string
+--- A project of three modules, `plain`, `long` and `short`, of one test each, which sleeps `sleep_ms`: `plain`
+--- declares no timeout, `long` declares 100 seconds and `short` declares 1.
+local function project(tmp: string, sleep_ms: integer): string
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root .. "/suite"))
   local function module(name: string, policy: string)
@@ -30,7 +30,7 @@ local function project(tmp: string): string
     assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", head .. [[
 
 local function test_sleeps()
-  local _, _ = require("cosmic.clock").sleep(2000000000)
+  local _, _ = require("cosmic.clock").sleep(]] .. tostring(sleep_ms) .. [[000000)
   assert(true)
 end
 ]]))
@@ -49,14 +49,13 @@ local function invoke(root: string, output: string, words: {string}, slowdown?: 
     timeout_ns = Clock.seconds(150) }).text
 end
 
---- Under `--timeout 1` the module that declares no limit times out and the
---- module that declares 100 seconds does not. A module's limit only
---- lengthens the run's: the one that declares 1 second is held to the run's.
+--- Under `--timeout 0.2` the modules that declare no limit or a second time out, and the module that declares 100
+--- seconds does not.
 local function test_a_module_declares_a_longer_limit(tmp: string)
-  local root = project(tmp)
-  local text = invoke(root, tmp .. "/one.out", { "--timeout", "1" })
+  local root = project(tmp, 1100)
+  local text = invoke(root, tmp .. "/one.out", { "--timeout", "0.2" })
   assert(text:find("2 of 3 tests failed", 1, true), text)
-  assert(text:find("test: FAIL  suite.plain_test test_sleeps: timed out after 1 s", 1, true), text)
+  assert(text:find("test: FAIL  suite.plain_test test_sleeps: timed out after 0.2 s", 1, true), text)
   assert(text:find("test: FAIL  suite.short_test test_sleeps: timed out after 1 s", 1, true), text)
   assert(not text:find("FAIL  suite.long_test", 1, true), text)
 end
@@ -68,7 +67,7 @@ end
 --- same run does not stand on its verdict. The module that declares 1
 --- second passes under the run's 5, which a limit that shortened would not.
 local function test_the_limit_a_verdict_stood_under_is_in_its_key(tmp: string)
-  local root = project(tmp)
+  local root = project(tmp, 1100)
   local first = invoke(root, tmp .. "/first.out", { "--timeout", "5" })
   assert(first:find("3 tests passed", 1, true), first)
   local second = invoke(root, tmp .. "/second.out", { "--timeout", "6" })
@@ -79,21 +78,21 @@ local function test_the_limit_a_verdict_stood_under_is_in_its_key(tmp: string)
   assert(second:find("2 ran", 1, true), second)
 end
 
---- COSMIC_TEST_SLOWDOWN=3 makes every limit three times longer: under `--timeout 2`, a 6 s limit, each module's two
---- seconds pass. The key holds the limit times the slowdown, so under `--timeout 3` the modules held to the run's limit
---- run again, and the one that declares 100 seconds, 300 either way, stands.
+--- COSMIC_TEST_SLOWDOWN=20 makes every limit twenty times longer: under `--timeout 0.3`, a 6 s limit, each module's half
+--- second passes. The key holds the limit times the slowdown, so under `--timeout 0.4` the module held to the run's limit
+--- runs again, and those that declare 1 and 100 seconds, 20 and 2000 either way, stand.
 local function test_a_slow_hosts_slowdown_multiplies_every_limit(tmp: string)
-  local root = project(tmp)
-  local slowed = invoke(root, tmp .. "/slowed.out", { "--timeout", "2" }, "3")
+  local root = project(tmp, 500)
+  local slowed = invoke(root, tmp .. "/slowed.out", { "--timeout", "0.3" }, "20")
   assert(slowed:find("3 tests passed", 1, true), slowed)
-  local longer = invoke(root, tmp .. "/longer.out", { "--timeout", "3" }, "3")
+  local longer = invoke(root, tmp .. "/longer.out", { "--timeout", "0.4" }, "20")
   assert(longer:find("3 tests passed", 1, true), longer)
-  assert(longer:find("1 stood", 1, true), longer)
-  assert(longer:find("2 ran", 1, true), longer)
+  assert(longer:find("2 stood", 1, true), longer)
+  assert(longer:find("1 ran", 1, true), longer)
 end
 
 --- A module whose tests start this program (`profiles = { "cosmic" }` gives it `lua`; `tool` too) is held to 30 s at least
---- ([`internal.build.test_key`]'s `starts_program_ns`): under `--timeout 1` its two seconds pass, where a module that starts
+--- ([`internal.build.test_key`]'s `starts_program_ns`): under `--timeout 0.2` its half second passes, where a module that starts
 --- nothing times out.
 local function test_a_module_that_starts_the_program_has_thirty_seconds_at_least(tmp: string)
   local root = tmp .. "/project"
@@ -103,14 +102,14 @@ local function test_a_module_that_starts_the_program_has_thirty_seconds_at_least
     assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", head .. [[
 
 local function test_sleeps()
-  local _, _ = require("cosmic.clock").sleep(2000000000)
+  local _, _ = require("cosmic.clock").sleep(500000000)
   assert(true)
 end
 ]]))
   end
-  local text = invoke(root, tmp .. "/starts.out", { "--timeout", "1" })
+  local text = invoke(root, tmp .. "/starts.out", { "--timeout", "0.2" })
   assert(text:find("1 of 2 tests failed", 1, true), text)
-  assert(text:find("test: FAIL  suite.plain_test test_sleeps: timed out after 1 s", 1, true), text)
+  assert(text:find("test: FAIL  suite.plain_test test_sleeps: timed out after 0.2 s", 1, true), text)
   assert(not text:find("FAIL  suite.starts_test", 1, true), text)
 end
 
@@ -122,19 +121,19 @@ local function test_a_fuzz_property_that_runs_out_is_told_what_lengthens_it(tmp:
 local Fuzz = require("cosmic.fuzz")
 
 local function test_sleeps()
-  local _, _ = require("cosmic.clock").sleep(2000000000)
+  local _, _ = require("cosmic.clock").sleep(500000000)
   assert(true)
 end
 
 local function fuzz_sleeps(): Fuzz.Target
   return Fuzz.target({ name = "sleeps", gen = function(_src: Fuzz.Source): string return "" end,
     check = function(_input: string): boolean, string
-      local _, _ = require("cosmic.clock").sleep(2000000000)
+      local _, _ = require("cosmic.clock").sleep(500000000)
       return true, ""
     end })
 end
 ]]))
-  local said = nested_test_fixture.run({ "--timeout", "1" }, { cwd = root, output = tmp .. "/slow.out",
+  local said = nested_test_fixture.run({ "--timeout", "0.2" }, { cwd = root, output = tmp .. "/slow.out",
     unset = { "COSMIC_TEST_ALL", "COSMIC_TEST_TIMEOUT", "FUZZ_SECONDS" },
     set = { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_SLOWDOWN = "1", TMPDIR = tmp, FUZZ_ITERS = "500" },
     timeout_ns = Clock.seconds(150) }).text
@@ -173,7 +172,7 @@ local function written_below(dir: string, name: string): string?
   return nil
 end
 
---- Runs a module of two tests under a limit of four seconds, and stops the runner for five once the second has begun,
+--- Runs a module of two tests under a limit of two seconds, and stops the runner for longer once the second has begun,
 --- which then prints more than a pipe or a socket holds: what the run said. `sandbox` is its COSMIC_TEST_SANDBOX. With
 --- `prints`, the second prints without a pause until then, so the stop meets the runner as it reads.
 local function stopped_runner(tmp: string, sandbox: string, prints: boolean): string
@@ -208,7 +207,7 @@ end
   env["COSMIC_VERDICT_CACHE"], env["COSMIC_TEST_SLOWDOWN"] = "0", "1"
   env["COSMIC_TEST_SANDBOX"], env["TMPDIR"] = sandbox, temp
   local opened = assert(Fs.open_write(output))
-  local started = Test.cosmic({ "test", "--timeout", "4", "--jobs", "1" },
+  local started = Test.cosmic({ "test", "--timeout", "2", "--jobs", "1" },
     { cwd = root, env = env, stdout = opened.fd, stderr = opened.fd, process_group = true, timeout_ns = Clock.seconds(60) })
   local runner <close> = assert(Child.start(started.argv, started.options))
   assert(opened:close())
@@ -223,7 +222,7 @@ end
   -- SIGSTOP and SIGCONT, which the two number differently.
   assert(sys.kill(runner.pid, if darwin then 17 else 19 end))
   assert(Fs.write(Fs.dirname(begun!) .. "/stopped", ""))
-  assert(Clock.sleep(Clock.seconds(5)))
+  assert(Clock.sleep(Clock.ms(2200)))
   assert(sys.kill(runner.pid, if darwin then 19 else 18 end))
   assert(runner:wait())
   return assert(Fs.read(output))
@@ -256,7 +255,7 @@ end
 
 --- A slowdown that is no whole number from 1 to 20 is refused before any test runs, and the run says why.
 local function test_a_slowdown_that_is_no_whole_number_from_one_to_twenty_is_refused(tmp: string)
-  local root = project(tmp)
+  local root = project(tmp, 0)
   for _, given in ipairs({ "0", "1.5", "slow", "21" }) do
     local said = invoke(root, tmp .. "/refused.out", { "--timeout", "1" }, given)
     assert(said:find("COSMIC_TEST_SLOWDOWN must be", 1, true), said)

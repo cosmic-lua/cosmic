@@ -227,9 +227,7 @@ local command: Flags.Command = {
     ["--user"] = { value = "uid[:gid]", about = "run as this user and group (requires root)" },
     ["--fd"] = { value = "n", about = "pass descriptor n with the same number (0 to 2 are always its own)",
       integer = { min = 3, max = 255 } },
-    -- At most a year, well inside what a start accepts.
-    ["--timeout"] = { value = "seconds", about = "stop the program after this many whole seconds",
-      integer = { min = 1, max = 31536000 } },
+    ["--timeout"] = { value = "seconds", about = "stop the program after this many seconds, such as 30 or 0.2" },
     ["--cwd"] = { value = "dir", about = "start in this directory, resolving relative paths from it" },
     ["--explain"] = { about = "print the kernel layers the options give, and run nothing" },
   },

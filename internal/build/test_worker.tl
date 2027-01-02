@@ -2077,7 +2077,7 @@ function worker.judge(judging: worker.Judging): worker.Judgement
   if result.timed_out then
     local waited = judging.waited or ""
     return { passed = false, skipped = "", message = "timed out after " ..
-        tostring(judging.timeout_ns // SECOND_NS) .. " s; " ..
+        ("%.15g s; "):format(judging.timeout_ns / SECOND_NS) ..
         (if judging.sandboxed then "its pid namespace" else "its process group" end) .. " was ended" ..
         (if waited ~= "" then "\n  as it ran out: " .. waited else "" end) }
   end

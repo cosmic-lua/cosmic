@@ -235,7 +235,8 @@ verdict, pass or fail, and the summary reports how many did not run.
 Without `--bail`, the run executes every test.
 
 `--deadline SECONDS` (`COSMIC_TEST_DEADLINE`) stops starting new tests
-once that many seconds have passed since the run began. As with
+once that many seconds have passed since the run began. Like
+`--timeout`, it accepts a fraction, such as 0.2. As with
 `--bail`, tests already running finish and keep their verdicts, tests
 that never start keep none, and the run fails while reporting how many
 did not run. CI suites set a deadline below each suite's time limit
@@ -1489,11 +1490,13 @@ The default timeout depends on the run and the module:
   program's startup cost.
 
 `--timeout <seconds>` or `COSMIC_TEST_TIMEOUT` sets another limit for
-the run. The limit a test ran under is part of its key. Time the runner
-spends starting, recording, or ending workers, or waiting to be
-scheduled, is not counted: the runner reads no worker then, and a report
-can be larger than its pipe holds. In a busy run, a test that hangs is
-ended that much later.
+the run, in seconds or a fraction of one (`--timeout 0.2`). Give a limit
+under a second only to a test that must run past it: on a slow host, any
+other test can take that long. The limit a test ran under is part of its
+key. Time the runner spends starting, recording, or ending workers, or
+waiting to be scheduled, is not counted: the runner reads no worker then,
+and a report can be larger than its pipe holds. In a busy run, a test that
+hangs is ended that much later.
 
 These limits are for a four-core x86-64 host. On a slower host, set
 `COSMIC_TEST_SLOWDOWN` to a whole number (1 by default) to multiply

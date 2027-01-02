@@ -13,13 +13,12 @@ local build_paths = require("internal.build.paths")
 local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start.
---- The deadline's test sleeps a second in each of its eight tests, over two runs.
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, timeout = 60 }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 --- A project of one module, whose tests run in the order of their names
 --- and each mark `marks/<name>`. A name that starts `a_` fails; one
---- that starts `b_` first sleeps a second.
-local function project(tmp: string, names: {string}): string
+--- that starts `b_` first sleeps `sleep_ms`, if given.
+local function project(tmp: string, names: {string}, sleep_ms?: integer): string
   local root = tmp .. "/project"
   local marks = tmp .. "/marks"
   assert(Fs.mkdirs(root .. "/suite"))
@@ -32,7 +31,7 @@ local function test_%s()
   assert(require("cosmic.fs").write(%q, "ran"))
   %s
 end
-]], name, if name:sub(1, 2) == "b_" then 'local _, _ = require("cosmic.clock").sleep(1000000000)' else "" end,
+]], name, if name:sub(1, 2) == "b_" then ('local _, _ = require("cosmic.clock").sleep(%d000000)'):format(sleep_ms or 0) else "" end,
       marks .. "/" .. name,
       if name:sub(1, 2) == "a_" then 'error("first test failed")' else "assert(true)" end)
   end
@@ -100,7 +99,7 @@ end
 --- With two workers, a test in flight when the failure lands finishes and
 --- keeps its own verdict; the tests after it never start.
 local function test_a_test_in_flight_at_the_first_failure_finishes(tmp: string)
-  local root = project(tmp, { "a_fails", "b_passes", "c_passes", "d_passes" })
+  local root = project(tmp, { "a_fails", "b_passes", "c_passes", "d_passes" }, 1000)
   local result = invoke(root, tmp .. "/two.out", { "--bail" }, "2")
   local text = assert(Fs.read(tmp .. "/two.out"))
   assert(not result.ok and text:find("test: FAIL  suite.bail_test test_a_fails", 1, true) ~= nil, text)
@@ -126,14 +125,15 @@ end
 --- stands on them and runs only the tests not started, and the run past
 --- its deadline fails, saying how many it did not start.
 local function test_a_run_past_its_deadline_keeps_the_verdicts_it_reached(tmp: string)
-  local names: {string} = { "b_1", "b_2", "b_3", "b_4", "b_5", "b_6", "b_7", "b_8" }
-  local root = project(tmp, names)
-  local late = invoke(root, tmp .. "/late.out", { "--deadline", "4" })
+  -- The second test ends past the deadline whenever it started, so the third never starts.
+  local names: {string} = { "1_first", "b_second", "c_third" }
+  local root = project(tmp, names, 2600)
+  local late = invoke(root, tmp .. "/late.out", { "--deadline", "2.5" })
   local text = assert(Fs.read(tmp .. "/late.out"))
   assert(not late.ok, text)
-  assert(text:find("the run passed its deadline of 4 seconds", 1, true) ~= nil, text)
+  assert(text:find("the run passed its deadline of 2.5 s", 1, true) ~= nil, text)
   -- And names the slowest tests it ran, which say where the time went.
-  assert(text:find("; slowest it ran: suite.bail_test test_b_%d [%d.]+ s") ~= nil, text)
+  assert(text:find("; slowest it ran: suite.bail_test test_[%w_]+ [%d.]+ s") ~= nil, text)
   assert(text:find("not run after the deadline", 1, true) ~= nil, text)
   local ran: mut {string: boolean} = {}
   local count = 0
@@ -144,7 +144,6 @@ local function test_a_run_past_its_deadline_keeps_the_verdicts_it_reached(tmp: s
       assert(Fs.remove(tmp .. "/marks/" .. name))
     end
   end
-  -- Each test takes a second, so the deadline falls before the last starts, and after the first.
   assert(count > 0 and count < #names, "the late run ran " .. tostring(count) .. " tests")
   local again = invoke(root, tmp .. "/again.out", {})
   local again_text = assert(Fs.read(tmp .. "/again.out"))
