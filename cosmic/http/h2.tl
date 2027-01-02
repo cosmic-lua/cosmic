@@ -41,6 +41,7 @@ local Hpack = require("cosmic.http.hpack")
 local h2_connection = require("cosmic.http.h2_connection")
 local h2_rules = require("cosmic.http.h2_rules")
 local Meter = require("cosmic.http.meter")
+local Map = require("cosmic.map")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -685,11 +686,7 @@ local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Fail
     { name = ":path", value = request.path },
   }
   local headers = request.headers or {}
-  local names: mut {string} = {}
-  for name in pairs(headers) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(headers)
   local has_length = false
   for _, name in ipairs(names) do
     local value = headers[name]!

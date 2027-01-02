@@ -7,6 +7,7 @@ local Cbor = require("cosmic.cbor")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Rand = require("cosmic.rand")
 local WebauthnFixture = require("internal.build.webauthn_fixture")
 -- The raw signing operations on bytes, which the fixtures build keys of.
@@ -345,10 +346,7 @@ local function test_registrations_that_are_refused()
   refused({ tail = "\0" }, "bytes follow")
   refused({ fmt = "tpm" }, "not supported")
   refused({ statement = Cbor.map({ { Cbor.text("x"), Cbor.integer(1) } }) }, "must not have a statement")
-  local mismatched: mut {string: Json.Value} = {}
-  for k, v in pairs(registration(key, challenge)) do
-    mismatched[k] = v
-  end
+  local mismatched = Map.copy(registration(key, challenge))
   mismatched["id"] = "AAAA"
   local credential, why = Webauthn.verify_registration(mismatched, HANDLE, expected(challenge))
   assert(credential == nil and tostring(why):find("rawId", 1, true) ~= nil, why)

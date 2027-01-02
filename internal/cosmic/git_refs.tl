@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local GitTypes = require("internal.cosmic.git_types")
 local GitNames = require("internal.cosmic.git_names")
@@ -210,12 +211,7 @@ local class Refs
     for name in pairs(packed) do
       if name:sub(1, #prefix) == prefix and GitNames.valid_ref(name) then names[name] = true end
     end
-    local out: mut {string} = {}
-    for name in pairs(names) do
-      out[#out + 1] = name
-    end
-    table.sort(out)
-    return out
+    return Map.sorted_keys(names)
   end
 
   --- Removes `ref` (loose and packed) and its reflog, as `git update-ref -d` does. Fails if `ref` is not at `old`.

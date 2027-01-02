@@ -1,3 +1,4 @@
+local Array = require("cosmic.array")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local analyzer = require("internal.build.syntax_analyzer")
 local contract_rules = require("lang.contract_rules")
@@ -113,10 +114,7 @@ local function test_the_checkers_bindings_are_the_targets()
   for i, derivation in ipairs(gen_syscalls.targets) do
     paths[i] = derivation.path
   end
-  local bindings: mut {string} = {}
-  for i, path in ipairs(contract_rules.bindings()) do
-    bindings[i] = path
-  end
+  local bindings = Array.copy(contract_rules.bindings())
   table.sort(paths)
   table.sort(bindings)
   assert(table.concat(paths, " ") == table.concat(bindings, " "), table.concat(bindings, " "))

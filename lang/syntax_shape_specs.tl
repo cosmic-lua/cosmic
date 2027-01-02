@@ -20,6 +20,7 @@
 --- field it alone declares ([`Declarations.presence_field`]), as the one whose field the value holds; and `T?` for a
 --- field that may be missing. Anything else (a function, another union of more than one type, a generic, an interface,
 --- a class, a record that holds itself) is refused where the call is, naming the field.
+local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
@@ -58,10 +59,7 @@ local type Type = Types.Type
 
 --- Names in byte order.
 local function sorted(names: {string}): {string}
-  local out: mut {string} = {}
-  for _, name in ipairs(names) do
-    out[#out + 1] = name
-  end
+  local out = Array.copy(names)
   table.sort(out)
   return out
 end
@@ -156,10 +154,7 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
   if body == nil then return nil, path .. ": a declaration the checker did not resolve" end
   if body.array ~= nil then return nil, path .. ": a record that is also an array has no shape" end
   -- A record has the fields it declares and the ones it has from the interfaces it lists and leaves out.
-  local fields: mut {Types.Field} = {}
-  for _, field in ipairs(body.fields) do
-    fields[#fields + 1] = field
-  end
+  local fields = Array.copy(body.fields)
   for _, field in ipairs(Declarations.inherited(g.store, g.judge, decl)) do
     fields[#fields + 1] = field
   end

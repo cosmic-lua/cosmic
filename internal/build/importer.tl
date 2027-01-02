@@ -14,6 +14,7 @@
 --- the code that compiled it ([`internal.build.code_identity`]). An unchanged key is a stat. A changed key recompiles
 --- what depends on it.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -1064,10 +1065,7 @@ local function hold(c: Compiling, path: string, file: string, message: string)
   if c.held_out[path] ~= true then c.own_refused[#c.own_refused + 1] = file end
   c.held_out[path] = true
   c.failed[path] = true
-  local resting: mut {integer} = {}
-  for _, position in ipairs(roots_of[path] or {}) do
-    resting[#resting + 1] = position
-  end
+  local resting = Array.copy(roots_of[path] or {})
   resting[#resting + 1] = #refusals
   roots_of[path] = resting
   c.roots_by_file[file] = resting

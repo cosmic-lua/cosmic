@@ -36,6 +36,7 @@
 --- key. Any program that can read the file, or receives a [`Client`] or the token, holds that power; a program kept
 --- from it is granted neither the file nor the port.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
@@ -1604,14 +1605,8 @@ function Tailscale.whois_encode(who: WhoIs): string
   for name, values in pairs(who.caps) do
     caps[name] = Json.array(values)
   end
-  local addresses: mut {Json.Value} = {}
-  for _, address in ipairs(node.addresses) do
-    addresses[#addresses + 1] = address
-  end
-  local tags: mut {Json.Value} = {}
-  for _, tag in ipairs(node.tags) do
-    tags[#tags + 1] = tag
-  end
+  local addresses = Array.copy(node.addresses)
+  local tags = Array.copy(node.tags)
   return assert(Json.encode({
     Node = {
       ID = node.id, StableID = node.stable_id, Name = node.name, User = node.user_id, Addresses = Json.array(addresses),
@@ -1678,10 +1673,7 @@ local function app_store_proof(): Proof?
   local containers = home .. "/Library/Group Containers"
   local names, _ = Fs.list(containers)
   if names == nil then return nil end
-  local sorted: mut {string} = {}
-  for _, name in ipairs(names) do
-    sorted[#sorted + 1] = name
-  end
+  local sorted = Array.copy(names)
   table.sort(sorted)
   -- A proof whose port another user holds, returned if no proof's port is held by this user.
   local refused: Proof? = nil

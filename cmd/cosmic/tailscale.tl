@@ -56,10 +56,12 @@
 --- as `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.tailscale")
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Time = require("cosmic.time")
@@ -234,21 +236,8 @@ local function json_line(value: Json.Value): string
 end
 
 --- Returns `list` as a JSON array, even when empty.
-local function strings(list: {string}): {Json.Value}
-  local out: mut {Json.Value} = {}
-  for _, item in ipairs(list) do
-    out[#out + 1] = item
-  end
-  return Json.array(out)
-end
-
---- Returns `list` as a JSON array, even when empty.
 local function values_of(list: {Json.Value}): {Json.Value}
-  local out: mut {Json.Value} = {}
-  for _, item in ipairs(list) do
-    out[#out + 1] = item
-  end
-  return Json.array(out)
+  return Json.array(Array.copy(list))
 end
 
 local function user_json(user: Tailscale.User): Json.Value
@@ -263,7 +252,7 @@ end
 local function peer_json(peer: Tailscale.Peer): Json.Value
   local out: mut {string: Json.Value} = {
     id = peer.id, host_name = peer.host_name, dns_name = peer.dns_name, os = peer.os, user_id = peer.user_id,
-    addresses = strings(peer.addresses), tags = strings(peer.tags), online = peer.online, active = peer.active,
+    addresses = values_of(peer.addresses), tags = values_of(peer.tags), online = peer.online, active = peer.active,
     exit_node = peer.exit_node, exit_node_option = peer.exit_node_option, relay = peer.relay, direct = peer.direct,
   }
   local seen, expiry = peer.last_seen, peer.key_expiry
@@ -346,9 +335,9 @@ local function status_json(status: Tailscale.Status): Json.Value
     peers[#peers + 1] = value
   end
   local out: mut {string: Json.Value} = {
-    version = status.version, backend_state = status.backend_state, addresses = strings(status.addresses),
-    health = strings(status.health), tailnet = status.tailnet, magic_dns_suffix = status.magic_dns_suffix,
-    magic_dns = status.magic_dns, cert_domains = strings(status.cert_domains), peers = Json.array(peers), users = users,
+    version = status.version, backend_state = status.backend_state, addresses = values_of(status.addresses),
+    health = values_of(status.health), tailnet = status.tailnet, magic_dns_suffix = status.magic_dns_suffix,
+    magic_dns = status.magic_dns, cert_domains = values_of(status.cert_domains), peers = Json.array(peers), users = users,
   }
   local auth, me = status.auth_url, status.self
   if auth ~= nil then out["auth_url"] = auth end
@@ -420,8 +409,8 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
     end
     local node: {string: Json.Value} = {
       id = who.node.id, stable_id = who.node.stable_id, name = who.node.name, host_name = who.node.host_name,
-      os = who.node.os, user_id = who.node.user_id, addresses = strings(who.node.addresses),
-      tags = strings(who.node.tags),
+      os = who.node.os, user_id = who.node.user_id, addresses = values_of(who.node.addresses),
+      tags = values_of(who.node.tags),
     }
     local value: {string: Json.Value} = { node = node, user = user_json(who.user), tagged = who.tagged, caps = caps,
       own = who.own }
@@ -437,12 +426,7 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
     lines[#lines + 1] = { "user", who.user.login_name .. " (" .. who.user.display_name .. ")" }
   end
   if who.node.os ~= "" then lines[#lines + 1] = { "os", who.node.os } end
-  local names: mut {string} = {}
-  for name in pairs(who.caps) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(who.caps)) do
     local values = assert(who.caps[name])
     lines[#lines + 1] = { "cap", name .. (if #values > 0 then " " .. json_line(values_of(values)):sub(1, -2) else "" end) }
   end
@@ -634,7 +618,7 @@ local function file_targets(to: verb.Io, complain: function(line: string), ts: T
       local node = target.node
       local value: {string: Json.Value} = {
         stable_id = node.stable_id, name = node.name, host_name = node.host_name, os = node.os,
-        addresses = strings(node.addresses), peerapi_url = target.peerapi_url,
+        addresses = values_of(node.addresses), peerapi_url = target.peerapi_url,
       }
       list[#list + 1] = json_line(value)
     end

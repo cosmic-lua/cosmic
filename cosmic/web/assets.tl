@@ -12,6 +12,7 @@
 ---     assert(asset.etag == '"' .. asset.sha256:sub(1, 32) .. '"')
 --- @public
 
+local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -196,11 +197,7 @@ function Assets.memory(files: {string:string}, opts?: Assets.MemoryOptions): Ass
       return asset
     end,
     paths = function(_self: Assets.Source): {string}
-      local copy: mut {string} = {}
-      for i, name in ipairs(names) do
-        copy[i] = name
-      end
-      return copy
+      return Array.copy(names)
     end,
     dynamic = function(_self: Assets.Source): boolean return false end,
   }

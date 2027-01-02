@@ -10,6 +10,7 @@ local Run = require("internal.shell.inferno.run")
 local Server = require("cosmic.http.server")
 local Session = require("internal.shell.session")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local type Failure = require("cosmic.failure")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -154,9 +155,9 @@ local function test_what_mount_refuses(tmp: string)
     same(sh(tmp, "mount s n ''; mount s n a/../b"), "mount: the part is empty\nmount: a/../b: `..` cannot be a name in a part\n1")
     same(sh(tmp, "mount s 2> /dev/null"), "2")
     -- A mount of nothing leaves what is there.
-    local unanswered = "mount: s: Connection refused\n"
+    local unanswered = "mount: s: No such file or directory\n"
     same(sh(tmp, "mkdir e; echo in > e/f; mount s e; echo $?; cat e/f; mount unix:s e || cat e/f"),
-      unanswered .. "1\nin\nmount: unix:s: Connection refused\nin\n0")
+      unanswered .. "1\nin\nmount: unix:s: No such file or directory\nin\n0")
     local server <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
     same(sh(tmp, "mount unix:s n; cat n/notes/car; mount unix:" .. tmp .. "/s n notes; cat n/car; mount s n none"),
       "first\nfirst\nmount: s: No such file or directory\n1")
@@ -189,5 +190,53 @@ local function test_ls_shows_a_file_that_is_mounted_alone(tmp: string)
   Poll.run(function()
     local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
     same(sh(tmp, "mkdir n n/b; mount s n/a notes/car; ls -F n; ls -R n"), "a\nb/\nn:\na\nb\n\nn/b:\n0")
+  end)
+end
+
+--- `ns` prints the mounts as commands that make them, also in a shell that has none yet.
+local function test_ns_lists_commands_that_make_the_mounts(linked: string)
+  local tmp = assert(sys.realpath(linked))
+  Poll.run(function()
+    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
+    local function here(text: string): string
+      return (text:gsub("DIR", (tmp:gsub("%%", "%%%%"))))
+    end
+    same(sh(tmp, "ns"), "0")
+    local line = "mkdir -p a b d; bind a x; bind -b b a; bind -ac d a; mount s n; bind n/notes 'the notes'; mount s p notes; "
+    local lists = here("bind DIR/a DIR/x\nbind -b DIR/b DIR/a\nbind -ac DIR/d DIR/a\nmount DIR/s DIR/n\n" ..
+        "bind DIR/n/notes 'DIR/the notes'\nbind DIR/n/notes DIR/p\n")
+    same(sh(tmp, line .. "ns"), lists .. "0")
+    -- A subshell has more, and its lines make the same mounts again.
+    same(sh(tmp, "(" .. line .. "ns > lines; bind a y; ns | tail -n 1); ns; . ./lines; ns"), here("bind DIR/a DIR/y\n") .. lists .. "0")
+    same(sh(tmp, "mount s n; ns", true), here("mount DIR/s DIR/n\n0"))
+    -- Each makes what it lists, from nothing.
+    local function lists_as(made: string, wanted: string)
+      same(sh(tmp, "mkdir -p a/b r/x; (" .. made .. "; ns > lines); cat lines; . ./lines; ns | cmp - lines && echo same"), here(wanted) .. "same\n0")
+    end
+    -- What a service has under others is mounted before them.
+    lists_as("mount s n; bind -b b n", "mount DIR/s DIR/n\nbind -b DIR/b DIR/n\n")
+    lists_as("bind a n; bind -bc b n; bind -a d n", "bind DIR/b DIR/n\nbind -ac DIR/a DIR/n\nbind -a DIR/d DIR/n\n")
+    -- A name that leads to something else by then is not used.
+    lists_as("bind a x; mount s x/b; bind a/b y", "bind DIR/a DIR/x\nmount DIR/s DIR/x/b\nbind DIR/a/b DIR/y\n")
+    lists_as("mount s n; mount s n/notes notes; bind -b b n/notes; mount s p notes",
+      "mount DIR/s DIR/n\nbind -b DIR/b DIR/n/notes\nmount DIR/s DIR/p notes\n")
+    lists_as("mount s a; bind a k", "mount DIR/s DIR/a\nbind DIR/a DIR/k\n")
+    -- Where no command makes it, a comment says what is there.
+    same(sh(tmp, "bind a/b t; bind b a; bind -a t a; ns"), here("bind DIR/a/b DIR/t\nbind DIR/b DIR/a\n# DIR/a has DIR/a/b\n0"))
+    same(sh(tmp, "mount s 'm\n echo ran/x'; bind -a a/b 'm\n echo ran'; ns"),
+      here("mount DIR/s 'DIR/m\n echo ran/x'\n# 'DIR/m\n#  echo ran' has DIR/a/b\n0"))
+    same(sh(tmp, "bind -b b r; bind r /; ns"), here("bind -b DIR/b DIR/r\nbind DIR/r /\n0"))
+    -- What a new root leaves out is used before it.
+    same(sh(tmp, "mount s r/x; bind r /; ns"), here("mount DIR/s DIR/r/x\nbind DIR/r /\n0"))
+  end)
+end
+
+local function test_what_cannot_be_mounted_is_told(tmp: string)
+  Poll.run(function()
+    same(sh(tmp, ": > old; mount none n; mount old n; mount; bind --help; unmount --help; ns --help; help bind"),
+      "mount: none: No such file or directory\nmount: old: no program serves files there now\n" ..
+        "mount: name the program that serves the files, and the path where they are to be\nusage: mount [-l] ADDRESS PATH [PART]\n" ..
+        "usage: bind [-b | -a] [-c] SOURCE TARGET\nusage: unmount PATH\nusage: ns\n" ..
+        "usage: bind [-b | -a] [-c] SOURCE TARGET\nbind is a command of the shell itself: `cosmic help sh` describes the language\n0")
   end)
 end

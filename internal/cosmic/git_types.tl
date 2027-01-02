@@ -172,6 +172,9 @@ local record Git
     depth?: integer
     --- The commits the store's history is cut at: their parents are not wanted, unless `depth` reaches past them.
     cuts: {string:boolean}
+    --- Commits that the store holds, and the remote may hold too. Where the store's history is cut, only the remote
+    --- can tell which commits came after one of these and which are older than the cut.
+    haves: {string}
     --- Whether the store holds a commit with all it reaches, so its history is not wanted.
     has_history: function(oid: string): boolean
     --- Whether the store holds an object, so it is not wanted again.
@@ -183,7 +186,7 @@ local record Git
 
   --- What a [`Carrier`] brought beside the objects it handed to [`Wanted.take`].
   record Carried
-    --- With a `depth`: the commits the history is now cut at.
+    --- With a `depth`, or where the store's history was cut before: the commits the history is now cut at.
     cut: {string}
     --- With a `depth`: the commits it was cut at, whose parents came now.
     uncut: {string}
@@ -197,6 +200,9 @@ local record Git
     refs: function(Carrier): (RemoteRefs) | (nil, Failure)
     --- Brings the objects `wanted` asks for.
     bring: function(Carrier, wanted: Wanted): (Carried) | (nil, Failure)
+    --- Returns whether the remote holds the commit `oid`, with all that it reaches. [`Repo.push`] asks this for each
+    --- commit that no ref of the remote is known to reach, so that it sends only what the remote lacks.
+    holds: function(Carrier, oid: string): (boolean) | (nil, Failure)
     --- Reads the objects listed in `oids` from `repo` and puts them on the remote. It then sets `update.ref` from
     --- `update.old` to `update.new`, only if the remote ref can still make that move. `oids` lists each commit after
     --- its parents, and each tree and blob after the first commit that contains it.

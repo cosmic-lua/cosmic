@@ -7,6 +7,7 @@
 --- requests to one server perform two handshakes. [`cosmic.http`] loads this module on the first request, so a
 --- program that makes no requests does not load the networking stack.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -14,6 +15,7 @@ local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Fields = require("cosmic.http.fields")
 local H1 = require("cosmic.http.h1")
+local Map = require("cosmic.map")
 local type H2 = require("cosmic.http.h2")
 local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
@@ -204,14 +206,6 @@ end
 --- Default schemes allowed for redirects when the caller sets none: https does not redirect to http.
 local HTTPS_ALONE <const>: {string} = { "https" }
 local EITHER <const>: {string} = { "http", "https" }
-
---- Whether `list` holds `scheme`.
-local function listed(list: {string}, scheme: string): boolean
-  for _, one in ipairs(list) do
-    if one == scheme then return true end
-  end
-  return false
-end
 
 --- One hop: where it goes and what it sends.
 local record Hop
@@ -942,12 +936,7 @@ local function lines_of(hop: Hop, names: {string:string}): mut {wire.Line}
   if fields["accept"] == nil and names["accept"] == nil then
     lines[#lines + 1] = { name = "Accept", value = "*/*" }
   end
-  local sorted: mut {string} = {}
-  for name in pairs(fields) do
-    sorted[#sorted + 1] = name
-  end
-  table.sort(sorted)
-  for _, name in ipairs(sorted) do
+  for _, name in ipairs(Map.sorted_keys(fields)) do
     local spelled = names[name] or SPELLED[name] or (name:gsub("%f[%w]%l", string.upper))
     lines[#lines + 1] = { name = spelled, value = fields[name]! }
   end
@@ -1068,10 +1057,7 @@ local function rejoined(got: H1.Answer, hop: Hop, send: function(Hop): (H1.Answe
     return got.body
   end
   local function rest(at: integer): Stream.Reader?
-    local fields: mut {string:string} = {}
-    for name, value in pairs(hop.fields) do
-      fields[name] = value
-    end
+    local fields = Map.copy(hop.fields)
     fields["range"], fields["if-range"] = ("bytes=%d-"):format(at), tag
     local more, _ = send({ parts = hop.parts, authority = hop.authority, origin = hop.origin, method = "GET", sent = hop.sent,
       fields = fields, first = hop.first, deadline = hop.deadline })
@@ -1160,7 +1146,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     if escaped == nil then return nil, Failure.new(unescaped) end
     local next_parts, unparsed = Url.parse(escaped)
     if next_parts == nil then return nil, unparsed end
-    if not listed(allowed, next_parts.scheme) then
+    if not Array.contains(allowed, next_parts.scheme) then
       return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
           :format(next_parts.scheme))
     end

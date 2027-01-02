@@ -25,6 +25,9 @@
 --- A test waits for what it needs with [`Page.wait`], and never for a time. [`Page.click`] and [`Page.tap`] wait
 --- until the element is there, stands still, and is not covered.
 ---
+--- If the process of a page crashes, each call on the page fails at once with "browser: the page crashed", until
+--- [`Page.go`] or [`Page.reload`] loads it again.
+---
 --- A dialog that a page opens closes at once, as nobody is there to answer: `confirm` gives false and `prompt` null.
 ---
 --- Chrome does not start for root, as in a container, without `args = { "--no-sandbox" }`.
@@ -37,6 +40,7 @@
 --- The driver speaks the DevTools protocol over a pipe, so no port is open. [`Page.send`] sends any command of it, for
 --- what this module has no call for.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
@@ -253,7 +257,7 @@ local class Page
 
   --- Waits until `came` says that the page has got to a new document, and that one, or one that it leads to, has loaded.
   function _arrive(self, came: function(): boolean, deadline: integer, url: string): (true) | (nil, Failure)
-    local there, why = self._link:await(deadline, "the load of " .. url, function(): boolean?
+    local there, why = self._link:await(self._session, deadline, "the load of " .. url, function(): boolean?
       return if self._loaded and came() then true else nil end
     end)
     if there == nil then return nil, why end
@@ -266,7 +270,7 @@ local class Page
   --- Goes to `url`, and waits until the page there has loaded, or the one that it leads to before it has.
   function go(self, url: string): (true) | (nil, Failure)
     local deadline = by(self._patience)
-    local gone, why = self:send("Page.navigate", { url = url })
+    local gone, why = self._link:load(self._session, "Page.navigate", { url = url }, deadline)
     if gone == nil then return nil, why end
     local trouble = Json.string_of(gone["errorText"])
     if trouble ~= nil then return nil, Failure.new("browser: " .. url .. ": " .. trouble) end
@@ -274,10 +278,7 @@ local class Page
     -- One within the page that is there, as to "#part", loads nothing.
     if loader == nil then return true end
     return self:_arrive(function(): boolean
-      for _, one in ipairs(self._documents) do
-        if one == loader then return true end
-      end
-      return false
+      return Array.contains(self._documents, loader)
     end, deadline, url)
   end
 
@@ -285,7 +286,7 @@ local class Page
   function reload(self): (true) | (nil, Failure)
     local deadline = by(self._patience)
     local before = #self._documents
-    local sent, why = self:send("Page.reload")
+    local sent, why = self._link:load(self._session, "Page.reload", {}, deadline)
     if sent == nil then return nil, why end
     return self:_arrive(function(): boolean return #self._documents > before end, deadline, "the page")
   end
@@ -687,7 +688,7 @@ local class Browser
   function _open(self, page: Page, how: PageOptions, deadline: integer): (true) | (nil, Failure)
     local opened, closed = self._link:ask("", "Target.createTarget", { url = "about:blank", browserContextId = page._context }, deadline)
     if opened == nil then return nil, closed end
-    local there, late = self._link:await(deadline, "a page", function(): boolean?
+    local there, late = self._link:await("", deadline, "a page", function(): boolean?
       return if page._session ~= "" then true else nil end
     end)
     if there == nil then return nil, late end

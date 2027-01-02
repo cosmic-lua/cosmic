@@ -46,6 +46,7 @@
 --- "origin", "cross-site" or "referer", so a page can react with `hx-on:csrf-failed="location.reload()"`.
 --- @public
 
+local Array = require("cosmic.array")
 local CsrfField = require("cosmic.web.csrf_field")
 local CsrfMeta = require("cosmic.web.csrf_meta")
 local Codec = require("cosmic.codec")
@@ -295,10 +296,7 @@ local function checked(req: Types.Request): boolean
   local route = req.route
   if route == nil then route = req.app.router:match(req.method, req.raw.path).route end
   if route == nil then return false end
-  for _, method in ipairs(route.methods) do
-    if method == req.method then return true end
-  end
-  return false
+  return Array.contains(route.methods, req.method)
 end
 
 --- The default response to a refused request.

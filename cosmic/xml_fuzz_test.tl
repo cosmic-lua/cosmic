@@ -1,4 +1,5 @@
 local Fuzz = require("cosmic.fuzz")
+local Map = require("cosmic.map")
 local Xml = require("cosmic.xml")
 
 --- Pieces of XML, well-formed and not, that a document is strung from:
@@ -33,11 +34,7 @@ local function read(text: string, size: integer): string
   local out: mut {string} = {}
   local function take(events: {Xml.Event})
     for _, e in ipairs(events) do
-      local names: mut {string} = {}
-      for name in pairs(e.attributes or {}) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
+      local names = Map.sorted_keys(e.attributes or {})
       local attributes: mut {string} = {}
       for _, name in ipairs(names) do
         local pair = name .. "=" .. assert((e.attributes or {})[name])

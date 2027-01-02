@@ -1,5 +1,6 @@
 local Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local Assets = require("cosmic.web.assets")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
@@ -157,10 +158,7 @@ local function unzstd(body: string): string
 end
 
 local function get_with(client: Web.TestClient, accept: string?, extra?: {string:string}): Web.TestResponse
-  local headers: mut {string:string} = {}
-  for name, value in pairs(extra or {}) do
-    headers[name] = value
-  end
+  local headers = Map.copy(extra or {})
   if accept ~= nil then headers["Accept-Encoding"] = accept end
   return client:get("/static/css/app.css", { headers = headers })
 end

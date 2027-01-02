@@ -48,11 +48,13 @@
 --- writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. The directory is removed
 --- with the worker; one left behind by a killed agent is removed when the next worker starts.
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
@@ -418,10 +420,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   -- Close a worker running under another policy so a sandbox narrowed between runs applies to the next run.
   if lines ~= nil then Worker.close(set) end
-  local argv: mut {string} = {}
-  for _, word in ipairs(set.argv) do
-    argv[#argv + 1] = word
-  end
+  local argv = Array.copy(set.argv)
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
   local policy: Sandbox.Policy? = nil
@@ -817,10 +816,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
       Worker.close(set)
       return nil, Failure.new("worker: its output has no end; the worker was ended, and the next run starts a new one")
     end
-    local with: mut {string: Json.Value} = {}
-    for k, v in pairs(got) do
-      with[k] = v
-    end
+    local with = Map.copy(got)
     local total = output.dropped + #output.kept
     if total <= Worker.OUTPUT_BYTES then
       with["output"] = String.as_utf8(output.kept)

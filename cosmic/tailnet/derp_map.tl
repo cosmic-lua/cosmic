@@ -8,6 +8,7 @@
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Shape = require("cosmic.shape")
 
 local record DerpMap
@@ -144,10 +145,7 @@ local function without_null_regions(o: {string: Json.Value}): {string: Json.Valu
   for id, region in pairs(regions) do
     if region ~= Json.null then kept[id] = region end
   end
-  local out: mut {string: Json.Value} = {}
-  for name, v in pairs(o) do
-    out[name] = v
-  end
+  local out = Map.copy(o)
   out["Regions"] = kept
   return out
 end

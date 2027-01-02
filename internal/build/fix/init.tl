@@ -53,6 +53,8 @@
 --- tree's own `.gitignore` files ([`internal.build.fix.ignored`]), and anything under a `node_modules/`, is not
 --- covered, and no link names it. If git cannot say (no git, no repository), only `node_modules/` is ignored.
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local build_paths = require("internal.build.paths")
 local check_memo = require("internal.build.check_memo")
 local Fs = require("cosmic.fs")
@@ -994,11 +996,7 @@ local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolv
                           would: {string}, redefined: {string})
   local heard = resolver.heard
   if heard == nil or resolver.trouble ~= nil then return end
-  local asked: mut {string} = {}
-  for question in pairs(heard) do
-    asked[#asked + 1] = question
-  end
-  table.sort(asked)
+  local asked = Map.sorted_keys(heard)
   local rows: mut {{string}} = { { "links 2" } }
   local said_now = resolver.context.symbols_said
   local read_symbols = false
@@ -1832,15 +1830,6 @@ function fix.lay_out_source(file: string, source: string, chunk: Ast.Chunk, chec
   return { state = "written", text = text, chunk = again, why = "" }
 end
 
---- Returns a mutable copy of `list` that a phase can append to and return, because the lists on `ctx` are views.
-local function copied(list: {string}): mut {string}
-  local out: mut {string} = {}
-  for _, item in ipairs(list) do
-    out[#out + 1] = item
-  end
-  return out
-end
-
 --- The kind of the check memo that keeps what was read off each Teal file ([`internal.build.fix.read_memo`]).
 local READS <const> = "read"
 
@@ -2070,11 +2059,11 @@ local function lay_out_teal(ctx: Fix)
     end,
   })
   tell_rewrites(ctx, read.rewrote)
-  local failures = copied(assert(ctx.failures))
+  local failures = Array.copy(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
     failures[#failures + 1] = line
   end
-  local changed = copied(assert(ctx.changed))
+  local changed = Array.copy(assert(ctx.changed))
   for _, file in ipairs(read.changed) do
     changed[#changed + 1] = file
   end
@@ -2102,7 +2091,7 @@ local function rewrite_alone(ctx: Fix, file: string, source: string, made: Alone
   if not checking then
     local why = Put.over(file, source, Format.format(fixed.text, file).text or fixed.text)
     if why ~= "" then return made, why end
-    local changed = copied(assert(ctx.changed))
+    local changed = Array.copy(assert(ctx.changed))
     local listed = false
     for _, name in ipairs(changed) do
       if name == file then listed = true end
@@ -2123,10 +2112,7 @@ local function check_alone(ctx: Fix)
   local named = assert(ctx.picked).alone
   if named == nil or #named == 0 then return end
   local root = assert(ctx.root)
-  local failures: mut {string} = {}
-  for _, line in ipairs(assert(ctx.failures)) do
-    failures[#failures + 1] = line
-  end
+  local failures = Array.copy(assert(ctx.failures))
   local apart: mut {string: boolean} = {}
   local options, options_trouble = Alone.options()
   if options ~= nil then options.contracts = true end
@@ -2246,7 +2232,7 @@ local function make_rewrites(ctx: Fix)
   for _, line in ipairs(made.notes) do
     voice.say(line)
   end
-  local failures = copied(assert(ctx.failures))
+  local failures = Array.copy(assert(ctx.failures))
   local told: mut {string: boolean} = {}
   for _, line in ipairs(failures) do
     told[line] = true
@@ -2257,7 +2243,7 @@ local function make_rewrites(ctx: Fix)
   end
   ctx.failures = failures
   if #made.written == 0 then return end
-  local changed = copied(assert(ctx.changed))
+  local changed = Array.copy(assert(ctx.changed))
   local listed: mut {string: boolean} = {}
   for _, file in ipairs(changed) do
     listed[under(root, file) or file] = true
@@ -2367,7 +2353,7 @@ local function hold_project_declarations(ctx: Fix, root: string)
     if path ~= nil and String.ends_with(file, ".d.tl") then named[path] = true end
   end
   if next(named) == nil then return end
-  local failures = copied(assert(ctx.failures))
+  local failures = Array.copy(assert(ctx.failures))
   for _, lines in ipairs(tree_checks.project_declarations(root, named)) do
     failures[#failures + 1] = table.concat(lines, "\n" .. voice.verb .. ": FAIL  ")
   end
@@ -2386,7 +2372,7 @@ local function run_tree_checks(ctx: Fix)
   ctx.findings = findings
   local mends = ctx.checking ~= true
   local edited: mut {string} = {}
-  local failures = copied(assert(ctx.failures))
+  local failures = Array.copy(assert(ctx.failures))
   if picked.whole then
     local found = tree_checks.whole({ root = root, standing = assert(ctx.standing),
       mends = mends, started = ctx.started })
@@ -2408,7 +2394,7 @@ local function run_tree_checks(ctx: Fix)
   ctx.failures = failures
   if #edited > 0 then
     -- A file the run has changed already is listed once.
-    local changed = copied(assert(ctx.changed))
+    local changed = Array.copy(assert(ctx.changed))
     local listed: mut {string: boolean} = {}
     for _, file in ipairs(changed) do
       listed[under(root, file) or file] = true

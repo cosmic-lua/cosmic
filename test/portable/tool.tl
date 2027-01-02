@@ -8,6 +8,7 @@
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local artifact = require("internal.build.artifact")
 local wasm_program = require("internal.build.wasm_program")
@@ -410,11 +411,7 @@ return function(argv: {string}): integer
   local handler = if command ~= nil then subcommands[command] else nil end
   if handler == nil then
     local _, _ = Fs.stderr:write("usage: tool.tl SUBCOMMAND ARGS...\n")
-    local names: mut {string} = {}
-    for name in pairs(subcommands) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(subcommands)
     local _, _ = Fs.stderr:write("subcommands: " .. table.concat(names, ", ") .. "\n")
     return 2
   end

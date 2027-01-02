@@ -17,15 +17,6 @@ function Retold.object(v?: Json.Value): Object
   return Json.object_of(v) or {}
 end
 
---- Returns a copy of `from`.
-function Retold.copy(from: Object): mut {string: Json.Value}
-  local out: mut {string: Json.Value} = {}
-  for k, v in pairs(from) do
-    out[k] = v
-  end
-  return out
-end
-
 --- Returns `block` as words, for a model that did not see it.
 function Retold.words_of(block: Object): string
   local kind = block["type"]

@@ -1,5 +1,6 @@
 --- [`cosmic.agent.worker`]'s [`Worker.program`] under the policy of the agent's tools: a snippet without commands may run
 --- this program, and what it runs is held as the worker is.
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Policy = require("cosmic.agent.policy")
@@ -55,10 +56,7 @@ local function test_the_program_runs_under_the_policy_of_the_tools_and_only_itse
   Worker.close(w)
   -- A link in the tree that writes is the program it names, which lies outside it.
   assert(Fs.symlink(program, dir .. "/cosmic"))
-  local argv: mut {string} = {}
-  for _, word in ipairs(w.argv) do
-    argv[#argv + 1] = word
-  end
+  local argv = Array.copy(w.argv)
   argv[1] = dir .. "/cosmic"
   local linked = Worker.new(argv)
   local through = assert(Worker.program(linked, { "--version" }, dir, p, 60 * 1000000000))

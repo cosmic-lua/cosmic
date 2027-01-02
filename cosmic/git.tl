@@ -489,7 +489,9 @@ local class Repository is Git.Repo
     end
     local carrier = settled.remote.carrier
     if carrier ~= nil then
-      local oids, otrouble = GitSend.pack_oids(self.history, settled.tips, haves)
+      local held, htrouble = GitSend.held_by(self.history, carrier, settled.tips, haves)
+      if held == nil then return nil, htrouble end
+      local oids, otrouble = GitSend.pack_oids(self.history, settled.tips, held)
       if oids == nil then return nil, otrouble end
       local update = settled.moved[1]!
       return carrier:send(self, oids, update)

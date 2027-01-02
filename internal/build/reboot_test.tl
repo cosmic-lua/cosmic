@@ -1,4 +1,5 @@
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
@@ -1045,10 +1046,7 @@ local function test_a_fresh_tool_that_carries_no_stamps_builds_its_database_agai
     return tostring(reboot.recheck({ "x.tl" }, project, own))
   end)
   assert(not said:find("rebuilding it", 1, true), said)
-  local meta: mut {string:string} = {}
-  for key, value in pairs(own.meta) do
-    meta[key] = value
-  end
+  local meta = Map.copy(own.meta)
   meta["written_by"] = "another writer"
   local other: reboot.Seen = { tool = own.tool, environment = own.environment, meta = meta }
   local _, rebuilt = complaints(function(): string

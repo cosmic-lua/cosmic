@@ -1,6 +1,7 @@
 --- A memo of what `cosmic fix` reads off a Teal file ([`internal.build.fix.read_memo`]) gives back what the read made: the
 --- comment blocks, what each line of a block sees declared (its own names, the names every comment sees, its aliases),
 --- the top-level names and the candidates; and a text that is no memo of a read is a miss.
+local Map = require("cosmic.map")
 local LinkText = require("internal.cosmic.link_text")
 local Node = require("lang.syntax_node")
 local ReadMemo = require("internal.build.fix.read_memo")
@@ -28,13 +29,8 @@ local source = table.concat({
   "",
 }, "\n")
 
-local function sorted_keys(set: {string: boolean}): string
-  local keys: mut {string} = {}
-  for k in pairs(set) do
-    keys[#keys + 1] = k
-  end
-  table.sort(keys)
-  return table.concat(keys, ",")
+local function listed(set: {string: boolean}): string
+  return table.concat(Map.sorted_keys(set), ",")
 end
 
 local function test_a_read_comes_back_as_it_was_kept()
@@ -52,7 +48,7 @@ local function test_a_read_comes_back_as_it_was_kept()
     local other = assert(back.settled.blocks[i])
     assert(other.line == block.line and other.text == block.text, "block " .. tostring(i))
   end
-  assert(sorted_keys(back.settled.module_level) == sorted_keys(settled.module_level))
+  assert(listed(back.settled.module_level) == listed(settled.module_level))
   local facts, kept = SyntaxLinks.facts_of(settled, source), SyntaxLinks.facts_of(back.settled, source)
   for line in pairs(settled.lines) do
     local want, got = facts.known.at(line), kept.known.at(line)

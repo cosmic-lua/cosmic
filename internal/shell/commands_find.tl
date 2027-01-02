@@ -464,10 +464,7 @@ local function find(command: Command): integer
         loops = loops or (one.dev == at.dev and one.ino == at.ino and at.ino ~= 0)
       end
       if not loops then
-        local inner: mut {sys.Stat} = {}
-        for _, one in ipairs(above) do
-          inner[#inner + 1] = one
-        end
+        local inner = Array.copy(above)
         inner[#inner + 1] = at
         local names = command:names(path) or {}
         local ahead = if reader.runs then nil else command:ahead(path, names, not reader.follow) end

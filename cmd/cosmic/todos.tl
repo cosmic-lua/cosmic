@@ -1,6 +1,7 @@
 --- The `todos` verb: its command line, and the listing of what [`internal.build.todos`] indexes and blames. The other
 --- commands (`items`, `add`, `search`, ...) are [`internal.build.todo_items_cli`]'s.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Code = require("internal.build.todo_code")
 local Env = require("cosmic.env")
@@ -257,10 +258,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     end)
   end
   -- What the listing may lack: a comment spelled so it is not indexed, and a word read as a path that holds none.
-  local notes: mut {string} = {}
-  for _, said in ipairs(misses_said(misses, paths)) do
-    notes[#notes + 1] = said
-  end
+  local notes = Array.copy(misses_said(misses, paths))
   if #listed == 0 then
     for _, word in ipairs(arguments.named) do
       if word:match("^[%w_]+$") ~= nil then

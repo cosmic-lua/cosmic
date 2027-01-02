@@ -27,6 +27,7 @@
 --- @public
 --- @computes
 
+local Map = require("cosmic.map")
 local raw = require("internal.cosmic.tags")
 local Failure = require("cosmic.failure")
 local ShownElements = require("cosmic.html.shown")
@@ -347,14 +348,6 @@ local function open_of(node: Element, parent: Holder): Open
     bound = foreign_bound or (html and BOUNDS[name] == true),
     parent = parent, open = false, listed = false, marker = false,
   }
-end
-
-local function copy(attributes: {string: string}): mut {string: string}
-  local out: mut {string: string} = {}
-  for name, value in pairs(attributes) do
-    out[name] = value
-  end
-  return out
 end
 
 --- Returns whether a document type puts the page in quirks mode, where a table does not end a paragraph.
@@ -711,7 +704,7 @@ local class Builder
   --- Creates a new element from the start tag that made `entry`, without inserting it yet.
   function again(self, entry: Open, parent: Holder): Open
     self.left = self.left - STEPS_AGAIN
-    local attributes = copy(entry.node.attributes)
+    local attributes = Map.copy(entry.node.attributes)
     for _ in pairs(attributes) do
       self.left = self.left - 1
     end

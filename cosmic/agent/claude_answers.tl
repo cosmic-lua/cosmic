@@ -1,6 +1,6 @@
 --- @public
 --- The module that answers a conversation of [`cosmic.agent.srv`] with the Claude Code of this computer ([`cosmic.agent.runner`]),
---- with the key or the sign-in that it has. `cosmic serve agent` has it for the models `claude/opus` and so on.
+--- with the key or the sign-in that `start` gives it. `cosmic serve agent` has it for the models `claude/opus` and so on.
 ---
 --- Each text starts a process of Claude Code, which continues the conversation that Claude Code stores. So each setting
 --- counts from the next text, and a conversation goes on after the service starts again.
@@ -20,6 +20,7 @@
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
 local Retold = require("cosmic.agent.retold")
@@ -34,7 +35,7 @@ local record ClaudeAnswers
 end
 
 --- Starts the words after the first one in the folder that the first one names, or here if it is "". Claude Code gets the environment,
---- so it uses an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` there, and its own sign-in if there is neither.
+--- so it uses an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` there first.
 local IN_FOLDER <const>: {string} = { "sh", "-c", 'if [ -n "$1" ]; then cd -- "$1" || exit; fi; shift; exec "$@"', "sh" }
 local WORDS <const>: {string} = { "claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
   "--include-partial-messages" }
@@ -162,7 +163,7 @@ local function pass(turn: Runner.Turn, program: Program.Running, turns: Poll.Loc
   local answer: mut {string: Json.Value} = {}
   local got, why = turn:mcp(message)
   if got ~= nil then
-    answer = Retold.copy(got)
+    answer = Map.copy(got)
   elseif why.kind == "cancelled" then
     return
   elseif message["method"] == "tools/call" then
@@ -216,12 +217,7 @@ end
 --- the start of the conversation, so the answer used what is more than in `before`. A Claude Code that was killed did not
 --- store its counts, and the next one starts lower: these are then the counts of the answer.
 local function tell_usage(turn: Runner.Turn, models: Object, before: Object, last: Last): (true) | (nil, Failure)
-  local names: mut {string} = {}
-  for name in pairs(models) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(models)) do
     local now, old = object(models[name]), object(before[name])
     local since = true
     for _, count in ipairs(COUNTS) do
@@ -333,7 +329,7 @@ local function follow(turn: Runner.Turn, program: Program.Running, turns: Poll.L
   end
 end
 
---- Returns the module with which [`cosmic.agent.srv`] runs Claude Code ([`Files.Options.runners`]). `start` starts it ([`Program.here`]).
+--- Returns the module with which [`cosmic.agent.srv`] runs Claude Code ([`Files.Options.runners`]). `start` starts it, as [`ClaudeCode.start`] of [`cosmic.agent.claude_code`] does.
 function ClaudeAnswers.runner(start: Program.Start): Runner
   return {
     settings = { tools = "own" },

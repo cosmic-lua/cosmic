@@ -1,4 +1,5 @@
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Test = require("cosmic.test")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
@@ -1189,10 +1190,7 @@ local function test_a_new_private_declaration_changes_no_link_of_another_file(di
     "end",
     "return config")
   local before: {string: string} = { ["lib/base.tl"] = base, ["lib/api.tl"] = api, ["lib/config.tl"] = config }
-  local after: mut {string: string} = {}
-  for path, text in pairs(before) do
-    after[path] = text
-  end
+  local after = Map.copy(before)
   after["lib/late.tl"] = lines(
     "--- Late.",
     "local base = require(\"lib.base\")",

@@ -14,6 +14,7 @@
 --- Its spec sets `bare = true`, making it one of the bare verbs (internal/build/bare.tl).
 
 local Archive = require("cosmic.archive")
+local Map = require("cosmic.map")
 local type Failure = require("cosmic.failure")
 local Verb = require("cmd.cosmic.help.archive")
 local Flags = require("cosmic.flags")
@@ -366,11 +367,7 @@ end
 local function names_in(path: string): {string}?, string
   local entries, why = sys.readdir(path)
   if entries == nil then return nil, path .. ": " .. why end
-  local names: mut {string} = {}
-  for name in pairs(entries) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(entries)
   return names, ""
 end
 
@@ -905,11 +902,7 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
       end
     end
   end
-  local names: mut {string} = {}
-  for name in pairs(by_name) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(by_name)
   local own_output = left_out[1]
   if #names == 0 and own_output ~= nil then
     return nil, fail(bare.undone, own_output .. ": the output archive is skipped and no other paths were given; " ..

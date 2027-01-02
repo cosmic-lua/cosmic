@@ -3,6 +3,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 
@@ -13,10 +14,7 @@ local function test_a_program_that_returns_loses_nothing(tmp: string)
   Fs.write(tmp .. "/app.tl", 'local Clock, Measure = require("cosmic.clock"), require("cosmic.measure")\nMeasure.event("one")\n' ..
       'assert(Clock.sleep(Clock.ms(1100)))\nMeasure.event("two")\nMeasure.event("three")\n')!
   local relaunch = Test.relaunch()
-  local env: mut {string: string} = {}
-  for name, value in pairs(Env.all()) do
-    env[name] = value
-  end
+  local env = Map.copy(Env.all())
   for name, value in pairs(relaunch.env) do
     env[name] = value
   end

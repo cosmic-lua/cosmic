@@ -25,6 +25,7 @@
 --- The parser keeps its state in a table of its own, so it is not re-entrant: it runs one parse at a time, as the one
 --- thread of a cosmic program does.
 
+local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local SyntaxCodes = require("lang.syntax_codes")
@@ -3236,10 +3237,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   return { chunk = chunk, errors = errors }
 end
 
-local codes: mut {Parser.Code} = {}
-for _, code in ipairs(Lexer.codes) do
-  codes[#codes + 1] = code
-end
+local codes: mut {Parser.Code} = Array.copy(Lexer.codes)
 for _, r in ipairs(SyntaxCodes.parser) do
   codes[#codes + 1] = r.code
 end

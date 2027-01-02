@@ -51,6 +51,8 @@
 --- A call the checker could not type has no callee in [`Checked.callees`], so it is not judged. The compile
 --- ([`internal.build.pipeline`]) refuses one that no marker holds (`-- untyped: call`), and the tree check refuses such a marker
 --- outside the tests ([`internal.build.marked_files`]).
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local AnalysisSchema = require("lang.analysis_schema")
 local Ast = require("lang.ast")
 local BuildCodes = require("lang.build_codes")
@@ -256,10 +258,7 @@ local function results_of(f: Types.Type?): {Types.Type}?, boolean
   if alt == nil then
     return nil, false
   end
-  local out: mut {Types.Type} = {}
-  for _, item in ipairs(alt.items) do
-    out[#out + 1] = item
-  end
+  local out = Array.copy(alt.items)
   local tail = alt.tail
   if tail ~= nil then
     out[#out + 1] = tail
@@ -1101,10 +1100,7 @@ end
 --- [`SyntaxContracts.declared_in`]).
 local function binding_tables(run: Run): {Types.Decl: string}
   local out: mut {Types.Decl: string} = {}
-  local names: mut {string} = {}
-  for _, name in ipairs(Rules.bindings()) do
-    names[#names + 1] = name
-  end
+  local names = Array.copy(Rules.bindings())
   for _, name in ipairs(run.declared) do
     names[#names + 1] = name
   end
@@ -1870,12 +1866,7 @@ local function exported_functions(run: Run): {Exported}
       end
       -- The functions written `function M.f(...)` are the declaration's statics, not fields of its values.
       local statics = subject.program.statics[decl] or {}
-      local static_names: mut {string} = {}
-      for static in pairs(statics) do
-        static_names[#static_names + 1] = static
-      end
-      table.sort(static_names)
-      for _, static in ipairs(static_names) do
+      for _, static in ipairs(Map.sorted_keys(statics)) do
         local f = known(statics, static).type
         if (f.tag == "fn") then
           out[#out + 1] = { name = joined(prefix, static, false), type = f, token = run.statics[prefix .. "." .. static] or Node.base(n).first }
@@ -2446,12 +2437,7 @@ local function stale(run: Run, name: string, exemptions: {string: string}, used:
   local file = run.subject.file
   local prefix = file .. ":"
   local stubbed = "internal/build/importer.tl:"
-  local keys: mut {string} = {}
-  for key in pairs(exemptions) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(exemptions)) do
     if String.starts_with(key, stubbed) then
       table.insert(run.unplaced, string.format("%s: contracts.%s names %s; no table may name a function of " ..
           "internal/build/importer.tl, which a test's tree stubs", file, name, key))

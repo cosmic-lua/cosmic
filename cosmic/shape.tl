@@ -72,6 +72,7 @@
 --- @computes
 
 local Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local FieldPath = require("internal.cosmic.field_path")
 local Json = require("cosmic.json")
 
@@ -891,11 +892,7 @@ local class Misses
   function names_of(self, node: Shape.Node): {string}
     local held = self.names[node]
     if held ~= nil then return held end
-    local names: mut {string} = {}
-    for name in pairs(node.fields or {}) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(node.fields or {})
     self.names[node] = names
     return names
   end

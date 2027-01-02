@@ -465,13 +465,6 @@ local function test_a_name_connects_to_its_allowed_answers_alone(tmp: string)
   end)
 end
 
-local function contains(list: {string}, value: string): boolean
-  for _, item in ipairs(list) do
-    if item == value then return true end
-  end
-  return false
-end
-
 local function test_a_name_whose_first_address_fails_connects_to_the_next(tmp: string)
   Poll.run(function()
     local server = origin(echo)
@@ -501,7 +494,7 @@ local function test_a_name_none_of_whose_addresses_answer_is_refused_once_naming
     local rig = start(tmp, { grants = { "multi.test:80", "refused.test:80" },
       connect = function(host: string, addresses: {string}, port: integer, _timeout_ns: integer): Net.Conn?, string
         calls = calls + 1
-        assert(not contains(addresses, "10.1.2.3"), table.concat(addresses, ","))
+        assert(not Array.contains(addresses, "10.1.2.3"), table.concat(addresses, ","))
         return nil, host .. ":" .. tostring(port) .. ": " .. reason
       end })
     local conn, head = connect_to(rig, "multi.test:80")

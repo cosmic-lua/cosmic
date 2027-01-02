@@ -67,6 +67,7 @@
 --- **Spines.** A left-leaning chain (`a + b + c`, `a.b.c`, `f()()`) is walked without recursion, so a chain of any
 --- length is checked. Nested forms (arguments, the right operand of `..` and `^`, blocks) recurse as deep as the
 --- parser allows (200).
+local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Codes = require("lang.check_codes")
 local Declarations = require("lang.declarations")
@@ -3226,10 +3227,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     local what, statement = static_words(ctx, read.decl, read.name)
     local through = ""
     if #found.via > 0 then
-      local names: mut {string} = {}
-      for i, via in ipairs(found.via) do
-        names[i] = via
-      end
+      local names = Array.copy(found.via)
       through = " through " .. table.concat(names, ", ")
     end
     report(ctx, "static_before_definition", node, spelled .. " is called, or handed to code that may call it, as " ..

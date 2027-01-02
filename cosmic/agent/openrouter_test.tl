@@ -1,6 +1,7 @@
 --- The OpenRouter provider: the request it writes, the stream it reads, and what it says of a failure.
 
 local Agent = require("cosmic.agent")
+local Array = require("cosmic.array")
 local agent_fixture = require("internal.build.agent_fixture")
 local Bench = require("cosmic.bench")
 local Compaction = require("cosmic.agent.compaction")
@@ -708,10 +709,7 @@ local function test_a_new_summary_replaces_one_that_heads_a_message_it_leaves_ou
   -- The last summary heads the reply at 42, and left out the ten messages before it.
   local head: Json.Value = { role = "assistant", carried = 10, content = Json.array({
     { type = "compaction", content = "the old summary" }, { type = "text", text = "the reply it heads" } }) }
-  local messages: mut {Json.Value} = {}
-  for _, message in ipairs(agent_fixture.history(20, 6000)) do
-    messages[#messages + 1] = message
-  end
+  local messages = Array.copy(agent_fixture.history(20, 6000))
   messages[#messages + 1] = head
   for _, message in ipairs(agent_fixture.history(8, 6000)) do
     messages[#messages + 1] = message

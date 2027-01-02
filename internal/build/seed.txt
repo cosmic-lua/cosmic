@@ -1,8 +1,10 @@
+cosmic/array.tl
 cosmic/clock.tl
 cosmic/codec.tl
 cosmic/env.tl
 cosmic/failure.tl
 cosmic/fs.tl
+cosmic/map.tl
 cosmic/sqlite.tl
 cosmic/string.tl
 internal/build/compile_fanout.tl

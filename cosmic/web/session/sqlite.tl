@@ -28,11 +28,13 @@
 -- Queries stay on the serving thread. With 50,000 sessions in a file, 99 in 100 loads and saves take under 0.5 ms,
 -- less than a worker hand-over costs. About 1 in 1,000 saves checkpoints the WAL and takes about 15 ms.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Login = require("cosmic.web.login")
 local Rand = require("cosmic.rand")
 local Session = require("cosmic.web.session")
@@ -209,11 +211,7 @@ end
 local function values_of(text: string): mut {string: Json.Value}?
   local value, _ = Json.decode_object(text, { max_depth = Session.MAX_DEPTH, null_value = Json.null })
   if value == nil then return nil end
-  local out: mut {string: Json.Value} = {}
-  for key, entry in pairs(value) do
-    out[key] = entry
-  end
-  return out
+  return Map.copy(value)
 end
 
 local function load_session(self: Session.Store, token: string, now: integer,
@@ -430,10 +428,7 @@ end
 --- `sql` and `params` narrowed to the sessions of `subject`, where given.
 local function scoped(sql: string, params: {Sqlite.Value}, subject?: string): string, {Sqlite.Value}
   if subject == nil then return sql, params end
-  local out: mut {Sqlite.Value} = {}
-  for _, value in ipairs(params) do
-    out[#out + 1] = value
-  end
+  local out = Array.copy(params)
   out[#out + 1] = { text = subject }
   return sql .. " AND " .. is_subject(#out), out
 end

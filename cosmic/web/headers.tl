@@ -31,6 +31,7 @@
 --- @public
 
 local Codec = require("cosmic.codec")
+local Map = require("cosmic.map")
 local Csp = require("cosmic.web.csp")
 local Rand = require("cosmic.rand")
 local Request = require("cosmic.web.request")
@@ -182,10 +183,7 @@ function Headers.middleware(opts?: Headers.Options): Types.Middleware
   local policy = opts.csp
   local csp_name = if opts.csp_report_only == true then "Content-Security-Policy-Report-Only" else "Content-Security-Policy" end
   if policy ~= nil then
-    local directives: mut {string:{string}} = {}
-    for name, sources in pairs(policy.directives) do
-      directives[name] = sources
-    end
+    local directives = Map.copy(policy.directives)
     if directives["frame-ancestors"] == nil and frame ~= "" then
       directives["frame-ancestors"] = { if frame == "DENY" then "'none'" else "'self'" end }
     end

@@ -4,6 +4,7 @@
 --- location by its JSON Pointer, matching `cosmic.json`'s messages.
 
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 
 local record json_query
   --- Options for `describe`. Every field is optional.
@@ -241,23 +242,14 @@ local function absorb(node: Node, v: any, depth: integer, limit: integer)
   end
 end
 
-local function sorted_keys<T>(t: {string:T}): mut {string}
-  local keys: mut {string} = {}
-  for key in pairs(t) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  return keys
-end
-
 local function render(node: Node): string
-  local parts: mut {string} = sorted_keys(node.scalars)
+  local parts: mut {string} = Map.sorted_keys(node.scalars)
   if node.objects > 0 then
     if node.cut then
       parts[#parts + 1] = "{...}"
     else
       local members: mut {string} = {}
-      for _, name in ipairs(sorted_keys(node.fields)) do
+      for _, name in ipairs(Map.sorted_keys(node.fields)) do
         local seen = assert(node.seen[name], "a field of the node was counted")
         local field = assert(node.fields[name], "a name listed is a field")
         local optional = if seen < node.objects then "?" else "" end

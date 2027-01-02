@@ -1,7 +1,7 @@
 --- Small helpers the tests of the tree each need: an element they know is
---- there, a list that holds a string, a scratch directory, a fresh build
---- directory, the open descriptors, a named pipe, more bytes than a pipe
---- holds, what a call writes to a descriptor and a small project. Test support.
+--- there, a scratch directory, a fresh build directory, the open descriptors,
+--- a named pipe, more bytes than a pipe holds, what a call writes to a
+--- descriptor and a small project. Test support.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -32,14 +32,6 @@ function test_support_fixture.nth<T>(list: {T}, index: integer): T
   local found = list[index]
   assert(found ~= nil, "the list has an element at " .. tostring(index))
   return found
-end
-
---- Returns true if `list` contains `value`.
-function test_support_fixture.holds(list: {string}, value: string): boolean
-  for _, each in ipairs(list) do
-    if each == value then return true end
-  end
-  return false
 end
 
 --- Creates `tmp`/scratch with the layout of internal.build.test_key's `scratch` (`real`, and a `tmp` symlink to it)

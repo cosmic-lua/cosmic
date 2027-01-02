@@ -3,6 +3,7 @@
 
 local type tree_standing = require("internal.build.tree")
 local type work_schema = require("internal.build.work_schema")
+local Map = require("cosmic.map")
 local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")
@@ -208,12 +209,7 @@ end
 --- by module.
 local function unpromised(declared: {string:{string}}, all: {string}): {string}
   local out: mut {string} = {}
-  local modules: mut {string} = {}
-  for module in pairs(declared) do
-    modules[#modules + 1] = module
-  end
-  table.sort(modules)
-  for _, module in ipairs(modules) do
+  for _, module in ipairs(Map.sorted_keys(declared)) do
     for _, name in ipairs(lookup_in(declared, module)) do
       -- Every system `os:` takes has a leg where it is present. No leg promises an `os:` name: the release cosmic
       -- that some legs run refuses any name it does not know in COSMIC_TEST_PROMISES. No leg promises `portable`
@@ -239,11 +235,7 @@ end
 --- is `portable`, which the portable suite promises. Returns an empty list when there are no findings.
 function tree_build.promises(declared: {string:{string}}, legs: {string:{string}}): {string}
   local out: mut {string} = {}
-  local leg_names: mut {string} = {}
-  for leg in pairs(legs) do
-    leg_names[#leg_names + 1] = leg
-  end
-  table.sort(leg_names)
+  local leg_names = Map.sorted_keys(legs)
   local all: mut {string} = {}
   for _, leg in ipairs(leg_names) do
     for _, name in ipairs(lookup_in(legs, leg)) do
@@ -282,12 +274,7 @@ end
 function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:{string}}, driver: string): {string}
   local out: mut {string} = {}
   local rest: mut {string:mut {string}} = {}
-  local modules: mut {string} = {}
-  for module in pairs(declared) do
-    modules[#modules + 1] = module
-  end
-  table.sort(modules)
-  for _, module in ipairs(modules) do
+  for _, module in ipairs(Map.sorted_keys(declared)) do
     for _, name in ipairs(lookup_in(declared, module)) do
       local variable = name:match("^env:([%w_]+)$")
       if variable ~= nil then

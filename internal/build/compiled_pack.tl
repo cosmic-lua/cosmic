@@ -7,6 +7,7 @@
 
 local Fs = require("cosmic.fs")
 local Env = require("cosmic.env")
+local Map = require("cosmic.map")
 
 local record compiled_pack
   --- An open pack.
@@ -25,11 +26,7 @@ local PART <const> = 8192
 
 --- Returns the pack of `lua`, the compiled modules by their keys, for the cosmic with the boot hash `boot`.
 function compiled_pack.text(boot: string, lua: {string: string}): string
-  local keys: mut {string} = {}
-  for key in pairs(lua) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
+  local keys = Map.sorted_keys(lua)
   local lines: mut {string} = { HEAD .. boot }
   local data: mut {string} = {}
   for i, key in ipairs(keys) do

@@ -9,6 +9,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
@@ -137,10 +138,7 @@ local function answer(d: Daemon, req: Server.Request): Server.Reply
   if target == "/localapi/v0/serve-config" and req.method == "POST" then
     local text = assert(Stream.read_all(req.body))
     local config = assert(Json.decode_object(text))
-    local stored: mut {string: Json.Value} = {}
-    for name, value in pairs(config) do
-      stored[name] = value
-    end
+    local stored = Map.copy(config)
     d.config = stored
     local proxy = text:match('"Proxy":"unix:([^"]+)"') or ""
     local shown = text:gsub('unix:[^"]+', "unix:SOCKET")

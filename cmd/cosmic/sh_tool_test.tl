@@ -251,7 +251,7 @@ local function test_a_mount_of_the_file_asks_no_server()
   assert(Fs.write(dir .. "/cosmic/namespace", "mount unix:" .. dir .. "/s /n\nmount -l unix:" .. dir .. "/s /o\n"))
   local program = Test.cosmic({ "sh", "-c", "echo $?; mount unix:s /m; echo $?" }, { timeout_ns = 20000000000, cwd = dir, env = { XDG_CONFIG_HOME = dir }, stdout = "capture", stderr = "stdout" })
   local result = assert(Child.run(program.argv, program.options))
-  assert(result.stdout == "0\nmount: unix:s: Connection refused\n1\n", result.stdout)
+  assert(result.stdout == "0\nmount: unix:s: No such file or directory\n1\n", result.stdout)
 end
 
 --- Listens in `dir` at a socket that gives no answer, which a line of the file waits for.
@@ -286,7 +286,7 @@ local function test_ctrl_c_ends_a_wait_for_the_names()
     { after = "", keys = "\3" },
     -- From then on a mount asks the server.
     { after = "% ", keys = "mount " .. dir .. "/none /m\r" },
-    { after = "Connection refused", keys = "" },
+    { after = "No such file", keys = "" },
     { after = "% ", keys = "exit 7\r" },
   })
   assert(ended(on).code == 7)

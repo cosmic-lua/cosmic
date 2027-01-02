@@ -15,6 +15,7 @@
 ---
 --- The programs of the corpus the checker takes also run in a real `cosmic test --check-types` run, their Lua written by
 --- the tool and not by [`Programs.execute`] ([`internal.build.fact_hook_tool_test`]).
+local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
@@ -126,25 +127,8 @@ local record Gen
   fixed: boolean
 end
 
-local function copy(list: {string}): {string}
-  local out: mut {string} = {}
-  for i, s in ipairs(list) do
-    out[i] = s
-  end
-  return out
-end
-
-local function has(list: {string}, name: string): boolean
-  for _, s in ipairs(list) do
-    if s == name then
-      return true
-    end
-  end
-  return false
-end
-
 local function nested(scope: Scope): Scope
-  return { vars = copy(scope.vars), focus = copy(scope.focus), stale = copy(scope.stale) } -- checked: view_as_mut*3
+  return { vars = Array.copy(scope.vars), focus = Array.copy(scope.focus), stale = Array.copy(scope.stale) }
 end
 
 local function add(g: Gen, text: string)
@@ -169,7 +153,7 @@ end
 local function tested(g: Gen, scope: Scope): string
   local open: mut {string} = {}
   for _, v in ipairs(scope.vars) do
-    if not has(scope.focus, v) then
+    if not Array.contains(scope.focus, v) then
       open[#open + 1] = v
     end
   end
@@ -185,7 +169,7 @@ local function operand(g: Gen, scope: Scope): string
     return Fuzz.pick(g.src, scope.stale)
   end
   local v = var_of(g, scope)
-  if has(scope.focus, v) or g.src:int(0, 3) == 0 then
+  if Array.contains(scope.focus, v) or g.src:int(0, 3) == 0 then
     return v
   end
   return "(" .. v .. " or 0)"
@@ -199,7 +183,7 @@ local function cond(g: Gen, scope: Scope, depth: integer, avoid: mut {string}, t
   if k <= 3 then
     local v = tested(g, scope)
     for _ = 1, 3 do
-      if has(avoid, v) then
+      if Array.contains(avoid, v) then
         v = tested(g, scope)
       end
     end
@@ -219,9 +203,9 @@ local function cond(g: Gen, scope: Scope, depth: integer, avoid: mut {string}, t
   elseif k == 4 then
     local a, ya = cond(g, scope, depth - 1, avoid, false)
     local b, yb = cond(g, scope, depth - 1, avoid, false)
-    local yes = copy(ya)
+    local yes = Array.copy(ya)
     for _, v in ipairs(yb) do
-      yes[#yes + 1] = v -- checked: view_written
+      yes[#yes + 1] = v
     end
     return a .. " and " .. b, yes
   elseif k == 5 then

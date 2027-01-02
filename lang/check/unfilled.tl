@@ -14,6 +14,7 @@
 --- checked with the type a second pass finds. A local that a function names before the last store is left out,
 --- because that function runs whenever it is called.
 
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Flow = require("lang.flow")
 local Types = require("lang.types")
@@ -231,10 +232,7 @@ end
 --- Runs `walk` with its own copy of `ctx.unread_schemas`, so what `walk` sends to a database ends no reads after it.
 function Unfilled.own_schemas(ctx: Ctx, walk: function())
   local unread = ctx.unread_schemas
-  local own: mut {Types.Decl: boolean} = {}
-  for decl, on in pairs(unread) do
-    own[decl] = on
-  end
+  local own = Map.copy(unread)
   ctx.unread_schemas = own
   walk()
   ctx.unread_schemas = unread

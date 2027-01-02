@@ -16,6 +16,7 @@
 --- tree's code. A stale tool whose stamping code differs from the tree writes no stamps; the tool it wrote finds no
 --- stamps and rewrites its database itself ([`internal.build.reboot`]'s `unsettled`).
 
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local type Failure = require("cosmic.failure")
@@ -165,12 +166,7 @@ function stamps.fill_own(db: Sqlite.Handle): boolean, string
   if content == nil then return false, content_trouble end
   local rows = worked(db)
   rows[Stamp.of] = content
-  local keys: mut {string} = {}
-  for key in pairs(rows) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(rows)) do
     local written, trouble = db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)",
       { { text = key }, { text = rows[key] } })
     if not written then return false, tostring(trouble) end

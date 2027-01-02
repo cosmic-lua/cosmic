@@ -2,6 +2,7 @@
 --- directly; this module is separate only to keep it smaller.
 
 local type Failure = require("cosmic.failure")
+local Array = require("cosmic.array")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
@@ -65,10 +66,7 @@ function Search.ranked_examples(found: {Example}, symbol: string): {Example}
     local calls, first = calls_of(body, symbol)
     keys[ex] = { named = if ex.name == last then 0 else 1 end, calls = -calls, first = first, size = #body }
   end
-  local out: mut {Example} = {}
-  for _, ex in ipairs(found) do
-    out[#out + 1] = ex
-  end
+  local out = Array.copy(found)
   table.sort(out, function(a: Example, b: Example): boolean
     local ka = assert(keys[a], "every example sorted was ranked")
     local kb = assert(keys[b], "every example sorted was ranked")

@@ -1,6 +1,7 @@
 --- [`internal.build.checked_reach`]: the modules a checked run compiles with its checks are those its tests may load.
 
 local type Sqlite = require("cosmic.sqlite")
+local Map = require("cosmic.map")
 local Test = require("cosmic.test")
 local checked_reach = require("internal.build.checked_reach")
 local files_fixture = require("internal.build.files_fixture")
@@ -28,11 +29,7 @@ local function reach(root: string, files: {string:string}, chosen: {string:boole
         said = "every module"
         return nil, ""
       end
-      local names: mut {string} = {}
-      for name in pairs(found) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
+      local names = Map.sorted_keys(found)
       said = table.concat(names, " ")
       return found, ""
     end)

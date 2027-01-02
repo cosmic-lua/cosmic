@@ -24,6 +24,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local confine = require("internal.build.confine")
@@ -118,10 +119,7 @@ end
 --- failure is a defect (`broken`) rather than a host limit.
 local function ran_under(argv: {string}, fds: {integer:integer | string},
                          policy: Sandbox.Policy): test_sandbox_probe.Answer
-  local given: mut {integer:integer | string} = {}
-  for number, fd in pairs(fds) do
-    given[number] = fd
-  end
+  local given = Map.copy(fds)
   -- Use [`Child.start`] and `wait` instead of [`Child.run`], which would take the single signal guard a caller running
   -- tests in-process may hold. No process group is needed to end strays: its sandbox gives it its own pid namespace,
   -- which ends when it does.
@@ -166,10 +164,7 @@ function test_sandbox_probe.available(argv: {string}, env: {string:string}, fds:
   if unmet ~= "" then return { ok = false, why = unmet, broken = false } end
   -- A command line leads with the executable ([`Proc.Relaunch`]'s `argv`, which the runner passes).
   local program = Array.at(argv, 1)
-  local environment: mut {string:string} = {}
-  for name, value in pairs(env) do
-    environment[name] = value
-  end
+  local environment = Map.copy(env)
   -- The probe cannot write a coverage report when a test gathers coverage (core/coverage.c), and does not need to:
   -- this process, started through the same main, has already loaded every module the probe uses.
   environment["COSMIC_COVERAGE_CHILDREN"] = ""
@@ -178,10 +173,7 @@ function test_sandbox_probe.available(argv: {string}, env: {string:string}, fds:
   if hold == nil then return { ok = false, why = hold_trouble, broken = true } end
   local text, text_trouble = test_hold.encode(hold)
   if text == nil then return { ok = false, why = text_trouble, broken = true } end
-  local command: mut {string} = {}
-  for i, word in ipairs(argv) do
-    command[i] = word
-  end
+  local command = Array.copy(argv)
   -- Mirrors how a worker without `tool` holds itself ([`internal.build.test_hold`]): if that fails, no worker runs
   -- sandboxed because no key would cover what such a test runs. The program's own entry handles it
   -- (cmd/cosmic/main.tl) rather than a `-e` chunk, which a first run would wait to have checked.
@@ -218,16 +210,10 @@ local function noexec_works(): boolean, string
     local _, _ = Fs.remove_tree(directory)
     return false, tostring(made_trouble)
   end
-  local grants: mut {Sandbox.Grant} = {}
-  for _, grant in ipairs(least.grants or {}) do
-    grants[#grants + 1] = grant
-  end
+  local grants = Array.copy(least.grants or {})
   grants[#grants + 1] = { path = noexec_place, from = directory .. "/noexec", letters = "rwc" }
   local policy: Sandbox.Policy = { ...least, grants = grants }
-  local command: mut {string} = {}
-  for i, word in ipairs(start.argv) do
-    command[i] = word
-  end
+  local command = Array.copy(start.argv)
   command[#command + 1] = "-e"
   command[#command + 1] = [[
 local Fs = require("cosmic.fs")

@@ -4,6 +4,7 @@ local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -217,10 +218,7 @@ function GitRemote.exchange(r: GitRemote.Remote, path: string, most: integer, bo
     staged = nil
     if fd ~= nil then local _, _ = sys.close(fd) end
   end)
-  local headers: mut {string:string} = {}
-  for k, v in pairs(r.headers) do
-    headers[k] = v
-  end
+  local headers = Map.copy(r.headers)
   if content_type ~= nil then headers["Content-Type"] = content_type end
   if accept ~= nil then headers["Accept"] = accept end
   local script = r.script
@@ -282,10 +280,7 @@ function GitRemote.advertisement(r: GitRemote.Remote, service: string): (GitRemo
     for name, oid in pairs(told.refs) do
       if not GitNames.is_oid(oid) then return refuse(r.url .. " names no commit for " .. name) end
     end
-    local refs: mut {string:string} = {}
-    for name, oid in pairs(told.refs) do
-      refs[name] = oid
-    end
+    local refs = Map.copy(told.refs)
     local symrefs: mut {string:string} = {}
     local head = told.head
     local at_head = if head ~= nil then refs[head] else nil end

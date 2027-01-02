@@ -10,6 +10,7 @@ local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -188,11 +189,7 @@ function probe.main(argv: {string}): integer
   local command = argv[1]
   local handler = if command ~= nil then probe.commands[command] else nil end
   if handler == nil then
-    local names: mut {string} = {}
-    for name in pairs(probe.commands) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(probe.commands)
     local _, _ = Fs.stderr:write("usage: probe.tl SUBCOMMAND ARGS...\nsubcommands: " .. table.concat(names, ", ") .. "\n")
     return 2
   end

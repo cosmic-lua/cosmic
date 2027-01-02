@@ -1,5 +1,6 @@
 --- @public
---- Claude Code as a [`cosmic.agent.provider`]. A process of Claude Code answers in place of an API, with its own sign-in.
+--- Claude Code as a [`cosmic.agent.provider`]. A process of Claude Code answers in place of an API, with its own sign-in or the
+--- token that `cosmic keys add claude` keeps.
 --- The agent stays the same: it runs the tools and keeps the session.
 ---
 --- Claude Code has none of its own tools here. It gets those of the agent as an MCP server at the other end of its
@@ -11,17 +12,23 @@
 --- can still read its cache. Messages of another model, or of a conversation that Claude Code no longer has, go to it as
 --- text.
 ---
----     local claude = ClaudeCode.provider(Program.here)
----     local agent = Agent.new({ provider = claude, sign = ClaudeCode.sign, cwd = ".", model = "claude/opus" })
----     assert(agent:prompt("What is here?"))
----     agent:close()
+---     Poll.run(function()
+---       local claude = ClaudeCode.provider(ClaudeCode.start())
+---       local agent = Agent.new({ provider = claude, sign = ClaudeCode.sign, cwd = ".", model = "claude/opus" })
+---       assert(agent:prompt("What is here?"))
+---       agent:close()
+---     end)
 ---
 --- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` and the option
 --- `--resume-session-at` are of its Agent SDK.
 
+local Env = require("cosmic.env")
+local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Keys = require("cosmic.agent.keys")
+local Map = require("cosmic.map")
 local Program = require("cosmic.agent.program")
 local Provider = require("cosmic.agent.provider")
 local Retold = require("cosmic.agent.retold")
@@ -30,7 +37,7 @@ local Streamed = require("cosmic.agent.stream")
 local String = require("cosmic.string")
 
 local type Object = {string: Json.Value}
-local object, copy, content_of, result_of = Retold.object, Retold.copy, Retold.content_of, Retold.result_of
+local object, content_of, result_of = Retold.object, Retold.content_of, Retold.result_of
 local NONE <const>: Object = {}
 
 local record ClaudeCode
@@ -275,7 +282,7 @@ local class Message is Stream.Reader
       self.stopped = true
       return
     end
-    local out = copy(event)
+    local out = Map.copy(event)
     local given = Json.integer_of(event["index"])
     local index = self.before + (given or 0)
     if given ~= nil then
@@ -285,7 +292,7 @@ local class Message is Stream.Reader
     local block = Json.object_of(event["content_block"])
     if block ~= nil and block["type"] == "tool_use" then
       local name = Json.string_of(block["name"]) or ""
-      local named = copy(block)
+      local named = Map.copy(block)
       named["name"] = if name:sub(1, #TOOL) == TOOL then name:sub(#TOOL + 1) else name end
       out["content_block"] = named
       self.calls[index] = { id = Json.string_of(block["id"]) or "", events = "", input = "", asked = false }
@@ -304,8 +311,8 @@ local class Message is Stream.Reader
   function finish(self)
     self.done = true
     self.live.mark = self.mark
-    local last = copy(object(self.last))
-    local delta = copy(object(last["delta"]))
+    local last = Map.copy(object(self.last))
+    local delta = Map.copy(object(last["delta"]))
     last["type"] = "message_delta"
     local events = ""
     for index = self.before, self.blocks - 1 do
@@ -415,7 +422,7 @@ local function go_on(live: Live, content: {Json.Value}): (true) | (nil, Failure)
   return answer_calls(live)
 end
 
---- Returns a provider whose requests go to a process of Claude Code that `start` starts ([`Program.here`]). It is for one conversation at a time. Close it to end the process.
+--- Returns a provider whose requests go to a process of Claude Code that `start` starts ([`ClaudeCode.start`]). It is for one conversation at a time. Close it to end the process.
 function ClaudeCode.provider(start: Program.Start): Provider
   local live: Live? = nil
   local asked: Asked? = nil
@@ -504,10 +511,30 @@ function ClaudeCode.provider(start: Program.Start): Provider
   }
 end
 
---- Returns what starts Claude Code on this computer. Returns nil and why if it cannot start here. `env` reads an environment
---- variable.
+--- Returns what starts Claude Code on this computer. It uses the token for a Claude subscription that
+--- `cosmic keys` keeps at that time ([`Keys.claude`]), and else its own sign-in. A credential in the environment of this process comes first, because Claude Code
+--- gets that environment. Use it in one [`Poll.run`] from its start to its `close`: with the token, a task of that run serves Claude Code.
+function ClaudeCode.start(): Program.Start
+  return function(words: {string}): (Program.Running) | (nil, Failure)
+    local path = Factotum.path(Env.get)
+    if path == nil then return Program.here(words) end
+    local more, ended = Keys.claude(path, Env.get)
+    if more == nil then return nil, ended end
+    local program, why = Program.here(words, more, ended)
+    if program == nil then
+      ended()
+      return nil, why
+    end
+    return program
+  end
+end
+
+--- Returns what starts Claude Code on this computer ([`ClaudeCode.start`]). Returns nil and why if it cannot start here. `env` reads
+--- an environment variable.
 function ClaudeCode.find(env: function(string): string?): (Program.Start) | (nil, Failure)
-  return Program.find("claude", "Claude Code", "claude/opus", env)
+  local there, absent = Program.find("claude", "Claude Code", "claude/opus", env)
+  if there == nil then return nil, absent end
+  return ClaudeCode.start()
 end
 
 --- Signs a request: Claude Code signs in by itself.

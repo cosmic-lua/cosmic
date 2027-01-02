@@ -65,6 +65,8 @@
 ---
 --- **Checks** that read the bodies of other declarations (agreement, tags, instances) wait until every declaration
 --- they read is defined. A module whose imports cycle is checked once the last of them is lowered.
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Generics = require("lang.generics")
 local Lexer = require("lang.lexer")
@@ -1067,10 +1069,7 @@ local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): E
   if #rest == 0 then
     return base
   end
-  local names: mut {string} = {}
-  for i, n in ipairs(base.names) do
-    names[i] = n
-  end
+  local names = Array.copy(base.names)
   for _, n in ipairs(rest) do
     names[#names + 1] = n
   end
@@ -1818,10 +1817,7 @@ local function declare_one(ctx: Ctx, node: Ast.Node, place: Place, seen: mut {st
   end
   local name = binding.name
   local module = place.module
-  local names: mut {string} = {}
-  for _, n in ipairs(place.names) do
-    names[#names + 1] = n
-  end
+  local names = Array.copy(place.names)
   names[#names + 1] = name
   -- The library record of a primitive (`global record string`) is a value only, for `string.format` and `s:upper()`:
   -- the type `string` stays the primitive, so the record is declared as `std.string`.
@@ -1971,10 +1967,7 @@ local function find_export(ctx: Ctx): Entry?
           base = if imported ~= nil then imported.export else nil end
         end
         if base ~= nil then
-          local names: mut {string} = {}
-          for _, n in ipairs(base.names) do
-            names[#names + 1] = n
-          end
+          local names = Array.copy(base.names)
           for i = 2, #annotation.path do
             names[#names + 1] = assert(annotation.path[i])
           end
@@ -2792,10 +2785,7 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
             "rename the function or the type: the table of " .. quoted(decl.name) .. " holds the schema's value under " ..
               "the type's name")
         elseif held ~= nil and held_body ~= nil and held_body.schema ~= nil and file then
-          local statics: mut {string: Types.Field} = {}
-          for name, f in pairs(given) do
-            statics[name] = f
-          end
+          local statics = Map.copy(given)
           statics[m.name.name] = { name = m.name.name, type = store:named(held, {}, true), mut = false, omittable = false }
           ctx.program.statics[decl] = statics
         end
@@ -3834,10 +3824,7 @@ end
 --- Returns a copy of `errors` sorted in source order.
 local function in_order(errors: {Error}): {Error}
   local keyed: {{Error | integer}} = {}
-  local out: mut {Error} = {}
-  for i, e in ipairs(errors) do
-    out[i] = e
-  end
+  local out = Array.copy(errors)
   local position: mut {Error: integer} = {}
   for i, e in ipairs(out) do
     position[e] = i
@@ -4071,42 +4058,15 @@ function Declarations.layer(base: Program): Program
   end
   local s = Types.layer(base.store)
   -- Copies of `base`'s maps for the layered program to write to, leaving `base` unchanged.
-  local modules: mut {string: Module} = {}
-  for k, v in pairs(base.modules) do
-    modules[k] = v
-  end
-  local entries: mut {string: Entry} = {}
-  for k, v in pairs(base.entries) do
-    entries[k] = v
-  end
-  local globals: mut {string: Entry} = {}
-  for k, v in pairs(base.globals) do
-    globals[k] = v
-  end
-  local requires: mut {Decl: Requires} = {}
-  for k, v in pairs(base.requires) do
-    requires[k] = v
-  end
-  local values: mut {string: {Type}} = {}
-  for k, v in pairs(base.values) do
-    values[k] = v
-  end
-  local statics: mut {Decl: mut {string: Types.Field}} = {}
-  for k, v in pairs(base.statics) do
-    statics[k] = v
-  end
-  local absent: mut {Decl: mut {string: boolean}} = {}
-  for k, v in pairs(base.absent) do
-    absent[k] = v
-  end
-  local params: mut {Decl: {string: {string}}} = {}
-  for k, v in pairs(base.params) do
-    params[k] = v
-  end
-  local value_params: mut {string: {string}} = {}
-  for k, v in pairs(base.value_params) do
-    value_params[k] = v
-  end
+  local modules = Map.copy(base.modules)
+  local entries = Map.copy(base.entries)
+  local globals = Map.copy(base.globals)
+  local requires = Map.copy(base.requires)
+  local values = Map.copy(base.values)
+  local statics = Map.copy(base.statics)
+  local absent = Map.copy(base.absent)
+  local params = Map.copy(base.params)
+  local value_params = Map.copy(base.value_params)
   local program: Made = {
     store = s, judge = Relation.new(s), modules = modules, entries = entries, globals = globals, waiting = {},
     requires = requires, library = base.library, values = values, statics = statics,

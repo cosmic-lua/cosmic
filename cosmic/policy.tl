@@ -11,6 +11,7 @@
 ---     local policy = assert(PolicyJson.decode('{"grants":[{"path":"data","letters":"r"}],"setup":{"tmp":true}}'))
 ---     print(Sandbox.paths(policy)[1]!.path, policy.setup!.tmp) -- data  true
 
+local Map = require("cosmic.map")
 local FieldPath = require("internal.cosmic.field_path")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -43,12 +44,7 @@ end
 
 --- Returns the setup field names that [`PolicyJson.encode`] can write, in byte order.
 function PolicyJson.setup_fields(): {string}
-  local names: mut {string} = {}
-  for name in pairs(SETUP_WRITTEN) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
+  return Map.sorted_keys(SETUP_WRITTEN)
 end
 
 --- Strict schema for a JSON policy. Decoding fails on the first invalid field in byte order. The JSON must include a
@@ -150,10 +146,7 @@ function PolicyJson.encode(p: Sandbox.Policy): string
   if made == nil then error(tostring(why), 2) end
   local merged: Sandbox.Policy = made
   local setup = merged.setup or {}
-  local digests: mut {string:string} = {}
-  for name, digest in pairs(setup.set_env_digests or {}) do
-    digests[name] = digest
-  end
+  local digests = Map.copy(setup.set_env_digests or {})
   for name, value in pairs(setup.set_env or {}) do
     digests[name] = Hash.hex_sha256(value)
   end
@@ -174,10 +167,7 @@ function PolicyJson.encode(p: Sandbox.Policy): string
   -- The record as it is, but for `set_env`, whose values the text holds
   -- as digests.
   local whole = assert(Json.to_object(merged))
-  local fields: mut {string: Json.Value} = {}
-  for name, value in pairs(whole) do
-    fields[name] = value
-  end
+  local fields = Map.copy(whole)
   local set_up = Json.object_of(whole["setup"])
   if set_up ~= nil then
     local given: mut {string: Json.Value} = { set_env_digests = digests }

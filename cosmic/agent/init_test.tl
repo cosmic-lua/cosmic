@@ -4,6 +4,7 @@
 
 local Agent = require("cosmic.agent")
 local Models = require("cosmic.agent.models")
+local Array = require("cosmic.array")
 local agent_fixture = require("internal.build.agent_fixture")
 local Attachment = require("cosmic.agent.attachment")
 local Auth = require("cosmic.agent.auth")
@@ -59,10 +60,7 @@ local function test_the_loop_runs_tools_until_the_turn_ends()
   local s = Agent.new({ model = Models.id("opus"), effort = "high", sign = keyed("k"), base_url = "https://api.test",
     system = "sys", cwd = dir, send = send })
   -- The default tools, and one of the test's own that answers with no worker.
-  local tools: mut {Tools.Tool} = {}
-  for _, t in ipairs(s.tools) do
-    tools[#tools + 1] = t
-  end
+  local tools = Array.copy(s.tools)
   tools[#tools + 1] = agent_fixture.SAY
   s.tools = tools
   local seen = agent_fixture.events()

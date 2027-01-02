@@ -19,6 +19,7 @@
 --- and why, under the module's name.
 --- @computes
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.net.ip")
 local raw = require("internal.cosmic.text")
@@ -224,11 +225,7 @@ end
 --- Every value sent for `name` in `query`, in order; `{}` when none was.
 --- The list is a copy.
 function Url.query_all(query: Url.Query, name: string): {string}
-  local out: mut {string} = {}
-  for i, v in ipairs(query.by_name[name] or {}) do
-    out[i] = v
-  end
-  return out
+  return Array.copy(query.by_name[name] or {})
 end
 
 --- Encodes `list` in order as a query string or URL-encoded body. Writes `name=value` pairs joined by `&`, with

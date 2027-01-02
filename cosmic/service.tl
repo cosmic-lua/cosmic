@@ -65,6 +65,7 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
@@ -75,26 +76,7 @@ local Wasm = require("internal.cosmic.wasm")
 local function lines_of(opens: function(): (function(): (string) | (nil, Failure))): Directory.File
   return { mode = 0x124, open = function(_: Directory.How): Directory.Open
     local waits = opens()
-    -- What is still to be given, and what the last read gave, at which offset.
-    local left, gave, gave_at = "", "", -1
-    -- One read waits for the next line, and another one of the same open for what that leaves of it.
-    local turn = Poll.lock("a file whose reads wait is read outside a task")
-    return { read = function(at: integer, count: integer): (string) | (nil, Failure)
-      -- A read that was cancelled as the reply came did not get it, and its offset did not move.
-      if at == gave_at then left = gave .. left end
-      gave, gave_at = "", -1
-      local mine, cancelled = turn:acquire()
-      if mine == nil then return nil, cancelled end
-      local _ <close> = Defer.new(function() turn:release() end)
-      if left == "" then
-        local line, why = waits()
-        if line == nil then return nil, why end
-        left = line
-      end
-      gave, gave_at = left:sub(1, count), at
-      left = left:sub(count + 1)
-      return gave
-    end }
+    return { next = function(_: integer): (string) | (nil, Failure) return waits() end }
   end }
 end
 
@@ -361,11 +343,7 @@ end
 ---
 ---     Service.folder({ version = Service.file({ read = function(): string return "1\n" end }) })
 function Service.folder(entries: {string: Service.At}, others?: Service.Others): Service.At
-  local fixed: mut {string} = {}
-  for name in pairs(entries) do
-    fixed[#fixed + 1] = name
-  end
-  table.sort(fixed)
+  local fixed = Map.sorted_keys(entries)
   local remove = if others ~= nil then others.remove else nil end
   local folder: Directory.File = { remove = if remove ~= nil then function(name: string): (true) | (nil, Failure)
     if entries[name] ~= nil then return nil, Failure.system(sys.EPERM, name) end
@@ -464,11 +442,7 @@ end
 --- Returns why a file of commands that takes those in `takes` refuses a line. It names the ones that it takes. It does not
 --- have the word that was written, which can be a secret, such as a key, that nobody else should read.
 local function no_such(takes: {string: Service.Take}): Failure
-  local names: mut {string} = {}
-  for name in pairs(takes) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(takes)
   local last = table.remove(names) or "no command"
   return Failure.new("no such command. Use " .. (if #names > 0 then table.concat(names, ", ") .. " or " else "" end) .. last)
 end

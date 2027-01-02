@@ -80,7 +80,9 @@
 --- [`cosmic.test`]) runs offline like every sandboxed test and is keyed. No verdict is assumed, and `--all` (or
 --- `COSMIC_TEST_ALL=1`) runs every test the run chooses, even if a verdict stands.
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
+local Map = require("cosmic.map")
 local Doctest = require("internal.build.doctest")
 local Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
@@ -1605,10 +1607,7 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
     end
     serve(run)
     phase.tick(rec.tally.ran - ran_before, #jobs, function(): string
-      local busy: mut {Job} = {}
-      for _, job in ipairs(run.running) do
-        busy[#busy + 1] = job
-      end
+      local busy = Array.copy(run.running)
       for _, batch in ipairs(run.batches) do
         local flying = batch.flying
         if flying ~= nil then busy[#busy + 1] = flying end
@@ -1652,10 +1651,7 @@ local function sandbox_here(): test_sandbox_probe.Answer
   if directory == nil then
     return { ok = false, why = "could not create a probe directory: " .. trouble, broken = true }
   end
-  local env: mut {string:string} = {}
-  for name, value in pairs(test_key.worker_view()) do
-    env[name] = value
-  end
+  local env = Map.copy(test_key.worker_view())
   for name, value in pairs(start.env) do
     env[name] = value
   end
@@ -1670,20 +1666,14 @@ local function say_skips(rec: Recording)
   for _, line in ipairs(test_report.skips(rec.skips)) do
     log:say(line)
   end
-  local unchecked: mut {string} = {}
-  for i, id in ipairs(rec.unchecked) do
-    unchecked[i] = id
-  end
+  local unchecked = Array.copy(rec.unchecked)
   for _, line in ipairs(test_report.unchecked(unchecked)) do
     log:say(line)
   end
   for _, line in ipairs(test_report.deliberate(rec.deliberate)) do
     log:say(line)
   end
-  local stopped: mut {string} = {}
-  for i, entry in ipairs(rec.stopped) do
-    stopped[i] = entry
-  end
+  local stopped = Array.copy(rec.stopped)
   for _, line in ipairs(test_report.stopped(stopped)) do
     log:say(line)
   end
@@ -2527,11 +2517,7 @@ local function require_of_host(ctx: Run): integer?
     for _, name in pairs(c_functions.prerequisites()) do
       needs[name] = true
     end
-    local names: mut {string} = {}
-    for name in pairs(needs) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(needs)
     local asked, trouble = pcall(function()
       local answers = host_requires.answer(probed, names)
       ctx.c_unavailable = c_functions.unavailable(answers, ctx.promises)
@@ -2703,11 +2689,7 @@ local function look_up_verdicts(ctx: Run)
   log:say(string.format(keying .. "%s keyed by their declared inputs in %.1f ms (%s read)",
     plural.count(tests, "test"), test_key.digests_of(rec).spent_ns / 1e6,
     plural.count(test_key.digests_of(rec).read, "file")))
-  local unkeyed: mut {string} = {}
-  for path in pairs(rec.unkeyed) do
-    unkeyed[#unkeyed + 1] = path
-  end
-  table.sort(unkeyed)
+  local unkeyed = Map.sorted_keys(rec.unkeyed)
   for _, path in ipairs(unkeyed) do
     log:say(keying .. path .. " has no key, so its tests run every time: " .. rec.unkeyed[path]!)
   end
@@ -2887,10 +2869,7 @@ local function say_violations(rec: Recording)
     log:say(string.format("test: run-time types: %s met one (%.1f s), which never stand on a checked verdict; " ..
         "cosmic sql --build 'SELECT * FROM type_violation_tests'", plural.count(tests, "test"), violator_ns / 1e9))
   end
-  local order: mut {string} = {}
-  for i, key in ipairs(rec.violation_order) do
-    order[i] = key
-  end
+  local order = Array.copy(rec.violation_order)
   table.sort(order, function(a: string, b: string): boolean
     local ca, cb = violation_of(rec, a).count, violation_of(rec, b).count
     if ca ~= cb then return ca > cb end
@@ -3057,7 +3036,7 @@ local function settle(ctx: Run)
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
     local entered = c_functions.tally(functions, hits, c_functions.sources(ctx.c_texts or {}),
-      if names ~= nil then names.sysname else nil end, ctx.c_unavailable)
+      if names ~= nil then names.sysname else nil end, ctx.c_unavailable, Coverage.native_lines())
     for _, key in ipairs(entered.unentered) do
       failures[#failures + 1] = key .. ": a C function no test enters"
     end
@@ -3080,7 +3059,7 @@ local function settle(ctx: Run)
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
     local entered = c_functions.tally(functions, hits, c_functions.sources(ctx.c_texts or {}),
-      if names ~= nil then names.sysname else nil end, ctx.c_unavailable)
+      if names ~= nil then names.sysname else nil end, ctx.c_unavailable, Coverage.native_lines())
     local out = assert(ctx.unentered_out)
     local listed = c_functions.share_list(this_share.index, this_share.count, entered)
     local wrote, write_trouble = Fs.write(out, listed)

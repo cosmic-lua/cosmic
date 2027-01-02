@@ -5,6 +5,7 @@
 --- A state is a stamp, not a flag: `picked_at`, `done_at`, and `dropped_at` are NULL until that state occurs. `state`
 --- reads them in this order of priority: dropped, done, picked, open.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -699,10 +700,7 @@ function Todos.add(db: Sqlite.Handle, dir: string, draft: Todos.Draft, distinct:
     verified_evidence = nil, group_name = "", impact = 0, effort = "", triage_note = "", triaged_at = nil,
     part_of = "", blocked_by = "", code_ref = draft.code_ref,
   }
-  local problems: mut {string} = {}
-  for _, line in ipairs(Todos.problems(todo)) do
-    problems[#problems + 1] = line
-  end
+  local problems = Array.copy(Todos.problems(todo))
   for _, line in ipairs(Todos.new_problems(todo)) do
     problems[#problems + 1] = line
   end

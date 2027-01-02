@@ -50,7 +50,7 @@ end
 --- The longest line that holds a key.
 local LINE <const> = 1 << 16
 
-local NAMES <const> = table.concat(Keys.PROVIDERS, ", ") .. ", github, or a host such as api.example.com"
+local NAMES <const> = table.concat(Keys.PROVIDERS, ", ") .. ", claude, github, or a host such as api.example.com"
 
 local standard: verb.Io = {
   out = bare.out,
@@ -68,7 +68,7 @@ local function row(name: string, state: string): string
   return name .. ": " .. (if state == "" then "none" else state end) .. "\n"
 end
 
---- Prints a line for each provider, for GitHub and for each other host that has a key.
+--- Prints a line for each provider, for the Claude subscription, for GitHub and for each other host that has a key.
 local function list(path: string, io: verb.Io, complain: function(string)): integer
   local kept, why = Keys.listed(path)
   if kept == nil then
@@ -88,19 +88,24 @@ local function list(path: string, io: verb.Io, complain: function(string)): inte
   local function set(variable: string): boolean
     return (io.env(variable) or "") ~= ""
   end
-  local lines: mut {string} = {}
-  for _, name in ipairs(Keys.PROVIDERS) do
-    local variable = assert(Keys.VARIABLES[name])
-    lines[#lines + 1] = row(name, if set(variable) then "set by " .. variable
-      elseif kept[Keys.HOSTS[name]!] ~= nil then "kept in " .. place else "" end)
+  local text = ""
+  local function shown(name: string): string
+    local variable, host = Keys.VARIABLES[name]!, Keys.HOSTS[name]!
+    -- `cosmic machine` gives its programs the name of a token.
+    return row(name, if set(variable) and io.env(variable) ~= "key:" .. host then "set by " .. variable
+      elseif kept[host] ~= nil then "kept in " .. place else "" end)
   end
-  lines[#lines + 1] = row(Keys.GITHUB, if set("GITHUB_TOKEN") and io.env("GITHUB_TOKEN") ~= Factotum.GITHUB.value then "set by GITHUB_TOKEN"
+  for _, name in ipairs(Keys.PROVIDERS) do
+    text = text .. shown(name)
+  end
+  text = text .. shown(Keys.CLAUDE)
+  text = text .. row(Keys.GITHUB, if set("GITHUB_TOKEN") and io.env("GITHUB_TOKEN") ~= Factotum.GITHUB.value then "set by GITHUB_TOKEN"
     elseif set("GITHUB_APP_CLIENT_ID") then "set by GITHUB_APP_CLIENT_ID"
     elseif kept[Keys.HOSTS[Keys.GITHUB]!] == "oauth" then "signed in, kept in " .. place else "" end)
   for _, host in ipairs(others) do
-    lines[#lines + 1] = row(host, "kept in " .. place)
+    text = text .. row(host, "kept in " .. place)
   end
-  return bare.written(complain, io.out(table.concat(lines)))
+  return bare.written(complain, io.out(text))
 end
 
 --- Signs in to GitHub by code, and keeps the sign-in. Uses the GitHub App with client id `given`, or cosmic's own.
@@ -126,7 +131,9 @@ local function asked(name: string, io: verb.Io): string?, string
     return String.trim(line), ""
   end
   if name ~= "openrouter" then
-    local typed = Terminal.secret("Paste the API key for " .. name .. ", which is not shown, then Enter: ")
+    local typed = Terminal.secret(if name == Keys.CLAUDE then
+      "Run claude setup-token in another terminal. Paste the token that it prints, which is not shown, then Enter: "
+      else "Paste the API key for " .. name .. ", which is not shown, then Enter: " end)
     if typed == nil then return nil, "no key was given" end
     return String.trim(typed), ""
   end
@@ -177,7 +184,7 @@ local function add(path: string, name: string, host: string, app: string?, io: v
     complain("add: " .. tostring(unadded))
     return bare.undone
   end
-  return bare.written(complain, io.out("Kept in " .. Keys.place(path) .. ". It is sent only to " .. name ..
+  return bare.written(complain, io.out("Kept in " .. Keys.place(path) .. ". It is sent only to " .. (if name == Keys.CLAUDE then "anthropic" else name end) ..
       ". The agent's sandboxed tools cannot read it.\n"))
 end
 

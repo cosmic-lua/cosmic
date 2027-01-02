@@ -2,9 +2,9 @@
 
 local type Agent = require("cosmic.agent")
 local ClaudeAnswers = require("cosmic.agent.claude_answers")
+local ClaudeCode = require("cosmic.agent.claude_code")
 local type Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")
-local Program = require("cosmic.agent.program")
 local Service = require("cosmic.service")
 local type Sqlite = require("cosmic.sqlite")
 
@@ -28,7 +28,7 @@ end
 function AgentServe.conversations(given: AgentServe.Conversations): (true) | (nil, Failure)
   local set: Files.Set? = nil
   return Service.run("agent", function(): (Service.At) | (nil, Failure)
-    local made, unmade = Files.open({ db = given.db, cwd = given.cwd, runners = { claude = ClaudeAnswers.runner(Program.here) },
+    local made, unmade = Files.open({ db = given.db, cwd = given.cwd, runners = { claude = ClaudeAnswers.runner(ClaudeCode.start()) },
       api = given.api, hold = given.hold })
     if made == nil then return nil, unmade end
     set = made

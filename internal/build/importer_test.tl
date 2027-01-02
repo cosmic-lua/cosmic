@@ -2,6 +2,7 @@
 --- warm compile compiles again, the tool's hashes, the compiler's,
 --- analyzer's and writer's identities, the uses a projection keeps, and
 --- what a compile refuses.
+local Map = require("cosmic.map")
 local importer_fixture = require("internal.build.importer_fixture")
 local Array = require("cosmic.array")
 local CodeHash = require("internal.build.code_hash")
@@ -111,10 +112,7 @@ local function write_fixture(case: string, files: {string:string}): string?, str
   if root == nil then
     return nil, tostring(trouble)
   end
-  local all: mut {string:string} = {}
-  for filename, source in pairs(files) do
-    all[filename] = source
-  end
+  local all = Map.copy(files)
   -- A tree that is cosmic's own ([`internal.build.tree`]) is checked against the declarations of the standard library it holds.
   if files["internal/build/importer.tl"] ~= nil then
     all["lang/prelude.d.tl"] = assert(Fs.read("lang/prelude.d.tl"))
@@ -836,10 +834,7 @@ local function refused_after(name: string, texts: {string: string}, file: string
   assert(Fs.write(root .. "/" .. file, text))
   local result, warm = importer_fixture.compile_fixture(root)
   assert(result == nil, "a warm compile kept what a cold one refuses")
-  local left: mut {string: string} = {}
-  for path, held in pairs(texts) do
-    left[path] = held
-  end
+  local left = Map.copy(texts)
   left[file] = text
   local fresh = assert(write_fixture(name .. "-cold", left))
   local _, cold = importer_fixture.compile_fixture(fresh)
@@ -3011,10 +3006,7 @@ local function test_modules_compiled_in_copies_are_those_one_process_compiles()
   end
   -- The fourth module with an error in a function's body: its declarations stand, so a module that requires it
   -- compiles wherever it is compiled, and only a copy that knows the fourth was refused leaves it.
-  local broken: mut {string:string} = {}
-  for name, text in pairs(files) do
-    broken[name] = text
-  end
+  local broken = Map.copy(files)
   broken["m4.tl"] = assert(files["m4.tl"]):gsub("return m\n", 'local function four(): integer\n  return "four"\nend\nm.count = four()\nreturn m\n')
   local least = fanout.least
   fanout.least = 1

@@ -24,6 +24,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local type Codec = require("cosmic.codec")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Failure = require("cosmic.failure")
@@ -237,15 +238,6 @@ local function array_at(v?: Json.Value, where: string): ({Json.Value}) | (nil, F
   return list
 end
 
---- A copy of `t`, one level deep.
-local function shallow<K is Key, V>(t: {K: V}): mut {K: V}
-  local out: mut {K: V} = {}
-  for k, v in pairs(t) do
-    out[k] = v
-  end
-  return out
-end
-
 --- Whether two lists of strings are the same, in order.
 local function same_list(a: {string}, b: {string}): boolean
   if #a ~= #b then return false end
@@ -283,7 +275,7 @@ local function node_of(v: Json.Value, where: string, keyless: boolean): (Control
   if cap_map == nil then return nil, why6 end
   local capabilities = w.Capabilities or {}
   if #capabilities > 0 then
-    local merged = shallow(cap_map)
+    local merged = Map.copy(cap_map)
     for _, name in ipairs(capabilities) do
       if merged[name] == nil then merged[name] = Json.null end
     end
@@ -442,11 +434,7 @@ local function netmap_of(s: State, control_time: string): ControlMap.NetMap
     add(peer.sharer)
     add(peer.user)
   end
-  local names: mut {string} = {}
-  for name in pairs(s.filters) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(s.filters)
   local rules: mut {Json.Value} = {}
   for _, name in ipairs(names) do
     for _, rule in ipairs(s.filters[name]!) do
@@ -484,7 +472,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
     end
     peers = all
   else
-    local next_peers: mut {integer: ControlMap.Node} = shallow(peers)
+    local next_peers: mut {integer: ControlMap.Node} = Map.copy(peers)
     for _, id in ipairs(w.PeersRemoved or {}) do
       next_peers[id] = nil
     end
@@ -534,7 +522,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
   local profiles = s.profiles
   local listed = w.UserProfiles
   if listed ~= nil then
-    local next_profiles: mut {integer: TsNode.User} = shallow(profiles)
+    local next_profiles: mut {integer: TsNode.User} = Map.copy(profiles)
     for _, p in ipairs(listed) do
       next_profiles[p.ID] = {
         id = p.ID, login_name = p.LoginName or "", display_name = p.DisplayName or "",
@@ -557,7 +545,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
   if base ~= nil and base ~= Json.null then
     local list = Json.array_of(base)
     if list == nil then return nil, refuse("PacketFilter is not an array") end
-    local next_filters = shallow(filters)
+    local next_filters = Map.copy(filters)
     next_filters["base"] = list
     filters = next_filters
   end
@@ -565,7 +553,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
   if named ~= nil and named ~= Json.null then
     local o = Json.object_of(named)
     if o == nil then return nil, refuse("PacketFilters is not an object") end
-    local next_filters: mut {string: {Json.Value}} = if o["*"] == Json.null then {} else shallow(filters) end
+    local next_filters: mut {string: {Json.Value}} = if o["*"] == Json.null then {} else Map.copy(filters) end
     for name, v in pairs(o) do
       if name ~= "*" then
         if v == Json.null then

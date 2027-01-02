@@ -100,7 +100,7 @@ sh: nope: command not found; run `help` to list commands
 127
 ls is a command of cosmic's
 cd is a command of the shell
-pwd is a command of the shell itself: `cosmic help sh` describes the language
+usage: pwd [-L | -P]
 ls: no option --nope
 usage: ls [-1aAdFhilnrRsStuxC] [FILE]...
 2

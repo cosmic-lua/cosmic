@@ -6,6 +6,7 @@
 local Codec = require("cosmic.codec")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Rand = require("cosmic.rand")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
@@ -151,10 +152,7 @@ end
 local function test_ps256_signs_and_verifies_under_a_key_that_names_it()
   local signer = Key.generate("rsa")
   local token = Jose.sign(signer, { sub = "ada" }, { alg = "PS256", kid = "p" })
-  local jwk: mut {string: Json.Value} = {}
-  for name, value in pairs(Jose.jwk(signer.public, "p")) do
-    jwk[name] = value
-  end
+  local jwk = Map.copy(Jose.jwk(signer.public, "p"))
   jwk["alg"] = "PS256"
   local key = assert(Jose.key(jwk))
   assert(key.alg == "PS256")

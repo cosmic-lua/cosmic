@@ -27,6 +27,7 @@
 --- endpoint says of itself is quoted and cut short.
 --- @public
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local clip <const> = require("internal.cosmic.clip").quoted
@@ -174,10 +175,7 @@ end
 
 --- Posts `form` as [`Oauth.post`] does. A failure names `endpoint`.
 local function send_form(endpoint: string, url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Http.Reply) | (nil, Failure)
-  local pairs_: mut {Url.Pair} = {}
-  for _, pair in ipairs(form) do
-    pairs_[#pairs_ + 1] = pair
-  end
+  local pairs_ = Array.copy(form)
   local headers: mut {string: string} = {
     ["Content-Type"] = "application/x-www-form-urlencoded",
     Accept = "application/json",

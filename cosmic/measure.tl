@@ -33,6 +33,7 @@
 --- stopped by a signal may lose buffered measurements.
 
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local type Failure = require("cosmic.failure")
 local type Json = require("cosmic.json")
 local Measured = require("internal.cosmic.measured")
@@ -264,10 +265,7 @@ end
 --- Returns `more` as an event stores it: nothing if it is not valid JSON or is too long, so that it does not fail the
 --- write of other buffered data.
 local function extra(more?: {string: string | number | boolean}): {string: Json.Value}
-  local held: mut {string: Json.Value} = {}
-  for key, value in pairs(more or {}) do
-    held[key] = value
-  end
+  local held = Map.copy(more or {})
   local said, _ = require("cosmic.json").encode(held)
   return if said ~= nil and #said <= MORE_MOST then held else {} end
 end
@@ -351,10 +349,7 @@ function Measure.add(work: Work)
   local name, ms, failed = kept:short(work.name), if work.ms == work.ms then work.ms else nil end, work.failed == true
   if ms ~= nil then kept:count(work.kind, name, ms, failed) end
   if ms == nil or ms >= SLOW_MS or work.more ~= nil then
-    local more: mut {string: string | number | boolean} = {}
-    for key, value in pairs(work.more or {}) do
-      more[key] = value
-    end
+    local more = Map.copy(work.more or {})
     if failed then more["failed"] = true end
     kept:event(work.kind, name, ms, extra(more), work.at)
   end

@@ -4,6 +4,7 @@
 
 local Bench = require("cosmic.bench")
 local Message = require("cosmic.http.message")
+local Map = require("cosmic.map")
 
 --- Reads `text` as one request: fed whole, then the stream ended.
 local function request(text: string, opts?: Message.Options): Message.RequestRead
@@ -23,11 +24,7 @@ end
 
 --- A header map as text, names in order.
 local function listed(headers: {string:string}): string
-  local names: mut {string} = {}
-  for name in pairs(headers) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(headers)
   local out: mut {string} = {}
   for _, name in ipairs(names) do
     out[#out + 1] = name .. "=" .. (headers[name] or "")

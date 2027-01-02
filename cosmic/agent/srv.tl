@@ -3,7 +3,7 @@
 --- agents:
 ---
 ---     local db = assert(Sessions.open("/home/agents.db"))
----     local agents <close> = assert(Files.open({ db = db, cwd = "/home", runners = { claude = ClaudeAnswers.runner(Program.here) } }))
+---     local agents <close> = assert(Files.open({ db = db, cwd = "/home", runners = { claude = ClaudeAnswers.runner(ClaudeCode.start()) } }))
 ---     local served <close> = assert(Directory.serve("/mnt/agent", agents.at))
 ---
 --- `README` there says what each file is, and which models can answer ([`Service.readme`]). Who has `confirm` can say yes to
@@ -26,6 +26,7 @@ local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Confirms = require("cosmic.agent.confirms")
 local Defer = require("cosmic.defer")
+local Map = require("cosmic.map")
 local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -132,14 +133,6 @@ end
 local function time_of(line: {string: Json.Value}): integer?
   local at, _ = Time.parse_rfc3339(Json.string_of(line["at"]) or "")
   return at
-end
-
-local function copy<V is Some>(of: {string: V}): mut {string: V}
-  local out: mut {string: V} = {}
-  for name, value in pairs(of) do
-    out[name] = value
-  end
-  return out
 end
 
 --- `text` as a block of code that is `kind`, between marks that it does not hold.
@@ -386,7 +379,7 @@ local class Talk
     local id = Json.string_of(question["id"]) or ""
     self:answered(id)
     self.questions[#self.questions + 1] = question
-    local line = copy(question)
+    local line = Map.copy(question)
     line["talk"] = self.id
     local asked = self.confirms:add(assert(Json.encode(line)) .. "\n")
     self.confirming[id] = asked
@@ -423,7 +416,7 @@ local class Talk
     for _, one in ipairs(self.asked) do
       asked[#asked + 1] = { text = one.text, by = one.by }
     end
-    return { ...kept, asked = asked, by = self.by, used = self.used, open = self.current ~= nil, archived = self.archived, settings = copy(self.settings), ending = self.ending }
+    return { ...kept, asked = asked, by = self.by, used = self.used, open = self.current ~= nil, archived = self.archived, settings = Map.copy(self.settings), ending = self.ending }
   end
 
   --- Has `does` write in one step, with the row of the conversation as it is then. One at a time: a write can wait for another
@@ -767,7 +760,7 @@ local class Talk
       return self:commit(at)
     elseif kind ~= "" then
       self:settle()
-      local block = copy(line)
+      local block = Map.copy(line)
       block["type"] = kind
       self.blocks[#self.blocks + 1] = block
     end
@@ -867,19 +860,12 @@ local class Talk
     local there: Channel.Queue<string> = Channel.new()
     local back: Channel.Queue<string> = Channel.new()
     local held = self:holds(ends_of(back, there), function() there:close() end, false)
-    local unread, from = "", 1
     local splits = Loop.splitter()
     return {
-      read = function(_: integer, count: integer): (string) | (nil, Failure)
-        if from > #unread then
-          local text, why = there:receive()
-          if text == nil then return nil, why end
-          if text == false then return "" end
-          unread, from = text .. "\n", 1
-        end
-        local part = unread:sub(from, from + count - 1)
-        from = from + #part
-        return part
+      next = function(_: integer): (string) | (nil, Failure)
+        local text, why = there:receive()
+        if text == nil then return nil, why end
+        return if text == false then "" else text .. "\n" end
       end,
       write = function(data: string): (true) | (nil, Failure)
         if self.held ~= held then
@@ -1091,7 +1077,7 @@ local class Talk
     -- [`Talk.send`] takes no text if it is not here.
     local runner = assert(self.runners[self.kept.module!])
     if why == nil then
-      local settings = copy(runner.settings or {})
+      local settings = Map.copy(runner.settings or {})
       for name, value in pairs(self.settings) do
         settings[name] = value
       end
@@ -1626,16 +1612,13 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   local ids: mut {string} = {}
   local confirms = Confirms.new()
   local changes = Service.changes()
-  local runners: mut {string: Runner} = {}
-  for name, runner in pairs(options.runners or {}) do
-    runners[name] = runner
-  end
+  local runners = Map.copy(options.runners or {})
   runners[""] = ApiAnswers.runner({ db = options.db, cwd = options.cwd, api = options.api, tools = options.tools, worker = options.worker })
   local function add(kept: Sessions.Served, logged: integer): Talk
     local function lock(): Poll.Lock return Poll.lock("a conversation is used outside a task") end
     local id = kept.id
     local made: Talk = {
-      id = id, options = options, settings = copy(kept.settings), kept = kept, turn = lock(), asked = {}, last = {}, current = nil, by = kept.by, recalled = false,
+      id = id, options = options, settings = Map.copy(kept.settings), kept = kept, turn = lock(), asked = {}, last = {}, current = nil, by = kept.by, recalled = false,
       closed = false, deleted = false, archived = kept.archived, used = kept.used, blocks = {}, words = {}, began = nil, logged = logged, logged_at = kept.used, taken = kept.settled,
       grown = Poll.notifier(), told = "", told_state = "", touches = 0, touched = {}, changes = changes, questions = {}, confirms = confirms, confirming = {}, tasks = {},
       answering = false, halted = nil, clears = false, steering = false, runners = runners, turn_of = turn_of, task = nil, cleared = 0, deciding = {}, putting = lock(), coming = nil,

@@ -4,6 +4,7 @@
 --- locks, and tells of changes. A disk can have files of a service among its own, such as those that a program of [`cosmic.fs.srv`] has
 --- mounted.
 
+local Map = require("cosmic.map")
 local drafts = require("internal.cosmic.drafts")
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
@@ -160,11 +161,7 @@ local class DiskFiles is MountedFiles.Files
   function list(self, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
     local found, why, errno = self.disk:list(path)
     if found == nil then return nil, why, errno end
-    local names: mut {string: sys.Kind} = {}
-    for name, kind in pairs(found) do
-      names[name] = kind
-    end
-    return names
+    return Map.copy(found)
   end
 
   function make(self, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)

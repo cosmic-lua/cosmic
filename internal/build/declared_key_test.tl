@@ -3,6 +3,7 @@
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Shape = require("cosmic.shape")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -1032,12 +1033,7 @@ local function program_at(path: string, core: string, meta: {string:string}, byt
   local db = assert(Sqlite.open(db_path, { writable = true }))
   assert(db:exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID; " ..
       "CREATE TABLE modules (path TEXT PRIMARY KEY, bytecode BLOB NOT NULL)"))
-  local keys: mut {string} = {}
-  for key in pairs(meta) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(meta)) do
     assert(db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)",
       { { text = key }, { text = meta[key] } }))
   end
@@ -1514,12 +1510,7 @@ local function projection_at(path: string, meta: {string:string}, source: string
   local db = assert(Sqlite.open(path, { writable = true }))
   assert(db:exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); " ..
       "CREATE TABLE modules (path TEXT PRIMARY KEY, source BLOB NOT NULL)"))
-  local keys: mut {string} = {}
-  for key in pairs(meta) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(meta)) do
     assert(db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)", { { text = key }, { text = meta[key] } }))
   end
   assert(db:run("INSERT INTO modules (path, source) VALUES ('cosmic.thing', ?1)", { { blob = source } }))

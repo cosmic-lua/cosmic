@@ -2,6 +2,8 @@
 --- whole, and the user's stop and steer. The tool is the tests' own ([`agent_fixture.SAY`]).
 
 local Agent = require("cosmic.agent")
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local agent_fixture = require("internal.build.agent_fixture")
 local Clock = require("cosmic.clock")
 local HeldClock = require("cosmic.clock.testing")
@@ -182,10 +184,7 @@ local function test_the_user_stops_and_steers_a_turn()
       end
     end
     t.steering = function(): {string}
-      local out: mut {string} = {}
-      for _, x in ipairs(typed) do
-        out[#out + 1] = x
-      end
+      local out = Array.copy(typed)
       typed = {}
       return out
     end
@@ -384,10 +383,7 @@ local function test_each_request_names_its_session_alike_and_says_nothing_of_it(
   local s, _, db = kept({ { content = { say_call("t1", "one") }, stop_reason = "tool_use" }, text_reply("ok") })
   s.provider = { ...Anthropic.provider, body = function(input: Provider.Input): {string: Json.Value}
     keys[#keys + 1] = input.session or ""
-    local body: mut {string: Json.Value} = {}
-    for k, v in pairs(Anthropic.provider.body(input)) do
-      body[k] = v
-    end
+    local body = Map.copy(Anthropic.provider.body(input))
     body["session_id"] = input.session!
     return body
   end }

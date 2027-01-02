@@ -21,6 +21,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Defer = require("cosmic.defer")
@@ -435,10 +436,7 @@ function Files.tree(control: Files.Control, offers?: Offers): Service.At
     local now, why = view()
     if now ~= nil then return files_of(now) end
     if why.kind == "cancelled" then return nil, why end
-    local files: mut {string: string} = {}
-    for name, text in pairs(before) do
-      files[name] = text
-    end
+    local files = Map.copy(before)
     files["status"] = assert(Json.encode({ health = Json.array({ why.message }) }))
     return files
   end
@@ -447,19 +445,17 @@ function Files.tree(control: Files.Control, offers?: Offers): Service.At
     if how.writes then return nil, Failure.new("event is only read") end
     local start, unread = look({})
     if start == nil then return nil, unread end
-    local before, rest = start, ""
-    return { read = function(_: integer, count: integer): (string) | (nil, Failure)
-      while rest == "" do
+    local before = start
+    return { next = function(_: integer): (string) | (nil, Failure)
+      while true do
         local slept, why = Clock.sleep(LOOKS)
         if slept == nil then return nil, why end
         local now, ended = look(before)
         if now == nil then return nil, ended end
-        rest = changes(before, now)
+        local told = changes(before, now)
         before = now
+        if told ~= "" then return told end
       end
-      local given = rest:sub(1, count)
-      rest = rest:sub(count + 1)
-      return given
     end }
   end
 
@@ -521,10 +517,7 @@ local class Daemon is Files.Control
     end
     local now, unread = Json.decode_object(reply.body)
     if now == nil then return nil, Failure.within(unread, "the settings of tailscaled") end
-    local all: mut {string: Json.Value} = {}
-    for setting, value in pairs(now) do
-      all[setting] = value
-    end
+    local all = Map.copy(now)
     all["WantRunning"], all["ControlURL"] = true, server
     if name ~= nil then all["Hostname"] = name end
     return self:signs_in(key, all)

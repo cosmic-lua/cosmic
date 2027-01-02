@@ -2,6 +2,7 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Test = require("cosmic.test")
 local nested = require("internal.build.nested_test_fixture")
 
@@ -11,10 +12,7 @@ end
 --- Writes the files of `project` (keyed by path) to `root`, overlaid with `changed`. Any file mapped to "" is
 --- omitted.
 function shared_cache_fixture.checkout(project: {string:string}, root: string, changed?: {string:string})
-  local files: mut {string:string} = {}
-  for name, source in pairs(project) do
-    files[name] = source
-  end
+  local files = Map.copy(project)
   for name, source in pairs(changed or {}) do
     files[name] = source
   end

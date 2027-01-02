@@ -4,6 +4,7 @@
 
 local type Directory = require("cosmic.directory")
 local type Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local Rand = require("cosmic.rand")
 local Service = require("cosmic.service")
 
@@ -35,7 +36,7 @@ function clones.folder(readme: string, make: function(id: string, keeps: clones.
         local its, unopened = open(how)
         if its == nil then return nil, unopened end
         users = users + 1
-        return { read = its.read, write = its.write, close = function(whole: boolean): (true) | (nil, Failure)
+        return { read = its.read, next = its.next, write = its.write, close = function(whole: boolean): (true) | (nil, Failure)
           local close = its.close
           local trouble: Failure? = nil
           if close ~= nil then
@@ -65,12 +66,7 @@ function clones.folder(readme: string, make: function(id: string, keeps: clones.
 
   return Service.folder({ README = Service.readme(readme), clone = Service.file(clone) }, {
     names = function(): {string}
-      local names: mut {string} = {}
-      for id in pairs(all) do
-        names[#names + 1] = id
-      end
-      table.sort(names)
-      return names
+      return Map.sorted_keys(all)
     end,
     find = function(id: string): Service.At?
       local one = all[id]

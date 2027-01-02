@@ -13,9 +13,9 @@
 ---
 --- - `agent` is conversations with agents ([`cosmic.agent.srv`]): `cosmic agent` with your keys, and Claude Code. They are sessions of sessions.db, so
 ---   `cosmic agent show` and `cosmic agent chat --session` have them too. Those that `cosmic agent ask` and `chat` start
----   are not there. A model such as `opus` answers, or `claude/opus`, which is the Claude Code of this computer, with its own
----   sign-in. If `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is in the environment, it uses that in place of the sign-in. It does
----   not get a key that `cosmic keys` keeps, so with the key there `opus` uses it, and `claude/opus` uses its own sign-in.
+---   are not there. A model such as `opus` answers, or `claude/opus`, which is the Claude Code of this computer. That
+---   uses `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` if one is in the environment, then the token of `cosmic keys add claude`, and
+---   then its own sign-in. The key of `cosmic keys add anthropic` is for `opus` alone.
 ---   The sandbox options hold the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of
 ---   `claude/opus`. MCP servers and GitHub are not there. In a `cosmic machine` with a disk, the tools work in a folder of the
 ---   disk only with `--sandbox off`, because a program in a sandbox does not have the disk. Claude Code has the home folder of the computer

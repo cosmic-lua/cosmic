@@ -27,6 +27,8 @@
 ---
 --- Its callers are [`internal.build.tree_checks`], `cosmic compile` ([`lang.compile_grammar`]) and the pipeline of the
 --- checker ([`internal.build.pipeline`]), which the build's own compile calls ([`internal.build.importer`]).
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local TestNames = require("lang.test_names")
 local Ceilings = require("lang.ceilings")
@@ -619,11 +621,7 @@ local function base_key(reads: {Read}, globals: {string: Scopes.Global}, library
   end
   table.sort(names)
   parts[#parts + 1] = table.concat(names, ",")
-  local own: mut {string} = {}
-  for name in pairs(library or {}) do
-    own[#own + 1] = name
-  end
-  table.sort(own)
+  local own = Map.sorted_keys(library or {})
   parts[#parts + 1] = table.concat(own, ",")
   return table.concat(parts, "\n")
 end
@@ -1124,12 +1122,7 @@ function Driver.new(options: Driver.Options): Driver.Build
 
   --- Whether `entry` is one of the declaration files that declare the globals.
   local function declares_globals(entry: Entry): boolean
-    for _, declaring in ipairs(global_entries) do
-      if declaring == entry then
-        return true
-      end
-    end
-    return false
+    return Array.contains(global_entries, entry)
   end
 
   --- The module `name` stands for: the one its entry reads, or the program knows it as, or `name`.

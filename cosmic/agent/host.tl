@@ -74,6 +74,7 @@
 ---
 --- Outside a worker, no agent replies and every call raises.
 
+local Array = require("cosmic.array")
 local Check = require("cosmic.check")
 local Edit = require("cosmic.edit")
 local Child = require("cosmic.child")
@@ -665,10 +666,7 @@ end
 --- Runs `cosmic <verb> <args>` through the agent's `cosmic` call and returns [`Host.Ran`]. Raises if the call fails or
 --- the snippet's time ends the program.
 local function cosmic_ran(verb: string, args: {string}): Host.Ran
-  local words: mut {Json.Value} = {}
-  for _, word in ipairs(args) do
-    words[#words + 1] = word
-  end
+  local words = Array.copy(args)
   local value, why = Host.call("cosmic", { verb = verb, args = Json.array(words) })
   if value == nil then error("host: " .. verb .. ": " .. tostring(why), 3) end
   local fields, _ = Json.to_object(value)

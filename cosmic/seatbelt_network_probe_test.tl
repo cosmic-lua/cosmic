@@ -59,10 +59,7 @@ local BASE <const>: {string} = {
 
 --- `base` and then `more`, as the text of one profile.
 local function profile(base: {string}, more: {string}): string
-  local lines: mut {string} = {}
-  for _, line in ipairs(base) do
-    lines[#lines + 1] = line
-  end
+  local lines = Array.copy(base)
   for _, line in ipairs(more) do
     lines[#lines + 1] = line
   end
@@ -618,10 +615,7 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
   local report: mut {string} = new_report()
   local base: {string} = { OUTBOUND, table.concat(resolver_files(nil), "\n") }
   local function with(more: {string}): string
-    local lines: mut {string} = {}
-    for _, line in ipairs(base) do
-      lines[#lines + 1] = line
-    end
+    local lines = Array.copy(base)
     for _, line in ipairs(more) do
       lines[#lines + 1] = line
     end
@@ -633,10 +627,7 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
   local _, any_worked = resolve_under(program, every, report, "every mach lookup")
   -- Each prefix taken out in turn: the resolver that then fails needs it.
   for _, prefix in ipairs(MACH) do
-    local lines: mut {string} = {}
-    for _, line in ipairs(base) do
-      lines[#lines + 1] = line
-    end
+    local lines = Array.copy(base)
     for _, line in ipairs(mach_rules(prefix)) do
       lines[#lines + 1] = line
     end

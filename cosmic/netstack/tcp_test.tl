@@ -4,6 +4,7 @@
 --- is due: TCP's handshake, transfer, closes, resets, recovery from loss
 --- and from a shut window, all on a clock the test controls.
 
+local Array = require("cosmic.array")
 local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -2558,10 +2559,7 @@ local function resends(sack: boolean, delay_ns: integer, lost: {integer}, twice?
     for _, i in ipairs(lost) do
       if i == index and times == 0 then return true end
     end
-    for _, i in ipairs(twice or {}) do
-      if i == index and times <= 1 then return true end
-    end
-    return false
+    return times <= 1 and Array.contains(twice or {}, index)
   end
   local client, server = connected(w, B4, 80)
   local data = payload(300000, 23)

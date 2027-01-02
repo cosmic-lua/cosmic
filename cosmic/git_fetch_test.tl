@@ -3,6 +3,7 @@
 --- (`script`), and a fast-forward of the worktree. The tests run no git
 --- and reach no network.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
@@ -199,10 +200,7 @@ local function test_fetch_keeps_a_pack_after_the_reply_lines(tmp: string)
     local name = root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20))
     assert(Fs.read(name .. ".pack") == pack)
     -- the reply went through a file no path names: none is left beside the pack
-    local left: mut {string} = {}
-    for _, entry in ipairs(assert(Fs.list(root .. "/.git/objects/pack"))) do
-      left[#left + 1] = entry
-    end
+    local left = Array.copy(assert(Fs.list(root .. "/.git/objects/pack")))
     table.sort(left)
     assert(table.concat(left, " ") == "pack-" .. Codec.hex(pack:sub(-20)) .. ".idx pack-" .. Codec.hex(pack:sub(-20)) ..
         ".pack", table.concat(left, " "))
@@ -1873,10 +1871,7 @@ local function test_fast_forward_renames_a_directory_whose_case_changes(tmp: str
   assert(repo:fast_forward(first, WHO) == first)
   local got, why = repo:fast_forward(second, WHO)
   assert(got == second, tostring(why))
-  local names: mut {string} = {}
-  for _, name in ipairs(assert(Fs.list(root))) do
-    names[#names + 1] = name
-  end
+  local names = Array.copy(assert(Fs.list(root)))
   table.sort(names)
   assert(table.concat(names, ",") == ".git,d", table.concat(names, ","))
   assert(Fs.read(root .. "/d/g") == "text\n")
@@ -1901,10 +1896,7 @@ local function test_fast_forward_turns_a_nested_file_or_link_into_a_directory(tm
   assert(got == second, tostring(why))
   assert(Fs.read(root .. "/a/f/x") == "text\n" and Fs.read(root .. "/l/y") == "text\n")
   assert(assert(Fs.status(root .. "/a/x")).exists == false)
-  local names: mut {string} = {}
-  for _, name in ipairs(assert(Fs.list(root))) do
-    names[#names + 1] = name
-  end
+  local names = Array.copy(assert(Fs.list(root)))
   table.sort(names)
   assert(table.concat(names, ",") == ".git,a,l", table.concat(names, ","))
   local st = assert(repo:status())

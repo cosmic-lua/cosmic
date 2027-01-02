@@ -34,6 +34,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Poll = require("cosmic.poll")
 local JsonSchema = require("cosmic.jsonschema")
 local Mcp = require("cosmic.mcp")
@@ -255,10 +256,7 @@ end
 
 --- Returns request params combining `fields` with the `_meta` every request carries.
 local function params_of(self: State, fields: {string: Json.Value}, token?: integer): {string: Json.Value}
-  local out: mut {string: Json.Value} = {}
-  for k, v in pairs(fields) do
-    out[k] = v
-  end
+  local out = Map.copy(fields)
   local capabilities: mut {string: Json.Value} = {}
   if self.elicit ~= nil then
     local form: {string: Json.Value} = {}
@@ -320,10 +318,7 @@ local function ask(self: State, method: string, fields: {string: Json.Value}, op
     local given, failed = answers(self, method, needs)
     if given == nil then return nil, failed end
     -- The retry combines the first request and the replies, forwarding the state as received when present.
-    local again: mut {string: Json.Value} = {}
-    for k, v in pairs(fields) do
-      again[k] = v
-    end
+    local again = Map.copy(fields)
     if next(given) ~= nil then again["inputResponses"] = given end
     local state = needs.state
     if state ~= nil then again["requestState"] = state end
@@ -546,10 +541,7 @@ local function read(self: State, uri: string): ({Mcp.ResourceContents}) | (nil, 
 end
 
 local function prompt(self: State, name: string, arguments?: {string: string}): (Mcp.PromptResult) | (nil, Failure)
-  local args: mut {string: Json.Value} = {}
-  for k, v in pairs(arguments or {}) do
-    args[k] = v
-  end
+  local args = Map.copy(arguments or {})
   local response, why = ask(self, "prompts/get", { name = name, arguments = args }, { name = name, may_ask = true })
   if response == nil then return nil, why end
   return wire.prompt_result_of(response.result)
@@ -1115,10 +1107,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
   -- `refusal` records the status and challenge from an auth refusal so `send` can sign in. Each request uses its own
   -- table so concurrent requests do not overwrite each other.
   local once = function(req: Request, refusal: mut {integer: string}): (wire.Message) | (nil, Failure)
-    local headers: mut {string: string} = {}
-    for k, v in pairs(opts.headers or {}) do
-      headers[k] = v
-    end
+    local headers = Map.copy(opts.headers or {})
     if auth ~= nil then
       local authorization = auth.authorization()
       if authorization ~= nil then headers["Authorization"] = authorization end

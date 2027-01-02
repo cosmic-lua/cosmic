@@ -1,7 +1,7 @@
+local Map = require("cosmic.map")
 local Csrf = require("cosmic.web.csrf")
 local Cors = require("cosmic.web.cors")
 local Html = require("cosmic.html")
-local Json = require("cosmic.json")
 local Input = require("cosmic.web.input")
 local Session = require("cosmic.web.session")
 local Stream = require("cosmic.stream")
@@ -27,10 +27,7 @@ local function memory_store(): Session.Store
     load = function(_self: Session.Store, token: string, now: integer, _cookie: string): (Session.Data | false) | (nil, Failure)
       local row = rows[token]
       if row == nil or row.expires <= now then return false end
-      local values: mut {string: Json.Value} = {}
-      for k, v in pairs(row.values) do
-        values[k] = v
-      end
+      local values = Map.copy(row.values)
       return { values = values, created = row.created, expires = row.expires }
     end,
     save = function(_self: Session.Store, previous: string, data: Session.Data, changes: Session.Changes,
@@ -41,10 +38,7 @@ local function memory_store(): Session.Store
         id = "id" .. tostring(count)
         rows[previous] = nil
       end
-      local values: mut {string: Json.Value} = {}
-      for k, v in pairs(data.values) do
-        values[k] = v
-      end
+      local values = Map.copy(data.values)
       rows[id] = { values = values, created = data.created, expires = data.expires }
       return id
     end,

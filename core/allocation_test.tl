@@ -1624,9 +1624,10 @@ end
 --- then one a 32nd further on each time (about 200 loads, a few roots
 --- apart at the end), which reaches roots all through the list; each
 --- read takes the same path. The first load
---- happens here, under the walk: the X.509s the store keeps are on the
---- counted heap after it, a block at least for each root, where a store
---- loaded before the walk would add none.
+--- happens here, under the walk: the revoked certificates that it keeps are
+--- on the counted heap after it, more blocks than there are roots, where
+--- one before the walk would add none. The parsed roots are not kept, so
+--- a later load adds no block.
 local function test_load_roots_drops_no_root_whenever_an_allocation_fails()
   local carried = #carried_der()
   assert(carried > 0, "the binary carries roots")
@@ -1665,7 +1666,7 @@ local function test_load_roots_drops_no_root_whenever_an_allocation_fails()
     if left ~= before then
       -- The store loaded whole and the refusal came after it, in the
       -- table of roots: a load that fails leaves nothing, where a whole
-      -- store holds a block at least for each root.
+      -- one leaves the revoked certificates.
       assert(left - before >= carried, "a load refused at allocation " .. tostring(after) .. " left " ..
           tostring(left - before) .. " blocks on the C heap")
       load_store()
@@ -1677,6 +1678,11 @@ local function test_load_roots_drops_no_root_whenever_an_allocation_fails()
   local _, loaded = testing.c_heap()
   assert(ended > 64, "a load is many allocations")
   assert(loaded - before >= carried, "the store was loaded under the walk, not before it")
+  load_store()
+  assert(wrong == nil, wrong)
+  collectgarbage("collect")
+  local _, again = testing.c_heap()
+  assert(again == loaded, "a later load left " .. tostring(again - loaded) .. " blocks on the C heap")
 end
 
 --- The outcome's error copy is owned before Lua builds its string or

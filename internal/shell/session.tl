@@ -1,5 +1,6 @@
 --- A run of the shell: where its commands come from (a line, a file, a terminal), what Ctrl-C does, and what a page asks.
 
+local Map = require("cosmic.map")
 local Applets = require("internal.shell.applets")
 local Builtins = require("internal.shell.builtins")
 local Clock = require("cosmic.clock")
@@ -156,16 +157,13 @@ function Session.new(request: Session.Request): Shell
   if vars["PATH"] == nil then
     vars["PATH"] = { value = "/usr/local/bin:/usr/bin:/bin", exported = true, fixed = false }
   end
-  local options: mut {string: boolean} = {}
-  for letter, on in pairs(request.options) do
-    options[letter] = on
-  end
+  local options = Map.copy(request.options)
   local builtins: mut {string: Shells.Builtin} = { help = Help.run }
   for name, builtin in pairs(Builtins.table) do
     builtins[name] = builtin
   end
   local mask = Machine.umask()
-  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
+  return Shells.new({ launch = Programs.launch, find = Programs.find, usages = Builtins.usages, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
     began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false, interrupted = false }, {
       builtins = request.builtins or builtins, commands = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,

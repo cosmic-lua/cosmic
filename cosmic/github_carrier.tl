@@ -16,15 +16,21 @@
 --- A push creates the same objects on GitHub, verifies each hash, and updates the branch last and only forward. A
 --- push that stops halfway leaves the branch unchanged.
 ---
+--- A fetch into a repository whose history is cut (a clone with a depth) brings the commits made since. Where one of them
+--- continues from a commit older than the cut, the history is cut at that older commit too.
+---
 --- The carrier has limits that git does not. Without a token, GitHub allows 60 requests an hour. A clone takes four
---- requests plus one for each commit after the first. One fetch retrieves at most [`GithubCarrier.MOST_COMMITS`]
---- commits and 1 GiB of files. Tags are not listed, and branches cannot be rewound or deleted. A commit with an
---- `encoding` or `mergetag`, or a tree with a non-UTF-8 name, cannot be rebuilt from the API, so any fetch that needs
---- one fails. Pushing a signed commit or pushing to a repository with no commits also fails.
+--- requests plus one for each commit after the first, and a push asks for each of its commits before it sends them.
+--- One fetch retrieves at most [`GithubCarrier.MOST_COMMITS`] commits and 1 GiB of files. Tags are not listed, and
+--- branches cannot be rewound or deleted. A commit with an `encoding` or `mergetag`, or a tree with a non-UTF-8 name,
+--- cannot be rebuilt from the API, so any fetch that needs one fails. Pushing a signed commit or pushing to a
+--- repository with no commits also fails.
 --- @public
 
+local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local type Git = require("cosmic.git")
 local Github = require("cosmic.github")
 local Hash = require("cosmic.hash")
@@ -44,12 +50,21 @@ local record GithubCarrier
     timeout_ns: integer
     --- Request function for API calls and file downloads. Defaults to [`Http.request`]. Tests can pass their own.
     request?: Github.Request
-    --- Called as each file arrives with the number of files received and the total.
-    progress?: function(done: integer, of: integer)
+    --- Called as each part of a fetch or push is done, with how many are done, the total and what they are: first a
+    --- fetch's commits, then its files, or a push's objects.
+    progress?: function(done: integer, of: integer, part: Part)
+  end
+
+  --- What [`Options.progress`] counts.
+  enum Part
+    "commit"
+    "file"
+    "object"
   end
 end
 
-GithubCarrier.MOST_COMMITS = 250
+-- Each commit takes a request, and GitHub takes at most 900 a minute from one caller.
+GithubCarrier.MOST_COMMITS = 800
 
 local refuse <const> = Failure.refuser("github")
 
@@ -65,10 +80,36 @@ local RAW_AT_ONCE <const>, API_AT_ONCE <const> = 64, 16
 --- Limits for batched text requests: files per request, max bytes per file, max total bytes per request, and max
 --- concurrent requests.
 local TEXTS_MOST <const>, TEXT_MOST <const>, TEXTS_BYTES <const>, TEXTS_AT_ONCE <const> = 100, 256 * 1024, 1024 * 1024, 8
+--- Maximum commits of the store to compare with a wanted one before its history is taken for another.
+local HAVES_MOST <const> = 16
 --- Maximum pages of branches to read, at 100 per page.
 local REF_PAGES <const> = 50
 --- Where the files of public repositories are.
 local RAW <const> = "https://raw.githubusercontent.com"
+
+--- Calls `work` for each index up to `count`, up to `at_once` at a time. After a failure, starts no more and returns it.
+local function each(count: integer, at_once: integer, work: function(i: integer): Failure?): Failure?
+  local next_one = 1
+  local failed: Failure? = nil
+  Poll.within(function()
+    local tasks: mut {Poll.Task} = {}
+    for _ = 1, math.min(at_once, count) do
+      local task = Poll.spawn(function()
+        while failed == nil and next_one <= count do
+          local i = next_one
+          next_one = next_one + 1
+          failed = work(i) or failed
+        end
+      end)
+      tasks[#tasks + 1] = task
+    end
+    for _, task in ipairs(tasks) do
+      local ended, why = task:join()
+      if not ended then failed = failed or why end
+    end
+  end)
+  return failed
+end
 
 --- The name git gives an object of `kind` with the bytes `data`.
 local function name_of(kind: string, data: string): string
@@ -154,6 +195,12 @@ local function commit_bytes(oid: string, fields: {string: Json.Value}): string?
     end
   end
   return nil
+end
+
+--- Refuses a fetch of more commits than the API brings.
+local function too_many(): (nil, Failure)
+  return refuse("more than " .. tostring(GithubCarrier.MOST_COMMITS) ..
+      " commits to bring, which GitHub's API is too slow for; ask for the newest alone with a depth (`--depth`)")
 end
 
 --- One entry of a tree as the API lists it.
@@ -292,20 +339,69 @@ local class Carrier is Git.Carrier
   function learn(self, oid: string): (true) | (nil, Failure)
     local got, why = self:get("commits?per_page=100&sha=" .. oid)
     if got == nil then return nil, why end
-    for _, value in ipairs(Json.array_of(got) or {}) do
+    local _ = self:keep(Json.array_of(got) or {})
+    return true
+  end
+
+  --- Keeps the commits in `list`, a reply of the API, and returns their oids.
+  function keep(self, list: {Json.Value}): {string}
+    local oids: mut {string} = {}
+    for _, value in ipairs(list) do
       local listed = Json.object_of(value) or {}
       local sha, fields = Json.string_of(listed["sha"]), Json.object_of(listed["commit"])
       if sha ~= nil and fields ~= nil then
-        local all: mut {string: Json.Value} = {}
-        for k, v in pairs(fields) do
-          all[k] = v
-        end
+        local all = Map.copy(fields)
         local parents = listed["parents"]
         if parents ~= nil then all["parents"] = parents end
         self.told[sha] = all
+        oids[#oids + 1] = sha
       end
     end
-    return true
+    return oids
+  end
+
+  --- Returns which commits `wanted` may bring into a cut history: `new`, those that came since a commit that the store
+  --- holds, and `whole`, the wants that GitHub joins to no such commit, whose history is brought to its first commit.
+  function since(self, wanted: Git.Wanted): (mut {string:boolean}, mut {string:boolean}) | (nil, Failure)
+    local new: mut {string:boolean} = {}
+    local whole: mut {string:boolean} = {}
+    local lacks = 0
+    -- The commit that the want before was joined to, which the next one most likely goes on from too.
+    local last: string? = nil
+    for _, want in ipairs(wanted.wants) do
+      local joined = false
+      -- GitHub answers 404 for a commit it does not hold, and for two that share no history. The likeliest come first.
+      local haves: mut {string} = {}
+      if last ~= nil then haves[1] = last end
+      for _, have in ipairs(wanted.haves) do
+        if have ~= last and #haves < HAVES_MOST then haves[#haves + 1] = have end
+      end
+      for _, have in ipairs(haves) do
+        local page, total = 1, 0
+        while page == 1 or (page - 1) * 100 < total do
+          local got, why = self:get("compare/" .. have .. "..." .. want .. "?per_page=100&page=" .. tostring(page))
+          if got == nil then
+            if why.code == 404 and page == 1 then break end
+            return nil, why
+          end
+          joined = true
+          local reply = Json.object_of(got) or {}
+          total = Json.integer_of(reply["total_commits"]) or 0
+          for _, oid in ipairs(self:keep(Json.array_of(reply["commits"]) or {})) do
+            if new[oid] == nil and not wanted.has_history(oid) then lacks = lacks + 1 end
+            new[oid] = true
+          end
+          if lacks > GithubCarrier.MOST_COMMITS then return too_many() end
+          page = page + 1
+        end
+        if joined then
+          last = have
+          break
+        end
+      end
+      if not joined then whole[want] = true end
+    end
+    return new, whole
   end
 
   --- Fetches each tree under `oid` that the store lacks, and appends each missing file to `files`. `at` is the
@@ -434,28 +530,7 @@ local class Carrier is Git.Carrier
       end
       wanted.take("blob", data)
       done = done + 1
-      if progress ~= nil then progress(done, #files) end
-    end
-    --- Calls `work` for each index up to `count`, running up to `at_once` at a time until one fails.
-    local function each(count: integer, at_once: integer, work: function(i: integer))
-      local next_one = 1
-      Poll.within(function()
-        local tasks: mut {Poll.Task} = {}
-        for _ = 1, math.min(at_once, count) do
-          local task = Poll.spawn(function()
-            while failed == nil and next_one <= count do
-              local i = next_one
-              next_one = next_one + 1
-              work(i)
-            end
-          end)
-          tasks[#tasks + 1] = task
-        end
-        for _, task in ipairs(tasks) do
-          local ended, why = task:join()
-          if not ended then failed = failed or why end
-        end
-      end)
+      if progress ~= nil then progress(done, #files, "file") end
     end
 
     local left = files
@@ -481,7 +556,7 @@ local class Carrier is Git.Carrier
       -- A failed batch is retried once. After several consecutive batches fail twice, the remaining batches are
       -- skipped.
       local refused = 0
-      each(#lists, TEXTS_AT_ONCE, function(i: integer)
+      local broke = each(#lists, TEXTS_AT_ONCE, function(i: integer): Failure?
         local some = lists[i]!
         local texts: {integer: string}? = nil
         for _ = 1, 2 do
@@ -494,7 +569,9 @@ local class Carrier is Git.Carrier
           local text = if texts ~= nil then texts[at] else nil end
           if text ~= nil then keep(text) else missed[#missed + 1] = file end
         end
+        return failed
       end)
+      if broke ~= nil then return nil, broke end
       left = missed
     end
     if self.public == true and self.repo.host == "github.com" then
@@ -504,7 +581,7 @@ local class Carrier is Git.Carrier
         local missed: mut {File} = {}
         -- Consecutive failures: stops requesting remaining files if the host returns none.
         local refused = 0
-        each(#left, at_once, function(i: integer)
+        local broke = each(#left, at_once, function(i: integer): Failure?
           local file = left[i]!
           local data = if refused < at_once then self:raw_file(file) else nil end
           if data ~= nil then
@@ -514,16 +591,19 @@ local class Carrier is Git.Carrier
             refused = refused + 1
             missed[#missed + 1] = file
           end
+          return failed
         end)
+        if broke ~= nil then return nil, broke end
         left = missed
       end
     end
-    each(#left, API_AT_ONCE, function(i: integer)
+    local broke = each(#left, API_AT_ONCE, function(i: integer): Failure?
       local data, why = self:api_file(left[i]!)
-      if data == nil then failed = failed or why else keep(data) end
+      if data == nil then return why end
+      keep(data)
+      return failed
     end)
-    local why = failed
-    if why ~= nil then return nil, why end
+    if broke ~= nil then return nil, broke end
     return true
   end
 
@@ -544,7 +624,19 @@ local class Carrier is Git.Carrier
       end
     end
     local depth = wanted.depth
-    local brought = 0
+    -- In a cut history, a walk over the parents alone cannot tell a commit older than the cut, and would bring all the
+    -- history from there.
+    local cuts_here = depth == nil and next(wanted.cuts) ~= nil
+    local new: mut {string:boolean} = {}
+    local whole: mut {string:boolean} = {}
+    if cuts_here then
+      local since, others = self:since(wanted)
+      if since == nil then return nil, others end
+      new, whole = since, others
+    end
+    -- The commits to bring and their trees, whose files are asked for once every commit is known: a fetch of too many
+    -- ends before it has asked for the first.
+    local roots: mut {{commit: string, tree: string}} = {}
     local at = 1
     while at <= #queue do
       local oid = queue[at]!
@@ -552,12 +644,10 @@ local class Carrier is Git.Carrier
       local level = depth_of[oid]!
       -- With a depth, the store may hold a commit whose parents are wanted now.
       if depth == nil and wanted.has_history(oid) then continue end
-      brought = brought + 1
-      if brought > GithubCarrier.MOST_COMMITS then
-        return refuse("more than " .. tostring(GithubCarrier.MOST_COMMITS) ..
-            " commits to bring, which GitHub's API is too slow for; ask for the newest alone with a depth (`--depth`)")
+      if #roots >= GithubCarrier.MOST_COMMITS then
+        return too_many()
       end
-      if self.told[oid] == nil and (depth == nil or depth > 1) then
+      if self.told[oid] == nil and (not cuts_here or whole[oid] == true) and (depth == nil or depth > 1) then
         local ok, why = self:learn(oid)
         if not ok then return nil, why end
       end
@@ -574,10 +664,9 @@ local class Carrier is Git.Carrier
       if tree == nil or not is_oid(tree) then
         return refuse("the reply for commit " .. oid .. " names no tree")
       end
-      local ok, ttrouble = self:trees(tree, oid, "", wanted, seen, files, 1)
-      if not ok then return nil, ttrouble end
+      roots[#roots + 1] = { commit = oid, tree = tree }
       local parents = Json.array_of(fields["parents"]) or {}
-      if depth ~= nil and level >= depth then
+      if (depth ~= nil and level >= depth) or (cuts_here and new[oid] ~= true and whole[oid] ~= true) then
         if #parents > 0 then cut[#cut + 1] = oid end
       elseif depth ~= nil or wanted.cuts[oid] ~= true then
         if wanted.cuts[oid] == true then uncut[#uncut + 1] = oid end
@@ -586,6 +675,7 @@ local class Carrier is Git.Carrier
           if parent == nil or not is_oid(parent) then
             return refuse("the reply for commit " .. oid .. " names a parent with no sha")
           end
+          if whole[oid] == true then whole[parent] = true end
           if depth_of[parent] == nil then
             depth_of[parent] = level + 1
             queue[#queue + 1] = parent
@@ -593,6 +683,17 @@ local class Carrier is Git.Carrier
         end
       end
     end
+    local done = 0
+    local progress = self.opts.progress
+    local broke = each(#roots, API_AT_ONCE, function(i: integer): Failure?
+      local root = roots[i]!
+      local ok, why = self:trees(root.tree, root.commit, "", wanted, seen, files, 1)
+      if not ok then return why end
+      done = done + 1
+      if progress ~= nil then progress(done, #roots, "commit") end
+      return nil
+    end)
+    if broke ~= nil then return nil, broke end
     local came, ftrouble = self:all_files(files, wanted)
     if not came then return nil, ftrouble end
     return { cut = cut, uncut = uncut }
@@ -649,16 +750,22 @@ local class Carrier is Git.Carrier
       return { name = p.name, email = p.email,
         date = wall .. (if offset == 0 then "Z" else (sign or "+") .. (hours or "00") .. ":" .. (minutes or "00") end) }
     end
-    local parents: mut {Json.Value} = {}
-    for _, parent in ipairs(c.parents) do
-      parents[#parents + 1] = parent
-    end
+    local parents = Array.copy(c.parents)
     return self:put("POST", "git/commits", { message = c.message, tree = c.tree, parents = Json.array(parents),
       author = who(c.author), committer = who(c.committer) }, 201, oid)
   end
 
-  --- Creates tree `oid` on GitHub after creating any missing trees under it from `lacks`.
-  function put_tree(self, repo: Git.Repo, oid: string, lacks: mut {string:boolean}): (true) | (nil, Failure)
+  function holds(self, oid: string): (boolean) | (nil, Failure)
+    if self.token == "" then return refuse("a push needs a token") end
+    local found, why = self:commit(oid)
+    if found ~= nil then return true end
+    -- GitHub answers 409 for any object of a repository with no commit, and the push then tells of it.
+    if why.code == 404 or why.code == 409 then return false end
+    return nil, why
+  end
+
+  --- Creates tree `oid` on GitHub after creating any missing trees under it from `lacks`, and calls `made` for each.
+  function put_tree(self, repo: Git.Repo, oid: string, lacks: mut {string:boolean}, made: function()): (true) | (nil, Failure)
     if lacks[oid] ~= true then return true end
     lacks[oid] = false
     local entries, why = repo:tree(oid)
@@ -667,12 +774,15 @@ local class Carrier is Git.Carrier
     for _, e in ipairs(entries) do
       local kind = if e.mode == "40000" or e.mode == "040000" then "tree" elseif e.mode == "160000" then "commit" else "blob" end
       if kind == "tree" then
-        local ok, trouble = self:put_tree(repo, e.oid, lacks)
+        local ok, trouble = self:put_tree(repo, e.oid, lacks, made)
         if not ok then return nil, trouble end
       end
       listed[#listed + 1] = { path = e.name, mode = if kind == "tree" then "040000" else e.mode end, type = kind, sha = e.oid }
     end
-    return self:put("POST", "git/trees", { tree = Json.array(listed) }, 201, oid)
+    local ok, trouble = self:put("POST", "git/trees", { tree = Json.array(listed) }, 201, oid)
+    if not ok then return nil, trouble end
+    made()
+    return true
   end
 
   function send(self, repo: Git.Repo, oids: {string}, update: Git.Update): (true) | (nil, Failure)
@@ -680,12 +790,19 @@ local class Carrier is Git.Carrier
     local lacks: mut {string:boolean} = {}
     local roots: mut {string} = {}
     local commits: mut {string} = {}
+    local done = 0
+    local progress = self.opts.progress
+    local function made()
+      done = done + 1
+      if progress ~= nil then progress(done, #oids, "object") end
+    end
     for _, oid in ipairs(oids) do
       local object, why = repo:read(oid)
       if object == nil then return nil, why end
       if object.kind == "blob" then
         local ok, trouble = self:put("POST", "git/blobs", { content = Codec.base64(object.data), encoding = "base64" }, 201, oid)
         if not ok then return nil, trouble end
+        made()
       elseif object.kind == "tree" then
         lacks[oid] = true
         roots[#roots + 1] = oid
@@ -694,7 +811,7 @@ local class Carrier is Git.Carrier
       end
     end
     for _, oid in ipairs(roots) do
-      local ok, why = self:put_tree(repo, oid, lacks)
+      local ok, why = self:put_tree(repo, oid, lacks, made)
       if not ok then return nil, why end
     end
     -- Create each commit after its parents, as `oids` may list them in reverse order.
@@ -715,6 +832,7 @@ local class Carrier is Git.Carrier
           if ready then
             local ok, trouble = self:put_commit(repo, oid)
             if not ok then return nil, trouble end
+            made()
             waiting[oid] = nil
             moved = true
           end
