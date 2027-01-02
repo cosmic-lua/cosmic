@@ -8,7 +8,8 @@
 --- most 40 lines) and names the file holding the rest. With `--title` and `--body`, a passing branch is pushed and
 --- its pull request is opened, or the open pull request's text is updated. Unless `--draft` is given, the pull
 --- request is ready for a train ([`internal/ci/train.tl`] takes it once its `gate` is green). Review comes between
---- the two forms: run the first form before review.
+--- the two forms: run the first form before review. With `--no-suite`, either form leaves the whole suite to the
+--- pull request's own checks, which run it again.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Descriptor = require("internal.ci.descriptor")
@@ -130,16 +131,18 @@ local function changed_tests(c: HandOver.Context): {string}, integer
   return files, left_out
 end
 
---- Runs every check and returns the failure summary lines (empty if all checks pass) and the number of changed test
---- modules not run with `--check-types`.
-local function check(c: HandOver.Context): {string}, integer
+--- Runs every check, without the whole suite if `no_suite`, and returns the failure summary lines (empty if all
+--- checks pass) and the number of changed test modules not run with `--check-types`.
+local function check(c: HandOver.Context, no_suite: boolean): {string}, integer
   local steps: mut {HandOver.Step} = { { name = "check", argv = { "bin/cosmic", "check", "." } } }
   local tests, left_out = changed_tests(c)
   if #tests > 0 then
     steps[#steps + 1] = { name = "changed-types",
       argv = { "bin/cosmic", "test", "--check-types", table.unpack(tests) } }
   end
-  steps[#steps + 1] = { name = "suite", argv = { "bin/cosmic", "test", "--quiet" } }
+  if not no_suite then
+    steps[#steps + 1] = { name = "suite", argv = { "bin/cosmic", "test", "--quiet" } }
+  end
   local said: mut {string} = {}
   for _, step in ipairs(steps) do
     local ran = c.run(step.argv)
@@ -181,17 +184,18 @@ local function open(c: HandOver.Context, client: GithubApi.Client, branch: strin
   return said
 end
 
---- Checks the branch and, if `request` is given, pushes it and opens or updates its pull request. Returns a status
---- message, or raises with the failure details.
-function HandOver.hand_over(c: HandOver.Context, request?: HandOver.Request): string
+--- Checks the branch, without the whole suite if `no_suite`, and, if `request` is given, pushes it and opens or
+--- updates its pull request. Returns a status message, or raises with the failure details.
+function HandOver.hand_over(c: HandOver.Context, request?: HandOver.Request, no_suite?: boolean): string
   -- Report a missing token now instead of after the checks run.
   local client = if request == nil then nil else c.client() end
   local branch = merged_branch(c)
   local tested = git(c, { "rev-parse", "HEAD" })
-  local failed, left_out = check(c)
+  local failed, left_out = check(c, no_suite == true)
   if #failed > 0 then error(table.concat(failed, "\n"), 0) end
   local rest = if left_out == 0 then "" else
     "; changed test files not run with --check-types: " .. tostring(left_out) end
+  if no_suite == true then rest = rest .. "; the whole suite did not run here" end
   if request == nil or client == nil then return branch .. " passed every check" .. rest end
   -- An edit or a commit made while the checks ran was not tested.
   if git(c, { "status", "--porcelain" }) ~= "" or git(c, { "rev-parse", "HEAD" }) ~= tested then
@@ -211,6 +215,7 @@ function HandOver.spec(): {string:Flags.Option}
     ["--title"] = { value = "title", about = "the pull request's title, `area: summary`; with --body, push and open it" },
     ["--body"] = { value = "file", about = "the file that holds the pull request's description" },
     ["--draft"] = { about = "open the pull request as a draft, which no train takes" },
+    ["--no-suite"] = { about = "leave the whole suite to the pull request's checks; the changed tests still run" },
   }
 end
 
@@ -234,7 +239,7 @@ end
 function HandOver.command(got: Flags.Parsed, context?: HandOver.Context): integer
   local title, file = got.values["--title"], got.values["--body"]
   if #got.words > 0 or (title == nil) ~= (file == nil) or (title == nil and got.set["--draft"] == true) then
-    local _, _ = Descriptor.put(Descriptor.stderr, "cosmic-ci hand-over: takes --title and --body together, with or without --draft, or no option\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "cosmic-ci hand-over: takes --title and --body together, with or without --draft, or neither; --no-suite goes with both forms\n")
     return 2
   end
   local passed, said = pcall(function(): string
@@ -249,7 +254,7 @@ function HandOver.command(got: Flags.Parsed, context?: HandOver.Context): intege
       client = function(): GithubApi.Client return (assert(GithubApi.live(env))) end,
       repository = if repository == "" then "cosmic-lua/cosmic" else repository end,
       logs = assert(Fs.mkdtemp("hand-over")),
-    }, request)
+    }, request, got.set["--no-suite"] == true)
   end)
   local _, _ = Descriptor.put(if passed then Descriptor.stdout else Descriptor.stderr end, "hand-over: " .. tostring(said) .. "\n")
   return if passed then 0 else 1 end

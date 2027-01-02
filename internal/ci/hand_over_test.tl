@@ -48,6 +48,15 @@ local function test_a_branch_is_checked_and_not_pushed(tmp: string)
     "git merge --quiet --no-edit FETCH_HEAD", "git rev-parse HEAD", DIFF, "bin/cosmic check .", TYPES, "bin/cosmic test --quiet" })
 end
 
+--- The changed tests and the tree are still checked, and the message says what did not run.
+local function test_the_suite_can_be_left_to_the_pull_request(tmp: string)
+  local got = assert(Flags.parse({ "--no-suite" }, 1, HandOver.spec()))
+  local ran: mut {string} = {}
+  assert(HandOver.command(got, context(tmp, ran, { [DIFF] = "a_test.tl\n" }, {})) == 0)
+  same_list({ ran[#ran - 1]!, ran[#ran]! }, { "bin/cosmic check .", TYPES })
+  assert(HandOver.hand_over(context(tmp, {}, {}, {}), nil, true):find("the whole suite did not run here", 1, true) ~= nil)
+end
+
 local function test_every_check_runs_and_each_failure_is_a_line(tmp: string)
   local ran: mut {string} = {}
   local passed, said = pcall(HandOver.hand_over, context(tmp, ran, { [DIFF] = "a_test.tl\n" }, {
