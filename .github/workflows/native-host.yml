@@ -3,8 +3,8 @@
 {
   name: "native-host",
 
-  # The core as native code, and the host that runs it in one process, for an app (core/native): no other job builds
-  # them. A pull request that changes the core has the host built and its cases run on Linux, and a train boards
+  # The core as native code, and the host that runs it in one process, for an app (core/native): no other job runs
+  # its cases. A pull request that changes the core has the host built and its cases run on Linux, and a train boards
   # none whose newest check here did not pass (internal/ci/train.tl).
   "on": {
     pull_request: {
