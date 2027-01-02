@@ -1922,6 +1922,9 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
       failure = errno != 0 ? errno : EIO;
       break;
     }
+    /* Passed once per path, as it was walked: a test moves a directory on
+     * its way here, before the path's name is used again. */
+    (void)COSMIC_FAULT("grant_walked");
     /* The real path is the one the walk reached by its names
      * (`cosmic_grant_open`), not resolved again by name, nor read from
      * the reached descriptor's /proc name after the walk: a program a

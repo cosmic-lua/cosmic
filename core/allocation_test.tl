@@ -1439,6 +1439,11 @@ local function test_fail_at_reports_a_fault_left_unfired()
   assert(not testing.fail_at(), "and disarmed")
   Test.raises(function() testing.fail_at("") end) -- an empty point is refused
   Test.raises(function() testing.fail_at("renameat", -1) end) -- a negative skip is refused
+  if assert(sys.uname()).sysname == "Linux" then
+    testing.exchange_at("nowhere", "/one", "/other")
+    assert(testing.fail_at(), "a swap is armed, and disarmed, as a fault is")
+    Test.raises(function() testing.exchange_at("renameat", "", "/other") end) -- an empty path is refused
+  end
 end
 
 local reply = HttpReplyFixture.whole

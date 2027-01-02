@@ -23,6 +23,9 @@
 
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
+#elif defined(__linux__)
+/* For syscall. */
+#define _GNU_SOURCE
 #else
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -31,9 +34,13 @@
 
 #include <dirent.h>
 #if defined(__linux__)
+#include <fcntl.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -58,6 +65,10 @@
 #include "store.h"
 #include "syscalls.h"
 #include "trust.h"
+
+#if defined(__linux__) && !defined(RENAME_EXCHANGE)
+#define RENAME_EXCHANGE 2
+#endif
 
 /* One state per process, and a test worker is its own process. */
 static struct {
@@ -248,6 +259,10 @@ static struct {
   char point[64];
   lua_Integer skip;
   int armed;
+  /* The two names the point swaps instead of failing (`exchange_at`),
+   * or two empty strings. */
+  char one[PATH_MAX];
+  char other[PATH_MAX];
 } fault;
 
 bool cosmic_fault (const char *point) {
@@ -257,6 +272,16 @@ bool cosmic_fault (const char *point) {
     return false;
   }
   fault.armed = 0;
+#if defined(__linux__)
+  if (fault.one[0] != '\0') {
+    /* The caller goes on, its errno as it was. A swap that fails leaves
+     * the names as they were, for the test to see. */
+    int number = errno;
+    (void)syscall(SYS_renameat2, AT_FDCWD, fault.one, AT_FDCWD, fault.other, RENAME_EXCHANGE);
+    errno = number;
+    return false;
+  }
+#endif
   return true;
 }
 
@@ -434,25 +459,47 @@ static int testing_heap_peak (lua_State *L) {
   return 2;
 }
 
+/* Arms the point argument 1 names, to fail, past as many calls as
+ * argument `skip_at` says (0 by default). */
+static void arm (lua_State *L, int skip_at) {
+  size_t length = 0;
+  const char *point = luaL_checklstring(L, 1, &length);
+  lua_Integer skip = luaL_optinteger(L, skip_at, 0);
+  luaL_argcheck(L, length > 0 && length < sizeof fault.point && strlen(point) == length,
+                1, "a fault point is a short name");
+  luaL_argcheck(L, skip >= 0, skip_at, "a count of calls is not negative");
+  memcpy(fault.point, point, length + 1);
+  fault.skip = skip;
+  fault.one[0] = fault.other[0] = '\0';
+  fault.armed = 1;
+}
+
 /* fail_at(point, skip): arms `point` to fail once, after letting `skip`
  * calls through it (0 by default); fail_at() disarms. Either way,
  * returns whether the point armed before was left unfired. */
 static int testing_fail_at (lua_State *L) {
-  size_t len = 0;
-  const char *point = luaL_optlstring(L, 1, NULL, &len);
-  lua_Integer skip = luaL_optinteger(L, 2, 0);
-  luaL_argcheck(L, point == NULL || (len > 0 && len < sizeof fault.point &&
-                                     strlen(point) == len),
-                1, "a fault point is a short name");
-  luaL_argcheck(L, skip >= 0, 2, "a count of calls is not negative");
-  lua_pushboolean(L, fault.armed);
-  fault.armed = 0;
-  if (point != NULL) {
-    memcpy(fault.point, point, len + 1);
-    fault.skip = skip;
-    fault.armed = 1;
-  }
+  int armed = fault.armed;
+  if (lua_isnoneornil(L, 1)) fault.armed = 0;
+  else arm(L, 2);
+  lua_pushboolean(L, armed);
   return 1;
+}
+
+/* exchange_at(point, one, other, skip): arms `point` as fail_at does, to
+ * swap the files `one` and `other` name, once, in place of a failure. */
+static int testing_exchange_at (lua_State *L) {
+#if defined(__linux__)
+  const char *one = luaL_checkstring(L, 2), *other = luaL_checkstring(L, 3);
+  size_t one_length = strlen(one), other_length = strlen(other);
+  luaL_argcheck(L, one_length > 0 && one_length < sizeof fault.one, 2, "expected a path");
+  luaL_argcheck(L, other_length > 0 && other_length < sizeof fault.other, 3, "expected a path");
+  arm(L, 4);
+  memcpy(fault.one, one, one_length + 1);
+  memcpy(fault.other, other, other_length + 1);
+  return 0;
+#else
+  return luaL_error(L, "exchange_at: this platform has no such rename");
+#endif
 }
 
 /* chosen_reads(): how many stores of chosen roots were read. */
@@ -520,6 +567,7 @@ static const luaL_Reg instruments[] = {
   {"socket_send_rights", testing_socket_send_rights},
   {"c_heap", testing_c_heap},
   {"fail_at", testing_fail_at},
+  {"exchange_at", testing_exchange_at},
   {"heap_peak", testing_heap_peak},
   {"chosen_reads", testing_chosen_reads},
   {"chosen_store", testing_chosen_store},
