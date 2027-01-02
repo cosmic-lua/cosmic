@@ -314,28 +314,26 @@ cosmic cmd/deploy
 ```
 
 After a change, running the same command updates only what changed and
-keeps the secrets and the program's files.
+keeps the secrets.
 `cosmic cmd/deploy --plan` only prints what it would do.
 `cosmic build cmd/deploy` makes one executable that carries the built
 Workers. You can then deploy the exact build that you tested, and the
 machine you deploy from needs no cosmic. A program that runs on
 Cloudflare as well as on a server follows these rules:
 
-- Keep files under the working directory, `/data`. A SQLite database
-  works there, and a response goes out only after its writes are saved.
+- Keep data in a D1 database ([`cosmic.cloudflare.d1`]), which is
+  SQLite, or a KV namespace ([`cosmic.cloudflare.kv`]), for data read
+  often and written seldom. Files are in memory only.
 - Cloudflare stops the Worker with no signal when idle, so the app's
-  `lifespan` does not clean up and anything kept only in memory is lost.
+  `lifespan` does not clean up, and the files and anything else in
+  memory are lost.
 - An event stream holds the Worker in memory, and Cloudflare counts that
   time. A WebSocket does not reach it.
 
-By default, one copy runs for the whole world because it holds the
-files. With `copies = "near"`, each Cloudflare location where visitors
-connect runs its own copy, as near to them as Cloudflare hosts it. Those
-copies keep no files, so data that must persist goes to a shared store:
-a D1 database ([`cosmic.cloudflare.d1`]), which is SQLite, or a KV
-namespace ([`cosmic.cloudflare.kv`]) for data read often and written
-seldom. The Worker lists them, and the deploy creates any that do not
-exist:
+By default, one copy runs for the whole world. With `copies = "near"`,
+each Cloudflare location where visitors connect runs its own copy, as
+near to them as Cloudflare hosts it. The Worker lists its databases and
+namespaces, and the deploy creates any that do not exist:
 
 ```text
 { name = "hello", program = "cmd/hello", copies = "near",

@@ -70,7 +70,7 @@ local TIMEOUT_NS <const> = Clock.seconds(300)
 --- Matches the compatibility date tested by core/wasm/worker_check.mjs: update both together.
 local COMPATIBLE <const> = "2026-12-01"
 --- Scripts uploaded beside a program, each from core/wasm.
-local SCRIPTS <const>: {string} = { "worker.mjs", "worker_files.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }
+local SCRIPTS <const>: {string} = { "worker.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }
 
 --- More than any program that a Worker takes.
 local MOST_BYTES <const> = 1 << 28
