@@ -47,8 +47,6 @@
 --- TMPDIR is a private directory there, `agent-tmp.XXXXXX/tmp`, open to its user alone (0700). A test or build that
 --- writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. The directory is removed
 --- with the worker; one left behind by a killed agent is removed when the next worker starts.
----
---- A web page may run the worker elsewhere with a copy of the files. `fds` are not passed on there.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

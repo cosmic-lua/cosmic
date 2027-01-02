@@ -9,6 +9,7 @@
   # run.cosmic.as/VERSION/, with the name that a pin of the release has, to stay there as they are.
   # A pull request here also has a page of `cosmic pack --page --app` tried in the browsers of the runners' images: Firefox and Chrome in `js`,
   # and Safari in `safari`, for which a train waits too. `js` runs the tests of `cosmic.browser` in that Chrome.
+  # The weekly run (Sunday's second) does all that a pull request's does, on main, and puts nothing up.
   "on": {
     pull_request: {
       types: ["opened", "synchronize", "reopened"],
@@ -24,7 +25,7 @@
         "internal/cosmic/devtools.tl",
       ],
     },
-    schedule: [{cron: "41 11 * * *"}],
+    schedule: [{cron: "41 11 * * *"}, {cron: "1 5 * * 0"}],
     workflow_dispatch: {},
   },
 
@@ -38,7 +39,7 @@
   jobs: {
     # The newest release, or nothing where its modules are up.
     release: {
-      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected && github.event.schedule != '1 5 * * 0'",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
       outputs: {sha: "${{ steps.newest.outputs.sha }}", version: "${{ steps.newest.outputs.version }}"},
@@ -52,12 +53,12 @@
         },
       ],
     },
-    # It holds no secret. All it runs from elsewhere is wrangler, by the digests of its lock file, and that on a pull request
-    # alone: what `publish` runs with the token is made here on main.
+    # It holds no secret. All it runs from elsewhere is wrangler, by the digests of its lock file, and that only where
+    # `release` names no release: what `publish` runs with the token is made here where it names one.
     js: {
       name: "js",
       needs: "release",
-      if: "!cancelled() && (github.event_name == 'pull_request' || needs.release.outputs.sha != '')",
+      if: "!cancelled() && (github.event_name == 'pull_request' || github.event.schedule == '1 5 * * 0' || needs.release.outputs.sha != '')",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 40,
       env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
@@ -74,11 +75,11 @@
         {name: "build and boot", run: "cosmic-ci platform boot"},
         {
           name: "lay out a page",
-          if: "github.event_name == 'pull_request'",
+          if: "needs.release.outputs.sha == ''",
           run: "bin/cosmic pack --page \"$RUNNER_TEMP/page\" --app",
         },
         {
-          if: "github.event_name == 'pull_request'",
+          if: "needs.release.outputs.sha == ''",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "page",
@@ -90,7 +91,7 @@
         },
         {
           name: "try the page in Firefox and Chrome",
-          if: "github.event_name == 'pull_request'",
+          if: "needs.release.outputs.sha == ''",
           "timeout-minutes": 5,
           # reads: core/wasm/page_check.mjs
           run: "node core/wasm/page_check.mjs \"$RUNNER_TEMP/page\" firefox geckodriver && node core/wasm/page_check.mjs \"$RUNNER_TEMP/page\" chrome chromedriver",
@@ -99,7 +100,7 @@
         # internal/ci/capabilities.json, so that the tests fail where they would not run.
         {
           name: "test the browser module in Chrome",
-          if: "github.event_name == 'pull_request'",
+          if: "needs.release.outputs.sha == ''",
           "timeout-minutes": 5,
           env: {
             COSMIC_BROWSER: "google-chrome",
@@ -122,24 +123,24 @@
         },
         {
           name: "fetch wrangler",
-          if: "github.event_name == 'pull_request'",
+          if: "needs.release.outputs.sha == ''",
           run: "mkdir \"$RUNNER_TEMP/wrangler\" && cp core/wasm/worker_check/package.json core/wasm/worker_check/package-lock.json \"$RUNNER_TEMP/wrangler\" && cd \"$RUNNER_TEMP/wrangler\" && npm ci --ignore-scripts --no-audit --no-fund",
         },
         {
           name: "run the tests of a program as a Worker",
-          if: "github.event_name == 'pull_request'",
+          if: "needs.release.outputs.sha == ''",
           "timeout-minutes": 5,
           # reads: core/wasm/worker_check.mjs
           run: "node core/wasm/worker_check.mjs \"$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler\"",
         },
         {
           name: "lay beside them what puts them up",
-          if: "github.ref == 'refs/heads/main'",
+          if: "needs.release.outputs.sha != ''",
           # reads: js/publish.tl
           run: "cp js/publish.tl \"$RUNNER_TEMP/js\" && bin/cosmic pack -o \"$RUNNER_TEMP/js/cosmic\"",
         },
         {
-          if: "github.ref == 'refs/heads/main'",
+          if: "needs.release.outputs.sha != ''",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "js",
@@ -155,7 +156,7 @@
     safari: {
       name: "safari",
       needs: "js",
-      if: "!cancelled() && github.event_name == 'pull_request' && needs.js.result == 'success'",
+      if: "!cancelled() && (github.event_name == 'pull_request' || github.event.schedule == '1 5 * * 0') && needs.js.result == 'success'",
       "runs-on": "macos-15",
       "timeout-minutes": 10,
       steps: [
