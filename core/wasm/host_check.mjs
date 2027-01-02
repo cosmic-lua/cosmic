@@ -732,7 +732,7 @@ async function asks() {
 async function keysOfPage() {
   const HOST = 'api.example.com', KEY = 'sk-secret', NAME = `key:${HOST}`, lock = new Uint8Array(32).fill(5), compiled = await WebAssembly.compile(readFileSync(program));
   const reached = [], posted = [], faults = [], answers = [{device_code: 'dc-secret', user_code: 'AB-1', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 1}, {access_token: 'ghu-secret', refresh_token: 'ghr-secret', expires_in: 28800}];
-  const options = {module: compiled, cosmic: Buffer.from('SQLite format 3\0'), args: ['page', 'machine'], services: [{host: 'api.github.com', drops: ['x-dropped']}], fault: why => faults.push(why),
+  const options = {module: compiled, cosmic: Buffer.from('SQLite format 3\0'), args: ['page', 'serves-keys'], services: [{host: 'api.github.com', drops: ['x-dropped']}], fault: why => faults.push(why),
     reach: async (url, how) => { posted.push(`${new URL(url).href} ${Buffer.from(how.body)}`); return Response.json(answers.shift()); }};
   const reach = async (url, how) => { reached.push([Object.fromEntries(how.headers), how.redirect]); return new Response('fine'); };
   const sent = async (keys, headers, url = `https://${HOST}:443/v1`, more) => { reached.length = 0; await keys.signed(reach)(url, {method: 'GET', headers: new Headers(headers), redirect: 'manual', ...more}); return reached[0]; };

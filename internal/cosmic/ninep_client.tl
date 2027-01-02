@@ -584,7 +584,8 @@ local function look_of(attr: Message): FileTree.Look
   return {
     kind = if kind == ninep.S_IFDIR then "dir" elseif kind == ninep.S_IFLNK then "link" else "file" end,
     mode = mode & 0xfff,
-    size = attr:int(10),
+    -- A server can send 64 bits of any kind, and no size is below 0.
+    size = math.max(attr:int(10), 0),
     steady = attr:int(3) ~= 0,
     modified = FileTree.time(attr:int(15), attr:int(16)),
     changed = FileTree.time(attr:int(17), attr:int(18)),
@@ -592,6 +593,12 @@ local function look_of(attr: Message): FileTree.Look
     nameless = attr:int(8) == 0,
     on_disk = is_on_disk(attr), untold = attr:int(21) == ninep.UNTOLD,
   }
+end
+
+--- Whether `name`, which a server sent, names a file in its directory. Who uses it joins it to a path, so one such as "../x"
+--- would lead out of the mount.
+local function is_part(name: string): boolean
+  return name ~= "" and name ~= "." and name ~= ".." and name:find("[/\0]") == nil
 end
 
 --- Whether an Rgetattr of one of cosmic's servers says that the file is steady.
@@ -833,7 +840,12 @@ local class Remote is FileTree.Lockable
       return ninep.encode(ninep.Treadlink, tag, { self.fid })
     end)
     if reply == nil then return nil, why, errno end
-    return reply:str(1)
+    local path = reply:str(1)
+    for name in path:gmatch("[^/]+") do
+      if not is_part(name) then path = "" end
+    end
+    if path:sub(1, 1) ~= "/" then return nil, "the server did not answer with a path", 0 end
+    return path
   end
 
   --- Asks for the lock `range`, which a cancel does not end: nobody would know then who has it.
@@ -1259,7 +1271,7 @@ local class Client is FileTree.Disk
       local entries = ninep.entries(data)
       if entries == nil or #entries == 0 then break end
       for _, entry in ipairs(entries) do
-        if entry.name ~= "." and entry.name ~= ".." then
+        if is_part(entry.name) then
           names[entry.name] = if entry.type == ninep.DT_DIR then "dir" elseif entry.type == ninep.DT_LNK then "link" else "file" end
         end
         offset = entry.offset
@@ -1387,10 +1399,10 @@ local class Client is FileTree.Disk
         most = (last - first + 1) // 2
         continue
       end
-      local text, at = reply:str(1), 1
-      for i = first, last do
-        local name, state, after = string.unpack("<s4s4", text, at)
-        marks[order[i]!], at = { name = name, state = state }, after
+      local came = ninep.marks(reply:str(1), last - first + 1)
+      if came == nil then return nil, "the server did not answer with a mark for each file", 0 end
+      for i, mark in ipairs(came) do
+        marks[order[first + i - 1]!] = mark
       end
       first = last + 1
     end
@@ -1512,7 +1524,7 @@ local class Client is FileTree.Disk
     end
     local open = self:opened(session, fid, { reads = true, writes = false, appends = false, empties = false }, replies[1]!, replies[2]!)
     local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
-    return self:rest(open, data, replies[2]!:int(10), asked, most, all_given)
+    return self:rest(open, data, look_of(replies[2]!).size, asked, most, all_given)
   end
 
   --- Returns what the server opened, by its reply to the open and to a Tgetattr after that.
