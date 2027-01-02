@@ -3,6 +3,7 @@
 
 local cache_tree = require("internal.cosmic.cache_tree")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -156,6 +157,7 @@ end
 
 --- A large folder on the way to a file, which changes all the time, costs a question for the one name in it, and not for all.
 local function test_a_folder_on_the_way_is_not_asked_for(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   cached(tmp, function(cache: cache_tree.Cache, link: Link)
     for i = 1, 200 do
       assert(Fs.write(tmp .. "/v/d/f" .. tostring(i), ""))
@@ -421,6 +423,7 @@ end
 
 --- Files that change while they are read and asked ahead are never kept as they were.
 local function test_changes_beside_reads(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   cached(tmp, function(cache: cache_tree.Cache, link: Link)
     for round = 1, 60 do
       local name = "/d/r" .. tostring(round % 7)

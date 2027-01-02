@@ -255,6 +255,7 @@ local function test_an_option_out_of_range_raises_naming_it()
 end
 
 local function test_records_that_come_before_the_one_they_depend_on_are_asked_for_again()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local name = fullname("Printer", HTTP)
   local pointers, asked_srv, asked_txt, asked_a = 0, 0, 0, 0
   local function reply(query: Dns.Message): {string}

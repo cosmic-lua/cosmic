@@ -146,6 +146,7 @@ end
 --- A request that fails to connect still counts as a start: the attempt
 --- loaded the API, so the next request waits the interval after it.
 local function test_a_refused_connection_counts_as_a_start()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local pacer = Http.pacer(Clock.ms(300))
   local began = Clock.monotonic_ns()
   -- Nothing binds port 1, so the connection is refused.

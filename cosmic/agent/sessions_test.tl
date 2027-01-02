@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 16)
+  assert(version:integer(1) == 17)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -21,6 +21,22 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local id = assert(Sessions.start(again, "/", "m", 0))
   assert(assert(Sessions.load(again, id)).model == "m")
   assert(again:close())
+end
+
+local function test_the_version_before_gets_the_new_column(tmp: string)
+  local path = tmp .. "/sessions.db"
+  local db = assert(Sessions.open(path))
+  local id = assert(Sessions.start(db, "/", "m", 0))
+  local row: Sessions.Served = { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false, memory = "" }
+  assert(Sessions.serve(db, row))
+  assert(db:close())
+  local before = assert(Sqlite.open(path, { writable = true }))
+  assert(before:exec("ALTER TABLE served DROP COLUMN memory; PRAGMA user_version = 16"))
+  assert(before:close())
+  local again <close> = assert(Sessions.open(path))
+  assert(Sessions.serve(again, { ...assert(Sessions.served(again))[1]!, memory = "kept" }))
+  local kept = assert(Sessions.served(again))[1]!
+  assert(kept.memory == "kept" and kept.talk == "t" and kept.settled == 5)
 end
 
 local function test_another_version_or_program_is_refused(tmp: string)
@@ -198,7 +214,7 @@ local function test_a_session_is_deleted_with_all_it_has(tmp: string)
     assert(Sessions.output(db, id, { tool = "run", input = "{}", text = "needle " .. id, is_error = false, call = "c1" }))
     assert(Sessions.keep_allowed(db, id, "push", "x"))
     assert(Sessions.keep_push(db, id, "o/r", "b", "c"))
-    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false }))
+    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false, memory = "" }))
     assert(Sessions.log(db, id, 0, "one\n") and Sessions.log(db, id, 4, "two\n"))
     assert(Sessions.logged(db, id) == 8 and Sessions.log_part(db, id, 2, 4) == "e\ntw")
   end

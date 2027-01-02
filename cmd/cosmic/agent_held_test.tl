@@ -447,13 +447,26 @@ local function test_a_held_chat_reads_long_lines_and_is_handed_its_key_by_a_desc
   assert(#with_key == 1 and #with_url > 1, table.concat(with_key, " ") .. "; " .. table.concat(with_url, " "))
 end
 
---- A line is joined once, not at each read: joined at each, one this long takes a minute, not under a second.
+--- A line is joined once, not at each read: one of 24 MB takes about as long as as many bytes in lines of one read each.
+--- Joined at each read, it takes many times as long.
 local function test_a_very_long_line_is_read_in_time(tmp: string)
-  local started = Clock.monotonic_ns()
-  local ran = agent(tmp, { "chat", "--sandbox", "off" }, { ANTHROPIC_API_KEY = "k" },
-    (" "):rep(48 * 1024 * 1024) .. "\n/model\n")
-  assert(ran.code == 0 and ran.err:find("answers, by anthropic", 1, true) ~= nil, ran.err)
-  assert(Clock.monotonic_ns() - started < Clock.seconds(20))
+  local whole <const> = 24 * 1024 * 1024
+  local each <const> = 64 * 1024
+  local function took(text: string): integer
+    local started = Clock.monotonic_ns()
+    local ran = agent(tmp, { "chat", "--sandbox", "off" }, { ANTHROPIC_API_KEY = "k" }, text .. "/model\n")
+    assert(ran.code == 0 and ran.err:find("answers, by anthropic", 1, true) ~= nil, ran.err)
+    return Clock.monotonic_ns() - started
+  end
+  local long = (" "):rep(whole - 1) .. "\n"
+  local short = ((" "):rep(each - 1) .. "\n"):rep(whole // each)
+  -- The least of two of each, taken in turn, so that a pause elsewhere on the host inflates neither.
+  local long_ns, short_ns = math.maxinteger, math.maxinteger
+  for _ = 1, 2 do
+    long_ns = math.min(long_ns, took(long))
+    short_ns = math.min(short_ns, took(short))
+  end
+  assert(long_ns < 4 * short_ns, ("one line took %d ms, short ones %d ms"):format(long_ns // Clock.ms(1), short_ns // Clock.ms(1)))
 end
 
 --- `show --follow --json` of a session that holds one message, its database and its id.

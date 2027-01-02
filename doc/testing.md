@@ -235,7 +235,8 @@ verdict, pass or fail, and the summary reports how many did not run.
 Without `--bail`, the run executes every test.
 
 `--deadline SECONDS` (`COSMIC_TEST_DEADLINE`) stops starting new tests
-once that many seconds have passed since the run began. As with
+once that many seconds have passed since the run began. Like
+`--timeout`, it accepts a fraction, such as 0.2. As with
 `--bail`, tests already running finish and keep their verdicts, tests
 that never start keep none, and the run fails while reporting how many
 did not run. CI suites set a deadline below each suite's time limit
@@ -1489,11 +1490,13 @@ The default timeout depends on the run and the module:
   program's startup cost.
 
 `--timeout <seconds>` or `COSMIC_TEST_TIMEOUT` sets another limit for
-the run. The limit a test ran under is part of its key. Time the runner
-spends starting, recording, or ending workers, or waiting to be
-scheduled, is not counted: the runner reads no worker then, and a report
-can be larger than its pipe holds. In a busy run, a test that hangs is
-ended that much later.
+the run, in seconds or a fraction of one (`--timeout 0.2`). Give a limit
+under a second only to a test that must run past it: on a slow host, any
+other test can take that long. The limit a test ran under is part of its
+key. Time the runner spends starting, recording, or ending workers, or
+waiting to be scheduled, is not counted: the runner reads no worker then,
+and a report can be larger than its pipe holds. In a busy run, a test that
+hangs is ended that much later.
 
 These limits are for a four-core x86-64 host. On a slower host, set
 `COSMIC_TEST_SLOWDOWN` to a whole number (1 by default) to multiply
@@ -1579,15 +1582,19 @@ would go on past the hold with deadlines of the held clock.
 The held clock reaches what waits through [`cosmic.clock`] and
 [`cosmic.poll`]. Some waits need the host's clock:
 
-- A child process, or a task that waits on a request of [`cosmic.http`].
-  The clock runs at the host's speed meanwhile, so the test is right and
-  saves no time.
+- A child process. The clock runs at the host's speed while one lives, so
+  the test is right and saves no time.
 - A program that is not a child of the test, and a name server that does
   not answer. The clock can pass a deadline before the answer, so do not
   hold it there.
 - A wait that holds the whole thread in C: SQLite's lock wait outside a
   task. It takes real time, and the held clock does not count it.
 - Work that never stops. No time passes until every task waits.
+
+A wait that became far too long costs a held test no time, so the
+runner's limit does not end it. Give the hold the most time that may pass:
+`Testing.hold({ most_ns = Clock.seconds(10) })` fails the test if more
+did.
 
 A test moved to a held clock can stop catching its bug. Break the code it
 guards, and see it fail.
@@ -1811,7 +1818,6 @@ Other rules:
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
-[`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
 [`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl

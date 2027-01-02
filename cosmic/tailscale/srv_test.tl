@@ -1,6 +1,7 @@
 --- [`cosmic.tailscale.srv`]: the files of a node that a test controls, and those of a stand-in tailscaled.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
@@ -216,6 +217,7 @@ end
 local PREFS <const> = '{"ControlURL":"https://controlplane.tailscale.com","CorpDNS":true,"ExitNodeID":"","Hostname":"desk","RouteAll":false,"RunSSH":false,"ShieldsUp":false,"WantRunning":true}'
 
 local function test_the_tailscaled_of_this_computer(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local asked: mut {string} = {}
   local state, login, exit, control = "NeedsLogin", "", "", ""
   local trouble = ""

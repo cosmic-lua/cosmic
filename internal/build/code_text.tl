@@ -61,27 +61,22 @@ local function lexed(source: string, name: string): Read
   return { code = table.concat(out), requires = required(tokens) }
 end
 
---- Returns the lexed result for `source`, reusing the cached entry while the memo holds it.
-local function read(source: string, name: string): Read
-  local kept = memo[source]
-  if kept ~= nil then return kept end
-  local made = lexed(source, name)
-  -- The memo holds each source and its code text both.
-  local size = #source + #made.code
-  if size > MEMO_BYTES then return made end
-  if memo_bytes + size > MEMO_BYTES then
-    memo, memo_bytes = {}, 0
-  end
-  memo[source], memo_bytes = made, memo_bytes + size
-  return made
-end
-
 --- Returns the code text of `source`, using `name` in lexer errors. It starts with `code`, followed by each token's
 --- bytes preceded by a line break if the token begins on a later line than the previous token ended, or a space
 --- otherwise. If the lexer finds an error, returns the word `source`, a line break and the whole of `source`, so
 --- unreadable input is never mistaken for lexed code.
 function code_text.of(source: string, name: string): string
-  return read(source, name).code
+  local kept = memo[source]
+  if kept ~= nil then return kept.code end
+  local made = lexed(source, name)
+  -- The memo holds each source and its code text both.
+  local size = #source + #made.code
+  if size > MEMO_BYTES then return made.code end
+  if memo_bytes + size > MEMO_BYTES then
+    memo, memo_bytes = {}, 0
+  end
+  memo[source], memo_bytes = made, memo_bytes + size
+  return made.code
 end
 
 --- Returns the modules `source` requires in order of appearance, based on tokens alone: each `require("m")`,
@@ -91,7 +86,11 @@ end
 --- names here. A field or method of that name (`x.require`) is ignored. Returns nil if the lexer finds an error in
 --- `source`.
 function code_text.requires(source: string, name: string): {string}?
-  return read(source, name).requires
+  -- A build asks for the code text first. A program that only starts does not need it, and it takes longer than the names.
+  local kept = memo[source]
+  if kept ~= nil then return kept.requires end
+  local result = Lexer.lex(source, name)
+  return if #result.errors > 0 then nil else required(result.tokens) end
 end
 
 return code_text

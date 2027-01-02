@@ -11,7 +11,7 @@ local testing = require("internal.cosmic.testing")
 local logger = require("internal.build.logger")
 local mutate = require("internal.build.mutate")
 local log = logger.log
-local plural = require("lang.plural")
+local seconds = require("internal.build.seconds")
 local test = require("internal.build.test")
 local TestSelection = require("internal.build.test_selection")
 local test_against = require("internal.build.test_against")
@@ -74,7 +74,8 @@ end
 
 --- Returns the run's limits from `--timeout SECONDS` and `--jobs N`. The default deadline comes from
 --- `COSMIC_TEST_TIMEOUT`, or [`checked_timeout_s`] for a `checked` run and [`default_timeout_s`] otherwise. Returns
---- nil and an error message if a value is not a positive whole number.
+--- nil and an error message if a limit is not a number of seconds above 0, or another value is not a positive whole
+--- number.
 local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?, string
   local values = parsed.values
   local limits: State.Limits = {
@@ -92,19 +93,16 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   -- A deadline is kept in nanoseconds and added to the clock's reading,
   -- so seconds past half what an integer holds would wrap.
   local most_seconds = (math.maxinteger // 2) // Clock.seconds(1)
-  local function seconds_of(value: string, what: string): integer?, string
-    local seconds, trouble = positive(value, what)
-    if seconds == nil then return nil, trouble end
-    if seconds > most_seconds then
-      return nil, what .. " must be at most " .. plural.count(most_seconds, "second") .. ", not " .. value
-    end
-    return seconds, ""
+  local function limit_of(value: string, what: string): integer?, string
+    local ns, trouble = seconds.read(value, most_seconds)
+    if ns == nil then return nil, what .. " " .. trouble end
+    return ns, ""
   end
   local from_env = Env.read(timeout_variable)
   if from_env ~= nil and from_env ~= "" then
-    local seconds, trouble = seconds_of(from_env, timeout_variable)
-    if seconds == nil then return nil, trouble end
-    limits.timeout_ns = Clock.seconds(seconds)
+    local ns, trouble = limit_of(from_env, timeout_variable)
+    if ns == nil then return nil, trouble end
+    limits.timeout_ns = ns
   end
   local slowdown = Env.read(slowdown_variable)
   if slowdown ~= nil and slowdown ~= "" then
@@ -117,16 +115,16 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   end
   local timeout_flag = values["--timeout"]
   if timeout_flag ~= nil then
-    local seconds, trouble = seconds_of(timeout_flag, "--timeout")
-    if seconds == nil then return nil, trouble end
-    limits.timeout_ns = Clock.seconds(seconds)
+    local ns, trouble = limit_of(timeout_flag, "--timeout")
+    if ns == nil then return nil, trouble end
+    limits.timeout_ns = ns
   end
   local deadline_given = values["--deadline"]
   local deadline_flag = deadline_given or Env.read(deadline_variable)
   if deadline_flag ~= nil and (deadline_flag ~= "" or deadline_given ~= nil) then
-    local seconds, trouble = seconds_of(deadline_flag, if deadline_given ~= nil then "--deadline" else deadline_variable end)
-    if seconds == nil then return nil, trouble end
-    limits.deadline_s = seconds
+    local ns, trouble = limit_of(deadline_flag, if deadline_given ~= nil then "--deadline" else deadline_variable end)
+    if ns == nil then return nil, trouble end
+    limits.starts_for_ns = ns
   end
   -- Flags.parse held --jobs to the spec's bounds.
   local jobs = parsed.integers["--jobs"]

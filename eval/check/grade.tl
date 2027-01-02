@@ -82,6 +82,8 @@ local record Grade
   env: {string:string}
   --- How long one run of the executable may take.
   timeout_ns: integer
+  --- How long a server may take to exit on SIGTERM.
+  stop_ns: integer
   --- Whether each run's stdin is /dev/null rather than this process's.
   null_stdin: boolean
   --- Whether each run leads a process group of its own, ended with
@@ -724,13 +726,13 @@ local function serves(g: Grade, args: {string}, log?: string): Served?
 end
 
 --- Checks that the server, `what` (`<name> serve` by default), exits 0
---- within 3 s of SIGTERM.
+--- within the grade's `stop_ns` of SIGTERM.
 local function stops(g: Grade, server: Child.Handle, what?: string)
   what = what or (g.name .. " serve")
   local stopped, _ = server:stop()
-  local result, _ = server:wait(Clock.seconds(3))
+  local result, _ = server:wait(g.stop_ns)
   if not stopped or result == nil or result.timed_out then
-    fail(g, what .. " did not exit within 3s of SIGTERM")
+    fail(g, what .. " did not exit within " .. tostring(g.stop_ns // Clock.seconds(1)) .. "s of SIGTERM")
   elseif status(result) ~= 0 then
     fail(g, what .. " exited " .. tostring(status(result)) .. " on SIGTERM, not 0")
   else
@@ -1603,10 +1605,10 @@ local function jobs(g: Grade)
   local main_late = jobs_main(g, w)
   local term_late = jobs_interrupt(g, w)
   jobs_refusals(g, w)
+  jobs_parallel(g, w)
   sleep_until(math.max(main_late, term_late))
   check(g, not exists(w .. "/late"), "a timed-out job's own children are killed with it")
   check(g, not exists(w .. "/term.late"), "an interrupted job's own children are killed with it")
-  jobs_parallel(g, w)
   help(g, { "run", "--parallel", "--logs" })
 end
 
@@ -2631,11 +2633,13 @@ end
 --- tests in `testdata`, printing a line per check and PASS or FAIL
 --- last; 0 when everything passed, 124 and TIMEOUT when the task's
 --- deadline (or `deadline_ns`) passed first. `env` is the grader's
---- environment (this process's by default). The evidence of each grade
+--- environment (this process's by default). `stop_ns` is how long a
+--- server may take to exit on SIGTERM: 3 s by default, and less for a
+--- test that expects it not to exit. The evidence of each grade
 --- is kept in a directory of its own, grades/<n> in the arena, named
 --- on the first line.
 function Grader.grade(name: string, dir: string, testdata: string,
-                      env?: {string:string}, deadline_ns?: integer): integer
+                      env?: {string:string}, deadline_ns?: integer, stop_ns?: integer): integer
   local task = assert(TASKS[name], name)
   local started = Clock.monotonic_ns()
   local project = dir .. "/project"
@@ -2671,6 +2675,7 @@ function Grader.grade(name: string, dir: string, testdata: string,
   local g: Grade = { dir = dir, logs = logs, deadline = started + limit, name = name,
     exe = built .. "/bin/" .. name, built = built, empty = dir .. "/empty", steps = 0,
     failed = false, env = grading, timeout_ns = Clock.seconds(task.timeout),
+    stop_ns = stop_ns or Clock.seconds(3),
     null_stdin = task.null_stdin, own_group = task.own_group }
   local ran, err = pcall(grade_checks, g, task, testdata)
   if not ran then

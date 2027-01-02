@@ -7,6 +7,7 @@
 local Acme = require("cosmic.acme")
 local Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
@@ -383,6 +384,7 @@ local function test_a_body_that_is_no_pem_certificate_is_refused()
 end
 
 local function test_a_certificate_not_found_yet_is_asked_for_again()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   -- Let's Encrypt may answer 404 "Certificate not found" just after the
   -- order is valid; the download is asked again, not failed.
   local server = new_server()

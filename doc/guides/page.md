@@ -50,8 +50,8 @@ local Unix = require("cosmic.net.unix.srv")
 assert(Unix.relay("/run/cert.sock", "/n/unix", "/Users/ann/cert.sock"))
 ```
 
-The agent of the page uses Claude Code of your computer, with its own
-sign-in, as the service `claude`:
+The agent of the page uses Claude Code of your computer, with the key
+or the sign-in that it has, as the service `claude`:
 
 ```text
 cosmic serve claude

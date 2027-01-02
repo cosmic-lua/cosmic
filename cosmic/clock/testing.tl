@@ -23,6 +23,9 @@
 --- Take the hold before [`Poll.run`]; taking a hold inside [`Poll.run`] raises. Anything created under a hold and
 --- used afterward, such as a cache or a pacer, keeps timestamps from the held clock, which may be far ahead.
 ---
+--- A wait that is far too long costs a held test nothing, so the runner's time limit does not catch it.
+--- [`Testing.Options.most_ns`] does: closing the hold raises if more time passed.
+---
 --- A program that does not hold the clock pays no overhead. A hold replaces the clock and wait system calls, and
 --- closing it restores them.
 --- @public
@@ -74,20 +77,32 @@ local class Hold
   --- Internal: the host's reading up to which its time is counted; nil
   --- while nothing lives by the host's clock.
   mut followed_ns?: integer
+  --- Internal: the most that may pass, or nil for any.
+  most_ns?: integer
   --- Returns the nanoseconds elapsed on the held clock since the hold began.
   function passed(self): integer
     return Clock.monotonic_ns() - self.began_ns
   end
 
-  --- Gives the clock back to the host. A second close does nothing.
+  --- Gives the clock back to the host, and raises if more than [`Testing.Options.most_ns`] passed. A second close does
+  --- nothing.
   function close(self)
     if held.hold ~= self then return end
+    local passed, most = self:passed(), self.most_ns
     held.hold = nil
     testing.release_waits()
+    if most ~= nil and passed > most then
+      error(("clock: %.15g s passed on the held clock, more than its %.15g s"):format(passed / 1e9, most / 1e9), 2)
+    end
   end
 
-  function __close(self)
-    self:close()
+  function __close(self, why: any)
+    if why == nil then
+      self:close()
+      return
+    end
+    -- The test failed already, and says why.
+    local _, _ = pcall(self.close, self)
   end
 end
 
@@ -130,6 +145,9 @@ local record Testing
     --- What the wall clock ([`Clock.now_ns`]) reads as the hold begins, in
     --- nanoseconds since the epoch; the host's reading when nil.
     wall_ns?: integer
+    --- The most time that may pass on the held clock, in nanoseconds; any when nil. Closing the hold raises if more
+    --- passed.
+    most_ns?: integer
   end
 end
 
@@ -140,7 +158,8 @@ function Testing.hold(opts?: Testing.Options): Testing.Hold
   if held.hold ~= nil then error("clock: a test holds the clock already", 2) end
   local now = host_ns()
   local wall = if opts ~= nil and opts.wall_ns ~= nil then opts.wall_ns else Clock.now_ns() end
-  local hold: Hold = { began_ns = now, at_ns = now, wall_ns = wall - now, followed_ns = nil }
+  local hold: Hold = { began_ns = now, at_ns = now, wall_ns = wall - now, followed_ns = nil,
+    most_ns = if opts ~= nil then opts.most_ns else nil end }
   testing.hold_waits(function(clock: integer): (integer) | (nil, string, integer)
     if clock ~= sys.CLOCK_MONOTONIC and clock ~= sys.CLOCK_REALTIME then
       return host_clock(clock)

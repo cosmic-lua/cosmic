@@ -72,8 +72,8 @@ local CASES <const>: {Case} = {
   { name = "a mount through a command, as with ssh", says = "glenda",
     line = "srv -n -e 'aux/trampoline tcp!10.0.2.2!$parts' through /n/through >[2]/dev/null; cat /n/through/user" },
 
-  { name = "all files of a machine", line = "srv -nc tcp!10.0.2.2!$mack mack /n/mack >[2]/dev/null; ls -d /n/mack/^(dev/machine machine); ls -d /n/mack/dev/machine/^(cmd prog tailnet unix)",
-    says = "/n/mack/dev/machine\n/n/mack/machine\n/n/mack/dev/machine/cmd\n/n/mack/dev/machine/prog\n/n/mack/dev/machine/tailnet\n/n/mack/dev/machine/unix\n" },
+  { name = "all files of a machine", line = "srv -nc tcp!10.0.2.2!$mack mack /n/mack >[2]/dev/null; ls -d /n/mack/^(dev/machine machine); ls -d /n/mack/dev/machine/^(cmd net prog tailnet unix)",
+    says = "/n/mack/dev/machine\n/n/mack/machine\n/n/mack/dev/machine/cmd\n/n/mack/dev/machine/net\n/n/mack/dev/machine/prog\n/n/mack/dev/machine/tailnet\n/n/mack/dev/machine/unix\n" },
   { name = "a part as a root of its own", line = "mount /srv/mack /n/sub dev/machine/cmd; ls /n/sub", says = "/n/sub/README\n/n/sub/clone\n" },
   { name = "a file of this computer", line = "wc -c /n/mack$dir/kernel; cat /n/mack$dir/plan9.ini", says = "$size /n/mack$dir/kernel\n" .. SETTINGS },
   { name = "cmd: a command", line = "<>/n/mack/dev/machine/cmd/clone { id=`{read}; echo exec echo from cosmic >[1=0]; cat /n/mack/dev/machine/cmd/$id/data /n/mack/dev/machine/cmd/$id/wait }",

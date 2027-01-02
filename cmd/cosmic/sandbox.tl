@@ -77,7 +77,7 @@ local Compiled = require("internal.cosmic.compiled")
 local Globals = require("internal.cosmic.globals")
 local bare = require("internal.build.bare")
 local connect_client = require("internal.build.sandbox_connect")
-local plural = require("lang.plural")
+local seconds = require("internal.build.seconds")
 local standalone = require("internal.build.standalone")
 local HeldRun = require("cosmic.sandbox.held_run")
 local StartFiles = require("internal.cosmic.start_files")
@@ -396,10 +396,15 @@ local function request_of(argv: {string}): Request?, string
     local number = assert(math.tointeger(tonumber(text)))
     request.fds[number] = number
   end
-  local seconds = parsed.all["--timeout"] or {}
-  if #seconds > 1 then return nil, "--timeout is given more than once" end
-  local timeout = parsed.integers["--timeout"]
-  if timeout ~= nil then request.timeout_ns = timeout * 1000000000 end
+  local timeouts = parsed.all["--timeout"] or {}
+  if #timeouts > 1 then return nil, "--timeout is given more than once" end
+  local timeout = timeouts[1]
+  if timeout ~= nil then
+    -- At most a year, well inside what a start accepts.
+    local ns, refusal = seconds.read(timeout, 31536000)
+    if ns == nil then return nil, "--timeout " .. refusal end
+    request.timeout_ns = ns
+  end
   local cwd = parsed.all["--cwd"] or {}
   if #cwd > 1 then return nil, "--cwd is given more than once" end
   if cwd[1] == "" then return nil, "--cwd takes a directory, not " .. bare.shown("") end
@@ -974,7 +979,7 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     return code
   end
   if result.timed_out then
-    complain("timed out after " .. plural.count(assert(request.timeout_ns) // 1000000000, "second"))
+    complain("timed out after " .. seconds.shown(assert(request.timeout_ns)))
     return TIMED_OUT
   end
   if result.relay_died == true then
