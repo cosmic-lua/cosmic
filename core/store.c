@@ -79,7 +79,7 @@ static _Noreturn void die_unreadable (sqlite3 *db) {
  * ([`observe_part`]), and whether it read any of the first another
  * way -- a scan, a join, the program's bytes -- with what first did, so
  * that a key of the test could hold only what it read. Told to the test
- * as each read is made ([`cosmic_coverage_tell`]). Names are
+ * as each read is made (core/coverage.c's `cosmic_coverage_tell`). Names are
  * kept once each, in the order first read; a name that does not fit
  * [`OBSERVED_NAME`] is told as a read of every module. */
 #define OBSERVED_NAME 256

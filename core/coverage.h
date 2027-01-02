@@ -70,11 +70,6 @@ char **cosmic_coverage_environment (char **envp, struct cosmic_told *told);
  * stands however the process ends. */
 void cosmic_coverage_tell (const char *what, const char *name);
 
-/* Tells that this process starts processes whose reads it is to take into
- * its own account: until it ends, or becomes another program, what it told
- * is not all it has to tell. */
-void cosmic_coverage_gathers (void);
-
 /* After a report made for an `execve` that then failed: this process goes
  * on, and has more to tell if it gathers its processes' reads. */
 void cosmic_coverage_went_on (void);

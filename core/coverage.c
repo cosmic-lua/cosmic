@@ -358,6 +358,17 @@ static size_t vouched_entry (char **envp) {
   return at;
 }
 
+/* Set once this process starts processes whose reads it is to take into
+ * its own account: until it ends, or becomes another program, what it
+ * told is not all it has to tell. */
+static bool gathering;
+
+static void gathers (void) {
+  if (gathering) return;
+  gathering = true;
+  cosmic_coverage_tell("gathers", NULL);
+}
+
 bool cosmic_coverage_gathered (void) {
   return children_directory != NULL;
 }
@@ -380,7 +391,7 @@ char **cosmic_coverage_environment (char **envp, struct cosmic_told *told) {
   for (; envp[count]; count++) {}
   const char *file = NO_FILE;
   char handed[16] = ""; /* the number it is handed the file's descriptor at */
-  if (envp[vouched]) cosmic_coverage_gathers();
+  if (envp[vouched]) gathers();
   if (telling && envp[vouched])
     file = VOUCHED;
   else if (telling && expect_reads(children_directory, told->path)) {
@@ -444,7 +455,6 @@ static char observed_path[COSMIC_LOADS_PATH];
 static pid_t observed_pid;
 static char *told_text;  /* the mapping, or NULL */
 static size_t told_used;
-static bool gathering;   /* it starts processes whose reads it takes into its own account */
 
 /* The line of a process whose file has no room for what it read, which
  * the last bytes of the file are kept for. */
@@ -472,12 +482,6 @@ void cosmic_coverage_tell (const char *what, const char *name) {
     tell_bytes(name, named - 1);
   }
   tell_bytes("\n", 1);
-}
-
-void cosmic_coverage_gathers (void) {
-  if (gathering) return;
-  gathering = true;
-  cosmic_coverage_tell("gathers", NULL);
 }
 
 static void close_loads (void) {
@@ -563,7 +567,7 @@ static int set_children (const char *directory) {
   if (cosmic_store_unfolded && children_directory && strcmp(children_directory, directory) != 0)
     cosmic_store_observe_all("it had its processes tell their reads in another directory than it gathers");
   cosmic_store_unfolded = true;
-  cosmic_coverage_gathers();
+  gathers();
   /* A copy (a fork) that gathers them where it was to tell its own reads
    * reports those itself, as its parent did. */
   if (observed_directory && observed_pid == getpid() && observed_path[0] != '\0' &&
