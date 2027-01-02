@@ -479,7 +479,9 @@ runs nothing.
   ([`internal/ci/orchestration.tl`]'s `standing_events`), so it runs
   only the tests the change reaches. It saves nothing. A pull request
   that changes a path macos.yml lists also runs the `macos-aarch64`
-  native suite in its own run (`macos`), which a train waits for. A
+  native suite in its own run (`macos`), which a train waits for. That
+  run leaves out the tests of `internal/build`, `internal/ci` and `eval`
+  that darwin-tests.txt does not list (`COSMIC_CI_SUITE_DIRECTORIES`). A
   change to a path js.yml lists checks the JavaScript modules and a
   program as a Worker (`js`), and a page in Safari (`safari`). A change
   to a path native-host.yml lists builds the core's native host for Linux,
