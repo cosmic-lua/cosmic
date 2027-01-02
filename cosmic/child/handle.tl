@@ -14,6 +14,9 @@ local Clock = require("cosmic.clock")
 local type raw_process = require("internal.cosmic.process")
 local raw = require("internal.cosmic.process")
 local Hold = require("cosmic.child.hold")
+
+--- [`sys.poll`] captured when this module loads. Checking an exit watch in [`exited`] is not a pump wait, so a test
+--- that stubs [`sys.poll`] to fail a pump does not fail the reap that ends a child.
 local look_now <const> = sys.poll
 
 --- Returns nil and a [`Failure`] of `why` under this module's name, for module failures rather than system call

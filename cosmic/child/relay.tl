@@ -90,12 +90,12 @@ local record RelayLaunch
   lines: Stream.Lines
 end
 
---- The relay that `start`'s held child uses to reach the network, started before the program. Holds its
---- preparation, the program's end of the channel it waits on (Linux), and the relay's launch, each nil if `held`
---- names no relay. Returns nil and a reason if the relay cannot start, ending everything it created.
 --- What starts the relay process of a prepared relay, with the channel its listeners come through.
 local type Begin = function(prep: RelayPrep, channel: integer?): RelayLaunch?, string
 
+--- The relay that `start`'s held child uses to reach the network, started before the program. Holds its
+--- preparation, the program's end of the channel it waits on (Linux), and the relay's launch, each nil if `held`
+--- names no relay. Returns nil and a reason if the relay cannot start, ending everything it created.
 local record StartedRelay
   prep: RelayPrep?
   channel: {integer}?

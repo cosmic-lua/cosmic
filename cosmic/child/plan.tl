@@ -13,6 +13,7 @@ local raw = require("internal.cosmic.process")
 local Hold = require("cosmic.child.hold")
 local type Held = Hold.Held
 local type MappedUser = Hold.MappedUser
+--- The most grants spawn takes, as cosmic/child/hold.tl counts them.
 local MAX_GRANTS <const> = raw.UNVEIL_MAX
 local beneath = Hold.beneath
 local by_path = Hold.by_path

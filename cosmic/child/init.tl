@@ -88,7 +88,8 @@ local with_grants = Hold.with_grants
 local ChildOptions = require("cosmic.child.options")
 local ChildHandle = require("cosmic.child.handle")
 local ChildWiring = require("cosmic.child.wiring")
--- A start with no policy loads none of cosmic.child.plan, cosmic.child.relay and cosmic.child.hint.
+-- Only a start under a policy loads cosmic.child.plan and cosmic.child.relay, and only one that the system refuses
+-- loads cosmic.child.hint.
 local type ChildRelay = require("cosmic.child.relay")
 local type Result = ChildHandle.Result
 local type Stderr = ChildOptions.Stderr
@@ -142,7 +143,10 @@ local record Child
   type Result = ChildHandle.Result
   --- What a start takes: the child's environment, directory, streams, limits and policy.
   type Options = ChildOptions.Options
-  --- Opens a connection routed by [`Child.Options.routes`] to a host and port, waiting at most `timeout_ns`.
+  --- Opens a connection routed by [`Child.Options.routes`] to `host` (a name, or a numeric address without brackets) at
+  --- `port`, waiting at most `timeout_ns`. Returns the connection, or nil and a [`Failure`]. The program is told only
+  --- whether the connection timed out, was refused or was unreachable; a dial function that needs to report more logs
+  --- it.
   type Dial = ChildOptions.Dial
   --- What an approval from [`Child.Options.ask_connect`] allows: "once" allows only the requested connection, and
   --- "run" allows every connection to that host and port while the program runs.
