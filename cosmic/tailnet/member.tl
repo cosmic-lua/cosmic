@@ -213,7 +213,8 @@ local class Membership is Files.Control
         local choice = name:match("^page%.(.+)$")
         if choice ~= nil and value is string then
           values[name] = nil
-          if object[CHOSEN .. choice] == nil then values[CHOSEN .. choice] = value end
+          -- This node never writes that name, so the older one wrote last.
+          values[CHOSEN .. choice] = value
         end
       end
     end

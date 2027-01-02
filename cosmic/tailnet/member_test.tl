@@ -182,14 +182,14 @@ end
 --- The state that the older node of use.cosmic.as kept: the choices have the names of today, and the keys of the node stay.
 local function test_the_state_of_the_older_node()
   Poll.run(function()
-    local on = disk('{"machine":"key","page.on":"yes","page.name":"desk","page.suffix":"old.ts.net","chosen.suffix":"new.ts.net"}')
+    local on = disk('{"machine":"key","page.on":"yes","page.name":"desk","page.suffix":"last.ts.net","chosen.suffix":"first.ts.net"}')
     local one <close> = member(on)
     one:start()
     assert(Clock.sleep(Clock.ms(20)))
     assert(assert(one:status()).backend_state == "Starting")
     assert(one:down())
     local now = last(on)
-    assert(now["machine"] == "key" and now["chosen.on"] == "" and now["chosen.name"] == "desk" and now["chosen.suffix"] == "new.ts.net", on.texts[#on.texts])
+    assert(now["machine"] == "key" and now["chosen.on"] == "" and now["chosen.name"] == "desk" and now["chosen.suffix"] == "last.ts.net", on.texts[#on.texts])
     for name in pairs(now) do
       assert(name:find("^page%.") == nil, name)
     end
