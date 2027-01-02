@@ -77,7 +77,8 @@ local function test_a_name_gives_a_machine_a_folder(tmp: string)
   end)
 end
 
---- A machine that cannot start takes nothing away from the one that runs. In a machine, one with keys of its own does not use the other's.
+--- A machine that cannot start takes no disk and no variable from the one that runs, nor its services unless it had its own there. In a machine, one
+--- with keys of its own does not use the other's.
 local function test_a_second_machine_does_not_change_the_first(tmp: string)
   unix_socket.skip_if_refused(tmp)
   at_home(tmp)
@@ -93,7 +94,7 @@ local function test_a_second_machine_does_not_change_the_first(tmp: string)
   end)
 end
 
---- A machine with no folder for its sockets has its disk and says what it lacks, but not if it was given keys.
+--- A machine with no folder for its sockets starts and says what it lacks, but not if it was given keys.
 local function test_a_machine_without_sockets(tmp: string)
   at_home(tmp)
   assert(Env.set("TMPDIR", tmp .. "/none"))
@@ -129,7 +130,15 @@ local function test_a_machine_that_fails_leaves_nothing(tmp: string)
         assert(Fs.stat(path) == nil, path .. " stays after: " .. case.why)
       end
     end
-    local after <close> = assert(Machine.open({ disk = tmp .. "/a.db" }))
+    -- A wrong key raises, before and after the disk is there.
+    for _, options in ipairs({ { disk = tmp .. "/b.db", disk_key = "short" }, { disk = tmp .. "/a.db", keys = tmp .. "/k.db", keys_key = "short" } }) do
+      local given: Machine.Options = options
+      local _ = Test.raises(function() local _, _ = Machine.open(given) end, "32")
+      assert(Env.get("HOME") == tmp .. "/home" and sys.getcwd() == before)
+      assert(Fs.stat("/machine") == nil and Fs.stat("/dev/machine") == nil and Fs.stat("/machine-host") == nil)
+    end
+    local after = assert(Machine.open({ disk = tmp .. "/a.db" }))
     assert(after.missing[1] == nil)
+    assert(after:close() and after:close())
   end)
 end

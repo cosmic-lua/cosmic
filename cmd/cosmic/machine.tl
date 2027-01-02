@@ -2,6 +2,7 @@
 
 local Child = require("cosmic.child")
 local Commands = require("cosmic.child.srv")
+local Defer = require("cosmic.defer")
 local Draw = require("cosmic.draw.srv")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -117,9 +118,12 @@ local function shared(given: {string}): ({string: machine_page.Given}) | (nil, F
     elseif one:find("/", 1, true) ~= nil then
       name = name_of(one)
       -- The machine changes the current directory.
-      local here, why, errno = sys.getcwd()
-      if here == nil then return nil, Failure.of_errno(errno, why, ".") end
-      path = if one:sub(1, 1) == "/" then one else here .. "/" .. one end
+      path = one
+      if one:sub(1, 1) ~= "/" then
+        local here, why, errno = sys.getcwd()
+        if here == nil then return nil, Failure.of_errno(errno, why, ".") end
+        path = here .. "/" .. one
+      end
     elseif one ~= "" then
       local socket, why = Service.socket(one)
       if socket == nil then return nil, why end
@@ -272,6 +276,11 @@ local function run(read: verb_spec.Read): integer
     end
     return machine
   end
+  --- Closes the machine, and says if its disk did not close well.
+  local function ends(machine: Machine.Open)
+    local closed, why = machine:close()
+    if closed == nil then local _ = undone(why) end
+  end
   if port ~= nil then
     -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
     local page = require("cmd.cosmic.machine_page")
@@ -289,7 +298,7 @@ local function run(read: verb_spec.Read): integer
         return true
       end,
       on_end = function()
-        if open_one ~= nil then local _, _ = open_one!:close() end
+        if open_one ~= nil then ends(open_one!) end
       end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end
@@ -308,7 +317,7 @@ local function run(read: verb_spec.Read): integer
       troubles[1] = unopened
       return
     end
-    local _ <close> = machine
+    local _ <close> = Defer.new(function() ends(machine) end)
     if screen == nil then
       -- A signal that came before the program ends the machine alone.
       if guard:count() > 0 then return end

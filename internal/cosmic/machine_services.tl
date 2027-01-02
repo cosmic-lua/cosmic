@@ -217,7 +217,7 @@ local class Services
   mut came_from?: string
   mut closed: boolean
   --- The paths where this mounted something, for `close`.
-  names: mut {string}
+  mut names: mut {string}
 
   --- Sets the variable `name` to `value` for this program and those that it starts, until `close`.
   function sets(self, name: string, value?: string)
@@ -464,6 +464,7 @@ local class Services
   function offers_all(self, path: string): (true) | (nil, Failure)
     local directory = self.directory
     if directory ~= nil then
+      self.names = { MACHINE, POSTS, table.unpack(self.names) }
       local shown, unshown = shows_services(directory .. OWN_SOCKETS, MACHINE)
       if shown == nil then return nil, unshown end
       if not Wasm.here then

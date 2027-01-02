@@ -125,7 +125,8 @@ end
 ---
 --- The disk and the services answer while the tasks of this process run. Close the machine after the programs that use it have ended.
 ---
---- Returns nil and a [`Failure`] if the disk cannot be opened, if the options are wrong, or if nobody can connect at `serve`. A service that the machine
+--- Returns nil and a [`Failure`] if the disk cannot be opened, if `disk` and `address` are both given, or if nobody can connect at `serve`. Raises for a key that is not 32
+--- bytes, as [`Volume.open`] does, and for a URL that [`Directory.mount`] does not take. A service that the machine
 --- cannot give is in `missing`, but a machine with a `name` or `keys` fails without its keys or its other services.
 function Machine.open(options: Machine.Options): (Machine.Open) | (nil, Failure)
   if not Poll.in_task() then error("machine: Machine.open outside a task of Poll.run", 2) end
@@ -133,11 +134,14 @@ function Machine.open(options: Machine.Options): (Machine.Open) | (nil, Failure)
     return nil, Failure.new("a machine has one disk: give `disk` or `address`")
   end
   local services = machine_services.new(options)
+  local runs = false
+  -- Also if the open raises, or if its task is cancelled.
+  local _ <close> = Defer.new(function()
+    if not runs then local _, _ = services:close() end
+  end)
   local opened, why = services:open()
-  if opened == nil then
-    local _, _ = services:close()
-    return nil, why
-  end
+  if opened == nil then return nil, why end
+  runs = true
   return { missing = services.missing, services = services }
 end
 
