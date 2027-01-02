@@ -41,7 +41,7 @@
 --- `api.anthropic.com`, which can have an API key too. So `key:claude.ai` stands for the token at that host also.
 ---
 --- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. Its
---- programs have it as the service `keys` at [`Service.MACHINE`]: `mount /dev/machine/keys /mnt/factotum`. With `--name`, the machine has keys of
+--- programs have it as the service `factotum` at [`Service.MACHINE`]: `mount /dev/machine/factotum /mnt/factotum`. With `--name`, the machine has keys of
 --- its own instead, and an app gives it a database with `--keys`.
 ---
 --- In a web page whose machine has no keys, [`cosmic.factotum.page`] runs it for the page, which puts the keys into the requests itself

@@ -70,7 +70,7 @@ end
 
 --- Runs `script` in a machine with the variables `env`, and returns what it wrote to standard output.
 local function says(tmp: string, env: {string: string}, script: string): string
-  local started = Test.cosmic({ "machine", "disk.db", "sh", "-c", "mount /dev/machine/keys /mnt/factotum; " .. script },
+  local started = Test.cosmic({ "machine", "disk.db", "sh", "-c", "mount /dev/machine/factotum /mnt/factotum; " .. script },
     { cwd = tmp, stdin = "null", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
   local result = assert(Child.run(started.argv, started.options))
   assert(result.code == 0, result.stderr)
@@ -217,7 +217,7 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     assert(keys:add("own.a.test", KEY))
     assert(keys:close())
     local adds = start({ "machine", "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
-      ([[mount /dev/machine/keys /mnt/factotum; echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
+      ([[mount /dev/machine/factotum /mnt/factotum; echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
         get_it .. "cat /mnt/factotum/ctl; ls /n 2>/dev/null" }, DISK .. KEYS)
     local told_keys = Stream.lines(assert(adds.stdout_stream))
     local first, second, third = told_keys:next(), told_keys:next(), told_keys:next()

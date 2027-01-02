@@ -1,5 +1,6 @@
 --- The search tasks of [`agent.tl`], which it reads from eval/testdata/files/search-*.
 local Agent = require("eval.agent")
+local AgentTasks = require("eval.agent_tasks")
 local Fs = require("cosmic.fs")
 local Sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -24,7 +25,7 @@ local function test_every_search_task_is_whole()
     local options, why = parsed(name, 1)
     assert(options ~= nil, why)
     local task = assert(options.tasks[1])
-    assert(task.name == name and task.prompt ~= "" and task.usd == Agent.SEARCH_RUN_USD, name)
+    assert(task.name == name and task.prompt ~= "" and task.usd == AgentTasks.SEARCH_RUN_USD, name)
     assert(assert(Fs.read(TESTDATA .. "/files/" .. name .. "/want.txt")) ~= "", name)
     local files = assert(Fs.list(TESTDATA .. "/" .. task.fixture!))
     assert(#files > 0, name)
@@ -45,7 +46,7 @@ end
 
 --- The limits of a round's search runs are added up before the first.
 local function test_a_round_of_search_tasks_that_could_spend_too_much_is_refused()
-  local fits = math.tointeger(Agent.SEARCH_ROUND_USD // (2 * Agent.SEARCH_RUN_USD))!
+  local fits = math.tointeger(Agent.SEARCH_ROUND_USD // (2 * AgentTasks.SEARCH_RUN_USD))!
   local options, why = parsed("search-ledger", fits)
   assert(options ~= nil, why)
   local refused, because = parsed("search-ledger", fits + 1)

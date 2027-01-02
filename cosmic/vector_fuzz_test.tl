@@ -1,5 +1,5 @@
 --- Fuzz properties for the vectors of [`cosmic.vector`] and the SQL
---- functions beside them (core/vector.c): the text a vector is read from,
+--- functions beside them (core/vector*.c): the text a vector is read from,
 --- every SQL function over arbitrary blobs, the packing functions, the
 --- corpus's search against a brute-force reference (over the vectors as
 --- each storage holds them), and the centroid search. Each is total -- a result or a refusal, never a crash -- and

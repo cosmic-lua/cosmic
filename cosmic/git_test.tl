@@ -694,7 +694,7 @@ local function test_worktree_remove_keeps_the_main_worktree_of_a_dot_git_elsewhe
   assert(Fs.read(top .. "/big/main/a.txt") == "mine\n")
 end
 
---- An index with one submodule entry (mode 160000) and no checksum, which `read_index` accepts: `status` names the
+--- An index with one submodule entry (mode 160000) and no checksum, which [`GitIndex.read`] accepts: `status` names the
 --- submodule modified once its checked-out commit differs from the recorded one.
 local function test_status_of_a_gitlink(tmp: string)
   local root = tmp .. "/link"

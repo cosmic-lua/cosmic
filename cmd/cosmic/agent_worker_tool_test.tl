@@ -365,6 +365,41 @@ local function test_a_snippet_whose_call_ends_past_its_time_ran_past_it()
   worker_close(w)
 end
 
+--- A command that is still running when the snippet's time ends gives the model what it wrote and the way to run it longer,
+--- and the worker goes on.
+local function test_a_command_past_the_snippets_time_tells_what_it_wrote()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  local context: Tools.Context = { cwd = dir, worker = w, commands = true }
+  assert(not tools_run("run", { code = "print(1)" }, context).is_error)
+  local slow = tools_run("run", { code = "print(\"first\")\nprint(Host.bash(\"echo building; sleep 20\").output)", timeout = 3 }, context)
+  assert(slow.is_error and slow.text:find("first\n", 1, true) ~= nil and slow.text:find("It wrote 9 bytes:\nbuilding\n", 1, true) ~= nil,
+    slow.text)
+  assert(slow.text:find("larger `timeout` (seconds; 0 is no limit)", 1, true) ~= nil, slow.text)
+  assert(w.started == 1, "the worker was ended")
+  -- With no limit, and under one, a command that ends in time is answered as before.
+  for _, timeout in ipairs({ 0, 20 }) do
+    local done = tools_run("run", { code = "print(Host.bash(\"echo done; exit 3\").code)", timeout = timeout }, context)
+    assert(not done.is_error and done.text == "3\n", done.text)
+  end
+  worker_close(w)
+end
+
+--- While a person is asked, the time of a command does not run out: the worker asks the agent again how long it has.
+local function test_a_command_goes_on_when_its_time_was_moved()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  local asked = 0
+  local answer, why = worker_run(w, "return Host.bash(\"sleep 0.5; echo done\").output", { cwd = dir, seconds = 20, commands = true,
+    serve = function(name: string, _: Json.Value, _: Worker.Budget): (Json.Value) | (nil, Failure)
+      assert(name == "program_left")
+      asked = asked + 1
+      return if asked == 1 then Clock.ms(100) else Clock.seconds(5) end
+    end })
+  assert(answer ~= nil and answer["value"] == "done\n" and asked == 2, tostring(why))
+  worker_close(w)
+end
+
 --- A snippet that prints without end runs to its timeout, the worker read as it writes.
 local function test_a_snippet_that_prints_without_end_runs_to_its_timeout()
   local w = set_of_worker()

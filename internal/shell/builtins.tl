@@ -661,10 +661,12 @@ local function mount(shell: Shell, command: Command): integer
     local path = from:match("^unix:(.+)") or from
     address = { kind = "unix", path = Mounts.first_name(shell:place(path)) }
   end
+  local alone = false
   if not shell.beginning and not options:has("l") then
     -- A connection of its own, as nothing ends that of the files with the shell.
     local asked = ninep_client.new(address, 0, part)
     local reached, unreached = ninep_client.reach(asked, MOUNT_NS, from)
+    alone = ninep_client.is_file(asked)
     ninep_client.hang_up(asked)
     if reached == nil then
       if unreached.kind == "cancelled" then Flow.give_up(unreached) end
@@ -673,7 +675,7 @@ local function mount(shell: Shell, command: Command): integer
   end
   local names = volume_calls.copy_names(shell.names)
   local at = normal(shell:whole(to))
-  local done, why, errno = volume_calls.mount_over(served_files.away(address, 0, part), at, names)
+  local done, why, errno = volume_calls.mount_over(served_files.away(address, 0, part, alone), at, names)
   if not done then
     heed(errno, why)
     command:stop(from .. " at " .. to .. ": " .. why)

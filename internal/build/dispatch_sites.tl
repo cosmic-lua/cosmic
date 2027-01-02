@@ -136,7 +136,7 @@ local sites: {string:dispatch_sites.Site} = {
   -- The int8 dot product of [`Vector.corpus`]: selects VNNI in its AVX-512 (256-bit forms) and AVX encodings via
   -- cpuid leaf 7, when cpuid leaf 1's OSXSAVE and xgetbv's XCR0 confirm the system saves that state (`osxsave`,
   -- `xcr0_ymm`, `xcr0_zmm`). `vector_kernel` reports which kernel is in use, or switches kernels.
-  ["core/vector.c"] = { lines = "cd0767ce3aa41c0c",
+  ["core/vector.c"] = { lines = "83f76a16a2d8513b",
     reads = { x86_64 = { "avx512f", "avx512vl", "avx512_vnni", "avx_vnni", "osxsave", "xcr0_ymm", "xcr0_zmm" } },
     answers = { "vector_kernel" } },
   -- The kernel's TCP connections on Apple (sysctlbyname("net.inet.tcp.pcblist_n")),
