@@ -75,7 +75,8 @@ local record Git
   type Wanted = GitTypes.Wanted
   --- What a [`Carrier`] brought beside the objects it handed to [`Wanted.take`].
   type Carried = GitTypes.Carried
-  --- Carries objects and refs to and from a remote in place of smart HTTP.
+  --- Carries objects and refs to and from a remote in place of smart HTTP. Cosmic checks the objects it brings the
+  --- same way it checks a pack from a git server.
   type Carrier = GitTypes.Carrier
   --- How [`Repo.push`] reaches a remote.
   type PushOptions = GitTypes.PushOptions
@@ -85,11 +86,13 @@ local record Git
   type FetchOptions = GitTypes.FetchOptions
   --- What [`Git.clone`] takes beyond where from and where to.
   type CloneOptions = GitTypes.CloneOptions
-  --- Lower pack bounds for [`Repo.index_pack`] when a caller expects less.
+  --- Lower pack bounds for [`Repo.index_pack`] when a caller expects less. A nil field keeps the default, and a value
+  --- above the default is capped at the default.
   type PackLimits = GitTypes.PackLimits
   --- What [`Repo.fetch`] brought.
   type Fetched = GitTypes.Fetched
-  --- An open repository, whose methods `cosmic docs Git.Repo` lists.
+  --- An open repository, whose methods `cosmic docs Git.Repo` lists. Each method reads the files it needs when it runs,
+  --- so it sees what other programs wrote meanwhile.
   type Repo = GitTypes.Repo
   --- A linked worktree, as [`Repo.worktrees`] lists it.
   type Worktree = GitTypes.Worktree
