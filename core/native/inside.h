@@ -348,7 +348,6 @@ uint32_t host_open_url (program *p, const char *url, struct open **out);
 void host_close_listener (cosmic_host *host, struct open *open);
 void host_forget_connection (struct open *open);
 bool host_connecting (struct open *open);
-bool host_awaits (cosmic_host *host, int port, uint64_t serial, int fd, int pair);
 
 /* watch.c */
 uint32_t host_watch_open (struct open **out);

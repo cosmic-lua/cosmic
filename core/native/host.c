@@ -1209,7 +1209,7 @@ static bool begins (cosmic_host *host) {
 
 struct cosmic_host_end cosmic_host_run (cosmic_host *host) {
   struct cosmic_host_end end = { -1, CRASHED };
-  if (host->processes == NULL && !begins(host)) return end;
+  if (!begins(host)) return end;
   pthread_mutex_lock(&host->lock);
   struct process *one = process_of(host, 1);
   while (!one->ended) pthread_cond_wait(&host->less, &host->lock);
