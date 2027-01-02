@@ -3,9 +3,11 @@
 --- keep nothing), so these tests read the projection (`o/cosmic.db`).
 
 local Array = require("cosmic.array")
+local artifact = require("internal.build.artifact")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
@@ -115,6 +117,20 @@ print(table.concat(arg, "|"), Fs.stdin:read(9), sys.read(7, 9), assert(sys.memor
   end
   local first, second = run(), run()
   assert(first < second + (1 << 20), ("the first run has %d bytes, the second %d"):format(first, second))
+end
+
+--- A host program has no descriptor to hand to its next start, and refuses calls about its own. It starts a file again too.
+local function test_a_host_program_starts_a_compiled_file_again(tmp: string)
+  local parts = assert(artifact.split(assert(Fs.read(assert(Proc.executable())))))
+  local tool = tmp .. "/cosmic-host"
+  assert(Fs.write(tool, assert(artifact.host_program(assert(artifact.trusted_core()), parts.database)), 0x1ed))
+  assert(Fs.write(tmp .. "/one.tl", "print('one')\n"))
+  for _ = 1, 2 do
+    local result = assert(Child.run({ tool, "one.tl" }, { cwd = tmp, env = { XDG_CACHE_HOME = tmp .. "/cache" }, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(30) }))
+    assert(result.stdout == "one\n", tostring(result.stdout) .. tostring(result.stderr))
+  end
+  assert(#lua_of(tmp .. "/cache/cosmic/standalone") == 1)
 end
 
 --- A kept compile no run has used in thirty days is removed by the sweep a fresh compile makes, at most once a day;

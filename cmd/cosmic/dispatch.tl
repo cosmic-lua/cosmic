@@ -329,7 +329,7 @@ local function run(file: string, argv: {string}): integer
     log:complain("warning: " .. line)
   end
   -- Only a build whose run is kept is found again.
-  if made_key ~= nil then require("internal.build.begin_again").run(argv) end
+  if made_key ~= nil then require("internal.build.begin_again").run(file, argv) end
   return run_projected(file, argv, tree_root, name, database)
 end
 
@@ -382,7 +382,7 @@ local function run_alone(file: string, argv: {string}): integer?
     local _, _ = Fs.stderr:write(require("cosmic.terminal_text").lines(with_tree_hint(shown, tree_root)) .. "\n")
     return if outcome.refused then exit_status.uncompiled else 5 end
   end
-  if compiles.kept_anew then require("internal.build.begin_again").run(argv) end
+  if compiles.kept_anew then require("internal.build.begin_again").run(file, argv) end
   local unloaded = standalone.provide(compiles)
   if unloaded ~= nil then
     log:complain(unloaded)
