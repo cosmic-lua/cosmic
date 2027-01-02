@@ -38,6 +38,7 @@
 --- the offending word's, or its action's `{{` for one about the block.
 
 local Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local lex = require("cosmic.template.lex")
 local types = require("cosmic.template.types")
 
@@ -652,11 +653,7 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
         return nil, Failure.at("write {{use name}}, as {{use htmx}}", decl.line, decl.col, p.name)
       end
       if registry[value.value] == nil then
-        local names: mut {string} = {}
-        for dialect in pairs(registry) do
-          names[#names + 1] = dialect
-        end
-        table.sort(names)
+        local names = Map.sorted_keys(registry)
         return nil, Failure.at("unknown dialect '" .. value.value .. "' (known: " ..
             table.concat(names, ", ") .. ")", value.line, value.col, p.name)
       elseif uses[value.value] == true then

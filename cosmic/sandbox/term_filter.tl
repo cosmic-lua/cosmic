@@ -41,6 +41,8 @@
 --- The filter holds state across calls: feed chunks in order, split anywhere. Output does not depend on chunk
 --- boundaries, except that a UTF-8 character or sequence split across chunks waits for the next chunk.
 
+local Map = require("cosmic.map")
+
 local find <const> = string.find
 local sub <const> = string.sub
 local char <const> = string.char
@@ -154,10 +156,7 @@ function TermFilter.new(): Filter
   local st: Reading = { state = GROUND, held = "", needed = 0, low = 0x80, high = 0xbf,
     prefix = "", parameters = "", ends_at_bel = false, out = {}, answers = {},
     attributes_set = false, region_set = false }
-  local modes: mut {integer:boolean} = {}
-  for number, default in pairs(MODE_DEFAULTS) do
-    modes[number] = default
-  end
+  local modes = Map.copy(MODE_DEFAULTS)
 
   local ground: function(integer)
 

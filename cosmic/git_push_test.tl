@@ -11,6 +11,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local GitFixture = require("internal.build.git_fixture")
@@ -85,11 +86,7 @@ end
 --- Installs `pack` in the repository at `root` with an index (version 2)
 --- of `starts`, as `git index-pack` would.
 local function install(root: string, pack: string, starts: {string:integer})
-  local oids: mut {string} = {}
-  for oid in pairs(starts) do
-    oids[#oids + 1] = oid
-  end
-  table.sort(oids)
+  local oids = Map.sorted_keys(starts)
   local below: mut {integer:integer} = {}
   for _, oid in ipairs(oids) do
     local first = math.tointeger(tonumber(oid:sub(1, 2), 16))!

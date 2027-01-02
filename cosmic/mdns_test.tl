@@ -3,6 +3,7 @@
 --- response cannot do, the limits of a search, and both ways to listen. And [`Mdns.responder`],
 --- asked by a search and by queries written by hand.
 
+local Array = require("cosmic.array")
 local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
@@ -1243,10 +1244,7 @@ local function test_names_that_wait_in_vain_are_forgotten_and_make_room()
       local named = pointer(HTTP, "Alone")
       local records: {Dns.Record} = { named }
       if pointers == 1 then
-        local flood: mut {Dns.Record} = {}
-        for _, record in ipairs(pointers_to_nothing(0, 64)) do
-          flood[#flood + 1] = record
-        end
+        local flood = Array.copy(pointers_to_nothing(0, 64))
         flood[#flood + 1] = named
         records = flood
       end

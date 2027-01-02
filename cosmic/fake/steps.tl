@@ -14,10 +14,12 @@
 ---
 --- @public
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Net = require("cosmic.net")
 local type Sandbox = require("cosmic.sandbox")
 local String = require("cosmic.string")
@@ -143,10 +145,7 @@ end
 function Steps.list(path: string): integer?
   local names, trouble = Fs.list(path)
   if names == nil then return Steps.fail(path, tostring(trouble)) end
-  local sorted: mut {string} = {}
-  for _, name in ipairs(names) do
-    sorted[#sorted + 1] = name
-  end
+  local sorted = Array.copy(names)
   table.sort(sorted)
   local lines: mut {string} = {}
   for _, name in ipairs(sorted) do
@@ -492,12 +491,7 @@ function Steps.find_writable(root: string): integer?
     local directory = assert(table.remove(pending), "pending is not empty")
     local entries, _ = sys.readdir(directory)
     if entries ~= nil then
-      local names: mut {string} = {}
-      for name in pairs(entries) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
-      for _, name in ipairs(names) do
+      for _, name in ipairs(Map.sorted_keys(entries)) do
         local path = directory .. "/" .. name
         if entries[name] == "dir" then
           pending[#pending + 1] = path

@@ -1,5 +1,6 @@
 --- What [`cosmic.sandbox.policy`] reads of the host to tell which files a mount shows.
 
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local rules = require("cosmic.sandbox.policy")
 local sys = require("cosmic.sys")
@@ -19,10 +20,7 @@ local function test_backing_files_reads_the_devices_a_device_is_made_of(tmp: str
   assert(sys.symlink("../../dm-1", base .. "/dm-1/slaves/dm-1"))
   assert(sys.symlink("dm-1", base .. "/253:1"))
   local function files(name: string): string
-    local found: mut {string} = {}
-    for _, file in ipairs(rules.backing_files(base .. "/" .. name)) do
-      found[#found + 1] = file
-    end
+    local found = Array.copy(rules.backing_files(base .. "/" .. name))
     table.sort(found)
     return table.concat(found, "|")
   end

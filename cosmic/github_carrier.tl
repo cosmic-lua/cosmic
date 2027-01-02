@@ -27,8 +27,10 @@
 --- repository with no commits also fails.
 --- @public
 
+local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local type Git = require("cosmic.git")
 local Github = require("cosmic.github")
 local Hash = require("cosmic.hash")
@@ -348,10 +350,7 @@ local class Carrier is Git.Carrier
       local listed = Json.object_of(value) or {}
       local sha, fields = Json.string_of(listed["sha"]), Json.object_of(listed["commit"])
       if sha ~= nil and fields ~= nil then
-        local all: mut {string: Json.Value} = {}
-        for k, v in pairs(fields) do
-          all[k] = v
-        end
+        local all = Map.copy(fields)
         local parents = listed["parents"]
         if parents ~= nil then all["parents"] = parents end
         self.told[sha] = all
@@ -751,10 +750,7 @@ local class Carrier is Git.Carrier
       return { name = p.name, email = p.email,
         date = wall .. (if offset == 0 then "Z" else (sign or "+") .. (hours or "00") .. ":" .. (minutes or "00") end) }
     end
-    local parents: mut {Json.Value} = {}
-    for _, parent in ipairs(c.parents) do
-      parents[#parents + 1] = parent
-    end
+    local parents = Array.copy(c.parents)
     return self:put("POST", "git/commits", { message = c.message, tree = c.tree, parents = Json.array(parents),
       author = who(c.author), committer = who(c.committer) }, 201, oid)
   end

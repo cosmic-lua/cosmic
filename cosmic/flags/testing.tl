@@ -11,6 +11,7 @@
 ---     Testing.check(commands, { program = "ledger", examples = true })
 --- @public
 
+local Array = require("cosmic.array")
 local Flags = require("cosmic.flags")
 
 local record Testing
@@ -137,10 +138,7 @@ end
 
 --- Returns `words` followed by `more`.
 local function followed(words: {string}, more: {string}): {string}
-  local out: mut {string} = {}
-  for _, word in ipairs(words) do
-    out[#out + 1] = word
-  end
+  local out = Array.copy(words)
   for _, word in ipairs(more) do
     out[#out + 1] = word
   end

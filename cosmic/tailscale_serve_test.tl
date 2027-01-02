@@ -9,6 +9,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
@@ -143,10 +144,7 @@ local function answer(d: Daemon, req: Server.Request): Server.Reply
     end
     local text = assert(Stream.read_all(req.body))
     local config = assert(Json.decode_object(text))
-    local stored: mut {string: Json.Value} = {}
-    for name, value in pairs(config) do
-      stored[name] = value
-    end
+    local stored = Map.copy(config)
     d.config = stored
     d.etag = d.etag + 1
     return { status = 200 }
@@ -239,10 +237,7 @@ local function test_a_serve_is_filed_under_its_stream_and_dropped_with_it(tmp: s
     AllowFunnel = { ["box.tail1234.ts.net:10000"] = true },
   })
   local whole = assert(Json.decode_object(BACKGROUND))
-  local with: mut {string: Json.Value} = {}
-  for name, value in pairs(whole) do
-    with[name] = value
-  end
+  local with = Map.copy(whole)
   with["Foreground"] = { s1 = assert(Json.decode_object(mine)) }
   assert(lines[2] == text_of(with), lines[2])
   assert(lines[3] == text_of(whole), tostring(lines[3]))

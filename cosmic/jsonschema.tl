@@ -59,8 +59,10 @@
 --- @public
 --- @computes
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Regex = require("cosmic.regex")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
@@ -528,11 +530,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
   elseif key == "properties" then
     local members = Json.object_of(value)
     if members == nil then return fail(here, "properties must be an object of schemas") end
-    local order: mut {string} = {}
-    for name in pairs(members) do
-      order[#order + 1] = name
-    end
-    table.sort(order)
+    local order = Map.sorted_keys(members)
     local props: mut {string: Node} = {}
     for _, name in ipairs(order) do
       local n, why = S.compile(build, members[name]!, here .. "/" .. token(name), depth + 1)
@@ -647,11 +645,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
     local members = Json.object_of(value)
     if members == nil then return fail(here, "patternProperties must be an object of schemas") end
     -- Sort by pattern source so failures do not change from run to run.
-    local sources: mut {string} = {}
-    for source in pairs(members) do
-      sources[#sources + 1] = source
-    end
-    table.sort(sources)
+    local sources = Map.sorted_keys(members)
     local by: mut {PatternProperty} = {}
     for _, source in ipairs(sources) do
       local at_ = here .. "/" .. token(source)
@@ -713,12 +707,7 @@ function S.compile(build: Build, value: Json.Value, at: string, depth: integer):
   local members = if kind_of(value) == "object" then Json.object_of(value) else nil end
   if members == nil then return nil, fail(at, "a schema must be an object, true or false") end
   local node: Node = { has_const = false, unique_items = false, combines = false }
-  local keys: mut {string} = {}
-  for k in pairs(members) do
-    keys[#keys + 1] = k
-  end
-  table.sort(keys)
-  for _, k in ipairs(keys) do
+  for _, k in ipairs(Map.sorted_keys(members)) do
     local member = members[k]
     assert(member ~= nil)
     local why = S.keyword(build, node, members, k, member, at, depth)
@@ -1102,12 +1091,7 @@ function S.object(build: Build, node: Node, v: {string: Json.Value}, at: integer
     end
     return nil
   end
-  local names: mut {string} = {}
-  for name in pairs(v) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(v)) do
     local member = v[name]
     assert(member ~= nil)
     enter(build, at, name)
@@ -1234,12 +1218,7 @@ local function anchors_in(value: Json.Value, pointer: string, found: mut {string
   end
   local o = if kind_of(value) == "object" then Json.object_of(value) else nil end
   if o == nil then return nil end
-  local keys: mut {string} = {}
-  for key in pairs(o) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(o)) do
     local each = o[key]!
     if (key == "$anchor" or key == "$dynamicAnchor") and each is string then
       local before = found[each]
@@ -1290,12 +1269,7 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
   local root, why = S.compile(build, schema, "", 0)
   if root == nil then return nil, why end
   build.root = root
-  local pointers: mut {string} = {}
-  for pointer in pairs(defs) do
-    pointers[#pointers + 1] = pointer
-  end
-  table.sort(pointers)
-  for _, pointer in ipairs(pointers) do
+  for _, pointer in ipairs(Map.sorted_keys(defs)) do
     local def = defs[pointer]
     assert(def ~= nil)
     local node, bad = S.compile(build, def, pointer, 1)
@@ -1313,10 +1287,7 @@ local function schema_of(node: Shape.Node): mut {string: Json.Value}
   local of = node.of
   if node.about ~= nil then out["description"] = node.about end
   if kind == "one_of" then
-    local values: mut {Json.Value} = {}
-    for _, value in ipairs(node.values or {}) do
-      values[#values + 1] = value
-    end
+    local values = Array.copy(node.values or {})
     out["type"], out["enum"] = "string", Json.array(values)
   elseif kind == "list" then
     out["type"] = "array"
@@ -1338,10 +1309,7 @@ local function schema_of(node: Shape.Node): mut {string: Json.Value}
       if not field.optional then names[#names + 1] = name end
     end
     table.sort(names)
-    local required: mut {Json.Value} = {}
-    for _, name in ipairs(names) do
-      required[#required + 1] = name
-    end
+    local required = Array.copy(names)
     out["type"], out["properties"], out["additionalProperties"] = "object", properties, false
     if #required > 0 then out["required"] = Json.array(required) end
   elseif kind ~= "any" then
@@ -1373,10 +1341,7 @@ local DECIDED <const>: {string: boolean} = {
 --- when keys are field names, and `at` is the path to `schema`.
 local function limited(schema: {string: Json.Value}, limits: {string: Json.Value}, named: boolean, at: string):
     {string: Json.Value}?, string
-  local out: mut {string: Json.Value} = {}
-  for key, value in pairs(schema) do
-    out[key] = value
-  end
+  local out = Map.copy(schema)
   -- A union's value is one of its records.
   local kind = if schema["oneOf"] ~= nil then "object" else Json.string_of(schema["type"]) end
   local keys: mut {string} = {}

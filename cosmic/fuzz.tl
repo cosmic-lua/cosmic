@@ -897,10 +897,7 @@ end
 ---     end
 function Fuzz.targets(ps: {Fuzz.Property}): Fuzz.Target
   if #ps == 0 then error("fuzz: Fuzz.targets takes at least one property", 2) end
-  local held: mut {Fuzz.Property} = {}
-  for i, p in ipairs(ps) do
-    held[i] = p
-  end
+  local held = Array.copy(ps)
   return { properties = held }
 end
 
