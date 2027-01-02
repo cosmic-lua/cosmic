@@ -2,7 +2,6 @@
 
 local type Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
-local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")

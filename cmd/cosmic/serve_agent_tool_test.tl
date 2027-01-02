@@ -60,7 +60,7 @@ local function test_a_conversation(tmp: string)
   env["HOME"], env["XDG_STATE_HOME"], env["ANTHROPIC_API_KEY"] = home, state, "k"
   env["XDG_CACHE_HOME"], env["XDG_DATA_HOME"] = nil, nil
   -- A stand-in for Claude Code.
-  assert(Fs.write(base .. "/claude", '#!/bin/sh\nread -r line\necho \'{"type":"result","is_error":false,"result":"From Claude Code."}\'\n'))
+  assert(Fs.write(base .. "/claude", '#!/bin/sh\nread -r line\n[ -z "$ANTHROPIC_API_KEY" ] || exit 1\necho \'{"type":"result","is_error":false,"result":"From Claude Code."}\'\n'))
   assert(Fs.chmod(base .. "/claude", 0x1ed))
   env["PATH"] = base .. ":" .. (env["PATH"] or "/usr/bin:/bin")
   assert(Fs.mkdirs(base .. "/given"))

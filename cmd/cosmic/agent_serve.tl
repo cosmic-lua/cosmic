@@ -36,7 +36,7 @@ local CONVERSATIONS <const> = "agent"
 local function service_at(name: string): (string) | (nil, Failure)
   local folder <const> = SERVICES .. "/" .. name
   if name == CONVERSATIONS or Fs.stat(folder) == nil then
-    return nil, Failure.new("this computer serves no agent " .. name .. " now")
+    return nil, Failure.new("this computer serves no agent " .. name .. " now" .. (if name == "claude" then ". `cosmic serve claude` serves the conversations that began there" else "" end))
   end
   return folder
 end

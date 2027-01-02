@@ -57,6 +57,8 @@ local class Client
     if self.closed then return nil, Failure.new(GONE) end
     local own = message["id"]
     if own == nil then
+      -- It names a request by the id that the caller gave it, which the server does not know. A caller that waits no more cancels its task.
+      if message["method"] == "notifications/cancelled" then return {} end
       self.send(assert(Json.encode(message)))
       return {}
     end

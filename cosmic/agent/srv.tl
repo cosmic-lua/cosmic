@@ -96,7 +96,7 @@ local record Files
     --- key, the sandbox and the instructions, say. This is asked for each text, and a Failure ends the answer. Its `tools` are
     --- those of `own`, in place of [`Files.Options.tools`]. If nil, the key is that of the environment ([`Choice.backend`]).
     api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
-    --- Takes the session `id` before an API answers in it, or it is cleared or deleted, and returns what gives it back. Another
+    --- Takes the session `id` before a module answers in it, or it is cleared or deleted, and returns what gives it back. Another
     --- program can use the sessions of `db` too ([`cosmic.agent`]). Returns nil and a Failure if one has this session. If nil, no
     --- other program does.
     hold?: function(id: string): (function()) | (nil, Failure)
@@ -121,7 +121,9 @@ local STOPPED <const> = "stopped"
 --- How often a wait for a program looks whether the person stopped the answer.
 local LOOKS <const> = Clock.ms(50)
 local DELETED <const> = "the conversation was deleted"
---- Why an answer of an API ended that this program did not end.
+--- How long the program with the loop has to answer a `ping`. One that says nothing is a computer that sleeps.
+local LONGEST_PING <const> = Clock.seconds(5)
+--- Why an answer of a module ended that this program did not end.
 local ENDED <const> = "the machine stopped before the end of the answer"
 
 --- A text for the service that its log has not shown yet.
@@ -132,7 +134,7 @@ local record Asked
   mut sent: boolean
   --- Whether an earlier run of this program sent it, if it came that far.
   recalled: boolean
-  --- Why it gets no answer, if an API was to answer it and it was stopped before its turn.
+  --- Why it gets no answer, if a module was to answer it and it was stopped before its turn.
   mut dropped?: string
 end
 
@@ -314,7 +316,7 @@ local class Talk
   mut archived: boolean
   --- Whether it had a setting or a text, or is only an id so far.
   mut used: boolean
-  --- For an answer of an API: whether a task gives the answers, why the present one must end, whether the model is to forget
+  --- For an answer of a module: whether a task gives the answers, why the present one must end, whether the agent is to forget
   --- the conversation after it.
   mut answering: boolean
   mut halted?: string
@@ -343,7 +345,7 @@ local class Talk
   mut coming?: Coming
   came: Poll.Notifier
   starting: Poll.Lock
-  --- The number of the last line in the log that this program wrote for an API, and of its last text.
+  --- The number of the last line in the log that this program wrote for a module, and of its last text.
   mut lines: integer
   mut turns: integer
   tasks: mut {Poll.Task: boolean}
@@ -1639,6 +1641,19 @@ local class Talk
     return self:forget()
   end
 
+  --- Makes the last answer again from the transcript, which has got more lines of the log since [`Talk.recall`].
+  function answer_again(self)
+    local kept, _ = Sessions.since(self.options.db, self.id, 0)
+    local answer = Service.log()
+    answer:append(last_answer(messages_of(self:with_blocks(kept or {}))))
+    if self.last == self.current or #self.asked == 0 then self.last = answer end
+    if self.current ~= nil then
+      self.current = answer
+    else
+      answer:finish(if self.ending ~= nil then Failure.new(self.ending!) else nil end)
+    end
+  end
+
   --- Ends in the log what a module did not end, because this program stopped.
   function recover(self): (true) | (nil, Failure)
     local last, unread = Sessions.log_last(self.options.db, self.id)
@@ -1654,6 +1669,7 @@ local class Talk
     if untold then
       local caught, uncaught = self:catch_up()
       if caught == nil then return nil, uncaught end
+      self:answer_again()
     end
     if self.current ~= nil then
       local ended, why = self:end_answer(ENDED)
@@ -1958,7 +1974,13 @@ local class Turn is Runner.Turn
     local function stopped(): boolean return self.talk:is_stopped() end
     local held, why = self.talk:loop(stopped)
     if held == nil then return nil, why end
-    return held.client:pass(message, stopped)
+    local got, unanswered = held.client:pass(message, stopped, if message["method"] == "ping" then LONGEST_PING else nil end)
+    if got == nil then
+      -- It has the loop no more, so the next text can start another one.
+      if unanswered.kind == "timeout" and self.talk.held == held then self.talk:drop_loop() end
+      return nil, unanswered
+    end
+    return got
   end
 
   function content(self): ({Json.Value}) | (nil, Failure)

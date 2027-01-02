@@ -325,6 +325,53 @@ local function test_a_clear_has_the_agent_forget(tmp: string)
   end)
 end
 
+--- This program can be killed when the log has the end and the transcript does not have the last words.
+local function test_an_answer_whose_end_is_only_in_the_log(tmp: string)
+  with(tmp, claude({ { words = "One." }, { words = "Two." } }), function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "")
+    same(ask(talk, "first"), "One.")
+    same(ask(talk, "second"), "Two.")
+    waits(function(): boolean return has(talk .. "/body", "Two.") and log_of(talk):find("Two.\nend$") ~= nil end)
+    local body = body_of(talk)
+    do
+      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+      local kept = assert(Sessions.served(db))[1]!
+      assert(kept.settled == #assert(Fs.read(talk .. "/log")))
+      assert(db:run("DELETE FROM messages WHERE seq = (SELECT max(seq) FROM messages)"))
+      -- The line `ask` of the second text was the last one that the transcript had.
+      local _, asked = assert(Fs.read(talk .. "/log")):find('"text":"second"}\n', 1, true)
+      assert(Sessions.serve(db, { ...kept, settled = asked! }))
+    end
+    m.again()
+    same(assert(Fs.read(talk .. "/cons")), "Two.")
+    same(body_of(talk), body)
+  end)
+end
+
+--- An agent that was cleared while it answered can still try to keep something.
+local function test_an_answer_keeps_nothing_after_a_clear(tmp: string)
+  local seen: mut {string} = {}
+  local late: Runner = { stops = true, answers = function(turn: Runner.Turn): (true) | (nil, Failure)
+    seen[#seen + 1] = turn.memory
+    assert(turn:remember("early"))
+    while turn.text == "wait" and not turn:stopped() do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    if turn.text == "wait" then assert(turn:remember("late")) end
+    return turn:reply("ok")
+  end }
+  local kind: Kind = { model = "late", other = "late", foreign = "opus", runners = { late = late }, given = function(_: integer): string return "" end }
+  with(tmp, kind, function(m: Machine)
+    local talk = begin(m.at, "late", "")
+    same(ask(talk, "one"), "ok")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    waits(function(): boolean return #seen == 2 end)
+    assert(Fs.write(talk .. "/ctl", "clear\n"))
+    same(ask(talk, "two"), "ok")
+    same(table.concat(seen, ","), ",early,")
+  end)
+end
+
 local function test_a_failure_has_its_reason(tmp: string)
   each(tmp, { { fails = "no credit" }, { words = "Yes." } }, function(m: Machine)
     local talk = begin(m.at, m.kind.model, "")
@@ -364,6 +411,8 @@ local function test_the_transcript_gets_the_last_lines_of_the_log(tmp: string)
     -- The words and the call are in no message yet.
     assert(kept.open and kept.settled < #assert(Fs.read(talk .. "/log")))
     m.again()
+    local none, _ = Fs.read(talk .. "/cons")
+    assert(none == nil)
     same(body_of(talk), '> first\n\nOne.\n\n```call\nsay {"text":"","wait":true}\n```\n')
   end)
 end
