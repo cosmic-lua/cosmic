@@ -1579,15 +1579,19 @@ would go on past the hold with deadlines of the held clock.
 The held clock reaches what waits through [`cosmic.clock`] and
 [`cosmic.poll`]. Some waits need the host's clock:
 
-- A child process, or a task that waits on a request of [`cosmic.http`].
-  The clock runs at the host's speed meanwhile, so the test is right and
-  saves no time.
+- A child process. The clock runs at the host's speed while one lives, so
+  the test is right and saves no time.
 - A program that is not a child of the test, and a name server that does
   not answer. The clock can pass a deadline before the answer, so do not
   hold it there.
 - A wait that holds the whole thread in C: SQLite's lock wait outside a
   task. It takes real time, and the held clock does not count it.
 - Work that never stops. No time passes until every task waits.
+
+A wait that became far too long costs a held test no time, so the
+runner's limit does not end it. Give the hold the most time that may pass:
+`Testing.hold({ most_ns = Clock.seconds(10) })` fails the test if more
+did.
 
 A test moved to a held clock can stop catching its bug. Break the code it
 guards, and see it fail.
@@ -1811,7 +1815,6 @@ Other rules:
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
-[`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
 [`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl

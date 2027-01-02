@@ -7,6 +7,7 @@
 
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
 local DerpMap = require("cosmic.tailnet.derp_map")
@@ -67,6 +68,7 @@ local function stop_background()
 end
 
 local function test_derp_then_direct_then_derp_again()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local stun_port = derp_fixture.start_stun(spawn)
@@ -227,6 +229,7 @@ end
 --- peer over the region the peer last sent from where it knows no home
 --- for it.
 local function test_other_regions_reconnect_and_idle()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local home_server = derp_fixture.start_derp(spawn)
     local other_server = derp_fixture.start_derp(spawn)
@@ -1052,6 +1055,7 @@ end
 --- though the first of them has no room for its source: the other does.
 --- Where none has, it is not.
 local function test_a_ping_is_answered_past_a_full_peer_of_the_same_disco_key()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local sock = idle_socket({ 900 })
     local bob = keys()
@@ -1210,6 +1214,7 @@ end
 --- the machine has no more, anew, and the peer's direct path pinged again before it is trusted; a read that
 --- shows no change, or fails, changes nothing.
 local function test_a_network_change_rebinds()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local stun_port = derp_fixture.start_stun(spawn)
@@ -1306,6 +1311,7 @@ end
 --- still has, pinging its server; one whose server answers no ping within
 --- 3 s is closed, and the home region's made anew.
 local function test_a_rebind_keeps_a_live_derp_connection()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local map = assert(DerpMap.decode(Json.encode({
@@ -1376,6 +1382,7 @@ end
 --- the direct path once one is; a peer not known, or with no disco key,
 --- cannot be pinged.
 local function test_ping_says_how_the_peer_answered()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local stun_port = derp_fixture.start_stun(spawn)

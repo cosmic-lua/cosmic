@@ -2,6 +2,7 @@
 --- grader, a round with its budget, and a round that goes on. No tree is built and no agent is started.
 local Agent = require("eval.agent")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Fs = require("cosmic.fs")
 local Runs = require("eval.runs")
 local Sandbox = require("cosmic.sandbox")
@@ -349,6 +350,7 @@ local function test_a_program_is_found_by_its_absolute_path_or_in_the_directory(
 end
 
 local function test_a_run_waits_for_those_under_way_to_say_what_they_cost(dir: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local tasks <const>: {string} = { "tree-cert-mode", "tree-service-hosts" }
   lay(dir, { "x" }, tasks)
   local f = fake(0.1, function(_: string, put_back: boolean): boolean return put_back end)

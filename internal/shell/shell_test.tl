@@ -1,5 +1,7 @@
 --- Holds the language of the shell, beside dash and bash: each command prints what stands under it.
 
+local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Test = require("cosmic.test")
 local Transcript = require("internal.shell.transcript")
 
@@ -622,6 +624,7 @@ $x
 end
 
 local function test_jobs_pipes_and_signals()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Transcript.holds([==[
 $ set -- -ab -c x -d; while getopts abc:d o; do echo $o $OPTARG; done; echo $OPTIND; OPTIND=1; getopts ab o -b; echo $o
 a
@@ -672,6 +675,7 @@ bye
 end
 
 local function test_what_ends_a_shell_and_what_a_part_of_it_keeps()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Transcript.holds([==[
 $ sh -c 'trap "echo a; (echo b); echo c" EXIT; kill $$'; echo $?; sh -c 'kill -CONT $$; echo alive'; sh -c '(sleep .2; echo bg) & kill $$'; sleep .4; trap '' USR1; echo $?
 a

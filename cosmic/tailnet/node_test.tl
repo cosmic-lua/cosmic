@@ -53,6 +53,9 @@ local unix_socket = require("internal.build.unix_socket")
 Test.policy{ cpu_features = true, loopback = { "127.0.0.1" }, timeout = 30 }
 
 local WAIT <const> = Clock.seconds(10)
+--- How long a certificate load waits for control in the tests of that wait. The three minutes of a real node cost a
+--- held clock seconds too: the node looks at its links five times a second.
+local RECONNECT_WAIT <const> = Clock.seconds(20)
 --- A WireGuard handshake initiation's size, classical and hybrid (with
 --- an ML-KEM-768 key and its tag).
 local INITIATION_SIZE <const> = 148
@@ -1250,6 +1253,8 @@ local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
   local _time <close> = HeldClock.hold()
   local world = new_world()
   local wiki, certs = certified(world, tmp)
+  assert(wiki.reconnect_wait_ns == Clock.minutes(3))
+  wiki.reconnect_wait_ns = RECONNECT_WAIT
   local function lose(connects: integer)
     world.failed_connects = connects
     drop_control(world)
@@ -1264,7 +1269,8 @@ local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
     local loaded, why = certs:load()
     local waited = Clock.monotonic_ns() - began
     assert(not loaded and tostring(why):find("waiting to reconnect to control", 1, true) ~= nil, why)
-    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    assert(waited >= RECONNECT_WAIT and waited < 2 * RECONNECT_WAIT, tostring(waited))
+    wiki.reconnect_wait_ns = Clock.minutes(3)
     world.failed_connects = 1
     assert(certs:load())
     assert(world.failed_connects == 0 and not away(wiki), "the certificate came before control was back")
@@ -1332,6 +1338,7 @@ local function test_a_load_of_two_names_waits_for_control_once(tmp: string)
   local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
   local _miles <close> = assert(host:listen_service("svc:miles", 443))
   local _tv <close> = assert(host:listen_service("svc:tv", 443))
+  host.reconnect_wait_ns = RECONNECT_WAIT
   local certs = host:certs({
     domains = { "miles.example.ts.net", "tv.example.ts.net" }, dir = tmp .. "/certs",
     directory = acme_fixture.BASE .. "/directory", request = ca.request, pause = acme_fixture.no_pause,
@@ -1351,7 +1358,7 @@ local function test_a_load_of_two_names_waits_for_control_once(tmp: string)
     local loaded, why = certs:load()
     local waited = Clock.monotonic_ns() - began
     assert(not loaded and select(2, tostring(why):gsub("waiting to reconnect to control", "")) == 2, why)
-    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    assert(waited >= RECONNECT_WAIT and waited < 2 * RECONNECT_WAIT, tostring(waited))
     host:close()
   end)
 end

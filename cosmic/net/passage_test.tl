@@ -3,6 +3,7 @@
 --- cosmic/child_relay_test.tl passes a connection to a sandboxed child.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
@@ -553,6 +554,7 @@ end
 --- sending ends that way alone. A client that breaks its connection frees
 --- its slot while the child holds its own end and says nothing.
 local function test_a_side_that_stops_reading_answers_and_a_broken_one_ends()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local gate <close> = assert(Passage.open())
@@ -591,6 +593,7 @@ end
 --- cancelled never reaches the child, even where the predicate waits past
 --- the cancel of its task and then admits it.
 local function test_a_cancelled_serving_passes_nothing_more()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local gate <close> = assert(Passage.open())

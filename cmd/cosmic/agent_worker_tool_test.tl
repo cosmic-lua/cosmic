@@ -318,12 +318,12 @@ local function test_an_answer_that_came_as_a_stop_check_held_the_thread_is_taken
   local answer, why = worker_run(w, "local Fs, Clock = require(\"cosmic.fs\"), require(\"cosmic.clock\")\n" ..
       "while not assert(Fs.status(\"held\")).exists do assert(Clock.sleep(Clock.ms(20))) end\n" ..
       "assert(Fs.write(\"ran\", \"\"))\nreturn 7\n",
-    { cwd = dir, seconds = 2, stopped = function(): boolean
+    { cwd = dir, seconds = 1, stopped = function(): boolean
       if not held then
         held = true
         assert(Fs.write(dir .. "/held", ""))
         local from = Clock.monotonic_ns()
-        while Clock.monotonic_ns() < from + Clock.seconds(3) or
+        while Clock.monotonic_ns() < from + Clock.ms(1500) or
             (not assert(Fs.status(dir .. "/ran")).exists and Clock.monotonic_ns() < from + Clock.seconds(20)) do
           local _, _ = sys.nanosleep(Clock.ms(50))
         end
@@ -343,7 +343,7 @@ local function test_a_snippet_whose_call_ends_past_its_time_ran_past_it()
   assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["value"] == 1)
   local serving, asking, held = false, false, false
   local answer, why = worker_run(w, "local _, _ = pcall(require(\"cosmic.agent.host\").history, \"SELECT 1\")\nreturn 7\n",
-    { cwd = dir, seconds = 2, serve = function(_: string, _: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
+    { cwd = dir, seconds = 1, serve = function(_: string, _: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
       serving = true
       while true do
         asking = true
@@ -357,11 +357,11 @@ local function test_a_snippet_whose_call_ends_past_its_time_ran_past_it()
       -- an answer.
       if serving and not asking and not held then
         held = true
-        local _, _ = sys.nanosleep(Clock.ms(2500))
+        local _, _ = sys.nanosleep(Clock.ms(1200))
       end
       return false
     end })
-  assert(answer == nil and tostring(why):find("ran past 2 seconds", 1, true) ~= nil, tostring(why))
+  assert(answer == nil and tostring(why):find("ran past 1 second", 1, true) ~= nil, tostring(why))
   worker_close(w)
 end
 
