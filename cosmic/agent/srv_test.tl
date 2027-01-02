@@ -847,6 +847,8 @@ local function test_a_conversation_whose_agent_is_gone(tmp: string)
     lines[i] = ('{"line":%d,"turn":1,"at":"2027-01-01T00:00:00.000Z","kind":"%s","text":"%s"}\n'):format(i, one[1]!, one[2]!)
   end
   assert(Sessions.add(db, "gone1", { role = "user", content = "hi" }, "m"))
+  -- A line that was cut is no fault.
+  table.insert(lines, 2, '{"line":2,"tu\n')
   assert(Sessions.log(db, "gone1", 0, table.concat(lines)))
   assert(Sessions.serve(db, { id = "gone1", module = "echo of an older cosmic", settled = #lines[1]!, open = true, asked = { { text = "second", by = "" } },
     ending = nil, archived = false, settings = { model = "echo" }, memory = "", used = 7, by = "" }))

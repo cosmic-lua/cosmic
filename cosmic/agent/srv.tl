@@ -730,7 +730,9 @@ local class Talk
 
   --- Takes a line of the log for the messages.
   function take(self, text: string): (true) | (nil, Failure)
-    local line = assert(Json.decode_object(text, { null_value = Json.null }))
+    local line, _ = Json.decode_object(text, { null_value = Json.null })
+    -- The log of an older cosmic can have a line that was cut.
+    if line == nil then return true end
     local kind, words = Json.string_of(line["kind"]) or "", Json.string_of(line["text"]) or ""
     local at = time_of(line) or Clock.now_ns()
     local id = Json.string_of(line["id"]) or ""
