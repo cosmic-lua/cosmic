@@ -69,9 +69,9 @@ local record test_state
     mut slowdown: integer
     --- How many workers run at once.
     mut jobs: integer
-    --- Duration in seconds from the run's start during which it may start tests (`--deadline`, COSMIC_TEST_DEADLINE),
+    --- Nanoseconds from the run's start during which it may start tests (`--deadline`, COSMIC_TEST_DEADLINE),
     --- or nil if there is no deadline.
-    mut deadline_s?: integer
+    mut starts_for_ns?: integer
     --- The deadline on the monotonic clock, once the run has started.
     mut deadline_ns?: integer
   end

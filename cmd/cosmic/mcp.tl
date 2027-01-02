@@ -41,6 +41,7 @@ local Proc = require("cosmic.proc")
 local Url = require("cosmic.url")
 local String = require("cosmic.string")
 local bare = require("internal.build.bare")
+local seconds = require("internal.build.seconds")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic mcp` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -92,11 +93,9 @@ local function arguments(action: string, parsed: Flags.Parsed): Request?, string
     token_env = parsed.values["--token-env"], timeout_ns = Clock.seconds(30) }
   local timeout = parsed.values["--timeout"]
   if timeout ~= nil then
-    local seconds = tonumber(timeout)
-    if seconds == nil or not timeout:match("^%d+%.?%d*$") or seconds <= 0 or seconds > 86400 then
-      return nil, "--timeout takes seconds, above 0 and at most 86400, not " .. bare.shown(timeout)
-    end
-    request.timeout_ns = Clock.seconds(seconds)
+    local ns, trouble = seconds.read(timeout, 86400)
+    if ns == nil then return nil, "--timeout " .. trouble end
+    request.timeout_ns = ns
   end
   local program = parsed.rest or {}
   if #program > 0 then request.program = program end

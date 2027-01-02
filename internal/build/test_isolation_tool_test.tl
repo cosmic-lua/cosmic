@@ -127,12 +127,12 @@ end
   assert(assert(Fs.status(shared .. "/done")).exists, text)
 end
 
-local function test_limits_must_be_positive_whole_numbers(tmp: string)
+local function test_a_limit_that_cannot_be_one_is_refused(tmp: string)
   local root = project(tmp, "unused")
   local output = tmp .. "/limits.out"
   local result = invoke(root, output, { "--timeout", "0", "suite/fine_test.tl" })
   assert(result.code == 2, assert(Fs.read(output)))
-  assert(assert(Fs.read(output)):find("--timeout must be a positive whole number", 1, true))
+  assert(assert(Fs.read(output)):find("--timeout must be above 0", 1, true))
   result = invoke(root, output, { "--jobs", "x", "suite/fine_test.tl" })
   assert(result.code == 2, assert(Fs.read(output)))
   local env = environment()

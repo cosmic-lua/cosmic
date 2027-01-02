@@ -122,6 +122,7 @@ local function test_each_option_sets_its_field()
       limits.processes == 5)
   assert(assert(ran.opts.fds)[3] == 3 and assert(ran.opts.fds)[7] == 7 and assert(ran.opts.fds)[4] == nil)
   assert(ran.opts.timeout_ns == 30000000000, tostring(ran.opts.timeout_ns))
+  assert(run({ "--timeout", "0.2", "prog" }).opts.timeout_ns == 200000000)
   assert(ran.opts.env == nil, "the policy's environment alone")
   assert(ran.opts.cwd == nil, "this process's own directory")
 
@@ -226,7 +227,7 @@ local function test_a_number_is_a_whole_one_in_range()
       { "--processes", "0" }, { "--processes", "99999999999999999999" },
       { "--open-files", "1", "--open-files", "2" },
       { "--fd", "2" }, { "--fd", "256" }, { "--fd", "x" },
-      { "--timeout", "0" }, { "--timeout", "1.5" }, { "--timeout", "99999999999" },
+      { "--timeout", "0" }, { "--timeout", "x" }, { "--timeout", "99999999999" },
       { "--timeout", "1", "--timeout", "2" },
   }) do
     local words: mut {string} = {}
@@ -377,7 +378,7 @@ local function test_the_programs_end_is_the_exit_status()
   assert(killed.code == 137 and killed.err == "", killed.err)
   assert(run({ "p" }, { result = finished(nil, 15) }).code == 143)
   local late = run({ "--timeout", "2", "p" }, { result = finished(nil, 15, true) })
-  assert(late.code == 124 and late.err:find("timed out after 2 seconds", 1, true) ~= nil, late.err)
+  assert(late.code == 124 and late.err:find("timed out after 2 s", 1, true) ~= nil, late.err)
   local quiet = run({ "p" }, { result = finished(0) })
   assert(quiet.err == "", "nothing is said when the program starts")
   -- A program ended for its relay's death exits as the SIGKILL it was, and the verb says whose it was.
