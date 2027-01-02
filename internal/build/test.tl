@@ -109,6 +109,7 @@ local exit_status = require("internal.build.exit_status")
 local TerminalText = require("cosmic.terminal_text")
 local type Module = importer.Module
 local plural = require("lang.plural")
+local seconds = require("internal.build.seconds")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local launcher_cores = require("internal.build.launcher_cores")
@@ -1926,8 +1927,8 @@ local function hold_checkout(ctx: Run): integer?
   end
   local began = Clock.monotonic_ns()
   ctx.started = began
-  local deadline_s = assert(ctx.limits).deadline_s
-  if deadline_s ~= nil then assert(ctx.limits).deadline_ns = began + Clock.seconds(deadline_s) end
+  local starts_for_ns = assert(ctx.limits).starts_for_ns
+  if starts_for_ns ~= nil then assert(ctx.limits).deadline_ns = began + starts_for_ns end
   prune_trees(root)
   prune_cores()
   prune_scratch()
@@ -2877,14 +2878,14 @@ local function say_violations(rec: Recording)
     if rec.modules_unchecked > 0 then " (none in " .. plural.count(rec.modules_unchecked, "module") ..
         " these tests do not load)" else "" end,
     plural.count(rec.tally.cached, "test")))
-  local tests, seconds = 0, 0
+  local tests, violator_ns = 0, 0
   for id, _ in pairs(rec.violators) do
     tests = tests + 1
-    seconds = seconds + (rec.violator_ns[id] or 0)
+    violator_ns = violator_ns + (rec.violator_ns[id] or 0)
   end
   if tests > 0 then
     log:say(string.format("test: run-time types: %s met one (%.1f s), which never stand on a checked verdict; " ..
-        "cosmic sql --build 'SELECT * FROM type_violation_tests'", plural.count(tests, "test"), seconds / 1e9))
+        "cosmic sql --build 'SELECT * FROM type_violation_tests'", plural.count(tests, "test"), violator_ns / 1e9))
   end
   local order: mut {string} = {}
   for i, key in ipairs(rec.violation_order) do
@@ -3040,7 +3041,7 @@ local function settle(ctx: Run)
     -- A run cut short by its deadline fails as a failing test does, no matter what the tests it ran reported. This
     -- line counts as one failure in the summary.
     local late = string.format("the run passed its deadline of %s: %s not started",
-      plural.count(assert(assert(ctx.limits).deadline_s), "second"), plural.count(rec.not_run, "test"))
+      seconds.shown(assert(assert(ctx.limits).starts_for_ns)), plural.count(rec.not_run, "test"))
     local slowest = test.slowest(rec.ran_ns, 10)
     if slowest ~= "" then
       late = late .. "; slowest it ran: " .. slowest .. "; every test's time: " .. times_query
@@ -3442,7 +3443,7 @@ function test.run(options: test.Options): integer
   rebuild_lock.release()
   local asked: test_checked.Asked = { root = options.root, selectors = options.selectors, limit_words = options.limit_words,
     forced = options.forced, consult = options.consult, bail = options.bail, show_output = options.show_output,
-    alone = options.quiet == true or options.limits.deadline_s ~= nil or options.checks or options.census or options.list == true or
+    alone = options.quiet == true or options.limits.starts_for_ns ~= nil or options.checks or options.census or options.list == true or
       options.fuzz_deep == true or options.fuzz_case ~= nil or options.bench ~= nil or options.profile ~= nil or
       options.shard ~= nil or options.floors ~= nil }
   if code ~= 0 or #on_checked == 0 or not test_checked.wanted(asked) then return code end

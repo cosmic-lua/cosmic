@@ -72,8 +72,8 @@ local function test_everything_after_the_program_is_its_own(tmp: string)
 end
 
 local function test_a_program_that_runs_past_the_timeout_exits_124(tmp: string)
-  local ran = cosmic(tmp, { "sandbox", "--system", "--timeout", "1", "--", "sleep", "30" })
-  assert(ran.code == 124 and ran.err:find("timed out after 1 second", 1, true) ~= nil, tostring(ran.code) .. ran.err)
+  local ran = cosmic(tmp, { "sandbox", "--system", "--timeout", "0.2", "--", "sleep", "30" })
+  assert(ran.code == 124 and ran.err:find("timed out after 0.2 s", 1, true) ~= nil, tostring(ran.code) .. ran.err)
 end
 
 local function test_a_start_that_fails_exits_125_with_the_reason(tmp: string)
@@ -196,9 +196,9 @@ end
 local function test_what_a_program_leaves_behind_ends_with_the_limit(tmp: string)
   -- It ends by itself too: it is no child of the test's to stop.
   local left = "setsid sh -c 'for i in $(seq 200); do echo x || exit; sleep 0.1; done' & "
-  local ended, text = logged(tmp, { "--timeout", "3" }, left .. "sleep 0.3; exit 3")
+  local ended, text = logged(tmp, { "--timeout", "2" }, left .. "sleep 0.3; exit 3")
   assert(ended.code == 3 and text:find("x\n", 1, true) ~= nil and #text < 300, tostring(ended.code) .. ": " .. text)
-  local late, more = logged(tmp, { "--timeout", "1" }, left .. "sleep 60")
+  local late, more = logged(tmp, { "--timeout", "0.5" }, left .. "sleep 60")
   assert(late.code == 124 and #more < 460, tostring(late.code) .. ": " .. more)
 end
 
@@ -291,7 +291,7 @@ local function test_a_stalled_reader_does_not_hold_a_run_past_its_limit(tmp: str
   -- More than the reader's pipe holds, and less than that and the program's own together.
   local script = "head -c 100000 /dev/zero"
   local output = assert(sys.pipe())
-  local started = Test.cosmic({ "sandbox", "--system", "--programs", "--timeout", "1", "--", "sh", "-c", script },
+  local started = Test.cosmic({ "sandbox", "--system", "--programs", "--timeout", "0.5", "--", "sh", "-c", script },
     { cwd = tmp, stdin = "null", stdout = output.writer, stderr = "capture", timeout_ns = Clock.seconds(60) })
   local late = assert(Child.run(started.argv, started.options))
   local err = late.stderr or ""
