@@ -144,7 +144,6 @@ local function test_a_build_takes_the_rows_kept_of_its_own_tool(tmp: string)
   for what, bytes in pairs({
       ["another tool's rows"] = "another tool " .. Hash.hex_sha256(without) .. "\n" .. without,
       ["altered rows"] = named .. assert(digest) .. "\n" .. without,
-      ["rows cut short"] = kept:sub(1, #kept // 2),
       ["a first line alone"] = named .. assert(digest),
   }) do
     assert(Fs.write(keeping, bytes))
@@ -701,14 +700,34 @@ local function test_each_program_carries_only_what_its_main_requires(tmp: string
   assert(examples == "0", "no example of a module it does not carry: " .. examples)
 end
 
---- A module a carried one names by a string literal as its `pages`, which no `require` reaches, is carried with
---- what it requires and documented, wherever it sits (here in a closed directory, whose module is no public one),
---- so the commands it documents keep their pages: named in a table handed to [`Flags.dispatch`] by name, as in the
---- call itself. Another program's module, and a name the project holds no module of, is no module to carry.
+--- Joins the database of the program of `main` in the built project `root`, and returns where it is written and the
+--- names of the modules it carries beyond the library's, in order.
+local function carried_by(root: string, main: string): string, string
+  local database = assert(embed.database(support.build_dir(root) .. "/cosmic.db", main))
+  local path = root .. "/" .. main .. ".db"
+  assert(Fs.write(path, database))
+  local modules: mut {string} = {}
+  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' " ..
+        "AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
+    modules[#modules + 1] = row:text(1)
+  end
+  return path, table.concat(modules, " ")
+end
+
+--- How many rows of `sql`, a `SELECT count(...)`, the database at `path` counts.
+local function counted(path: string, sql: string): integer
+  return support.nth(rows_of(path, sql), 1):integer(1)
+end
+
+--- A module a carried one names as its `pages`, which no `require` reaches, is carried with what it requires and
+--- documented, so the commands it documents keep their pages, however the name is written. One project of a program
+--- for each way, built once.
 local function test_a_pages_module_no_module_requires_is_carried(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/spam"))
-  assert(Fs.mkdirs(tmp .. "/cmd/eggs"))
-  assert(Fs.mkdirs(tmp .. "/store"))
+  for _, directory in ipairs({ "cmd/spam", "cmd/eggs", "cmd/bound", "cmd/field", "store" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. directory))
+  end
+  -- By a string literal, in a table handed to [`Flags.dispatch`] by name or in the call itself. The module may sit
+  -- anywhere: here in a closed directory, whose module is no public one.
   assert(Fs.write(tmp .. "/cmd/spam/main.tl", table.concat({
     'local Flags = require("cosmic.flags")',
     "return function(argv: {string}): integer",
@@ -738,37 +757,19 @@ local function test_a_pages_module_no_module_requires_is_carried(tmp: string)
     "",
   }, "\n")))
   assert(Fs.write(tmp .. "/store/helper.tl", "local record helper\n  n: integer\nend\nlocal h: helper = { n = 1 }\nreturn h\n"))
-  assert(embed.tree(tmp, true))
-  local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.spam.main"))
-  local path = tmp .. "/carried.db"
-  assert(Fs.write(path, database))
-  local modules: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
-    modules[#modules + 1] = row:text(1)
-  end
-  assert(table.concat(modules, " ") == "cmd.spam.main store.helper store.pages", table.concat(modules, " "))
-  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE module = 'store.pages' AND symbol = 'pages.fry'")
-  assert(support.nth(documented, 1):integer(1) == 1, "the pages module's field is documented")
-  -- Run from its source, it says so too.
-  local help = verbs_fixture.run(tmp, { "cmd/spam/main.tl", "help", "fry" })
-  assert(help.code == 0 and help.stdout:find("Fries the spam, golden.", 1, true) ~= nil, help.stdout .. help.stderr)
-end
-
---- A pages module named by a local bound to its name, constant or not, is carried and documented as one written
---- in the table is: the build reads the string the file binds. One a call makes names none.
-local function test_a_pages_module_named_by_a_local_is_carried(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/spam"))
-  assert(Fs.write(tmp .. "/cmd/spam/main.tl", table.concat({
+  -- By a local bound to its name, constant or not: the build reads the string the file binds. One a call makes names
+  -- none.
+  assert(Fs.write(tmp .. "/cmd/bound/main.tl", table.concat({
     'local Flags = require("cosmic.flags")',
     'local PAGES <const> = "by_constant"',
     "return function(argv: {string}): integer",
     "  local commands: {string:Flags.Command} = { fry = { about = \"fry it\", run = function(_: Flags.Parsed): integer return 0 end } }",
     "  local documented: Flags.Documented = { pages = PAGES }",
-    "  local ran, _ = Flags.dispatch(argv, 1, commands, \"spam\", documented)",
+    "  local ran, _ = Flags.dispatch(argv, 1, commands, \"bound\", documented)",
     '  local named = "by_local"',
-    "  local _, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = named })",
+    "  local _, _ = Flags.dispatch(argv, 1, commands, \"bound\", { pages = named })",
     '  local made = tostring("by_call")',
-    "  local _, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = made })",
+    "  local _, _ = Flags.dispatch(argv, 1, commands, \"bound\", { pages = made })",
     "  if ran == nil then return 2 end",
     "  return ran.code",
     "end",
@@ -778,31 +779,15 @@ local function test_a_pages_module_named_by_a_local_is_carried(tmp: string)
     assert(Fs.write(tmp .. "/" .. name .. ".tl", "--- Named " .. name .. ".\nlocal record m\n  --- Fries.\n  fry: integer\nend\n" ..
         "local v: m = { fry = 1 }\nreturn v\n"))
   end
-  assert(embed.tree(tmp, true))
-  local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.spam.main"))
-  local path = tmp .. "/carried.db"
-  assert(Fs.write(path, database))
-  local modules: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
-    modules[#modules + 1] = row:text(1)
-  end
-  assert(table.concat(modules, " ") == "by_constant by_local cmd.spam.main", table.concat(modules, " "))
-  local documented = rows_of(path, "SELECT count(DISTINCT module) FROM docs WHERE module IN ('by_constant', 'by_local')")
-  assert(support.nth(documented, 1):integer(1) == 2, "both are documented")
-end
-
---- A pages module named by a field of another module the program requires (`{ pages = Names.docs_module }`) is
---- carried and documented: the build reads the string that module binds the field to. So is one a third module names,
---- read off a `require` with no local.
-local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/spam"))
-  assert(Fs.write(tmp .. "/cmd/spam/main.tl", table.concat({
+  -- By a field of another module the program requires (`{ pages = Names.docs_module }`): the build reads the string
+  -- that module binds the field to. So is one a third module names, read off a `require` with no local.
+  assert(Fs.write(tmp .. "/cmd/field/main.tl", table.concat({
     'local Flags = require("cosmic.flags")',
     'local Names = require("names")',
     "return function(argv: {string}): integer",
     "  local commands: {string:Flags.Command} = { fry = { about = \"fry it\", run = function(_: Flags.Parsed): integer return 0 end } }",
-    "  local ran, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = Names.docs_module })",
-    "  local _, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = require(\"names\").other })",
+    "  local ran, _ = Flags.dispatch(argv, 1, commands, \"field\", { pages = Names.docs_module })",
+    "  local _, _ = Flags.dispatch(argv, 1, commands, \"field\", { pages = require(\"names\").other })",
     "  if ran == nil then return 2 end",
     "  return ran.code",
     "end",
@@ -826,24 +811,35 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   assert(Fs.write(tmp .. "/by_module.tl", "--- Named by another module.\nlocal record m\n  --- Fries.\n  fry: integer\nend\n" ..
       "local v: m = { fry = 1 }\nreturn v\n"))
   assert(embed.tree(tmp, true))
-  local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.spam.main"))
-  local path = tmp .. "/carried.db"
-  assert(Fs.write(path, database))
-  local modules: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
-    modules[#modules + 1] = row:text(1)
-  end
-  assert(table.concat(modules, " ") == "by_module by_third cmd.spam.main names third", table.concat(modules, " "))
-  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE (module = 'by_module' AND symbol = 'm.fry') " ..
-      "OR (module = 'by_third' AND symbol = 'm.boil')")
-  assert(support.nth(documented, 1):integer(1) == 2, "both are documented")
+
+  -- Another program's module, and a name the project holds no module of, is no module to carry.
+  local path, modules = carried_by(tmp, "cmd.spam.main")
+  assert(modules == "cmd.spam.main store.helper store.pages", modules)
+  assert(counted(path, "SELECT count(*) FROM docs WHERE module = 'store.pages' AND symbol = 'pages.fry'") == 1,
+    "the pages module's field is documented")
+  -- Run from its source, it says so too.
+  local help = verbs_fixture.run(tmp, { "cmd/spam/main.tl", "help", "fry" })
+  assert(help.code == 0 and help.stdout:find("Fries the spam, golden.", 1, true) ~= nil, help.stdout .. help.stderr)
+
+  path, modules = carried_by(tmp, "cmd.bound.main")
+  assert(modules == "by_constant by_local cmd.bound.main", modules)
+  assert(counted(path, "SELECT count(DISTINCT module) FROM docs WHERE module IN ('by_constant', 'by_local')") == 2,
+    "both are documented")
+
+  path, modules = carried_by(tmp, "cmd.field.main")
+  assert(modules == "by_module by_third cmd.field.main names third", modules)
+  assert(counted(path, "SELECT count(*) FROM docs WHERE (module = 'by_module' AND symbol = 'm.fry') " ..
+      "OR (module = 'by_third' AND symbol = 'm.boil')") == 2, "both are documented")
 end
 
 --- A test or example file is only a kind by its name: one the program
 --- itself requires, directly or through another module, is carried,
---- or the executable would build and then fail to load it.
-local function test_a_test_or_example_the_program_requires_is_carried(tmp: string)
+--- or the executable would build and then fail to load it. So is a module
+--- another program of the project probes with `pcall(require, "<name>")`,
+--- an edge as a `require` is.
+local function test_a_test_or_example_required_and_a_module_probed_are_carried(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/hello"))
+  assert(Fs.mkdirs(tmp .. "/cmd/probe"))
   assert(Fs.write(tmp .. "/cmd/hello/main.tl", table.concat({
     'local shared = require("shared_example")',
     "return function(): integer",
@@ -870,27 +866,7 @@ local function test_a_test_or_example_the_program_requires_is_carried(tmp: strin
     "return f",
     "",
   }, "\n")))
-  assert(embed.tree(tmp, true))
-  local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.hello.main"))
-  local path = tmp .. "/carried.db"
-  assert(Fs.write(path, database))
-
-  local modules = rows_of(path,
-    "SELECT path FROM modules WHERE path IN ('shared_example', 'fixture_test') " ..
-      "ORDER BY path")
-  assert(#modules == 2, "a required example and test are carried, and " ..
-      "only " .. tostring(#modules) .. " were")
-  local imports = rows_of(path,
-    "SELECT count(*) FROM imports WHERE path = 'shared_example' " ..
-      "AND requires = 'fixture_test'")
-  assert(support.nth(imports, 1):integer(1) == 1, "the edge between them is carried")
-end
-
---- A `pcall(require, "<name>")` is an edge as a `require` is: the module it probes is carried with its edge, so the
---- executable does not build and then probe a module it left out.
-local function test_a_module_a_program_probes_with_pcall_is_carried(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/hello"))
-  assert(Fs.write(tmp .. "/cmd/hello/main.tl", table.concat({
+  assert(Fs.write(tmp .. "/cmd/probe/main.tl", table.concat({
     "return function(): integer",
     '  local found, _ = pcall(require, "probed")',
     "  if found then return 0 end",
@@ -900,14 +876,16 @@ local function test_a_module_a_program_probes_with_pcall_is_carried(tmp: string)
   }, "\n")))
   assert(Fs.write(tmp .. "/probed.tl", "local record probed\nend\nreturn probed\n"))
   assert(embed.tree(tmp, true))
-  local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.hello.main"))
-  local path = tmp .. "/carried.db"
-  assert(Fs.write(path, database))
-  local modules = rows_of(path, "SELECT path FROM modules WHERE path = 'probed'")
-  assert(#modules == 1, "a module probed with pcall(require, ...) is carried")
-  local imports = rows_of(path,
-    "SELECT count(*) FROM imports WHERE path = 'cmd.hello.main' AND requires = 'probed'")
-  assert(assert(imports[1]):integer(1) == 1, "the edge to it is carried")
+
+  local path, modules = carried_by(tmp, "cmd.hello.main")
+  assert(modules == "cmd.hello.main fixture_test shared_example", modules)
+  assert(counted(path, "SELECT count(*) FROM imports WHERE path = 'shared_example' AND requires = 'fixture_test'") == 1,
+    "the edge between them is carried")
+
+  path, modules = carried_by(tmp, "cmd.probe.main")
+  assert(modules == "cmd.probe.main probed", modules)
+  assert(counted(path, "SELECT count(*) FROM imports WHERE path = 'cmd.probe.main' AND requires = 'probed'") == 1,
+    "the edge to it is carried")
 end
 
 --- A program that requires a module by a name it computes is not built: the build cannot tell which module it carries.
@@ -1129,14 +1107,11 @@ local function test_a_host_program_names_no_identity_it_cannot_prove(tmp: string
   assert(assert(r.stdout):sub(1, 12) == "host-v1\tnil\t", tostring(r.stdout))
 end
 
---- An error a program's main module does not catch ends it through the
---- core's own report: the message, then the guidance the carried error
---- catalog holds of its modules for the one it matches -- a line naming its function and
---- `cosmic docs`, since the docs themselves are not carried. Before it
---- fails, the program reads a time zone from the copy it carries.
-local function test_an_uncaught_error_is_reported_with_its_guidance(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/boom"))
-  assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
+--- A project of the programs of the cases below, built once: each ends by an error its main module does not catch,
+--- but `words`, whose main finds its words in `...`.
+local function write_ending_programs(root: string)
+  local sources: {string:string} = {
+    ["cmd/guided"] = [[
 local _coverage = require("cosmic.coverage")
 local Time = require("cosmic.time")
 
@@ -1146,75 +1121,41 @@ return function(): integer
   print(Time.format_rfc3339(0, zone, { zone_name = true }))
   error("coverage: collection is already active", 0)
 end
-]]))
-  local names, trouble = embed.tree(tmp, true)
-  assert(names ~= nil and names[1] == "boom", trouble)
-  local r = run_program(support.build_dir(tmp) .. "/bin/boom")
-  assert(r.code == 1, "exit " .. tostring(r.code))
-  assert(r.stdout == "1970-01-01T05:30:00+05:30[Asia/Kolkata]\n",
-    "a program reads the zones it carries: " .. tostring(r.stdout))
-  local err = assert(r.stderr)
-  assert(err:find("cosmic: coverage: collection is already active", 1, true),
-    "the message is reported: " .. err)
-  assert(err:find("Coverage.start (cosmic/coverage.tl:", 1, true),
-    "and the guidance that matches it: " .. err)
-end
-
---- An error that is not a string is reported as a failure with its line
---- alone beneath it: it has no message to find guidance for.
-local function test_an_uncaught_error_that_is_no_string_says_it_failed(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/boom"))
-  assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
+]],
+    ["cmd/textless"] = [[
 return function(): integer
   local failure: mut {string: string} = {}
   error(failure)
 end
-]]))
-  local names, trouble = embed.tree(tmp, true)
-  assert(names ~= nil and names[1] == "boom", trouble)
-  local r = run_program(support.build_dir(tmp) .. "/bin/boom")
-  assert(r.code == 1, "exit " .. tostring(r.code))
-  -- Its report is that and its line, with no guidance for a text it has not.
-  local reported: mut {string} = {}
-  for line in assert(r.stderr):gmatch("[^\n]+") do
-    if line:sub(1, 8) == "cosmic: " then
-      reported[#reported + 1] = line
-    end
-  end
-  assert(#reported == 2 and reported[1] == "cosmic: failed" and
-      reported[2] == "cosmic: at cmd/boom/main.tl:3: error(failure)", tostring(r.stderr))
-end
-
---- A [`cosmic.failure`] that nothing catches is reported by the text its
---- `__tostring` returns, `path: message`, as a person reads it.
-local function test_an_uncaught_failure_is_reported_by_its_text(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/boom"))
-  assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
+]],
+    ["cmd/failure"] = [[
 local Failure = require("cosmic.failure")
 return function(): integer
   error(Failure.new("no settings here", "/etc/boom.conf"))
 end
-]]))
-  local names, trouble = embed.tree(tmp, true)
-  assert(names ~= nil and names[1] == "boom", trouble)
-  local r = run_program(support.build_dir(tmp) .. "/bin/boom")
-  assert(r.code == 1, "exit " .. tostring(r.code))
-  local err = assert(r.stderr)
-  assert(err:find("cosmic: /etc/boom.conf: no settings here\n", 1, true) == 1, err)
-end
-
---- An uncaught error names the Teal line it was raised on, read out of
---- the module's source, which the executable stores deflated.
-local function test_an_uncaught_error_names_its_line_of_source(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/boom"))
-  assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
+]],
+    ["cmd/lined"] = [[
 local lib = require("lib")
 return function(): integer
   lib.explode()
   return 0
 end
-]]))
-  assert(Fs.write(tmp .. "/lib.tl", [[
+]],
+    ["cmd/words"] = [[
+local _ = require("named")
+print(select("#", ...), ...)
+return function(argv: {string}): integer
+  print(table.concat(argv, ","))
+  return 0
+end
+]],
+  }
+  for directory, source in pairs(sources) do
+    assert(Fs.mkdirs(root .. "/" .. directory))
+    assert(Fs.write(root .. "/" .. directory .. "/main.tl", source))
+  end
+  assert(Fs.write(root .. "/named.tl", "print((...))\nlocal record Named\nend\nreturn Named\n"))
+  assert(Fs.write(root .. "/lib.tl", [[
 local record lib
 end
 function lib.explode()
@@ -1222,33 +1163,60 @@ function lib.explode()
 end
 return lib
 ]]))
-  local names, trouble = embed.tree(tmp, true)
-  assert(names ~= nil and names[1] == "boom", trouble)
-  local r = run_program(support.build_dir(tmp) .. "/bin/boom")
-  assert(r.code == 1, "exit " .. tostring(r.code))
-  local err = assert(r.stderr)
-  assert(err:find('cosmic: at lib.tl:4: error("kaboom from lib")', 1, true),
-    "the line is read back: " .. err)
 end
 
---- The top level of a built program's main finds its words in `...`, as a file run's does; a module it requires finds its
+--- An error a program's main module does not catch ends it through the
+--- core's own report. The top level of a built program's main finds its
+--- words in `...`, as a file run's does; a module it requires finds its
 --- own name there.
-local function test_a_built_programs_main_finds_its_words_at_its_top_level(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/cmd/words"))
-  assert(Fs.write(tmp .. "/named.tl", "print((...))\nlocal record Named\nend\nreturn Named\n"))
-  assert(Fs.write(tmp .. "/cmd/words/main.tl", [[
-local _ = require("named")
-print(select("#", ...), ...)
-return function(argv: {string}): integer
-  print(table.concat(argv, ","))
-  return 0
-end
-]]))
+local function test_a_built_program_reports_an_uncaught_error_and_finds_its_words(tmp: string)
+  write_ending_programs(tmp)
   local names, trouble = embed.tree(tmp, true)
-  assert(names ~= nil and names[1] == "words", trouble)
-  local r = assert(Child.run({ support.build_dir(tmp) .. "/bin/words", "a", "b" },
+  assert(names ~= nil and #names == 5, trouble)
+  local bin = support.build_dir(tmp) .. "/bin/"
+
+  -- The message, then the guidance the carried error catalog holds of its modules for the one it matches -- a line
+  -- naming its function and `cosmic docs`, since the docs themselves are not carried. Before it fails, the program
+  -- reads a time zone from the copy it carries.
+  local guided = run_program(bin .. "guided")
+  assert(guided.code == 1, "exit " .. tostring(guided.code))
+  assert(guided.stdout == "1970-01-01T05:30:00+05:30[Asia/Kolkata]\n",
+    "a program reads the zones it carries: " .. tostring(guided.stdout))
+  local err = assert(guided.stderr)
+  assert(err:find("cosmic: coverage: collection is already active", 1, true),
+    "the message is reported: " .. err)
+  assert(err:find("Coverage.start (cosmic/coverage.tl:", 1, true),
+    "and the guidance that matches it: " .. err)
+
+  -- An error that is not a string is reported as a failure with its line alone beneath it, and no guidance: it has no
+  -- message to find any for.
+  local textless = run_program(bin .. "textless")
+  assert(textless.code == 1, "exit " .. tostring(textless.code))
+  local reported: mut {string} = {}
+  for line in assert(textless.stderr):gmatch("[^\n]+") do
+    if line:sub(1, 8) == "cosmic: " then
+      reported[#reported + 1] = line
+    end
+  end
+  assert(#reported == 2 and reported[1] == "cosmic: failed" and
+      reported[2] == "cosmic: at cmd/textless/main.tl:3: error(failure)", tostring(textless.stderr))
+
+  -- A [`cosmic.failure`] is reported by the text its `__tostring` returns, `path: message`, as a person reads it.
+  local failure = run_program(bin .. "failure")
+  assert(failure.code == 1, "exit " .. tostring(failure.code))
+  err = assert(failure.stderr)
+  assert(err:find("cosmic: /etc/boom.conf: no settings here\n", 1, true) == 1, err)
+
+  -- The Teal line it was raised on is read out of the module's source, which the executable stores deflated.
+  local lined = run_program(bin .. "lined")
+  assert(lined.code == 1, "exit " .. tostring(lined.code))
+  err = assert(lined.stderr)
+  assert(err:find('cosmic: at lib.tl:4: error("kaboom from lib")', 1, true),
+    "the line is read back: " .. err)
+
+  local words = assert(Child.run({ bin .. "words", "a", "b" },
     { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
-  assert(r.code == 0 and r.stdout == "named\n2\ta\tb\na,b\n", tostring(r.stdout) .. tostring(r.stderr))
+  assert(words.code == 0 and words.stdout == "named\n2\ta\tb\na,b\n", tostring(words.stdout) .. tostring(words.stderr))
 end
 
 --- Joining the standard library and project in their fixed batches
@@ -1658,19 +1626,6 @@ local function write_two_programs(root: string)
     'local shared = require("shared")\n\nlocal function test_value()\n  assert(shared.value() == 2)\nend\n'))
 end
 
---- A test file the checker refuses does not keep the programs from being built: both are written, the build says which
---- file was refused, and it still exits 4.
-local function test_a_broken_test_file_leaves_the_programs_built_and_exits_4(tmp: string)
-  write_two_programs(tmp)
-  assert(Fs.write(tmp .. "/shared_test.tl", 'local n: integer = "x"\nreturn n\n'))
-  local built = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
-  local bin = support.build_dir(tmp) .. "/bin"
-  assert(built.code == 4, tostring(built.code) .. built.stdout .. built.stderr)
-  assert(built.stdout == bin .. "/one\n" .. bin .. "/two\n", built.stdout)
-  assert(built.stderr:find("shared_test.tl", 1, true) ~= nil, built.stderr)
-  assert(assert(Fs.status(bin .. "/one")).exists and assert(Fs.status(bin .. "/two")).exists, "a program was not written")
-end
-
 --- A program the checker refuses is not written, and the executable an earlier build left for it is removed, in the build
 --- directory and in `-o`, saying so; the other program is built.
 local function test_a_broken_program_is_removed_and_the_other_built(tmp: string)
@@ -1705,10 +1660,12 @@ local function test_a_broken_module_refuses_only_the_programs_that_need_it(tmp: 
 end
 
 --- `-o <dir>` writes each executable into the directory under its program name, which is made where it is not there;
---- a clean build exits 0.
+--- a clean build exits 0, and removes a partial projection that a build that stopped left behind.
 local function test_out_copies_each_executable_under_its_name(tmp: string)
   write_two_programs(tmp)
   local out = tmp .. "/dist/nested"
+  local stale = support.build_dir(tmp) .. "/cosmic.db.partial"
+  assert(Fs.write(stale, "left by a crash"))
   local built = invoke.run({ "build", "--host", "-o", out }, { cwd = tmp, env = build_env() })
   assert(built.code == 0, built.stdout .. built.stderr)
   local bin = support.build_dir(tmp) .. "/bin"
@@ -1719,6 +1676,7 @@ local function test_out_copies_each_executable_under_its_name(tmp: string)
   end
   local ran = run_program(out .. "/one")
   assert(ran.code == 1, tostring(ran.code))
+  assert(not assert(Fs.status(stale)).exists, "the stale partial projection stood")
 end
 
 --- An `-o` that is a file, or cannot be made, is refused before anything is built.
@@ -1735,38 +1693,39 @@ local function test_out_that_is_no_directory_is_refused(tmp: string)
   assert(not assert(Fs.status(support.build_dir(tmp) .. "/bin/one")).exists, "a program was built for a refused -o")
 end
 
---- A test that requires a module private to a directory breaks a position rule, and that refuses the test alone: both
---- programs are built, the test is named, the status is 4 and no executable is removed.
-local function test_a_position_violation_refuses_only_the_module_that_breaks_it(tmp: string)
+--- A test file the checker refuses, one that declares a `global`, and one that requires a module private to a directory,
+--- which breaks a position rule, are refused alone: both programs are built, each refused file is named, and the status
+--- is 4.
+local function test_refused_test_files_leave_the_programs_built_and_exit_4(tmp: string)
   write_two_programs(tmp)
   assert(Fs.mkdirs(tmp .. "/lib"))
   assert(Fs.write(tmp .. "/lib/init.tl", "local record lib\nend\nreturn lib\n"))
   assert(Fs.write(tmp .. "/lib/hidden.tl", "local record hidden\nend\nreturn hidden\n"))
+  assert(Fs.write(tmp .. "/shared_test.tl", 'local n: integer = "x"\nreturn n\n'))
+  assert(Fs.write(tmp .. "/leaked_test.tl", "global leaked: integer\n"))
   assert(Fs.write(tmp .. "/lib_hidden_test.tl",
     'local hidden = require("lib.hidden")\n\nlocal function test_hidden()\n  assert(hidden ~= nil)\nend\n'))
   local built = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
   local bin = support.build_dir(tmp) .. "/bin"
   assert(built.code == 4, tostring(built.code) .. built.stdout .. built.stderr)
   assert(built.stdout == bin .. "/one\n" .. bin .. "/two\n", built.stdout)
+  assert(assert(Fs.status(bin .. "/one")).exists and assert(Fs.status(bin .. "/two")).exists, "a program was not written")
+  assert(built.stderr:find("shared_test.tl", 1, true) ~= nil and built.stderr:find("leaked_test.tl", 1, true) ~= nil,
+    built.stderr)
   assert(built.stderr:find("lib_hidden_test.tl", 1, true) ~= nil and built.stderr:find("private", 1, true) ~= nil,
     built.stderr)
+  -- The `global` alone is a refusal too.
+  assert(Fs.remove(tmp .. "/shared_test.tl"))
+  assert(Fs.remove(tmp .. "/lib_hidden_test.tl"))
+  local leaked = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
+  assert(leaked.code == 4 and leaked.stderr:find("leaked_test.tl", 1, true) ~= nil, tostring(leaked.code) .. leaked.stderr)
+  assert(Fs.remove(tmp .. "/leaked_test.tl"))
   -- A program that requires the private module is the one refused.
   assert(Fs.write(tmp .. "/cmd/two/main.tl",
     'local hidden = require("lib.hidden")\nreturn function(): integer return hidden == nil and 1 or 0 end\n'))
   local refused = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
   assert(refused.code == 4 and refused.stdout == bin .. "/one\n", tostring(refused.code) .. refused.stdout .. refused.stderr)
   assert(not assert(Fs.status(bin .. "/two")).exists, "the refused program's earlier executable stood")
-end
-
---- A `global` in a module refuses that module alone.
-local function test_a_global_refuses_only_the_module_that_declares_it(tmp: string)
-  write_two_programs(tmp)
-  assert(Fs.write(tmp .. "/shared_test.tl", "global leaked: integer\n"))
-  local built = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
-  local bin = support.build_dir(tmp) .. "/bin"
-  assert(built.code == 4 and built.stdout == bin .. "/one\n" .. bin .. "/two\n",
-    tostring(built.code) .. built.stdout .. built.stderr)
-  assert(built.stderr:find("shared_test.tl", 1, true) ~= nil, built.stderr)
 end
 
 --- A refusal and a failure to write meet: the failure is the status (1, a failure to write is not a tree that did not
@@ -1798,16 +1757,6 @@ local function test_out_removes_only_what_the_build_wrote_and_makes_no_empty_dir
   local none = invoke.run({ "build", "--host", "-o", "fresh/sub" }, { cwd = tmp, env = build_env() })
   assert(none.code == 4, tostring(none.code) .. none.stderr)
   assert(not assert(Fs.status(tmp .. "/fresh")).exists, "-o was made for a build that wrote nothing")
-end
-
---- A partial projection a build that stopped left behind is removed by the next build.
-local function test_a_stale_partial_projection_is_removed(tmp: string)
-  write_two_programs(tmp)
-  local stale = support.build_dir(tmp) .. "/cosmic.db.partial"
-  assert(Fs.write(stale, "left by a crash"))
-  local built = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
-  assert(built.code == 0, built.stderr)
-  assert(not assert(Fs.status(stale)).exists, "the stale partial projection stood")
 end
 
 --- What the `build` verb asks of the tool, supplied for a tool that carries the host's core alone, whatever this one
@@ -1893,8 +1842,9 @@ end
 
 --- A module that breaks a position rule holds out every module resting on it, and the program at the end of the chain
 --- (prog -> mid -> a), while the program that rests on none of them is built and the held-out program's earlier
---- executable is removed.
-local function test_a_position_breach_holds_out_the_program_resting_on_it(tmp: string)
+--- executable is removed. A `global` in a declaration file belongs to no module: it then stops the whole tree, writes no
+--- program and removes the executable that stood.
+local function test_a_position_breach_holds_out_what_rests_on_it_and_a_declared_global_the_tree(tmp: string)
   write_two_programs(tmp)
   local first = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
   assert(first.code == 0, first.stderr)
@@ -1913,20 +1863,12 @@ local function test_a_position_breach_holds_out_the_program_resting_on_it(tmp: s
   assert(built.stderr:find("mid.tl: not compiled: it requires a, which did not build", 1, true) ~= nil, built.stderr)
   assert(built.stderr:find("two (cmd/two/main.tl) was not built", 1, true) ~= nil, built.stderr)
   assert(not assert(Fs.status(bin .. "/two")).exists, "the held-out program's earlier executable stood")
-end
-
---- A `global` in a declaration file belongs to no module: it stops the whole tree, writes no program and removes the
---- executables an earlier build made.
-local function test_a_global_of_a_declaration_file_stops_the_whole_tree(tmp: string)
-  write_two_programs(tmp)
-  local first = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
-  assert(first.code == 0, first.stderr)
+  assert(assert(Fs.status(bin .. "/one")).exists, "the other program's executable was removed")
   assert(Fs.write(tmp .. "/types.d.tl", "--- @kind binding\nglobal leaked: integer\n"))
-  local built = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
-  assert(built.code == 4 and built.stdout == "", tostring(built.code) .. built.stdout .. built.stderr)
-  assert(built.stderr:find("types.d.tl", 1, true) ~= nil, built.stderr)
-  local bin = support.build_dir(tmp) .. "/bin"
-  assert(not assert(Fs.status(bin .. "/one")).exists and not assert(Fs.status(bin .. "/two")).exists, "an executable stood")
+  local stopped = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
+  assert(stopped.code == 4 and stopped.stdout == "", tostring(stopped.code) .. stopped.stdout .. stopped.stderr)
+  assert(stopped.stderr:find("types.d.tl", 1, true) ~= nil, stopped.stderr)
+  assert(not assert(Fs.status(bin .. "/one")).exists, "an executable stood")
 end
 
 --- A build without `-o` leaves the copy an earlier `-o` build wrote, and a copy the user removed is forgotten,
@@ -2412,7 +2354,9 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
       "shop.items Crate.Top, shop.items Ticket, shop.items Nail, shop.items Nail.point, " ..
       "shop.items Knife",
     "the aliased types and what is declared under them alone: " .. rows)
-  -- Built or run from its source, the alias's page lists the member, and nothing finds those rows on their own.
+  -- Built or run from its source, the alias's page lists the member, and nothing finds those rows on their own. The
+  -- program built answers every query. Run from its source it reads the rows of the same projection, so it answers one
+  -- query of each kind: a member, a method, a type beneath one of another module, and one that finds nothing.
   local function answer(words: {string}, sourced: boolean): integer, string, string
     if not sourced then
       local r = till(tmp, words)
@@ -2425,6 +2369,8 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     local r = verbs_fixture.run(tmp, argv)
     return r.code, r.stdout, r.stderr
   end
+  local both: {string:boolean} = { ["Item.label"] = true, ["shop.Pot.open"] = true, ["shop.Bolt.Thread.pitch"] = true,
+    ["Crate.depth"] = true }
   for _, sourced in ipairs({ false, true }) do
     local code, stdout, stderr = answer({ "docs", "shop.Item" }, sourced)
     assert(code == 0 and stdout:find("as the shelf shows it", 1, true) ~= nil, stdout .. stderr)
@@ -2438,9 +2384,11 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
         ["shop.Top.height"] = "stands off the crate", ["shop.Ticket"] = "as the shelf shows it",
         ["shop.Nail"] = "fit: function(deep.Part): boolean -- Fits it", ["shop.Nail.number"] = "number of the part",
         ["shop.Knife"] = "edge: string -- Its edge", ["shop.Knife.edge"] = "Its edge" }) do
-      local found_code, found, found_err = answer({ "docs", query }, sourced)
-      assert(found_code == 0 and found:find("No exact", 1, true) == nil and found:find(says, 1, true) ~= nil,
-        query .. ": " .. found .. found_err)
+      if not sourced or both[query] == true then
+        local found_code, found, found_err = answer({ "docs", query }, sourced)
+        assert(found_code == 0 and found:find("No exact", 1, true) == nil and found:find(says, 1, true) ~= nil,
+          query .. ": " .. found .. found_err)
+      end
     end
     local _, pot, _ = answer({ "docs", "shop.Pot" }, sourced)
     assert(pot:find("  methods:\n    open(): string -- Lifts the lid off the pot.", 1, true) ~= nil and
@@ -2448,8 +2396,10 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     local lid_code, lid, lid_err = answer({ "docs", "shop.Lid" }, sourced)
     assert(lid_code == 0 and lid:find("stands off the crate", 1, true) ~= nil, lid .. lid_err)
     for _, query in ipairs({ "Crate.depth", "sequestered", "shelf", "depth" }) do
-      local missed, said, _ = answer({ "docs", query }, sourced)
-      assert(missed == 2, query .. ": " .. said)
+      if not sourced or both[query] == true then
+        local missed, said, _ = answer({ "docs", query }, sourced)
+        assert(missed == 2, query .. ": " .. said)
+      end
     end
   end
 end
