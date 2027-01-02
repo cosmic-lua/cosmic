@@ -391,7 +391,7 @@ local function ran_cosmic(context: Tools.Context, _: string, given: {string: Jso
   end
   local set = context.worker
   if set == nil then return nil, Failure.new("no worker runs snippets here") end
-  local res, why = Worker.program(set, words, context.cwd, context.policy, budget.left())
+  local res, why = Worker.program(set, words, context.cwd, context.policy, budget.program_left())
   if res == nil then return nil, Failure.new("cosmic " .. verb .. ": " .. tostring(why)) end
   local out: mut {string: Json.Value} = { output = String.as_utf8(res.stdout or ""), cut = res.truncated, ok = res.ok,
     timed_out = res.timed_out }
@@ -677,6 +677,7 @@ local function served(context: Tools.Context): Worker.Serve
       return true
     end
     if name == "show" then return showing(context, args) end
+    if name == "program_left" then return budget.program_left() or Json.null end
     local serve = SERVED[name]
     if serve == nil then
       local names: mut {string} = {}

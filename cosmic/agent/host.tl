@@ -86,11 +86,13 @@ local Git = require("cosmic.git")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shell = require("cosmic.shell")
+local Signal = require("cosmic.signal")
 local Json = require("cosmic.json")
 local McpModule = require("cosmic.agent.mcp_module")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Template = require("cosmic.template")
+local Worker = require("cosmic.agent.worker")
 
 local record Host
   --- A row from [`Host.history`], mapping column names to values. Integers and reals are numbers, NULL is
@@ -125,7 +127,7 @@ local record Host
   --- How [`Host.bash`] runs a command.
   record BashOptions
     --- Maximum run time in seconds, from 1 second to about 24 days ([`Poll.MOST_SECONDS`]). When nil, only the
-    --- snippet's own limit applies.
+    --- snippet's own limit applies, and a command that reaches that limit raises with what it wrote.
     timeout?: integer
   end
 
@@ -428,20 +430,78 @@ function Host.describe(server: string, tool: string): string
   return "host: describe: the server " .. Json.quote(server) .. " lists no tool " .. Json.quote(tool)
 end
 
+--- The most bytes of a program's output told when the snippet's time ended the program.
+local CUT_OFF <const> = 4096
+
+--- Returns why a program that the snippet's time ended has no result, with the end of `output`, what it wrote.
+local function cut_off(what: string, output: string): string
+  local told = what .. " was still running when the time of this run ended, so it was ended. " .. Worker.LONGER .. ". It wrote "
+  if output == "" then return told .. "nothing" end
+  local shown = Worker.tail(output, CUT_OFF)
+  return told .. String.counted(#output, "byte") .. (if #shown < #output then ", the last " ..
+      String.counted(#shown, "byte") .. " here" else "" end) .. ":\n" .. shown
+end
+
+--- How often a wait for a command looks for a signal that ends the worker.
+local SIGNAL_CHECK <const> = Clock.ms(200)
+
+--- Runs `argv` to its end and returns its result, and whether the snippet's time ended it. The agent tells that time,
+--- and is asked again when it is over, because the time a person takes to answer a question is added to it.
+local function ran_within(argv: {string}, opts: Child.Options): (Child.Result, boolean) | (nil, Failure)
+  local function left(): integer?
+    local told, _ = Host.call("program_left", Json.null)
+    return if told ~= nil then Json.integer_of(told) else nil end
+  end
+  local limit = left()
+  if limit == nil then
+    local result, why = Child.run(argv, opts)
+    if result == nil then return nil, why end
+    return result, false
+  end
+  local guard, guard_why = Signal.guard()
+  if guard == nil then return nil, guard_why end
+  -- The command is closed before the guard, which delivers a signal it caught.
+  local _ <close> = guard
+  local started, why = Child.start(argv, opts)
+  if started == nil then return nil, why end
+  local child <close> = started
+  local deadline = Clock.monotonic_ns() + limit
+  while true do
+    local more = deadline - Clock.monotonic_ns()
+    if more <= 0 then
+      more = left() or 0
+      deadline = Clock.monotonic_ns() + more
+    end
+    local over = more <= 0
+    if not over and guard:cancelled() == 0 then
+      local done, wait_why = Child.wait_any({ child }, math.min(more, SIGNAL_CHECK))
+      if done == nil then
+        if wait_why.kind == "timeout" then continue end
+        return nil, wait_why
+      end
+    end
+    -- A wait of 0 ends a command that still runs. A caught signal ends it too, and fails the wait.
+    local result, end_why = child:wait(if over then 0 else nil end)
+    if result == nil then return nil, end_why end
+    return result, over and result.timed_out
+  end
+end
+
 --- Runs `command` with bash, or sh if bash is not found, in the snippet's own sandbox and directory. Returns the
 --- combined standard output and standard error, and how the command ended. A command that exits other than 0 still
 --- returns a result with `ok` false. Raises "host: bash: ..." if the command cannot start, or if the timeout is
---- outside 1 to [`Poll.MOST_SECONDS`] (about 24 days). A command still running when the snippet ends stops with its
---- worker. Runs only when the session has commands (--commands).
+--- outside 1 to [`Poll.MOST_SECONDS`] (about 24 days). A command still running when the snippet's time is nearly over is
+--- ended, and the call raises with the end of what the command wrote and how to give it longer. Runs only when the session has commands (--commands).
 --- @entry an agent's snippet calls it by name
 function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local seconds = if options ~= nil then options.timeout else nil end
   local bad = Poll.timeout_why(seconds)
   if bad ~= nil then raise("bash", bad) end
   local found, _ = Proc.find("bash")
-  local res, why = Child.run({ found or "/bin/sh", "-c", command }, { stdin = "null", stdout = "capture",
+  local res, over = ran_within({ found or "/bin/sh", "-c", command }, { stdin = "null", stdout = "capture",
     stderr = "stdout", timeout_ns = if seconds ~= nil then Clock.seconds(seconds) else Child.FOREVER end })
-  if res == nil then raise("bash", why) end
+  if res == nil then raise("bash", over) end
+  if over then raise("bash", cut_off("the command", res.stdout or "")) end
   return { output = String.as_utf8(res.stdout or ""), cut = res.truncated, code = res.code, signal = res.signal,
     ok = res.ok, timed_out = res.timed_out }
 end
@@ -601,7 +661,8 @@ function Host.check(path: string)
   if why ~= nil then error("host: " .. tostring(why), 2) end
 end
 
---- Runs `cosmic <verb> <args>` through the agent's `cosmic` call and returns [`Host.Ran`]. Raises if the call fails.
+--- Runs `cosmic <verb> <args>` through the agent's `cosmic` call and returns [`Host.Ran`]. Raises if the call fails or
+--- the snippet's time ends the program.
 local function cosmic_ran(verb: string, args: {string}): Host.Ran
   local words: mut {Json.Value} = {}
   for _, word in ipairs(args) do
@@ -612,6 +673,7 @@ local function cosmic_ran(verb: string, args: {string}): Host.Ran
   local fields, _ = Json.to_object(value)
   local got: {string: Json.Value} = fields or {}
   local output = Json.string_of(got["output"]) or ""
+  if got["timed_out"] == true then error("host: " .. cut_off("cosmic " .. verb, output), 3) end
   return { output = output, cut = got["cut"] == true, code = Json.integer_of(got["code"]),
     signal = Json.integer_of(got["signal"]), ok = got["ok"] == true, timed_out = got["timed_out"] == true }
 end
