@@ -242,7 +242,7 @@ async function tool() {
   const run = async (words, input = '', last = null, more = {}, says = () => {}) => {
     said = ''; late.length = 0;
     const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], env: {HOME: '/root', PWD: '/work', PATH: '/bin'}, out: (_, some) => { said += text(some); says(host); if (last?.test(said)) host.stdin.end(); }, ...more,
-      files: {'/cosmic.db': bytes, '/work/good.tl': given(source), '/work/far': given('#!page\n'), '/work/bad.tl': given(source.replace('3', '"3"')), '/tree/main.tl': given(tree), '/tree/word': given('given'), '/tree/lib/one.tl': given('local record One\n  two: integer\nend\nOne.two = 2\nreturn One\n')}});
+      files: {'/cosmic.db': bytes, '/work/good.tl': given(source), '/work/bad.tl': given(source.replace('3', '"3"')), '/tree/main.tl': given(tree), '/tree/word': given('given'), '/tree/lib/one.tl': given('local record One\n  two: integer\nend\nOne.two = 2\nreturn One\n')}});
     host.stdin.opened(); host.stdin.push(given(input)); if (!last) host.stdin.end();
     return host.run(module);
   };
@@ -265,13 +265,10 @@ async function tool() {
     const [, shell, program, rest] = /^(\d+)\n(\d+)([^]*)$/.exec(said) ?? assert.fail(`${line}: ${said}`); assert.deepEqual([line, shell === program, rest], [line, same, says]);
   }
   assert.equal(await run(['sh', '-c', 'cosmic -e \'require("cosmic.proc").exit(5)\'']), 5, said);
-  // What the program cannot be given in the shell's place: a file of a volume, or a program that the page runs itself.
+  // What the program cannot be given in the shell's place: a file of a volume.
   const volume = 'local Child = require("cosmic.child") local Fs = require("cosmic.fs") local safe <close> = assert(require("cosmic.volume").open("/v.db")) assert(safe:mount("/v")) assert(Fs.write("/v/in", "INPUT")) ' +
     'local ran = assert(Child.run({ assert(require("cosmic.proc").executable()), "sh", "-c", [[cosmic -e \'local Fs = require("cosmic.fs") assert(Fs.stdout:write(tostring(Fs.stdin:read(9)!)))\' < /v/in > /v/out]] }, { stderr = "inherit", timeout_ns = 20000000000 })) print(ran.code, assert(Fs.read("/v/out")))';
   assert.equal(await run(['-e', volume]), 0, said); assert.equal(said, '0\tINPUT\n');
-  const away = ({program, args}) => (program === '/work/far' || args.includes('far')) && (({said, over}) => ({input() {}, end() { setTimeout(() => { said(1, given('far says\n')); over(5, 0); }); }}));
-  assert.equal(await run(['sh', '-c', 'chmod +x far; ./far'], '', null, {away}), 5, said); assert.equal(said, 'far says\n');
-  assert.equal(await run(['sh', '-c', 'cosmic far'], '', null, {away}), 5, said); assert.equal(said, 'far says\n');
   // A signal that has come ends the shell, which then starts the program beside it.
   let sent = false; assert.equal(await run(['sh', '-c', `echo first; ${pid}`], '', null, {}, host => { if (!sent) { sent = true; host.guards(15) || host.stop(15); } }), -1, said);
   // A file run in a tree builds first. Its program then starts anew, without the Lua that the build held, some 7 MB; all else is as it was.

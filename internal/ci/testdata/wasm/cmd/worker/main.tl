@@ -5,13 +5,10 @@ local Codec = require("cosmic.codec")
 local D1 = require("cosmic.cloudflare.d1")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
-local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Kv = require("cosmic.cloudflare.kv")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
-local Rand = require("cosmic.rand")
 local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
@@ -43,43 +40,6 @@ local class Endless is Stream.Reader
     self.over()
     return true
   end
-end
-
---- The most bytes of a file that `change` makes, and the files.
-local MOST <const>, NAMES <const> = 400000, { "a", "b", "c", "d" }
-
---- Makes one change to the file `name` under `root`, or to two, as `rng` has it.
-local function change(root: string, rng: Rand.Source)
-  local path = root .. NAMES[rng:int(1, #NAMES)]!
-  local kind = rng:int(1, 10)
-  if kind == 1 then
-    local _, _ = sys.unlink(path)
-  elseif kind == 2 then
-    local to = root .. NAMES[rng:int(1, #NAMES)]!
-    if to ~= path then
-      local _, _ = sys.rename(path, to)
-    end
-  else
-    local fd = assert(sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x180))
-    -- A file that loses its name while it is open, and is written to after that.
-    if kind == 3 then assert(sys.unlink(path)) end
-    if kind < 6 then
-      assert(sys.ftruncate(fd, rng:int(0, MOST)))
-    end
-    assert(sys.lseek(fd, rng:int(0, MOST), sys.SEEK_SET))
-    assert(sys.write(fd, rng:bytes(rng:int(1, 100000))))
-    assert(sys.close(fd))
-  end
-end
-
---- What the files under `root` hold, in one hash.
-local function sum(root: string): string
-  local out: mut {string} = {}
-  for i, name in ipairs(NAMES) do
-    local there = assert(Fs.status(root .. name)).exists
-    out[i] = if there then Hash.hex_sha256(assert(Fs.read(root .. name))) else "none" end
-  end
-  return Hash.hex_sha256(table.concat(out, " "))
 end
 
 --- What a D1 database keeps and refuses.
@@ -126,7 +86,6 @@ local function kv(): string
 end
 
 return function(): integer
-  -- A relative path, so in the directory that is kept.
   local db <close> = assert(Sqlite.open("visits.db", { writable = true }))
   assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY)"))
   local serving: Net.Server? = nil
@@ -139,22 +98,6 @@ return function(): integer
       return { status = 200, body = assert(db:one("SELECT count(*) FROM visits")):as_text(1) }
     elseif path == "/echo" then
       return { status = 200, body = req.body }
-    elseif path == "/change" then
-      -- The same changes to files that are kept and to files in memory, whose host is held to a model by host_check.mjs.
-      local seed = math.tointeger(tonumber(req.query))!
-      assert(Fs.mkdirs("/tmp/same"))
-      assert(Fs.mkdirs("/data/kept"))
-      local kept, same = Rand.new(seed), Rand.new(seed)
-      for _ = 1, 60 do
-        change("/data/kept/", kept)
-        change("/tmp/same/", same)
-        -- The host puts the files in place where the program waits.
-        if same:int(1, 3) + kept:int(1, 3) > 4 then assert(Clock.sleep(Clock.ms(1))) end
-      end
-      assert(sum("/data/kept/") == sum("/tmp/same/"), "the files differ")
-      return { status = 200, body = sum("/data/kept/") }
-    elseif path == "/sum" then
-      return { status = 200, body = sum("/data/kept/") }
     elseif path == "/large" then
       return { status = 200, headers = { ["Content-Type"] = req.query }, body = string.rep("a line of text\n", 100000) }
     elseif path == "/head" then
@@ -192,11 +135,6 @@ return function(): integer
       return { status = 200, until_gone = true, body = endless }
     elseif path == "/closed" then
       return { status = 200, body = tostring(closed) .. " " .. tostring(made) }
-    elseif path == "/refused" then
-      assert(Fs.write("/data/refused", "its commit is refused"))
-      return { status = 200, body = "it is kept" }
-    elseif path == "/there" then
-      return { status = 200, body = tostring(assert(Fs.status("/data/refused")).exists) }
     elseif path == "/end" then
       Poll.spawn(function()
         assert(Clock.sleep(Clock.ms(20)))
