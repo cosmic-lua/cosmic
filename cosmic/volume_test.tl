@@ -93,6 +93,8 @@ local function test_a_whole_file_is_written_in_one_change(tmp: string)
     local data, unread = Fs.read(home .. "/" .. path)
     assert(data == nil and unread.errno == errno, path)
   end
+  assert(Fs.mkdirs(tmp .. "/out"))
+  assert(Fs.symlink(tmp .. "/out", home .. "/out"))
   local snapshot = assert(volume:snapshot())
   local past <close> = assert(volume:at(snapshot.id))
   assert(past:mount(tmp .. "/past"))
@@ -100,6 +102,10 @@ local function test_a_whole_file_is_written_in_one_change(tmp: string)
   assert(read(tmp .. "/past/a") == "two" and read(home .. "/a") == "four")
   local done, why = Fs.write(tmp .. "/past/a", "")
   assert(done == nil and why.errno == 30)
+  local lost, unfound = Fs.write(tmp .. "/past/no/b", "")
+  assert(lost == nil and unfound.errno == sys.ENOENT)
+  assert(Fs.write(tmp .. "/past/out/c", "five"))
+  assert(read(tmp .. "/out/c") == "five" and read(tmp .. "/past/out/c") == "five")
 end
 
 --- A whole read gives the pieces of a long file, at most as many bytes as it was asked for, and zeros for what was never written.

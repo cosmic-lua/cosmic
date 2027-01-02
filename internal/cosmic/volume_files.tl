@@ -511,6 +511,8 @@ local class VolumeFiles is MountedFiles.Files
   --- As [`MountedFiles.Files.store`] has it, in one transaction. What single calls can do better or tell better is an ELOOP here
   --- too: they find a link, and say what is wrong with the path.
   function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
+    -- A snapshot refuses the change before it looks at the path, which a link can lead out of.
+    if self.snapshot ~= nil then return false, refused(sys.ELOOP) end
     local done, why, errno = self:replace(path, mode, data)
     if not done then
       if errno == sys.ENOENT or errno == sys.ENOTDIR or errno == sys.EISDIR then
@@ -823,7 +825,8 @@ local class VolumeFiles is MountedFiles.Files
   --- As [`MountedFiles.Files.whole`] has it, in one statement. Whatever is no file is an ELOOP here too: single calls find a link,
   --- and say what is wrong with the path.
   function whole(self, path: string, most: integer): (string) | (nil, string, integer)
-    if self.locked or most <= 0 then return nil, refused(sys.ELOOP) end
+    -- The pieces of a snapshot are a view, which SQLite reads in whole to join it.
+    if self.locked or self.snapshot ~= nil or most <= 0 then return nil, refused(sys.ELOOP) end
     local final = math.min((most - 1) // PIECE, (1 << PIECE_BITS) - 1)
     local rows, why = self.db:rows(
       self:reads("SELECT size, piece.id - (file.id << 24), bytes FROM @file file LEFT JOIN @piece piece ON piece.id BETWEEN file.id << 24 AND (file.id << 24) + ?2 WHERE path = ?1 AND kind = 'file' ORDER BY piece.id"),
