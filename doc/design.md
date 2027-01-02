@@ -551,15 +551,6 @@ scheme, so cosmic speaks TLS itself over `tcp:`. Both hosts pass the
 cases of [`core/wasm/host_cases.json`]; [`core/native/host_check.tl`]
 runs them in the native one.
 
-`cosmic_host_save` writes the native host's programs to a file, and
-`cosmic_host_resume` goes on with them in a later process, as a page
-does over a reload ([`core/native/image.c`]). It checks that the core,
-the program's words and the policies are the same, and that each file
-that a program has open is as it was. A file with no name any more is in
-the image. The image holds the programs' memory, with any key that is
-there, so it is sealed with XChaCha20-Poly1305 by a key that the app
-keeps ([`core/native/seal.c`]).
-
 Both hosts keep programs and pipes in code of their own. One kernel in C
 is to take its place ([`core/kernel/kernel.h`]), compiled to wasm for a
 page and into an app. So far only its tests use it. Each boot runs them.
@@ -2690,8 +2681,6 @@ with the status `proposed`.
 [`core/lexer.c`]: ../core/lexer.c
 [`core/native/host.h`]: ../core/native/host.h
 [`core/native/host_check.tl`]: ../core/native/host_check.tl
-[`core/native/image.c`]: ../core/native/image.c
-[`core/native/seal.c`]: ../core/native/seal.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/sealed_vfs.c`]: ../core/sealed_vfs.c
 [`core/shortest.c`]: ../core/shortest.c
