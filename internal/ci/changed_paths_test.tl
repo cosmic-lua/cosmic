@@ -3,7 +3,7 @@
 --- removed, one a line, or none at all -- and the check covers the whole
 --- tree -- where it cannot name them all. It runs against a git that
 --- returns what the system's git printed (testdata/changed_paths, made
---- again by its record.sh) and fails on any other call; no test runs
+--- again by its record.tl) and fails on any other call; no test runs
 --- the host's.
 local ChangedPaths = require("internal.ci.changed_paths")
 local Fs = require("cosmic.fs")
