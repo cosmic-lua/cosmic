@@ -8,13 +8,11 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
-local type Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
@@ -56,8 +54,6 @@ Poll.run(function()
   assert(dials:join())
   print("connected")
 end)]]
-
-local EVENT <const> = Shape.record_of("cosmic.machine.Event")
 
 --- One run of the program, while it lasts.
 local record Running
@@ -113,27 +109,6 @@ local function database_of(program: string): string
     -- The core has these words too, with no header after them.
     if page == 4096 and pages > 0 and at + page * pages - 1 <= #bytes then return bytes:sub(at, at + page * pages - 1) end
   end
-end
-
---- Returns `requests` as the machine reads them, after the key of its disk.
-local function asked(requests: {Machine.Request}): string
-  local text = DISK_KEY
-  for _, request in ipairs(requests) do
-    text = text .. assert(Json.encode_any(request)) .. "\n"
-  end
-  return text
-end
-
---- Returns what the programs of a machine wrote and how they ended, from the events that it printed.
-local function told(events: string): string
-  local text = ""
-  for line in events:gmatch("[^\n]+") do
-    local event = assert(Shape.decode_into(line, EVENT.spec))
-    if event.output ~= nil then text = text .. assert(Codec.unbase64(event.output)) end
-    if event.error ~= nil then text = text .. "refused: " .. event.error .. "\n" end
-    if event.exit ~= nil then text = text .. "exit " .. tostring(event.exit) .. "\n" end
-  end
-  return text
 end
 
 --- Waits until the program has printed `text`. It never returns if it does not, and ends with the case.
@@ -323,13 +298,13 @@ local function main(words: {string}): integer
         assert(Fs.write(files.database, assert(Fs.read(files.database))))
       end, refused = "a file that a program had open has changed" },
       -- The agent runs in the machine, over the person's key; then another machine has what it wrote, on the encrypted disk.
-      { name = "machine", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
-        prints = "done\nby the agent\nexit 0\n",
+      { name = "machine", tool = true, words = { "machine", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
+          "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
+            "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" },
+        prints = "done\nby the agent\n", input = DISK_KEY .. KEYS_KEY, closes = "by the agent",
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
-        input = asked({ { id = "", key = { host = "api.a.test", value = KEY } }, { id = "agent", start = { words = { "sh", "-c",
-          "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" } } } }),
-        after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
-          prints = "by the agent\nexit 0\n", input = asked({ { id = "cat", start = { words = { "sh", "-c", "cat work/made.txt" } } } }) } },
+        after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db", "sh", "-c", "cat work/made.txt" },
+          prints = "by the agent\n", input = DISK_KEY } },
       { name = "ends a program", tool = true, prints = "ended\n",
         words = { "machine", "/tmp/ps.db", "sh", "-c", "mount /dev/machine/prog /prog; cosmic sh -c 'echo $$ > pid; sleep 60; :' & while [ ! -s pid ]; do sleep 0.05; done; " ..
           "ps | grep -q \"^ *$(cat pid) .*sleep 60\" && kill $(cat pid); wait $!; [ $? = 143 ] && echo ended" } },

@@ -228,9 +228,9 @@ buy bread
 
 ```
 
-`cosmic machine --serve laptop home.db` serves all files of a machine in
-this way, as the service `laptop`: its disk at `/machine`, and its
-services as folders in `/dev/machine` and `/srv`, such as
+`cosmic machine --serve laptop home.db sh` is a shell in a machine, and
+serves all files of the machine in this way, as the service `laptop`
+until the shell ends: its disk at `/machine`, and its services as folders in `/dev/machine` and `/srv`, such as
 `/dev/machine/cmd`. Who can
 connect can run programs as you.
 

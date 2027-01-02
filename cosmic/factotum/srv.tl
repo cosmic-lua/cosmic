@@ -676,18 +676,20 @@ local class Keys
   end
 
   --- Starts a proxy on this computer's loopback that puts the keys into the requests of programs, and returns the variables
-  --- that a program needs to use it. A program sends `key:HOST` in place of the key, as [`cosmic.machine`] has it for
-  --- [`Machine.Key`]. A key that is added or deleted counts from the next connection on. The variables have a password, because
+  --- that a program needs to use it. A program sends `key:HOST` in place of the key, over https, in an
+  --- `Authorization`, `X-Api-Key` or `X-Goog-Api-Key` header: as the whole value, after a scheme (`Bearer`), or as the user or
+  --- password of a `Basic` header (for a password, the user is at most 16 bytes). A reply that shows the key has `*` for each
+  --- byte of it. A request to a host with a key is made again here: it is HTTP/1.1, with no WebSocket and no part of a body (a
+  --- range), and a compressed reply is refused. A key that is added or deleted counts from the next connection on. The variables have a password, because
   --- each user of this computer can connect to the proxy. [`close`] ends it. A second call returns the same variables.
   --- Returns nil and a Failure if the proxy cannot start. `network` is as in [`MachineKeys.open`]: the connections go to the hosts of a
   --- network that this program is in by itself.
   function proxy(self, network?: NetProxy.Dial): ({string: string}) | (nil, Failure)
     if self.puts ~= nil then return self.env end
     if self.closed then return nil, Failure.new(CLOSED) end
-    local made, unmade = require("internal.cosmic.machine_keys").open(function(_: string, _: string, _?: string)
-    end, function(host: string): (MachineKeys.Found | false) | (nil, Failure)
+    local made, unmade = require("internal.cosmic.machine_keys").open(function(host: string): (MachineKeys.Found | false) | (nil, Failure)
       return self:found(host)
-    end, nil, network)
+    end, network)
     if made == nil then return nil, unmade end
     self.puts = made
     for name, value in pairs(made.env) do
@@ -860,7 +862,7 @@ local class Keys
     end)
     local puts = self.puts
     self.puts = nil
-    if puts ~= nil then puts:drop() end
+    if puts ~= nil then puts:close() end
     self.ended = true
     return self.db:close()
   end
