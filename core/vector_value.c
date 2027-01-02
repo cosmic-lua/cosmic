@@ -1,3 +1,5 @@
+/* The reading of a vector that SQL gives: a blob of floats, or its text. */
+
 #include "vector_value.h"
 
 #include <math.h>
@@ -39,9 +41,6 @@ static size_t number_length (const char *p) {
   return (size_t)(p - start);
 }
 
-/* Reads `[1, 2.5, -3e-2]`: a bracketed, comma-separated list of numbers.
- * Space is what JSON takes as such: a space, a tab, a line feed, a carriage
- * return. A number must be finite as a float, and there must be at least one. */
 const char *cosmic_vector_parse_text (const char *text, struct vector *v) {
   const char *p = text;
   while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
@@ -105,9 +104,6 @@ const char *cosmic_vector_parse_text (const char *text, struct vector *v) {
  * a message. */
 const char cosmic_vector_out_of_memory[] = "out of memory";
 
-/* Reads `value` as a vector, a blob of floats or its text. Returns NULL,
- * or why it is not one: `cosmic_vector_out_of_memory`, or a message. Nothing is held
- * when it returns a reason. */
 const char *cosmic_vector_read_value (sqlite3_value *value, struct vector *v) {
   v->values = NULL;
   v->owned = NULL;
@@ -173,8 +169,6 @@ const char *cosmic_vector_read_value (sqlite3_value *value, struct vector *v) {
   return why;
 }
 
-/* Reads argument `value` as a vector, a blob of floats or its text. An
- * error is already the context's result when this returns false. */
 bool cosmic_vector_read (sqlite3_context *ctx, sqlite3_value *value,
                          struct vector *v) {
   const char *why = cosmic_vector_read_value(value, v);
@@ -189,8 +183,6 @@ bool cosmic_vector_read (sqlite3_context *ctx, sqlite3_value *value,
   return true;
 }
 
-/* Reads two vectors of the same dimensions; on false an error is the
- * result and nothing is held. */
 bool cosmic_vector_read_pair (sqlite3_context *ctx, sqlite3_value **argv,
                               struct vector *a, struct vector *b) {
   if (!cosmic_vector_read(ctx, argv[0], a)) return false;

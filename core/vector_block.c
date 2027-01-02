@@ -1,3 +1,6 @@
+/* Packed blocks of vectors: the SQL functions that make and search them,
+ * and the adding of one to a corpus. */
+
 #include "vector_corpus.h"
 
 #include <float.h>
@@ -592,8 +595,6 @@ static const char *lua_block (lua_State *L, int arg, struct corpus *b) {
   return block_view((const unsigned char *)s, len, b);
 }
 
-/* block_info(blob): the dimensions, storage name and count of a block,
- * or `nil` and why it is not one. */
 int cosmic_vector_block_info (lua_State *L) {
   struct corpus b;
   const char *why = lua_block(L, 1, &b);
@@ -674,15 +675,6 @@ static void quantize_stored (const struct corpus *c, size_t row, unsigned char *
   }
 }
 
-/* corpus:add_block(blob): appends every vector of a block, converting
- * them to the corpus's storage when it differs, and computing the lengths
- * cosine reads from the numbers rather than taking the block's. Raises on a blob that is
- * not a block, one of other dimensions, a block of numbers that are not
- * finite, an int8 block whose sums are not its codes' (for an int8
- * corpus), and, for an f16 corpus, a number of 65520 or more in
- * magnitude; the corpus is as it was then. A quantized corpus makes its
- * bit vectors from the stored numbers, as a block holds no f32 to read
- * them from. */
 int cosmic_vector_add_block (lua_State *L) {
   struct corpus *c = cosmic_vector_corpus(L, 1);
   struct corpus b;

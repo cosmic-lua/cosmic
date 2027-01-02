@@ -142,10 +142,10 @@ static const char *dot_i8_name = "generic";
  * them (a corpus of a million vectors is not a 100-byte object to it),
  * the checked core refuses them like any Lua allocation, and nothing is
  * left on the C heap for a __gc to release. A buffer never moves while
- * the corpus holds it, so the pointers below stay valid across a Lua
- * call that has the corpus on the stack and does not add to it. Growing allocates the bigger
- * buffer, copies, and only then swaps it in: a refusal raises with the
- * corpus as it was. */
+ * the corpus holds it, so the pointers of `struct corpus` stay valid
+ * across a Lua call that has the corpus on the stack and does not add to
+ * it. Growing allocates the bigger buffer, copies, and only then swaps it
+ * in: a refusal raises with the corpus as it was. */
 
 #define CORPUS_TYPE "cosmic.vector.corpus"
 
@@ -161,7 +161,6 @@ const char *const cosmic_vector_metric_names[] = {
 const char cosmic_vector_not_a_storage[] = "a storage is f32, f16 or int8";
 const char cosmic_vector_not_a_metric[] = "a metric is inner_product, cosine or l2";
 
-/* The storage `name` spells, or false; NULL spells none. */
 bool cosmic_vector_storage_named (const char *name, enum storage *storage) {
   for (int i = F32; name != NULL && i <= INT8; i++) {
     if (strcmp(name, cosmic_vector_storage_names[i]) == 0) {
@@ -172,7 +171,6 @@ bool cosmic_vector_storage_named (const char *name, enum storage *storage) {
   return false;
 }
 
-/* The metric `name` spells, or false; NULL spells none. */
 bool cosmic_vector_metric_named (const char *name, enum metric *metric) {
   for (int i = INNER_PRODUCT; name != NULL && i <= L2; i++) {
     if (strcmp(name, cosmic_vector_metric_names[i]) == 0) {
@@ -309,8 +307,6 @@ static void quantize (const float *v, size_t dims, unsigned char *bits) {
   }
 }
 
-/* The length of stored row `row`, in double: of its numbers as they are
- * stored, not as they were given; an int8 row's is read from its header. */
 double cosmic_vector_stored_length (const struct corpus *c, size_t row) {
   size_t dims = c->dims;
   switch (c->storage) {
@@ -331,8 +327,6 @@ double cosmic_vector_stored_length (const struct corpus *c, size_t row) {
   }
 }
 
-/* Stores `v`, which holds finite numbers, as row `row`, with an int8
- * row's header. Returns the row's length ([`cosmic_vector_stored_length`]). */
 double cosmic_vector_store_row (struct corpus *c, size_t row, const float *v) {
   size_t dims = c->dims;
   switch (c->storage) {
@@ -352,11 +346,6 @@ double cosmic_vector_store_row (struct corpus *c, size_t row, const float *v) {
   return cosmic_vector_stored_length(c, row);
 }
 
-/* Makes room for `extra` more rows; the corpus is at stack index 1. The
- * buffers are allocated bigger than needed (double the old, or `extra`
- * if more), all of them first, each held on the stack and so safe from
- * the collector the next allocation may run; the corpus is changed only
- * once none can be refused. */
 void cosmic_vector_reserve (lua_State *L, struct corpus *c, size_t extra) {
   if (extra <= c->capacity - c->count) return;
   if (extra > SIZE_MAX / 2 - c->count) luaL_error(L, "not enough memory");
@@ -399,8 +388,6 @@ void cosmic_vector_reserve (lua_State *L, struct corpus *c, size_t extra) {
   if (bits != NULL) c->bits = bits;
 }
 
-/* Appends `v`, which holds finite numbers (under 65520 in magnitude for
- * f16), as the next row; room for it is reserved. */
 void cosmic_vector_append_row (struct corpus *c, int64_t id, const float *v) {
   double length = cosmic_vector_store_row(c, c->count, v);
   c->inverse[c->count] = inverse_of(length);
@@ -511,8 +498,6 @@ INLINE static void offer (struct heap *h, struct hit hit) {
   if (h->size < h->limit || (h->limit > 0 && better(hit, h->items[0]))) keep(h, hit);
 }
 
-/* Takes the worst hit out of a heap that holds one, so a result is filled
- * from its tail. */
 struct hit cosmic_vector_pop_worst (struct heap *h) {
   struct hit worst = h->items[0];
   h->items[0] = h->items[--h->size];
@@ -562,9 +547,6 @@ static unsigned char *allow_mask (lua_State *L, const struct corpus *c,
   return mask;
 }
 
-/* Prepares `q` to score the f32 vector `floats` against rows of `storage`.
- * An int8 corpus needs `codes`, 2 * dims + 1 bytes the query's quantized
- * form is held in; any other storage takes NULL. */
 void cosmic_vector_query_init (struct query *q, const float *floats, size_t dims,
                                enum storage storage, void *codes) {
   *q = (struct query){floats, NULL, NULL, 0.0f, 0, 0.0f, 0.0};
@@ -711,16 +693,6 @@ INLINE static bool scan_by (const struct corpus *c, const struct rows *rows, con
   return true;
 }
 
-/* Scores `rows` of `c` and offers each to `heap`, for a corpus search and
- * a block's alike. Returns false when a signal stopped it, asked at the
- * first row and every few hundred since.
- *
- * With `by_distance`, a cosine ranks by the distance a block search
- * reports, 1 less its clamped similarity, negated so that higher is
- * nearer: rows at the same distance, one that rounded past 1 and one that
- * did not, or two so near 0 that 1 less them is 1, must rank by their ids.
- * A corpus reports the similarity itself, and ranks by that. A vector
- * without a direction keeps its key of -infinity, which ranks last. */
 bool cosmic_vector_scan (const struct corpus *c, const struct rows *rows, const struct query *q,
                          enum metric metric, bool by_distance, struct heap *heap) {
   switch (metric) {
@@ -909,8 +881,6 @@ static uint64_t splitmix (uint64_t *state) {
   return z ^ (z >> 31);
 }
 
-/* Row i as floats: the row itself for f32, else the stored form widened
- * into `scratch`, which holds `dims` floats. */
 const float *cosmic_vector_row_floats (const struct corpus *c, size_t i, float *scratch) {
   size_t dims = c->dims;
   switch (c->storage) {

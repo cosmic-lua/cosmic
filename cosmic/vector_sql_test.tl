@@ -284,7 +284,7 @@ local function test_hybrid_search_blends_keywords_and_meaning()
 end
 
 -- A blob sits at a different offset in its page as the columns before it
--- grow. read_vector copies a blob that is misaligned for a float, but
+-- grow. cosmic_vector_read_value copies a blob that is misaligned for a float, but
 -- checked against the pinned SQLite, no SQL reaches that branch: OP_Column
 -- copies a column's blob out of the page into a malloc'd value, so it is
 -- always aligned. This pins that every offset reads the same.

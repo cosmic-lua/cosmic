@@ -411,7 +411,7 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
   local bare_functions: {Coverage.Function} = { { path = "core/vector.c", name = "use", line = 1 } }
   assert(#DispatchSites.reaching(c_functions.spans(bare_functions, bare), bare) == 0)
   -- The tree's own C: the kernels, and the function that calls the one chosen, but not the function
-  -- that registers the module and picks (which every open of a database enters).
+  -- that registers the module and picks (which every program that requires it enters).
   local text = assert(Fs.read("core/vector.c"))
   local own_lines: mut {string} = {}
   for line in String.lines(text) do
@@ -419,7 +419,7 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
   end
   local own: {string:{string}} = { ["core/vector.c"] = own_lines }
   local own_functions: mut {Coverage.Function} = {}
-  for _, name in ipairs({ "dot_i8_avx512_vnni", "dot_i8_avx_vnni", "dot_i8_generic", "cosmic_vector_functions",
+  for _, name in ipairs({ "dot_i8_avx512_vnni", "dot_i8_avx_vnni", "dot_i8_generic", "cosmic_open_vector",
       "row_codes_dot", "vector_kernel" }) do
     for at, line in ipairs(own_lines) do
       if line:match("^[%a_]") ~= nil and line:find(" " .. name .. " (", 1, true) ~= nil then
@@ -432,7 +432,7 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
   local real = reached(DispatchSites.reaching(c_functions.spans(own_functions, own), own))
   assert(real["core/vector.c:dot_i8_avx_vnni"] ~= nil and real["core/vector.c:dot_i8_avx512_vnni"] ~= nil)
   assert(real["core/vector.c:dot_i8_generic"] == nil)
-  assert(real["core/vector.c:cosmic_vector_functions"] == nil, "the function that registers and picks")
+  assert(real["core/vector.c:cosmic_open_vector"] == nil, "the function that registers and picks")
   assert(real["core/vector.c:row_codes_dot"] ~= nil, "the function that calls the kernel chosen")
   assert(real["core/vector.c:vector_kernel"] ~= nil, "the function that names the kernel in use")
   -- A core that compiles no kernel gives no kernel's name.
