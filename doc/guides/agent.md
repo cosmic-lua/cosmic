@@ -120,27 +120,8 @@ Claude Code answers, and `cosmic agent` still runs the tools and keeps
 the session. The session itself then runs without a sandbox, because
 Claude Code needs its own files; the tools keep theirs.
 
-To use the Claude Code of this computer from another one, offer it on
-your tailnet:
-
-```text
-cosmic serve claude --port 5640
-```
-
-The offer lasts as long as the command runs. In `cosmic sh` on the other
-computer, mount it and read its `README`:
-
-```text
-mount tcp://mack:5640 /n/claude
-cat /n/claude/README
-```
-
-Everyone who can connect, by the policy of the tailnet, then uses your
-Claude account, and can let Claude Code run programs on your computer
-with your rights.
-
-To have the same conversations with `cosmic agent` on all your machines,
-let one computer serve them, with the keys that are there:
+To have the same conversations with agents on all your machines, let one
+computer serve them, with the keys and the Claude Code that are there:
 
 ```text
 cosmic serve agent --hostname agent
@@ -168,6 +149,10 @@ continues it. Sessions that the command line started are not there. The
 tools have the sandbox of `cosmic agent ask`, and the command takes its
 options, such as `--commands`. Each caller chooses the folder.
 
+Everyone who can connect, by the policy of the tailnet, uses your keys
+and your Claude account, and can let Claude Code run programs on your
+computer with your rights.
+
 With `tools own machine`, the agent can also use the computer that you
 are at. A program there gives it the tools, such as the window that shows
 the conversation ([`cosmic.agent.loop`]).
@@ -179,8 +164,16 @@ answer, with its own tools. It uses its own sign-in, or what
 one. When it asks before a call, `confirm` has the question. MCP
 servers and GitHub are not there.
 
-A computer without cosmic or a tailnet can offer its Claude Code over ssh:
-see [claude.md](claude.md).
+A computer without a tailnet can offer its conversations over ssh. Run
+`cosmic serve agent` there, here on `devbox`, and forward the socket:
+
+```text
+ssh -N -o StreamLocalBindUnlink=yes \
+  -L ~/.local/state/cosmic/srv/devbox.sock:/home/ann/.local/state/cosmic/srv/agent.sock devbox
+```
+
+In `cosmic sh`, `mount ~/.local/state/cosmic/srv/devbox.sock /n/devbox`
+then has them.
 
 The model's name selects the provider: any other name with a slash uses
 OpenRouter. `--provider anthropic|openai|gemini|openrouter|claude` or

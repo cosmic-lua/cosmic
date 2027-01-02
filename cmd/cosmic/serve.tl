@@ -23,9 +23,6 @@ end
 
 --- What serves each service, until a signal comes. `agent` is not here: the command line of `cosmic agent` runs it.
 local SERVES <const>: {string: function(): (true) | (nil, Failure)} = {
-  claude = function(): (true) | (nil, Failure)
-    return require("cosmic.agent.claude_code.srv").run()
-  end,
   cmd = function(): (true) | (nil, Failure)
     return Service.run("cmd", require("cosmic.child.srv").open)
   end,
