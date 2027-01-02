@@ -8,6 +8,7 @@
 local Child = require("cosmic.child")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
@@ -36,11 +37,7 @@ end
 local function sdist(path: string, version: string, files: {string:string})
   local out = Stream.collect()
   local w = Tar.writer(out, { deterministic = true })
-  local names: mut {string} = {}
-  for name in pairs(files) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(files)
   for _, name in ipairs(names) do
     local content = files[name]
     assert(content ~= nil, "`names` holds only the keys of `files`")

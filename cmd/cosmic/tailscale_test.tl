@@ -5,6 +5,7 @@
 --- [`cosmic.tailscale`] waits as one, with its output and files stood in
 --- for.
 
+local Map = require("cosmic.map")
 local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local type Failure = require("cosmic.failure")
@@ -145,11 +146,7 @@ local function file_answer(ran: Ran, req: Server.Request): Server.Reply?
     return { status = 200, body = "{}\n" }
   end
   if target == "/localapi/v0/files/" or target:match("^/localapi/v0/files/%?") ~= nil then
-    local names: mut {string} = {}
-    for file in pairs(ran.waiting) do
-      names[#names + 1] = file
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(ran.waiting)
     local items: mut {string} = {}
     for _, file in ipairs(names) do
       items[#items + 1] = ('{"Name": "%s", "Size": %d}'):format(file, #assert(ran.waiting[file]))

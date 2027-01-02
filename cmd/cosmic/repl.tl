@@ -5,6 +5,7 @@
 --- a program in a page, whose thread the page needs back, can wait here as anywhere in its main function.
 
 local type Failure = require("cosmic.failure")
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Highlight = require("cosmic.highlight")
 local LineEditor = require("internal.build.line_editor")
@@ -35,14 +36,6 @@ end
 
 local HELP <const> = "Type Teal: an expression prints its value, a `local` stays for what follows. " ..
   "`:names` lists what you declared, `exit()` ends. Try `Json.encode({ 1, 2 })`.\n"
-
---- Returns true if `name` is in `names`, the names declared by earlier entries.
-local function declared(names: {string}, name: string): boolean
-  for _, one in ipairs(names) do
-    if one == name then return true end
-  end
-  return false
-end
 
 function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
   local complain = bare.complainer("repl", io.err)
@@ -109,7 +102,8 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
     local command = if entry == "" then line:match("^%s*:(%a*)%s*$") else nil end
     -- `exit` and `quit` end the prompt unless an earlier entry declared them.
     local word = if entry == "" then line:match("^%s*(%a+)%s*$") or line:match("^%s*(%a+)%s*%(%s*%)%s*$") else nil end
-    if command == "quit" or command == "q" or ((word == "exit" or word == "quit") and not declared(session:names(), word)) then
+    if command == "quit" or command == "q" or
+        ((word == "exit" or word == "quit") and not Array.contains(session:names(), word)) then
       return 0
     end
     if command == "names" then
