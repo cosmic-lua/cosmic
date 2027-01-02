@@ -49,11 +49,13 @@ local function run(shell: Shells.Shell, line: string): string?
   if LINES[name] ~= true then
     return "a line begins with bind, mount or unmount, not `" .. name .. "`"
   end
+  local place = 0
   for i = 2, #words do
     local word = words[i]!
-    local option = name == "bind" and word:sub(1, 1) == "-"
-    if name == "mount" and i == 2 then word = word:match("^unix:(/.*)") or word end
-    local whole = option or word:sub(1, 1) == "/" or (name == "mount" and (i == 4 or (i == 2 and word:find("://", 1, true) ~= nil)))
+    if name ~= "unmount" and word:sub(1, 1) == "-" then continue end
+    place = place + 1
+    if name == "mount" and place == 1 then word = word:match("^unix:(/.*)") or word end
+    local whole = word:sub(1, 1) == "/" or (name == "mount" and (place == 3 or (place == 1 and word:find("://", 1, true) ~= nil)))
     if not whole then return "`" .. word .. "` is not an absolute path: begin it with /" end
   end
   return if shell:invoke(words, true) ~= 0 then "" else nil end
