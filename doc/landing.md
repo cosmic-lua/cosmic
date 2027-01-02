@@ -120,7 +120,7 @@ product suite (on Linux) run in the daily run and before a prerelease.
 
 A pull request that changes how a program starts, spawns a child, or is
 sandboxed (the paths [`.github/workflows/macos.yml`] lists) also runs
-the native suite on macOS. That run takes about 25 minutes, and no train
+most of the native suite on macOS. That run takes up to 25 minutes, and no train
 takes the pull request until it passes. If main itself fails on macOS,
 wait for a fix, merge main, and push. Because no train runs macOS, any
 other macOS-only failure turns main's next prerelease red after landing;

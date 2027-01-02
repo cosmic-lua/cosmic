@@ -42,11 +42,10 @@
 ---
 --- - It runs as a web server using [`Web.serve`] or [`Server.serve`]. Each request arrives at the first loopback port
 ---   it listens on, as from a proxy (`trusted_proxy = { "loopback" }`). WebSockets are not supported.
---- - By default, one copy runs globally. It keeps files in /data (its working directory and HOME), where SQLite
----   databases work. Everything outside /data is lost on restart.
---- - With `copies = "near"`, Cloudflare runs a copy near each incoming request to reduce latency. No files persist,
----   including in /data; use a shared store for persistent data. Switching back to `one` restores the previous /data
----   files.
+--- - By default, one copy runs globally. With `copies = "near"`, Cloudflare runs a copy near each incoming request to
+---   reduce latency.
+--- - Its files, also those in /data (its working directory and HOME), are in memory and are lost on restart. Keep data in
+---   a D1 database or a KV namespace.
 --- - [`cosmic.cloudflare.d1`] opens its databases, and [`cosmic.cloudflare.kv`] opens its namespaces.
 --- - It stops without a signal soon after its last request and starts again on the next request. Background timers do
 ---   not run while idle.

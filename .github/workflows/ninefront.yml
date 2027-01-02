@@ -4,10 +4,12 @@
   name: "ninefront",
 
   # 9front, booted in QEMU, uses the files that cosmic serves over plain
-  # 9P2000 (test/interop/ninefront.tl). An integration test run by hand
-  # (Will, 2027-01-01): `gh workflow run ninefront.yml --ref <branch>`, or the
-  # Actions tab. No pull request, push or schedule starts it.
+  # 9P2000 (test/interop/ninefront.tl). It runs with Sunday's full run
+  # (internal/ci/README.md, "the weekly run"), and by hand:
+  # `gh workflow run ninefront.yml --ref <branch>`, or the Actions tab. No
+  # pull request or push starts it.
   "on": {
+    schedule: [{cron: "41 4 * * 0"}],
     workflow_dispatch: {},
   },
 
