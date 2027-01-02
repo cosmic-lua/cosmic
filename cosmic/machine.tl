@@ -428,6 +428,9 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factot
   -- Before any program starts: on Linux one of the same user could otherwise open this process's memory or its input by
   -- /proc, and take a key that the client sends.
   local _, _ = sys.dumpable(0)
+  -- A client that is gone must not end this process before what it serves is closed.
+  local ignored, unignored = process.ignore_sigpipe()
+  if not ignored then return nil, Failure.new(unignored) end
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
     local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, own = own, screen = screen, refusing = nil }

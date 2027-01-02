@@ -58,8 +58,8 @@ local class Opened is FileTree.Lockable
   number: integer
   holder: volume_files.Holder
   key: integer
-  --- What the name of the file begins with that has SQLite's locks for who reads here, if this is open for a program that does not take
-  --- those itself; "" if only `files` has the locks.
+  --- The prefix of the lock files of the programs here, if the server must take SQLite's locks there for the client; "" if there
+  --- are no such files. Nil if the client takes them itself.
   beside?: string
   --- The locks at that file, from the first call for one on.
   mut taken?: database_locks.Locks
@@ -114,7 +114,8 @@ local class Opened is FileTree.Lockable
     return self.files:lock(self.id, self.holder, how)
   end
 
-  --- Returns the locks that the programs here take themselves, or false if this one's program does that too, or if there are none.
+  --- Returns the locks at the lock file, which it opens at the first call. Returns false if `beside` names none, or nil, the reason and
+  --- its errno if the file cannot be opened.
   function locked_by(self): (database_locks.Locks | false) | (nil, string, integer)
     local known, beside = self.taken, self.beside
     if known ~= nil then return known end
@@ -144,7 +145,10 @@ local class Opened is FileTree.Lockable
   function reserved(self): (boolean) | (nil, string, integer)
     local taken, why, errno = self:locked_by()
     if taken == nil then return nil, why, errno end
-    if taken == false then return self.files:reserved(self.id) end
+    -- After a program here was killed, the server can have its locks a little longer than the system.
+    local reserved, files_why, files_errno = self.files:reserved(self.id)
+    if reserved == nil then return nil, files_why, files_errno end
+    if taken == false or reserved then return reserved end
     return taken:reserved()
   end
 end

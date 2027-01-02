@@ -105,6 +105,33 @@ local function test_locks_of_who_is_elsewhere(tmp: string)
   end)
 end
 
+--- Two computers keep each other out, and one that is gone keeps nobody out, neither the other nor a program here.
+local function test_locks_of_two_elsewhere(tmp: string)
+  served(tmp, function(_: Volume.Open, server: volume_server.Served)
+    local here <close> = assert(Sqlite.open(tmp .. "/v/t.db", { writable = true, create = true, busy_timeout_ns = 0 }))
+    assert(here:exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x)"))
+    local address = assert(server:listen(Net.tcp("127.0.0.1", 0)))
+    local function another(): (FileTree.Tree, FileTree.Lockable)
+      local disk = ninep_client.disk(address, 0)
+      local file = assert(disk:open("/t.db", { reads = true, writes = true, appends = false, empties = false }))
+      return disk, assert(file.locks)
+    end
+    local one, its = another()
+    local _, other = another()
+    assert(its:lock_database(1) == true and other:lock_database(1) == true)
+    assert(its:lock_database(2) == true and other:lock_database(2) == false and other:reserved() == true)
+    assert(its:lock_database(4) == false and other:lock_database(0) == true and its:lock_database(4) == true)
+    assert(other:lock_database(1) == false and here:exec("SELECT * FROM t") == nil)
+    ninep_client.hang_up(one)
+    for _ = 1, 1000 do
+      if other:lock_database(1) == true then break end
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(other:lock_database(2) == true and other:lock_database(4) == true and other:lock_database(0) == true)
+    assert(here:exec("INSERT INTO t VALUES (1)"))
+  end)
+end
+
 --- Another computer that keeps what it reads hears of each change that a program here makes, and one here of each that it makes.
 local function test_changes_are_told_elsewhere(tmp: string)
   served(tmp, function(_: Volume.Open, server: volume_server.Served)
