@@ -56,12 +56,6 @@ function Gemini.sign(env: function(string): string?): (Auth.Sign) | (nil, Failur
   return Auth.keyed(env, "GEMINI_API_KEY", "cosmic.agent.gemini", "x-goog-api-key")
 end
 
---- Returns the blocks of a message's content, which may be a string or an array of blocks.
-local function blocks_of(content?: Json.Value): {Json.Value}
-  if content is string then return { { type = "text", text = content } } end
-  return Json.array_of(content) or {}
-end
-
 --- Media types for audio formats named in attachment blocks ([`cosmic.agent.attachment`]).
 local SOUNDS <const>: {string: string} = { wav = "audio/wav", mp3 = "audio/mpeg", m4a = "audio/mp4", ogg = "audio/ogg",
   flac = "audio/flac" }
@@ -90,7 +84,7 @@ end
 local function response_of(block: {string: Json.Value}, id: string, name: string): Json.Value
   local words: mut {string} = {}
   local media: mut {Json.Value} = {}
-  for _, item in ipairs(blocks_of(block["content"])) do
+  for _, item in ipairs(Stream.blocks(block["content"])) do
     local given = Json.object_of(item) or NO_INPUT
     local text, part = given["text"], media_of(given)
     if text is string then words[#words + 1] = text end
@@ -150,7 +144,7 @@ local function contents_of(messages: {Json.Value}, model: string, drops_thinking
   end
   for _, each in ipairs(messages) do
     local message = Json.object_of(each) or NO_INPUT
-    local blocks = blocks_of(message["content"])
+    local blocks = Stream.blocks(message["content"])
     if message["role"] == "assistant" then
       local parts: mut {Json.Value} = {}
       local signed = false
@@ -201,11 +195,8 @@ end
 --- Converts tool definitions into API function declarations.
 local function functions(tools: Json.Value): {Json.Value}
   local out: mut {Json.Value} = {}
-  for _, item in ipairs(Json.array_of(tools) or {}) do
-    local tool = Json.object_of(item) or NO_INPUT
-    local name, about, schema = tool["name"], tool["description"], tool["input_schema"]
-    out[#out + 1] = { name = if name is string then name else "" end, description = if about is string then about else "" end,
-      parametersJsonSchema = if schema == nil then NO_INPUT else schema end }
+  for _, tool in ipairs(Stream.tools(tools)) do
+    out[#out + 1] = { name = tool.name, description = tool.description, parametersJsonSchema = tool.schema }
   end
   return out
 end

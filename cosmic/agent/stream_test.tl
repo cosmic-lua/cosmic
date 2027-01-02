@@ -8,6 +8,22 @@ local Test = require("cosmic.test")
 
 Test.policy{}
 
+local function test_blocks_reads_a_string_as_one_text_block()
+  assert(Json.encode(Json.array(Streamed.blocks("hi"))) == '[{"text":"hi","type":"text"}]')
+  assert(#Streamed.blocks({ { type = "text", text = "a" }, { type = "image" } }) == 2)
+  assert(#Streamed.blocks(nil) == 0 and #Streamed.blocks({ type = "text" }) == 0)
+end
+
+local function test_tools_fills_what_a_definition_lacks_and_leaves_out_what_is_no_object()
+  local none: {string: Json.Value} = {}
+  local tools = Streamed.tools({ none, "x", { name = "run", description = "Runs", input_schema = { type = "object" } } })
+  assert(#tools == 2)
+  local bare, whole = assert(tools[1]), assert(tools[2])
+  assert(bare.name == "" and bare.description == "" and Json.encode(bare.schema) == "{}")
+  assert(whole.name == "run" and whole.description == "Runs" and Json.encode(whole.schema) == '{"type":"object"}')
+  assert(#Streamed.tools("x") == 0)
+end
+
 local function test_a_streamed_reply_is_put_back_together()
   local function reading(text: string): Streamed.Read
     local whole = Stream.from_string(text)
