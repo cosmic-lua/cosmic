@@ -602,7 +602,7 @@ runs nothing.
   of the `checked` job whole. The Linux legs also run the portable suite:
   the native suite's tests again, on the product. A prerelease waits
   longest for macOS, so that leg skips the portable suite
-  (`COSMIC_CI_PORTABLE_SUITE=skip`) and runs as two parallel jobs. Only
+  (`COSMIC_CI_PORTABLE_SUITE=skip`), except in Sunday's run, and runs as two parallel jobs. Only
   the job with the native suite saves its verdicts and compiles. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes. A job of its own (`native-library`) builds the
@@ -620,6 +620,14 @@ runs nothing.
   `fixed_point` runs the fixed-point regression too. macOS keys its
   verdicts by the tree's path, which is the same in every run
   ([`internal/ci/place_tree.tl`]).
+
+- **the weekly run** is Sunday's: a net for what the other runs leave
+  out. Beside that run of ci.yml, which also runs the portable suite on
+  macOS and holds every Wuffs parser to its compiler, each workflow that
+  tests cosmic some other way runs on main: native-host.yml, js.yml (the
+  browsers and the Worker), mcp-conformance.yml, tailnet-interop.yml,
+  ninefront.yml, format-sets.yml and fuzz.yml. Not agent-eval.yml, which
+  spends money, or bench.yml, which compares two commits.
 
 Each job is a plain sequence of steps on one runner. No job waits on
 another, except the gate and, on a push to main, the suites waiting on

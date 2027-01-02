@@ -25,6 +25,8 @@
         "vendor/**",
       ],
     },
+    # Main's, with Sunday's full run (internal/ci/README.md, "the weekly run").
+    schedule: [{cron: "11 4 * * 0"}],
     workflow_dispatch: {},
   },
 

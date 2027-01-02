@@ -284,7 +284,7 @@
     # suites of the two other Linux legs, alpine-x86_64's in halves too, and the
     # checked jobs. A push to main runs
     # `check` and every Linux leg's suite, for the caches they save. A scheduled and a manual run have whole legs,
-    # with the portable suite (not on macOS), the attestation and the product, whose bytes
+    # with the portable suite (on macOS on Sundays alone), the attestation and the product, whose bytes
     # the join compares. What only these runs run (internal/ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
     # macOS's leg is two jobs at once, `suite` and `product` (named
@@ -336,8 +336,8 @@
         COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'run' || 'skip' }}",
         # macOS skips the portable suite, which runs the native suite's tests
         # again on the product: 13 min there, and a prerelease waits for macOS
-        # longest. Each Linux leg runs it.
-        COSMIC_CI_PORTABLE_SUITE: "${{ matrix.leg == 'macos-aarch64' && 'skip' || 'run' }}",
+        # longest. Each Linux leg runs it, and macOS in the weekly run (Sunday's).
+        COSMIC_CI_PORTABLE_SUITE: "${{ matrix.leg == 'macos-aarch64' && github.event.schedule != '41 3 * * 0' && 'skip' || 'run' }}",
         # The self-driven fixture's boot of the tree by the product, which
         # proves it can be the next pin: the daily run and a manual run, not
         # a pull request or a train (some 2 min of the job).
@@ -416,12 +416,12 @@
         # The C of the core's Wuffs parsers, where the commit changed one, its
         # C or what makes it since that base, is what the compiler makes
         # (doc/c.md). Here, on the host, whose image has the Go that needs;
-        # no build runs the compiler.
+        # no build runs the compiler. The weekly run (Sunday's) holds them all.
         {
           name: "hold the Wuffs parsers to their compiler",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && steps.merge-base.outputs.sha != ''",
           shell: "sh",
-          env: {BASE: "${{ steps.merge-base.outputs.sha }}"},
+          env: {BASE: "${{ github.event.schedule != '41 3 * * 0' && steps.merge-base.outputs.sha || '' }}"},
           run: "bin/wuffs-parsers --check \"$BASE\"",
         },
         # On a pull request and a train, what the commit changed since

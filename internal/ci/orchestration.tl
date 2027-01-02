@@ -2113,7 +2113,7 @@ local function phase_portable(p: PlatformContext): integer
   -- tool does (`ProductSetup`);
   -- each leg's launcher, runtime and identity fixtures still run the
   -- portable product's launcher (phase_fixtures). ci.yml runs it on
-  -- every Linux leg of a full run, and skips it on macOS
+  -- every Linux leg of a full run, and skips it on macOS but on Sundays
   -- (COSMIC_CI_PORTABLE_SUITE), whose job runs the rest of this phase.
   --
   -- Where the other suites stand on verdicts (`stands`), it stands on
