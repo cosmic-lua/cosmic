@@ -28,6 +28,13 @@ local FILES <const> = [[
                  again
 ]]
 
+--- The file for a text that has a name.
+local AS <const> = [[
+    ID/as/NAME   a `cons` for the one called NAME, which is any name. The log has the name as `by`. A later read gives
+                 the answer to the last text of that name, so writers that share a conversation do not get each
+                 other's answers. Nothing checks the name
+]]
+
 --- What follows the files.
 local REST <const> = [[
 
@@ -122,22 +129,25 @@ Conversations with agents: start one, send it texts, and read what it answers an
     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state`, and `why` if the last
                  answer failed or was stopped. After the first text, `began` is its time, and `text` its first 200
                  characters
+    ID/          its time is when the last text came, or when the conversation began
     clone        the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
-                 from the first setting, file or text on, and is kept from the first text on
+                 at once. If it has no text, it is gone when this service starts again
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
-    ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `waiting` is how
+    ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `turn` is the
+                 number of the last text in the log, and is not there if an agent service answers. `waiting` is how
                  many texts wait for their turn. `loop` is there while a program has `ID/loop`, and `why` if the
                  last answer failed or was `stopped`
     ID/loop      for the program that runs the tools of `machine`, such as the window that shows the conversation. One
                  program has it at a time. If none has it when the agent needs them, this service starts one if it can.
                  `cosmic docs cosmic.agent.loop` describes the messages
     ID/body      the transcript, as Markdown. The time stands before each text for the agent and before each answer
-]] .. FILES:format("the last text", MORE, STATE) .. REST:format(", or go to a model that works: see below", " that has a value",
-  "who answers, such as `opus` or `claude/opus`: see below. Set it before the first text", "program that has `ID/loop`",
-  "\nAn `end` that this service writes itself, because the agent has the conversation no more, has no `line` and no `turn`.\n" ..
-    MODELS,
-  "model claude/opus")
+]] .. AS .. FILES:format("the last text that came by `cons`. After a new start of this service, only the last\n" ..
+    "                 text of all still has its answer there, or in `ID/as/NAME`", MORE, STATE) .. REST:format(", or go to a model that works: see below", " that has a value",
+      "who answers, such as `opus` or `claude/opus`: see below. Set it before the first text", "program that has `ID/loop`",
+      "\nAn `end` that this service writes itself, because the agent has the conversation no more, has no `line` and no `turn`.\n" ..
+        MODELS,
+      "model claude/opus")
 
 Readmes.SERVICE = [[
 An agent that answers texts: each conversation with it is a folder.
@@ -153,9 +163,7 @@ An agent that answers texts: each conversation with it is a folder.
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `turn` is the
                  number of the last text in the log. `waiting` is how many texts wait for their turn
-    ID/as/NAME   a `cons` for the one called NAME, which is any name. The log has the name as `by`. A later read gives
-                 the answer to the last text of that name, so writers that share a conversation do not get each
-                 other's answers. Nothing checks the name
+]] .. AS .. [[
     ID/mcp       for the program that gives the agent the tools of a machine, once the setting `tools` has `machine`.
                  That program opens it to read and to write before it writes the text, and is an MCP server: a JSON
                  object on each line, the requests in what it reads, and its answers in what it writes. A read waits.

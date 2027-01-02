@@ -279,7 +279,7 @@ local function test_an_answer_with_a_call(tmp: string)
       same(log_of(talk), "ask how many?\nreply Let me see.\ncall say\nresult two files\nreply Two.\nend")
       assert(has(talk .. "/log", '"kind":"usage"'))
       same((body_of(talk):gsub("\n\n\n+", "\n\n")), body)
-      same(assert(Fs.read(talk .. "/status")), '{"state":"idle","waiting":0}\n')
+      same(assert(Fs.read(talk .. "/status")), '{"state":"idle","turn":1,"waiting":0}\n')
       assert(has(m.at .. "/index", '"text":"how many?"') and has(m.at .. "/index", '"model":"' .. m.kind.model .. '"'))
       -- After a new start, all is there.
       m.again()
@@ -479,5 +479,73 @@ local function test_a_call_waits_for_a_yes(tmp: string)
     waits(function(): boolean return has(talk .. "/status", '"idle"') end)
     local late, _ = Fs.write(m.at .. "/confirm", "allow " .. id .. " t1\n")
     assert(late == nil)
+  end)
+end
+
+--- Writers that share a conversation get their own answers.
+local function test_each_name_has_its_own_answer(tmp: string)
+  each(tmp, { { words = "To Ann." }, { words = "To all." }, { words = "To Bob." } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "")
+    assert(has(talk .. "/status", '"turn":0'))
+    for i, one in ipairs({ { "as/ann", "To Ann." }, { "cons", "To all." }, { "as/bob", "To Bob." } }) do
+      assert(Fs.write(talk .. "/" .. one[1]!, "from " .. one[1]!))
+      same(assert(Fs.read(talk .. "/" .. one[1]!)), one[2]!)
+      waits(function(): boolean return has(talk .. "/status", ('"idle","turn":%d,'):format(i)) end)
+    end
+    same(assert(Fs.read(talk .. "/as/ann")), "To Ann.")
+    same(assert(Fs.read(talk .. "/cons")), "To all.")
+    same(assert(Fs.read(talk .. "/as/eve")), "")
+    same(table.concat(assert(Fs.list(talk .. "/as")), " "), "ann bob")
+    local log = assert(Fs.read(talk .. "/log"))
+    assert(log:find('"text":"from as/ann","by":"ann"}\n', 1, true) ~= nil and log:find('"text":"from cons"}\n', 1, true) ~= nil, log)
+    m.again()
+    assert(has(talk .. "/status", '"turn":3'))
+    -- The transcript has the last answer alone.
+    same(assert(Fs.read(talk .. "/as/bob")), "To Bob.")
+    same(assert(Fs.read(talk .. "/cons")), "")
+    same(table.concat(assert(Fs.list(talk .. "/as")), " "), "bob")
+  end)
+end
+
+--- The folder of a conversation has the time of its last text.
+local function test_the_folder_has_the_time_of_the_last_text(tmp: string)
+  local second = Clock.seconds(1)
+  with(tmp, claude({ { words = "One." }, { words = "Two." } }), function(m: Machine)
+    local before = Clock.now_ns() // second
+    local talk = begin(m.at, m.kind.model, "")
+    assert(assert(Fs.stat(talk)).mtime >= before)
+    same(ask(talk, "first"), "One.")
+    waits(function(): boolean return has(talk .. "/status", '"idle"') end)
+    do
+      local db <close> = assert(Sessions.open(m.at:match("^(.*)/")! .. "/agents.db"))
+      local kept = assert(Sessions.served(db))[1]!
+      assert(kept.used // second >= before)
+      assert(Sessions.serve(db, { ...kept, used = 1000 * second }))
+    end
+    m.again()
+    assert(assert(Fs.stat(talk)).mtime == 1000)
+    assert(Fs.write(talk .. "/ctl", "effort low\n"))
+    assert(assert(Fs.stat(talk)).mtime == 1000)
+    same(ask(talk, "second"), "Two.")
+    assert(assert(Fs.stat(talk)).mtime >= before)
+  end)
+end
+
+--- The next start of this program puts the texts that waited in the log, with the names of those who sent them.
+local function test_a_text_that_waits_keeps_its_name(tmp: string)
+  each(tmp, { { calls = "", waits = true } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    assert(Fs.write(talk .. "/as/ann", "first"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    -- The image has it wait for its turn with each module.
+    assert(Fs.write(talk .. "/as/bob", "second ![](files/no.png)"))
+    m.again()
+    assert(has(talk .. "/log", '"text":"first","by":"ann"}') and has(talk .. "/log", '"text":"second ![](files/no.png)","by":"bob"}'))
+    same(table.concat(assert(Fs.list(talk .. "/as")), " "), "ann bob")
+    for _, name in ipairs({ "ann", "bob" }) do
+      local none, why = Fs.read(talk .. "/as/" .. name)
+      assert(none == nil and tostring(why):find("the machine stopped", 1, true) ~= nil, tostring(why))
+    end
+    same(assert(Fs.read(talk .. "/cons")), "")
   end)
 end
