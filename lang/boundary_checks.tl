@@ -74,6 +74,7 @@
 --- ```text
 --- if _ENV.__cosmic_tc and (<mismatch>) then _ENV.__cosmic_tc(2, "l;<file>:<line>;;<name>=<kinds>;...", <name>, ...) end
 --- ```
+local Array = require("cosmic.array")
 local Boundaries = require("lang.boundaries")
 local Check = require("lang.check")
 local Lexer = require("lang.lexer")
@@ -133,15 +134,6 @@ local function field(text: string): string
   return (text:gsub(";", ","))
 end
 
-local function among(list: {string}, word: string): boolean
-  for _, each in ipairs(list) do
-    if each == word then
-      return true
-    end
-  end
-  return false
-end
-
 --- Returns `n` as Lua text that reads back as that integer. The most negative integer cannot be written as a literal
 --- because its digits overflow without the sign.
 local function literal(n: integer): string
@@ -177,7 +169,7 @@ function BoundaryChecks.mismatch(name: string, kinds: Boundaries.Kinds): string
   local list, integers, classes = kinds.list, kinds.integers, kinds.classes
   local tests: mut {string} = {}
   -- A nil is the cheapest to rule out: it comes first.
-  if among(list, "nil") then
+  if Array.contains(list, "nil") then
     tests[1] = name .. " ~= nil"
   end
   for _, kind in ipairs(list) do
@@ -223,11 +215,8 @@ function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: in
   for _, row in ipairs(rows) do
     local kinds = Boundaries.kinds(row.type)
     if kinds ~= nil and given[row.name] == 1 then
-      if row.optional and not among(kinds.list, "nil") then
-        local list: mut {string} = {}
-        for _, each in ipairs(kinds.list) do
-          list[#list + 1] = each
-        end
+      if row.optional and not Array.contains(kinds.list, "nil") then
+        local list = Array.copy(kinds.list)
         list[#list + 1] = "nil"
         kinds = { list = list, strings = kinds.strings, integers = kinds.integers, classes = kinds.classes }
       end

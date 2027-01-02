@@ -14,6 +14,7 @@
 ---
 --- The text is read with the lexer, so that `-- checked:` inside a string is no marker. A comment that has the words but
 --- whose list is not codes alone (a sentence) is no marker, and `cosmic fix` leaves it alone.
+local Map = require("cosmic.map")
 local Codes = require("lang.check_codes")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
@@ -364,12 +365,7 @@ local function changed(mark: Markers.Mark?, change: {string: integer}): {Markers
       end
     end
   end
-  local keys: mut {string} = {}
-  for key in pairs(change) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(change)) do
     local stage = assert(key:match("^(%S+) "))
     local code = assert(key:match(" (%S+)$"))
     local codes, held = assert(order[stage]), assert(counts[stage])

@@ -21,6 +21,7 @@
 --- A state is an immutable value. Every function here returns a new state, or the input state itself when nothing
 --- changes, and mutates none. A saved flow edge (a loop head, a branch, a function entry) is unaffected by other
 --- paths, and checking whether anything changed is an identity test.
+local Array = require("cosmic.array")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
 
@@ -557,10 +558,7 @@ local function without(f: Flow.State, id: integer, why: Scopes.Place?): Flow.Sta
     gone = rest
   elseif why ~= nil then
     local more = copy_gone(gone)
-    local marked: mut {string} = {}
-    for _, k in ipairs(doomed) do
-      marked[#marked + 1] = k
-    end
+    local marked = Array.copy(doomed)
     for _, k in ipairs(doomed_lens) do
       marked[#marked + 1] = k
     end

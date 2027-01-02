@@ -6,6 +6,7 @@
 --- a policy, which only Landlock holds, is
 --- core/artifact_fd_policy_tool_test.tl's.
 
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -124,8 +125,7 @@ local function test_a_change_through_the_artifact_descriptor_changes_nothing(tmp
   local slot = ArtifactFd.slot_of(relaunch, "COSMIC_PORTABLE_ARTIFACT_FD")
   local core_slot = ArtifactFd.slot_of(relaunch, "COSMIC_PORTABLE_CORE_FD")
   local opened = assert(sys.open(copy, sys.O_RDONLY))
-  local env: mut {string: string} = {}
-  for name, value in pairs(relaunch.env) do env[name] = value end
+  local env = Map.copy(relaunch.env)
   local result = assert(Child.run({ ArtifactFd.program_of(relaunch), "--artifact", copy, "-e", probe }, {
     env = env, fds = { [slot] = opened, [core_slot] = ArtifactFd.fd_of(relaunch, core_slot) },
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
@@ -166,8 +166,7 @@ local function test_the_artifact_reached_by_names_is_not_refused(tmp: string)
     script[#script + 1] = string.format("do local fd, _, e = sys.open(%q, sys.O_RDONLY) " ..
         "print(if fd ~= nil then 'open' else tostring(e) end) if fd ~= nil then local _, _ = sys.close(fd) end end", name)
   end
-  local env: mut {string: string} = {}
-  for name, value in pairs(relaunch.env) do env[name] = value end
+  local env = Map.copy(relaunch.env)
   local opened = assert(sys.open(copy, sys.O_RDONLY))
   local result = assert(Child.run({ ArtifactFd.program_of(relaunch), "--artifact", copy, "-e",
     table.concat(script, "\n") }, { env = env, fds = { [slot] = opened,
@@ -207,10 +206,8 @@ local function test_descriptor_receive_refuses_and_closes_an_artifact_alias(tmp:
   assert(Fs.write(copy, (assert(Fs.read((assert(Proc.executable())))))))
   assert(sys.chmod(copy, 493))
   local copy_fd = assert(sys.open(copy, sys.O_RDONLY))
-  local env: mut {string: string} = {}
-  for name, value in pairs(relaunch.env) do env[name] = value end
-  local fds: mut {integer: integer} = {}
-  for target, source in pairs(relaunch.fds) do fds[target] = source end
+  local env = Map.copy(relaunch.env)
+  local fds = Map.copy(relaunch.fds)
   local slot = math.tointeger(tonumber(env["COSMIC_PORTABLE_ARTIFACT_FD"])) as integer -- checked: cast_refused
   fds[slot] = copy_fd
   local file_slot = 3

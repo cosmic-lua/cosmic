@@ -2,6 +2,7 @@
 --- [`Ast.Node`] apart, and [`Ast.Kind`], which the tables [`Ast.fields`] and [`Ast.depths`] are keyed by, lists exactly
 --- those values. The records are read from the source of lang/ast.tl as [`lang.parser`] gives them, since a type is
 --- erased at run time.
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Dump = require("lang.ast_dump")
 local Fs = require("cosmic.fs")
@@ -129,14 +130,9 @@ local function declared(): Declared
   return out
 end
 
---- The names of `set`, sorted.
-local function sorted(set: {string: boolean}): {string}
-  local out: mut {string} = {}
-  for name in pairs(set) do
-    out[#out + 1] = name
-  end
-  table.sort(out)
-  return out
+--- The keys of `set` in order, as one text.
+local function names_in(set: {string: boolean}): string
+  return table.concat(Map.sorted_keys(set), " ")
 end
 
 -- The checker (`untagged_union`, `interface_disagrees`) and the seed build already refuse a kind two records share and a
@@ -165,8 +161,8 @@ local function test_the_kinds_of_the_records_are_the_values_of_kind()
     assert(listed[kind] == nil, "Ast.Kind lists " .. kind .. " twice")
     listed[kind] = true
   end
-  assert(table.concat(sorted(tagged), " ") == table.concat(sorted(listed), " "),
-    "the kinds of the records differ from Ast.Kind:\n" .. table.concat(sorted(tagged), " ") .. "\n" .. table.concat(sorted(listed), " "))
+  local found, wanted = names_in(tagged), names_in(listed)
+  assert(found == wanted, "the kinds of the records differ from Ast.Kind:\n" .. found .. "\n" .. wanted)
 end
 
 local function test_the_tables_by_kind_have_the_kinds_of_the_records()
@@ -183,8 +179,8 @@ local function test_the_tables_by_kind_have_the_kinds_of_the_records()
   for kind in pairs(Ast.depths) do
     depths[kind] = true
   end
-  assert(table.concat(sorted(fields), " ") == table.concat(sorted(listed), " "), "Ast.fields is not keyed by Ast.Kind")
-  assert(table.concat(sorted(depths), " ") == table.concat(sorted(listed), " "), "Ast.depths is not keyed by Ast.Kind")
+  assert(names_in(fields) == names_in(listed), "Ast.fields is not keyed by Ast.Kind")
+  assert(names_in(depths) == names_in(listed), "Ast.depths is not keyed by Ast.Kind")
 end
 
 local function test_node_is_the_union_of_the_records_with_a_kind()
@@ -198,8 +194,8 @@ local function test_node_is_the_union_of_the_records_with_a_kind()
   for name in pairs(d.tags) do
     records[name] = true
   end
-  assert(table.concat(sorted(members), " ") == table.concat(sorted(records), " "),
-    "Node differs from the records that have a kind:\n" .. table.concat(sorted(members), " ") .. "\n" .. table.concat(sorted(records), " "))
+  local found, wanted = names_in(members), names_in(records)
+  assert(found == wanted, "Node differs from the records that have a kind:\n" .. found .. "\n" .. wanted)
 end
 
 local function test_a_kind_is_never_mut()

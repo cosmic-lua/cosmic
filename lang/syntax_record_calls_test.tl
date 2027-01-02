@@ -1,5 +1,6 @@
 --- [`lang.syntax_record_calls`] by itself: what a resolver reads of a module's top level and of a call's name, and
 --- how its splices go into a source. [`lang.syntax_shape_specs`]'s tests hold the same parts through a whole resolve.
+local Map = require("cosmic.map")
 local Driver = require("lang.driver")
 local Array = require("cosmic.array")
 local Programs = require("lang.check_programs")
@@ -106,10 +107,7 @@ local function test_a_type_is_spelled_as_the_calling_module_names_it()
   local grant = assert(RecordCalls.resolve_name(build, outcome, "lib.rules.Grant", last, required))
   local st, pt, gt = server.type, port.type, grant.type
   assert(st.tag == "named" and pt.tag == "named" and gt.tag == "named")
-  local aliases: mut {string: string} = {}
-  for module, alias in pairs(required) do
-    aliases[module] = alias
-  end
+  local aliases = Map.copy(required)
   local namer: RecordCalls.Namer = {
     program = build.program, module = "main", aliases = aliases, visible = RecordCalls.visible(outcome, last),
     target = st.decl, spelled = "Server",
