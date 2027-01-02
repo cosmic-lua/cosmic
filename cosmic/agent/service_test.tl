@@ -536,19 +536,41 @@ local function test_index_has_a_line_for_each_conversation(tmp: string)
   end)
 end
 
+local function test_index_has_a_line_for_one_that_cannot_be_read(tmp: string)
+  local good, bad = "", ""
+  served(tmp, function(at: string)
+    good, bad = begun(at):match("[^/]+$")!, begun(at):match("[^/]+$")!
+    -- The first line of the log is longer than one read of it.
+    assert(Fs.append(at .. "/" .. good .. "/cons", ("x"):rep(100000)))
+    assert(Fs.read(at .. "/" .. good .. "/cons"))
+    assert(Fs.append(at .. "/" .. bad .. "/ctl", "model m\n"))
+  end)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/kept.db", { writable = true }))
+    assert(db:run("UPDATE entries SET state = '{' WHERE id = ?1", { bad }))
+  end
+  served(tmp, function(at: string)
+    local index = index_of(at)
+    assert(index:find('"id":"' .. good .. '","model":"","state":"idle","text":"' .. ("x"):rep(200) .. '"}\n', 1, true) ~= nil, index)
+    assert(index:find('"id":"' .. bad .. '","model":"","state":"idle","why":"', 1, true) ~= nil, index)
+  end)
+end
+
 local function test_clone_lists_a_conversation_at_once(tmp: string)
-  local blank, set, filed = "", "", ""
+  local blank, set, filed, away = "", "", "", ""
   served(tmp, function(at: string)
     local event <close> = assert(Fs.open_read(at .. "/event"))
     blank = begun(at):match("[^/]+$")!
     assert(event:read(200) == '{"id":"' .. blank .. '","op":"new"}\n')
     assert(table.concat(assert(Fs.list(at)), " "):find(blank, 1, true) ~= nil)
     set, filed = begun(at):match("[^/]+$")!, begun(at):match("[^/]+$")!
+    away = begun(at):match("[^/]+$")!
+    assert(Fs.append(at .. "/" .. away .. "/ctl", "archive\n"))
     assert(Fs.append(at .. "/" .. set .. "/ctl", "effort low\n"))
     assert(Fs.write(at .. "/" .. filed .. "/files/a.txt", "a"))
   end)
   served(tmp, function(at: string)
     assert(Fs.stat(at .. "/" .. blank) == nil, "nothing is left of one that nobody used")
-    assert(Fs.stat(at .. "/" .. set) ~= nil and Fs.stat(at .. "/" .. filed) ~= nil)
+    assert(Fs.stat(at .. "/archive/" .. away) ~= nil and Fs.stat(at .. "/" .. set) ~= nil and Fs.stat(at .. "/" .. filed) ~= nil)
   end)
 end

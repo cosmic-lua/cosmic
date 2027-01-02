@@ -30,6 +30,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Readmes = require("cosmic.agent.readmes")
 local Service = require("cosmic.service")
+local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Time = require("cosmic.time")
 local ToolsFile = require("cosmic.agent.tools_file")
@@ -168,13 +169,13 @@ local function first_of(part: function(at: integer, count: integer): (string) | 
   local start, _ = part(0, 65536)
   while start ~= nil and start:find("\n", 1, true) == nil do
     local more, _ = part(#start, 1048576)
-    if more == nil or more == "" then break end
+    if more == nil or more == "" then return nil end
     start = start .. more
   end
-  local at = (start or ""):match('"at":"([^"]+)"')
-  if start == nil or at == nil then return nil end
-  local line = Json.decode_object(start:match("^[^\n]*")!)
-  local text = if line ~= nil then Json.string_of(line["text"]) or "" else "" end
+  local line = if start ~= nil then Json.decode_object(start:match("^[^\n]*")!) else nil end
+  if line == nil then return nil end
+  local at, text = Json.string_of(line["at"]), Json.string_of(line["text"]) or ""
+  if at == nil then return nil end
   local ends = utf8.offset(text, 201)
   return { at = at, text = if ends ~= nil then text:sub(1, ends - 1) else text end }
 end
@@ -305,14 +306,6 @@ local class Talk
     self.first = first
     if first ~= nil then line["began"], line["text"] = first.at, first.text end
     return assert(Json.encode(line)) .. "\n"
-  end
-
-  --- Returns true if it never had a setting, a file or a text.
-  function is_blank(self): boolean
-    local entry = self.entry
-    if entry.deleted or entry.state ~= "" or entry.size > 0 then return false end
-    local names, _ = assert(entry:files()("", "")).names!()
-    return names ~= nil and #names == 0
   end
 
   --- Keeps what [`Talk.state`] returns.
@@ -555,6 +548,16 @@ local function refused_at_end(): (nil, Failure)
   return nil, Failure.new("the service ended")
 end
 
+--- Deletes the conversations in the database file `path` that never had a setting, a file, a text or a command that is kept.
+--- `clone` made them, and nobody used them.
+local function sweep(path: string): (true) | (nil, Failure)
+  local opened, why = Sqlite.open(path, { writable = true })
+  if opened == nil then return nil, why end
+  local db <close> = opened
+  return db:run([[DELETE FROM entries WHERE state = '' AND archived = 0 AND NOT EXISTS (SELECT 1 FROM pieces WHERE entry = id)
+    AND NOT EXISTS (SELECT 1 FROM files WHERE entry = id)]])
+end
+
 --- Returns the conversations of `agent`, which are kept in the database file `path`. Call it in [`Poll.run`]. Returns nil
 --- and a Failure if the database cannot be opened.
 function AgentService.new(agent: AgentService.Agent, path: string): (AgentService.Conversations) | (nil, Failure)
@@ -758,7 +761,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       ending = Json.string_of(last["why"]), first = nil }
     assert(talk:recover(talk.lines == 0 or last["kind"] == "end", Json.array_of(kept["waiting"]) or {}))
     talks[entry.id] = talk
-    -- `clone` made it just now. So it is in the listing at once, and `close` deletes it if it is still blank.
+    -- `clone` made it just now. So it is in the listing at once, and the next start deletes it if it is still blank.
     if not entry.kept then assert(entry:keep()) end
     return talk
   end
@@ -808,11 +811,22 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     if names == nil then return nil, unlisted end
     local lines: mut {string} = {}
     for _, name in ipairs(names) do
-      -- Only an id has a digit. One can be deleted meanwhile.
-      if name:find("%d") == nil or at(name .. "/ctl", "") == nil then continue end
-      -- The path before loaded it.
-      local talk = talks[name]
-      if talk ~= nil and not talk.closing then lines[#lines + 1] = talk:summary() end
+      -- Only an id has a digit.
+      if name:find("%d") == nil then continue end
+      local line = ""
+      local read, raised = pcall(function()
+        -- This path loads it, if it was not deleted meanwhile.
+        local _ = at(name .. "/ctl", "")
+        local talk = talks[name]
+        if talk == nil then return end
+        local text = talk:summary()
+        if not talk.closing then line = text end
+      end)
+      -- One that cannot be read does not hide the others.
+      if not read then
+        line = assert(Json.encode({ id = name, model = "", dir = "", state = "idle", why = String.as_utf8(tostring(raised)) })) .. "\n"
+      end
+      lines[#lines + 1] = line
     end
     return table.concat(lines)
   end
@@ -828,6 +842,11 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   end)
   if kept == nil then return nil, why end
   all = kept.at
+  local swept, unswept = sweep(path)
+  if swept == nil then
+    local _, _ = kept.close()
+    return nil, unswept
+  end
 
   return {
     at = kept.at,
@@ -842,9 +861,6 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
         end
         for _, worker in ipairs(workers) do
           local _, _ = worker:join()
-        end
-        for _, talk in pairs(talks) do
-          if talk:is_blank() then local _, _ = talk.entry:delete() end
         end
       end)
       local _, _ = kept.close()
