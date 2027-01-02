@@ -9,8 +9,9 @@
 --- The programs trust an authority of the machine's own, which signs for the hosts that have a key and is kept in memory
 --- alone. The proxy asks for a password, as each user of this computer reaches its port.
 ---
---- A page has no such proxy, because its programs have no connections but those of the browser. There the page puts the keys in
---- ([`cosmic.factotum.page`]).
+--- In a page, the browser makes the requests, and no connections. The proxy refuses a host with no key that no network of the machine
+--- takes, and the program then asks the browser itself ([`internal.cosmic.page_stream`]). The proxy has the browser make the
+--- requests with a key. A page can also put the keys in by itself ([`cosmic.factotum.page`]).
 
 local Certificate = require("internal.cosmic.relay_certificate")
 local Clock = require("cosmic.clock")
@@ -30,6 +31,7 @@ local Proxy = require("cosmic.net.proxy")
 local RelayStart = require("internal.cosmic.relay_start")
 local sys = require("cosmic.sys")
 local Tls = require("cosmic.tls")
+local Pages = require("internal.cosmic.page_stream")
 local Wasm = require("internal.cosmic.wasm")
 local raw = require("internal.cosmic.socket")
 
@@ -54,6 +56,11 @@ local PLAIN <const>: {string} = { "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_
 --- The address of the proxy of a machine, as its programs have it.
 local MACHINES <const> = "^http://machine:%x+@127%.0%.0%.1:%d+$"
 
+--- Returns the failure for `host`, which a page cannot connect to: the browser makes requests to it, and no connections.
+local function beyond(host: string): Failure
+  return Proxy.outside(host .. " is not on a tailnet of this page, and the browser lets a page connect to no host by itself")
+end
+
 --- Connects to `host` as a program with the environment `env` does for `scheme`, "https" or "http": through the proxy that it names, if it names one.
 local function direct(env: {string: string}, scheme: string, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
   local proxy, unread = Environment.of(scheme, host, function(name: string): string?
@@ -61,12 +68,18 @@ local function direct(env: {string: string}, scheme: string, host: string, port:
   end)
   if proxy == nil then
     if unread ~= "" then return nil, Failure.new(unread) end
-    return Net.dial(host, port, { timeout_ns = timeout_ns, proxy = false })
+    -- The browser makes the https requests of a page, also where the page has a way for other connections.
+    if Pages.browser and port == 443 then return nil, beyond(host) end
+    local conn, why = Net.dial(host, port, { timeout_ns = timeout_ns, proxy = false })
+    if conn ~= nil then return conn end
+    return nil, if Pages.browser and why.errno == sys.ENOENT then beyond(host) else why end
   end
   local conn, why = Environment.reach(proxy, host, port, function(to: string, at: integer, client?: Tls.Client, by?: integer): (Net.Conn) | (nil, Failure)
     return Net.dial(to, at, { timeout_ns = Clock.left(by), tls = client, proxy = false })
   end, Clock.monotonic_ns() + timeout_ns)
-  if conn == nil then return nil, why end
+  if conn == nil then
+    return nil, if Pages.browser and why.errno == sys.EACCES then beyond(host) else why end
+  end
   conn:set_timeout(nil)
   return conn
 end
@@ -267,7 +280,13 @@ function MachineKeys.open(find: function(host: string): (Found | false) | (nil, 
     return nil, Proxy.outside(host)
   end
   local function dial(host: string, port: integer): (Net.Conn) | (nil, Failure)
-    return onward(own, inside, "https")(host, port, CONNECT_NS)
+    local conn, unmet = onward(own, inside, "https")(host, port, CONNECT_NS)
+    if conn ~= nil then return conn end
+    if Pages.browser and Proxy.is_outside(unmet) then
+      -- TODO: follow a redirect here. The browser does not say where it leads, so a request with a key that is led elsewhere fails.
+      return Pages.connect("tls:" .. Ip.authority(host, port), CONNECT_NS)
+    end
+    return nil, unmet
   end
   local env: mut {string: string} = {}
   local address = ("http://machine:%s@127.0.0.1:%d"):format(password, assert(listener.address.port))
