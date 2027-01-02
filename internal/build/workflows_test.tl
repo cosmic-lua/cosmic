@@ -2249,8 +2249,12 @@ local function test_a_train_runs_each_part_in_a_job()
   for name, leg in pairs(platform_legs("full")) do
     local ran = table.concat(phases_run(steps, leg, "workflow_dispatch", "refs/heads/main", named), " "):gsub(" format", "")
     assert(ran == whole_want[assert(leg["part"])], name .. " runs " .. ran)
-    assert(evaluate(portable_suite, leg, "workflow_dispatch", "refs/heads/main") ==
-        (if leg["leg"] == "macos-aarch64" then "skip" else "run" end), name .. "'s portable suite")
+    local function portable_on(event: string, schedule: string): Value
+      return evaluate(portable_suite, leg, event, "refs/heads/main", { ["github.event.schedule"] = schedule })
+    end
+    assert(portable_on("workflow_dispatch", "") == (if leg["leg"] == "macos-aarch64" then "skip" else "run" end),
+      name .. "'s portable suite")
+    assert(portable_on("schedule", "41 3 * * 0") == "run", name .. "'s portable suite in the weekly run")
   end
   local suite = step_named(steps, "run release Cosmic's native suite")
   assert(suite["if"] == SUITE_PART,
@@ -2894,7 +2898,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   -- Go, which compiles the Wuffs parsers, is on the host: the leg's container has none.
   assert(parsers["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..
       "steps.merge-base.outputs.sha != ''" and parsers.shell == "sh" and parsers["continue-on-error"] == nil and
-      map_of(parsers.env)["BASE"] == "${{ steps.merge-base.outputs.sha }}", "the Wuffs parsers are held to their compiler otherwise")
+      map_of(parsers.env)["BASE"] == "${{ github.event.schedule != '41 3 * * 0' && steps.merge-base.outputs.sha || '' }}", "the Wuffs parsers are held to their compiler otherwise")
   -- A draft's check is a ready one's, so marking it ready runs nothing again.
   local types = table.concat(filters_of(ci["on"])["pull_request"]!.types or {}, " ")
   assert(types == "opened synchronize reopened", "a pull request's check runs on other events: " ..

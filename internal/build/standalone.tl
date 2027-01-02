@@ -79,6 +79,8 @@ local record standalone
     root: string
     --- The names of `modules` that the file and each module require themselves, by module.
     requires: {string: {string}}
+    --- The digest of the text of the file and of each module that is not absent, by module.
+    digests: {string: string}
   end
   --- A checked file and its modules, as Lua ([`standalone.compiled`]).
   record Compiles
@@ -158,7 +160,7 @@ local function used(path: string)
 end
 
 --- Removes cached compiles and temporary files from `dir` that are over thirty days old, unless a sweep ran within
---- the last day. A cached compile is a regular file named with a lower-case hex SHA-256 and `.lua`; a temporary file
+--- the last day. A cached compile is a regular file named with a lower-case hex SHA-256 and `.lua`, or `.requires` ([`standalone.reached`]); a temporary file
 --- is an interrupted write's `.writing.` file ([`Fs.write`]) for one. Files that cannot be removed stay for the next
 --- sweep. If a run writes or updates an entry between the sweep's check and its removal, the entry is lost and the
 --- next run compiles it again: the key names the bytes, so nothing else is lost.
@@ -169,7 +171,7 @@ local function sweep(dir: string)
   if not retire.begin(swept, now) then return end
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
-    local key = name:match("^([0-9a-f]+)%.lua$") or name:match("^([0-9a-f]+)%.lua%.writing%.")
+    local key = name:match("^([0-9a-f]+)%.lua$") or name:match("^([0-9a-f]+)%.requires$") or name:match("^([0-9a-f]+)%.%l+%.writing%.")
     if key ~= nil and #key == 64 then
       local st, _ = sys.lstat(dir .. "/" .. name)
       if st ~= nil and st.kind == "file" and now - st.mtime > retire.KEPT_S then
@@ -326,8 +328,47 @@ local function taken(name: string): boolean
   return package.loaded[name] ~= nil or Store.holds(name) == true
 end
 
+--- Returns the path of the kept list of what the texts of the program `file` in the project at `root` require, or nil if
+--- there is no cache.
+local function requires_path(file: string, root: string): string?
+  local whole, _ = Fs.absolute(root)
+  local place = place_of((whole or root) .. "\0" .. file, "requires")
+  local path = if place ~= nil then place.path else nil end
+  return if path ~= nil then path:gsub("%.lua$", ".requires") else nil end
+end
+
+--- Returns what texts require, by the digest of the text, as the file at `path` keeps it: a line for each text, its digest and then the names.
+local function kept_requires(path: string): mut {string: {string}}
+  local out: mut {string: {string}} = {}
+  local text, _ = Fs.read(path)
+  if text ~= nil then used(path) end
+  for digest, rest in (text or ""):gmatch("(%x+)([^\n]*)\n") do
+    local names: mut {string} = {}
+    for name in rest:gmatch("%S+") do
+      names[#names + 1] = name
+    end
+    out[digest] = names
+  end
+  return out
+end
+
+--- Keeps `all`, which has the form of [`kept_requires`], at `path`. Leaves out a text that requires a name with a space, or an empty one.
+local function keep_requires(path: string, all: {string: {string}})
+  local lines: mut {string} = {}
+  for digest, names in pairs(all) do
+    local fits = true
+    for _, name in ipairs(names) do
+      fits = fits and name:find("^%S+$") ~= nil
+    end
+    if fits then lines[#lines + 1] = digest .. " " .. table.concat(names, " ") .. "\n" end
+  end
+  table.sort(lines)
+  local _, _ = Fs.write(path, table.concat(lines), 0x180)
+end
+
 --- Returns `file` (module `name`, with text `source`) and what it reaches in the project at the directory `root`, "."
---- for the working directory. Reads the names from the tokens of each file, so it loads no checker. A file that does
+--- for the working directory. Reads the names from the tokens of each file, so it loads no checker, and keeps them in the
+--- compile cache, as to lex a large program takes longer than to load it. A file that does
 --- not lex reaches nothing, and the checker refuses it.
 ---
 --- Returns nil if the file runs only in a build of its tree: a program's main (`cmd/<name>/main.tl`, which serves
@@ -342,11 +383,24 @@ function standalone.reached(file: string, name: string, source: string, root: st
   if taken(name) then return nil end
   local modules: mut {string: source_run.Chunk.Module} = {}
   local requires: mut {string: {string}} = {}
+  local digests: mut {string: string} = {}
   local pending: mut {{string}} = { { name, file, source } }
+  local path = requires_path(file, root)
+  local kept: {string: {string}} = if path ~= nil then kept_requires(path) else {} end
+  local all: mut {string: {string}} = {}
+  local anew = false
   while #pending > 0 do
     local one = assert(table.remove(pending))
     local own: mut {string} = {}
-    for _, required in ipairs(CodeText.requires(one[3]!, one[2]!) or {}) do
+    local digest = Hash.hex_sha256(one[3]!)
+    digests[one[1]!] = digest
+    local named = kept[digest]
+    if named == nil then
+      named = CodeText.requires(one[3]!, one[2]!)
+      anew = anew or named ~= nil
+    end
+    if named ~= nil then all[digest] = named end
+    for _, required in ipairs(named or {}) do
       if required == "cosmic" or required:sub(1, 7) == "cosmic." then continue end
       own[#own + 1] = required
       if modules[required] ~= nil then continue end
@@ -366,7 +420,8 @@ function standalone.reached(file: string, name: string, source: string, root: st
     end
     if requires[one[1]!] == nil then requires[one[1]!] = own end
   end
-  return { file = file, name = name, text = source, root = root, modules = modules, requires = requires }
+  if anew and path ~= nil then keep_requires(path, all) end
+  return { file = file, name = name, text = source, root = root, modules = modules, requires = requires, digests = digests }
 end
 
 --- Returns the part of a cache key that stands for the modules `name` reaches: each one's name and the digest of its
@@ -422,10 +477,7 @@ function standalone.compiled(reached: standalone.Reached, outcome?: importer.Out
     return { reached = reached, code = { [name] = code }, kept_anew = false,
       keys = if place ~= nil then { [name] = place.key } else {} end }, ""
   end
-  local digests: mut {string: string} = {}
-  for each, module in pairs(modules) do
-    if module.absent ~= true then digests[each] = Hash.hex_sha256(module.text) end
-  end
+  local digests = reached.digests
   local paths: mut {string: string} = {}
   local keys: mut {string: string} = {}
   local packed = packed_in()

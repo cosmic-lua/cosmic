@@ -6,7 +6,7 @@
 ---     bin/cosmic test/mcp_conformance/run.tl
 ---
 --- It needs node, npm and the npm registry: `package-lock.json` holds each package of the suite to a digest, and none of
---- their install scripts runs. [`.github/workflows/mcp-conformance.yml`] runs it for a pull request that changes MCP.
+--- their install scripts runs. [`.github/workflows/mcp-conformance.yml`] runs it weekly and for a pull request that changes MCP.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")

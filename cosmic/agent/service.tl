@@ -30,6 +30,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Readmes = require("cosmic.agent.readmes")
 local Service = require("cosmic.service")
+local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Time = require("cosmic.time")
 local ToolsFile = require("cosmic.agent.tools_file")
@@ -155,6 +156,30 @@ local function line_of(number: integer, turn: integer, kind: string, fields: {{J
   return table.concat(parts, ",") .. "}\n"
 end
 
+--- The first text of a conversation.
+local record First
+  --- When it came.
+  at: string
+  --- Its first 200 characters.
+  text: string
+end
+
+--- Returns the first text of the log that `part` reads ([`AgentService.first`]).
+local function first_of(part: function(at: integer, count: integer): (string) | (nil, Failure)): First?
+  local start, _ = part(0, 65536)
+  while start ~= nil and start:find("\n", 1, true) == nil do
+    local more, _ = part(#start, 1048576)
+    if more == nil or more == "" then return nil end
+    start = start .. more
+  end
+  local line = if start ~= nil then Json.decode_object(start:match("^[^\n]*")!) else nil end
+  if line == nil then return nil end
+  local at, text = Json.string_of(line["at"]), Json.string_of(line["text"]) or ""
+  if at == nil then return nil end
+  local ends = utf8.offset(text, 201)
+  return { at = at, text = if ends ~= nil then text:sub(1, ends - 1) else text end }
+end
+
 --- One conversation.
 local class Talk
   --- What is kept of it: its id, its log and its state.
@@ -187,6 +212,10 @@ local class Talk
   tools: ToolsFile.Pipe
   --- Whether it is being deleted, and takes no text.
   mut closing: boolean
+  --- Why the last answer has no normal end.
+  mut ending?: string
+  --- The first text, once it was asked for.
+  mut first?: First
 
   --- Adds a line to the log ([`line_of`]). With `saves`, it keeps the state in the same step.
   function put(self, kind: string, fields: {{Json.Value}}, saves?: boolean): (true) | (nil, Failure)
@@ -235,7 +264,7 @@ local class Talk
     if state == nil then return nil, unsaid end
     local added, unadded = self.entry:extend(lines, state)
     if added == nil then return nil, unadded end
-    self.lines, self.turn = self.lines + #lines, turn
+    self.lines, self.turn, self.ending = self.lines + #lines, turn, ENDED
     return true
   end
 
@@ -261,6 +290,24 @@ local class Talk
     return text
   end
 
+  --- Returns what goes on, as `status` and `index` have it.
+  function doing(self): string
+    return if self.worker == nil then "idle" elseif next(self.questions) ~= nil then "waits" else "works" end
+  end
+
+  --- Returns its line of `index`.
+  function summary(self): string
+    local state = self:doing()
+    local line: mut {string: Json.Value} = { id = self.entry.id, model = self.settings["model"] or "", dir = self.settings["dir"] or "", state = state }
+    if state == "idle" and self.ending ~= nil then line["why"] = self.ending! end
+    local first = self.first or first_of(function(at: integer, count: integer): (string) | (nil, Failure)
+      return self.entry:part(at, count)
+    end)
+    self.first = first
+    if first ~= nil then line["began"], line["text"] = first.at, first.text end
+    return assert(Json.encode(line)) .. "\n"
+  end
+
   --- Keeps what [`Talk.state`] returns.
   function save(self): (true) | (nil, Failure)
     local text, why = self:state()
@@ -274,6 +321,8 @@ local record AgentService
   type Confirms = Confirms
   --- One of them.
   type Question = Question
+  --- The first text of a conversation, as `index` has it.
+  type First = First
 
   --- The answer to a question about a call.
   record Verdict
@@ -466,6 +515,12 @@ function AgentService.line(number: integer, turn: integer, kind: string, fields:
   return line_of(number, turn, kind, fields)
 end
 
+--- Returns the first text of a log, or nil if it has none. `part` returns at most `count` bytes of the log from the offset
+--- `at`, "" at the end.
+function AgentService.first(part: function(at: integer, count: integer): (string) | (nil, Failure)): AgentService.First?
+  return first_of(part)
+end
+
 --- Returns the fields of a line `usage` of the log.
 function AgentService.usage_fields(usage: AgentService.Usage): {{Json.Value}}
   local fields: mut {{Json.Value}} = { { "model", usage.model } }
@@ -491,6 +546,16 @@ end
 --- Refuses a text that comes while the service ends.
 local function refused_at_end(): (nil, Failure)
   return nil, Failure.new("the service ended")
+end
+
+--- Deletes the conversations in the database file `path` that never had a setting, a file, a text or a command that is kept.
+--- `clone` made them, and nobody used them. No other program may have the database: [`AgentService.run`] takes the socket first.
+local function sweep(path: string): (true) | (nil, Failure)
+  local opened, why = Sqlite.open(path, { writable = true })
+  if opened == nil then return nil, why end
+  local db <close> = opened
+  return db:run([[DELETE FROM entries WHERE state = '' AND archived = 0 AND NOT EXISTS (SELECT 1 FROM pieces WHERE entry = id)
+    AND NOT EXISTS (SELECT 1 FROM files WHERE entry = id)]])
 end
 
 --- Returns the conversations of `agent`, which are kept in the database file `path`. Call it in [`Poll.run`]. Returns nil
@@ -527,6 +592,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       talk.task = nil
     end
     local reason = one.dropped or talk.halted or why
+    talk.ending = if reason ~= nil then String.as_utf8(reason) else nil end
     if reason == nil then
       local _, _ = talk:put("end", {})
       one.answer:finish()
@@ -691,9 +757,12 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     -- Each piece of the log is a line, which has its number.
     local last = decoded(assert(entry:last()))
     local talk: Talk = { entry = entry, settings = settings, memory = Json.string_of(kept["memory"]) or "", lines = Json.integer_of(last["line"]) or 0, turn = Json.integer_of(last["turn"]) or 0,
-      waiting = {}, worker = nil, task = nil, halted = nil, last = {}, clears = 0, questions = {}, confirms = confirms, tools = ToolsFile.new(), closing = false }
+      waiting = {}, worker = nil, task = nil, halted = nil, last = {}, clears = 0, questions = {}, confirms = confirms, tools = ToolsFile.new(), closing = false,
+      ending = Json.string_of(last["why"]), first = nil }
     assert(talk:recover(talk.lines == 0 or last["kind"] == "end", Json.array_of(kept["waiting"]) or {}))
     talks[entry.id] = talk
+    -- `clone` made it just now. So it is in the listing at once, and the next start deletes it if it is still blank.
+    if not entry.kept then assert(entry:keep()) end
     return talk
   end
 
@@ -708,8 +777,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     return {
       ctl = Service.control(function(): string return says(talk) end, takes(talk)),
       status = Service.file({ read = function(): string
-        local state = if talk.worker == nil then "idle" elseif next(talk.questions) ~= nil then "waits" else "works" end
-        local status: Object = { state = state, turn = talk.turn, waiting = #talk.waiting }
+        local status: Object = { state = talk:doing(), turn = talk.turn, waiting = #talk.waiting }
         return assert(Json.encode(status)) .. "\n"
       end }),
       cons = cons_of(talk, ""),
@@ -733,9 +801,39 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     }
   end
 
+  --- The folder of the conversations, once it is open.
+  local all: Service.At? = nil
+
+  --- Returns the text of `index`.
+  local function index(): (string) | (nil, Failure)
+    local at = all!
+    local names, unlisted = assert(at("", "")).names!()
+    if names == nil then return nil, unlisted end
+    local lines: mut {string} = {}
+    for _, name in ipairs(names) do
+      -- Only an id has a digit.
+      if name:find("%d") == nil then continue end
+      local line = ""
+      local read, raised = pcall(function()
+        -- This path loads it, if it was not deleted meanwhile.
+        local _ = at(name .. "/ctl", "")
+        local talk = talks[name]
+        if talk == nil then return end
+        local text = talk:summary()
+        if not talk.closing then line = text end
+      end)
+      -- One that cannot be read does not hide the others.
+      if not read then
+        line = assert(Json.encode({ id = name, model = "", dir = "", state = "idle", why = String.as_utf8(tostring(raised)) })) .. "\n"
+      end
+      lines[#lines + 1] = line
+    end
+    return table.concat(lines)
+  end
+
   local kept, why = Collection.open(path, function(entry: Collection.Entry): {string: Service.At}
     return files_of(talk_of(entry))
-  end, { README = Service.readme(Readmes.SERVICE), confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+  end, { README = Service.readme(Readmes.SERVICE), index = Service.file({ read = index }), confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
     local ctl, why = assert(Service.control(function(): string return "" end, { allow = decide, deny = decide })("", "")).open!(how)
     if ctl == nil then return nil, why end
     return confirms:open(assert(ctl.write))
@@ -743,6 +841,9 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     return delete(talk_of(entry))
   end)
   if kept == nil then return nil, why end
+  all = kept.at
+  -- If this fails, the next start does it.
+  local _, _ = sweep(path)
 
   return {
     at = kept.at,

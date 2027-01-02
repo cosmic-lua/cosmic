@@ -118,8 +118,9 @@ Conversations with agents: start one, send it texts, and read what it answers an
 
 # Files
 
-    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`. `began` is the
-                 time of the first text, and `text` its first 200 characters
+    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state`, and `why` if the last
+                 answer failed or was stopped. After the first text, `began` is its time, and `text` its first 200
+                 characters
     clone        the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
                  from the first setting, file or text on, and is kept from the first text on
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
@@ -142,9 +143,12 @@ An agent that answers texts: each conversation with it is a folder.
 
 # Files
 
+    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state`, and `why` if the last
+                 answer failed or was stopped. After the first text, `began` is its time, and `text` its first 200
+                 characters
     clone        the `ctl` of a new conversation: each open takes an id, which the first line has. The conversation is
-                 kept from the first setting, file or text on. Without one, it is gone when the service ends
-    archive/     the conversations that `archive` took out of the listing. `ID/` has their files too
+                 in the listing at once. If nobody uses it, it is gone when the service starts again
+    archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `turn` is the
                  number of the last text in the log. `waiting` is how many texts wait for their turn

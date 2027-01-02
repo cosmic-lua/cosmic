@@ -23,6 +23,8 @@ Test.policy{
     { path = "cmd/", letters = "r" },
     { path = "doc/", letters = "r" },
     { path = "js/", letters = "r" },
+    { path = "lang/", letters = "r" },
+    { path = "internal/polish/", letters = "r" },
     { path = "internal/ci/run_names.json", letters = "r" },
     { path = ".github/workflows", letters = "r" },
     { path = "internal/ci/darwin-tests.txt", letters = "r" },
@@ -223,6 +225,18 @@ local function test_the_paths_that_run_a_check_name_files()
     end
     local _, lines = list:gsub("[^\n]+", "")
     assert(count > 0 and count == lines, "read " .. tostring(count) .. " paths of " .. workflow .. "'s " .. tostring(lines))
+  end
+end
+
+--- Each directory whose tests macos.yml runs holds some: `cosmic test` refuses one that does not, on macOS alone.
+local function test_the_directories_of_the_macos_check_hold_tests()
+  local listed = assert(assert(Fs.read(".github/workflows/macos.yml")):match("COSMIC_CI_SUITE_DIRECTORIES: \"([^\"]+)\""))
+  for directory in listed:gmatch("%S+") do
+    local holds = false
+    for _, file in ipairs((assert(Fs.walk(directory)))) do
+      holds = holds or String.ends_with(file, "_test.tl")
+    end
+    assert(holds, "macos.yml runs the tests of " .. directory .. ", which has none")
   end
 end
 
