@@ -534,6 +534,22 @@
           env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
           run: "cosmic-ci platform changed-unsandboxed",
         },
+        # The core for wasm runs in no leg: here a node of the runner's image runs it, with a program the tree's tool wrote
+        # and the files a page would keep. In `check`, for `product` ends last. Its node 24, not its first one: that one
+        # cannot pause a program in WebAssembly, and the cases that need it would not run. main's push has had it in its train.
+        {
+          name: "build a program for the wasm core",
+          id: "wasm-program",
+          if: "!cancelled() && steps.boot.outcome == 'success' && matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check' && !(github.event_name == 'push' && github.ref == 'refs/heads/main'))",
+          run: "cosmic=$PWD/bin/cosmic && cp -R internal/ci/testdata/wasm \"$RUNNER_TEMP/wasm\" && cd \"$RUNNER_TEMP/wasm\" && \"$cosmic\" build --arch wasi-wasm32 -o out cmd/page",
+        },
+        {
+          name: "run the wasm core and a program of it",
+          if: "!cancelled() && steps.wasm-program.outcome == 'success'",
+          shell: "sh",
+          # reads: core/wasm/host_check.mjs
+          run: "set -- \"$RUNNER_TOOL_CACHE\"/node/24.*/x64/bin/node && \"$1\" core/wasm/host_check.mjs \"$RUNNER_TEMP/wasm/out/page\" 200 \"$RUNNER_TEMP/wasm/out/page\"",
+        },
         # The macOS leg's darwin-branch tests, which stand on no verdict
         # (internal/ci/darwin-tests.txt).
         {
@@ -557,15 +573,6 @@
           name: "run runtime, launcher, rebuild, and identity regressions",
           if: "(matrix.part == 'all' || matrix.part == 'product')",
           run: "cosmic-ci platform fixtures",
-        },
-        # The core for wasm runs in no leg: here the runner's own node runs it,
-        # with a program the product wrote and the files a page would keep.
-        {
-          name: "run the wasm core and a program of it",
-          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'product')",
-          shell: "sh",
-          env: {PRODUCT: "${{ runner.temp }}/cosmic-ci/platform/product"},
-          run: "cp -R internal/ci/testdata/wasm \"$RUNNER_TEMP/wasm\" && cd \"$RUNNER_TEMP/wasm\" && \"$PRODUCT/cosmic\" build --arch wasi-wasm32 -o out cmd/page && node \"$GITHUB_WORKSPACE/core/wasm/host_check.mjs\" out/page 200 out/page",
         },
         # The tests of the checked core that load what a pull request changed
         # (internal/ci/changed_tests.tl), on the one the boot built: the native suite
