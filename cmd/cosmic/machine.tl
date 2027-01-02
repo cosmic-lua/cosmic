@@ -117,7 +117,9 @@ local function shared(given: {string}): ({string: machine_page.Given}) | (nil, F
     elseif one:find("/", 1, true) ~= nil then
       name = name_of(one)
       -- The machine changes the current directory.
-      path = if one:sub(1, 1) == "/" then one else assert(sys.getcwd()) .. "/" .. one end
+      local here, why, errno = sys.getcwd()
+      if here == nil then return nil, Failure.of_errno(errno, why, ".") end
+      path = if one:sub(1, 1) == "/" then one else here .. "/" .. one end
     elseif one ~= "" then
       local socket, why = Service.socket(one)
       if socket == nil then return nil, why end
@@ -287,7 +289,7 @@ local function run(read: verb_spec.Read): integer
         return true
       end,
       on_end = function()
-        if open_one ~= nil then open_one!:close() end
+        if open_one ~= nil then local _, _ = open_one!:close() end
       end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end

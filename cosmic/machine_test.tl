@@ -77,22 +77,57 @@ local function test_a_name_gives_a_machine_a_folder(tmp: string)
   end)
 end
 
+--- A machine that cannot start takes nothing away from the one that runs. In a machine, one with keys of its own does not use the other's.
+local function test_a_second_machine_does_not_change_the_first(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  at_home(tmp)
+  Poll.run(function()
+    local first <close> = assert(Machine.open({ disk = tmp .. "/a.db" }))
+    for _, options in ipairs({ { name = "two" }, { disk = tmp .. "/none/b.db" }, { keys = tmp } }) do
+      local given: Machine.Options = options
+      assert(Machine.open(given) == nil)
+      assert(Env.get("HOME") == "/machine" and sys.getcwd() == "/machine")
+      if given.keys == nil then assert(Fs.stat("/dev/machine/prog") ~= nil) end
+    end
+    assert(first.missing[1] == nil)
+  end)
+end
+
+--- A machine with no folder for its sockets has its disk and says what it lacks, but not if it was given keys.
+local function test_a_machine_without_sockets(tmp: string)
+  at_home(tmp)
+  assert(Env.set("TMPDIR", tmp .. "/none"))
+  Poll.run(function()
+    do
+      local machine <close> = assert(Machine.open({ address = nil }))
+      assert(machine.missing[1]!.message:find("no /dev/machine: ", 1, true) == 1, machine.missing[1]!.message)
+    end
+    assert(Machine.open({ keys = tmp .. "/keys.db" }) == nil)
+  end)
+end
+
 --- A machine that cannot start leaves nothing open and nothing changed.
 local function test_a_machine_that_fails_leaves_nothing(tmp: string)
   unix_socket.skip_if_refused(tmp)
   at_home(tmp)
+  local before = sys.getcwd()
   Poll.run(function()
     for _, case in ipairs({
         { options = { disk = tmp .. "/a.db", address = "tcp://127.0.0.1:1" }, why = "one disk" },
         { options = { name = "a/b" }, why = "has no /" },
-        { options = { disk = tmp .. "/a.db", serve = tmp .. "/none/all.sock" }, why = "" },
+        { options = { disk = tmp .. "/none/a.db" }, why = "no such file" },
+        { options = { name = "lab", disk = tmp .. "/none/a.db" }, why = "no such file" },
+        { options = { disk = tmp .. "/a.db", serve = tmp .. "/none/all.sock" }, why = "all.sock" },
         { options = { disk = tmp .. "/a.db", keys = tmp }, why = "the keys" },
     }) do
       local options: Machine.Options = case.options
       local machine, why = Machine.open(options)
       assert(machine == nil, "it started: " .. case.why)
       assert(why.message:find(case.why, 1, true) ~= nil, why.message)
-      assert(Env.get("HOME") == tmp .. "/home" and Fs.stat("/machine") == nil and Fs.stat("/dev/machine") == nil)
+      assert(Env.get("HOME") == tmp .. "/home" and sys.getcwd() == before)
+      for _, path in ipairs({ "/machine", "/dev/machine", "/machine-host" }) do
+        assert(Fs.stat(path) == nil, path .. " stays after: " .. case.why)
+      end
     end
     local after <close> = assert(Machine.open({ disk = tmp .. "/a.db" }))
     assert(after.missing[1] == nil)

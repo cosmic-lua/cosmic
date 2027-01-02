@@ -41,15 +41,17 @@ local class Open
   --- What runs. Leave it to the calls of this class.
   services: machine_services.Services
 
-  --- Ends the services, closes the disk, and gives this process its variables and its current directory back. Nothing is at `/dev/machine`
-  --- and `/srv` then that was mounted there, also by a machine that this process runs in. Programs that were started
-  --- have no disk from then on. A second close does nothing.
-  function close(self)
-    self.services:close()
+  --- Ends the services, closes the disk, and gives this process its variables and its current directory back. Programs that were started
+  --- have no disk from then on. A second close does nothing. Returns nil and a [`Failure`] if the disk did not close well.
+  ---
+  --- If this process runs in another machine, it loses that one's services at `/dev/machine` and `/srv` too. A program that runs there
+  --- opens a machine for the rest of its run.
+  function close(self): (true) | (nil, Failure)
+    return self.services:close()
   end
 
   function __close(self)
-    self:close()
+    local _, _ = self:close()
   end
 end
 
@@ -118,7 +120,8 @@ end
 ---     local done = assert(Child.run({ "cosmic", "sh", "-c", "pwd; ls /dev/machine" }, { timeout_ns = Clock.seconds(5) }))
 ---
 --- With a disk, this changes the current directory to `/machine`, and the variables `HOME`, `PATH`, `PWD`, `XDG_CACHE_HOME` and `COSMIC_HOST_HOME`. The keys
---- add the variables of their proxy. So paths that do not start with `/` are on the disk from then on. Until `close`, a process has one machine.
+--- add the variables of their proxy, and `GITHUB_TOKEN` if the person is signed in there. A `name` removes `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
+--- So paths that do not start with `/` are on the disk from then on. Open one machine at a time in a process.
 ---
 --- The disk and the services answer while the tasks of this process run. Close the machine after the programs that use it have ended.
 ---
@@ -132,7 +135,7 @@ function Machine.open(options: Machine.Options): (Machine.Open) | (nil, Failure)
   local services = machine_services.new(options)
   local opened, why = services:open()
   if opened == nil then
-    services:close()
+    local _, _ = services:close()
     return nil, why
   end
   return { missing = services.missing, services = services }

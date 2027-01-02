@@ -114,14 +114,14 @@ local record Options
   name?: string
   --- The file of the disk, a [`cosmic.volume`], which is made if there is none. Only this process can open it until `close`.
   disk?: string
-  --- The key of the disk if it is encrypted: 32 random bytes.
+  --- The key of the file `disk`, or of the disk of a machine with a `name`, if it is encrypted: 32 random bytes.
   disk_key?: string
   --- Where another program serves the disk, in place of `disk`: an address or a URL, as [`Directory.mount`] has them.
   address?: Net.Address | string
   --- The database of the keys ([`cosmic.factotum.srv`]). Defaults to those of the person, or of the machine with that `name`. In a web page or an
   --- app there is no default, and a machine without this has no keys.
   keys?: string
-  --- The key of that database if it is encrypted: 32 random bytes.
+  --- The key of the database `keys` if it is encrypted: 32 random bytes.
   keys_key?: string
   --- The path of a socket where other programs have all files of the machine ([`cosmic.fs.srv`]). This process itself then has
   --- the services at `/dev/machine` and `/srv` as folders and not as sockets.
@@ -216,6 +216,8 @@ local class Services
   --- The current directory before this went to the disk.
   mut came_from?: string
   mut closed: boolean
+  --- The paths where this mounted something, for `close`.
+  names: mut {string}
 
   --- Sets the variable `name` to `value` for this program and those that it starts, until `close`.
   function sets(self, name: string, value?: string)
@@ -226,7 +228,15 @@ local class Services
     assert(Env.set(name, value))
   end
 
-  --- Says that the programs do not have `path`.
+  --- Binds `old` at `path` until `close`.
+  function binds(self, old: string, path: string, options?: Directory.BindOptions): (true) | (nil, Failure)
+    local bound, why = Directory.bind(old, path, options)
+    if bound == nil then return nil, why end
+    self.names[#self.names + 1] = path
+    return true
+  end
+
+  --- Adds `path` to those that the programs do not have.
   function lacks(self, path: string, why: Failure)
     local one = Failure.within(why, "no " .. path)
     self.missing[#self.missing + 1] = one
@@ -279,17 +289,18 @@ local class Services
         if there == nil then return nil, unmade end
       end
     end
-    local bound, why = Directory.bind(sockets, MACHINE, if Wasm.here then { order = "before" } else nil end)
+    local bound, why = self:binds(sockets, MACHINE, if Wasm.here then { order = "before" } else nil end)
     if bound == nil then return nil, why end
     -- A machine that was killed can leave one, and this one can have no screen.
     local _, _ = Fs.remove(sockets .. "/draw")
     local services: mut {string: Service.At} = { cmd = Commands.open(), prog = Programs.open() }
     -- The machine in a page has no keys here, and does not load their module. The host has the tailnet of the page, and its files are all of the page.
     if not Wasm.here then
-      local hosted, unhosted = Directory.bind(HOST, MACHINE .. "/host")
+      local hosted, unhosted = self:binds(HOST, MACHINE .. "/host")
       if hosted == nil then return nil, unhosted end
-      local there, unmade = Directory.bind(posted, MACHINE .. POSTED_SOCKETS)
+      local there, unmade = self:binds(posted, MACHINE .. POSTED_SOCKETS)
       if there == nil then return nil, unmade end
+      self.names[#self.names + 1] = POSTS
       local joined, unjoined = joins_posts()
       if joined == nil then return nil, unjoined end
       local member = self:joins_tailnet()
@@ -427,6 +438,7 @@ local class Services
     if self.temporary then
       local made, why = self:makes_directory()
       if made == nil then
+        if self.strict then return nil, why end
         self:lacks(MACHINE, why)
         return true
       end
@@ -481,8 +493,8 @@ local class Services
       self.directory = own
       if file == nil and options.address == nil then file = own .. "/disk.db" end
     end
-    -- In another machine, a machine with no disk has the services of that one. With `serve` it has its own, as it can serve only these.
-    self.temporary = name == nil and (file ~= nil or options.address ~= nil or all_at ~= nil or Fs.stat(MACHINE .. "/prog") == nil)
+    -- In another machine, a machine with no disk has the services of that one. With `serve` or `keys` it has its own.
+    self.temporary = name == nil and (file ~= nil or options.address ~= nil or all_at ~= nil or options.keys ~= nil or Fs.stat(MACHINE .. "/prog") == nil)
     -- The paths of the caller are from its current directory, and the home is the person's, until the disk is there.
     if all_at ~= nil then
       local socket, nowhere = from_root(all_at)
@@ -504,7 +516,7 @@ local class Services
     if not Wasm.here and (self.temporary or name ~= nil) then
       -- Before the disk is there. In a machine they are not the files of that machine.
       local outer = MACHINE .. "/host"
-      local hosted, unhosted = Directory.bind(if Fs.stat(outer) ~= nil then outer else "/" end, HOST)
+      local hosted, unhosted = self:binds(if Fs.stat(outer) ~= nil then outer else "/" end, HOST)
       if hosted == nil then return nil, unhosted end
     end
     if options.address ~= nil then
@@ -524,8 +536,8 @@ local class Services
   end
 
   --- Ends all of it, and takes the names away. A second close does nothing.
-  function close(self)
-    if self.closed then return end
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
     self.closed = true
     if self.all ~= nil then self.all!:close() end
     for _, served in ipairs(self.served) do
@@ -541,17 +553,23 @@ local class Services
     if self.disk_served ~= nil then self.disk_served!:close() end
     local came_from = self.came_from
     if came_from ~= nil then local _, _ = sys.chdir(came_from) end
-    if self.disk ~= nil then local _, _ = self.disk!:close() end
+    local unclosed: Failure? = nil
+    if self.disk ~= nil then
+      local closed, why = self.disk!:close()
+      if closed == nil then unclosed = why end
+    end
     if self.far ~= nil then self.far!:close() end
+    -- One in another is gone with it.
+    for _, path in ipairs(self.names) do
+      local _, _ = Directory.unmount(path)
+    end
     for name, value in pairs(self.before) do
       assert(Env.set(name, if value ~= false then value else nil end))
     end
     local directory = self.directory
-    if directory == nil then return end
-    for _, path in ipairs({ HOST, MACHINE, POSTS }) do
-      local _, _ = Directory.unmount(path)
-    end
-    if self.temporary then local _, _ = Fs.remove_tree(directory) end
+    if self.temporary and directory ~= nil then local _, _ = Fs.remove_tree(directory) end
+    if unclosed ~= nil then return nil, unclosed end
+    return true
   end
 end
 
@@ -563,7 +581,7 @@ end
 --- Returns the services of a machine with `options`, before its `open`.
 function machine_services.new(options: Options): Services
   return { options = options, strict = options.name ~= nil or options.keys ~= nil, missing = {}, served = {}, disk = nil, far = nil, disk_served = nil, dump = nil,
-    directory = nil, temporary = false, keys_at = nil, keys = nil, member = nil, offers = nil, all = nil, before = {}, came_from = nil, closed = false }
+    directory = nil, temporary = false, keys_at = nil, keys = nil, member = nil, offers = nil, all = nil, before = {}, came_from = nil, closed = false, names = {} }
 end
 
 return machine_services
