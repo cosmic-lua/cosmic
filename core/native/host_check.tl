@@ -238,7 +238,7 @@ local function main(words: {string}): integer
       end },
       -- The agent runs in the machine, over the person's key; then another machine has what it wrote, on the encrypted disk.
       { name = "machine", tool = true, words = { "machine", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
-          "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
+          "mount /dev/machine/factotum /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
             "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" },
         prints = "done\nby the agent\n", input = DISK_KEY .. KEYS_KEY, closes = "by the agent",
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
@@ -268,11 +268,11 @@ local function main(words: {string}): integer
       -- An app's machine, which has the services of a tailnet node, and whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
       { name = "keys", tool = true, closes = '"gone"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
         words = { "machine", "--screen", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
-          "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
+          "mount /dev/machine/factotum /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
             "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; mount /dev/machine/tailnet /tmp/net; said=\"$(cosmic agent ask --sandbox off hi 2>/dev/null) $(cosmic json -r '$.state' /tmp/net/status) $(cd /dev/machine; echo *)\"; " ..
             "mount /dev/machine/draw /dev/draw; { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
             "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; cat /mnt/factotum/ctl && echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/clone" },
-        prints = '{"id":"ID","draw":{"said":"done Stopped cmd disk draw dump host keys net prog tailnet"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
+        prints = '{"id":"ID","draw":{"said":"done Stopped cmd disk draw dump factotum host net prog tailnet"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
         beside = function(run: Running)
           until_said(run, '"said"')

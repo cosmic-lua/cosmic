@@ -39,17 +39,19 @@
 ---
 --- The machine has services, and mounts none of them. A program mounts what it wants, for itself and those that it starts. Their sockets are in three places:
 ---
---- - `/srv` has those that programs of the machine serve with [`Service.run`]: `mount /srv/notes /n/notes`.
+--- - `/srv` has those that programs of the machine serve with [`Service.run`]: `mount /srv/notes /mnt/notes`.
 --- - `/dev/machine` has those that the machine itself gives: `mount /dev/machine/prog /prog`.
 --- - `/dev/machine/host` has what is the computer's. On a computer, these are all its files, with its sockets. `/home/ann/plan.md` is also
 ---   `/dev/machine/host/home/ann/plan.md`, and what has no such name is not a file of this computer, such as the disk. In a page, these are the services of the
 ---   computer that it has (`--service`): `mount /dev/machine/host/notes /n/notes`.
 ---
+--- The usual places: below `/mnt` what is in this machine, and below `/n` what is from another one, from the computer or from an earlier time.
+---
 --- On a computer, the sockets in `/srv` are those of the folder `/dev/machine/srv`. If the computer has files in `/srv`, they stay there, and come first: if
 --- one has the name of a service, the service is only in `/dev/machine/srv`. A program that looks for a service at a
 --- path of its own, such as `ps` at `/prog`, finds it after you mount it there. The machine itself gives these:
 ---
---- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
+--- - `factotum`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/factotum /mnt/factotum; cat /mnt/factotum/README`
 ---   tells how to use them. `cosmic agent` mounts them there itself.
 --- - `disk`: the files of the disk alone, as a disk for another machine, if its file is on this computer. Not in a page or an app whose machine has no `--keys`.
 --- - `dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), if there is a disk. A program makes a snapshot:
@@ -103,7 +105,7 @@
 --- programs go through the proxy that puts the keys in, but for those to this computer itself. If this computer has a proxy for plain HTTP, only the https requests do, and a host in `no_proxy`
 --- gets no key.
 ---
---- `mount /dev/machine/keys /mnt/factotum; echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin` signs you in to GitHub: it shows a code to enter at
+--- `mount /dev/machine/factotum /mnt/factotum; echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin` signs you in to GitHub: it shows a code to enter at
 --- GitHub's page, and ends when you are signed in. Programs then send `key:api.github.com` in place of the token. A machine
 --- that starts after that has it in `GITHUB_TOKEN`, if you set no other credential of GitHub.
 ---
@@ -111,7 +113,7 @@
 --- bytes that the client writes to standard input before all else. An existing disk that is not encrypted is
 --- refused.
 ---
---- With `--keys <file>` and a disk, the service `keys` has the keys in the database `file`, and not your own keys of this computer:
+--- With `--keys <file>` and a disk, the service `factotum` has the keys in the database `file`, and not your own keys of this computer:
 --- `cosmic machine --screen --keys keys.db home.db windows.tl`. An app uses this. Other programs of this computer do not get these keys.
 ---
 --- The database is always encrypted then, because the programs may be able to read the file. Its key is 32 random bytes that the client
