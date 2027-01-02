@@ -51,9 +51,6 @@ local vararg_rest = ValueLists.vararg_rest
 local record Expressions
 end
 
--- A literal given to a parameter declared `any` is checked item by item, each item as given to `any`, and typed with no
--- join of its items ([`TableLiterals.literal_inferred`]; doc/guides/project.md says the rule).
-
 -- What a test of the length of an array shows, and what an index read may rely on.
 --
 -- When an array's element is never nil at run time ([`Tests.dense`]), the array holds the keys 1 to `#t` and no
@@ -294,8 +291,6 @@ local function apply_method(ctx: Ctx, node: Ast.MethodCall, object: Type, expect
   end
   return dispatch_call(ctx, node, node, text, module, ft, cands, node.args, t, node.object, expected)
 end
-
--- Expressions: the spine --------------------------------------------------------------------
 
 --- Returns the type of reading a name: the type the facts hold for it, else its declared type. A local that no path
 --- has assigned yet is refused (`not_assigned`) and treated as assigned from there on. Where no path reaches, such as

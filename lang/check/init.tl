@@ -1,19 +1,19 @@
 --- The checker's expressions and flow: every expression and statement of a module's bodies is typed against the
 --- declarations [`lang.declarations`] lowered, using [`lang.relation`] and the facts held by [`lang.flow`].
 ---
---- [`Check.check`] walks a lowered module in source order. [`lang.check.expressions`] infers each expression using the expected type of
---- its position when there is one. Only literals use the expected type: tables, functions, strings for an enum, and
---- booleans for `true`. The inferred type must be below the expected type. Otherwise, the error names the rule, the
---- place, and the change that fixes it ([`lang.check_codes`]).
+--- [`Check.check`] walks a lowered module in source order. [`lang.check.expressions`] infers each expression
+--- using the expected type of its position when there is one. Only literals use the expected type: tables, functions,
+--- strings for an enum, and booleans for `true`. The inferred type must be below the expected type. Otherwise, the
+--- error names the rule, the place, and the change that fixes it ([`lang.check_codes`]).
 ---
 --- **Its files.** This file holds the spine of the walk: the statements in order, the bodies of declarations and
 --- functions, and `if`. [`lang.check.expressions`], [`lang.check.locals`], [`lang.check.assignments`],
---- [`lang.check.returns`] and [`lang.check.loops`] hold the other statements and the expressions. The modules of lang/check/ it requires hold the rest, each requiring only those below it:
---- [`lang.check.context`] (the state of a check), [`lang.check.naming`], then members, refusals, names, values,
---- table_literals, fields, places, writes, tests, functions, operands, calls, narrowing, generic_calls, operators,
---- and entry. A module below the spine calls the walk through `ctx.walk` ([`Context.Ctx.Walk`]), which
---- [`Check.check`] fills with the functions of this file and of [`lang.check.expressions`]. The five modules above call through
---- it what they cannot require.
+--- [`lang.check.returns`] and [`lang.check.loops`] hold the expressions and the other statements. The other modules
+--- of lang/check/ are below these, each requiring only those below it: [`lang.check.context`] (the state of a
+--- check), [`lang.check.naming`], then members, refusals, names, values, table_literals, fields, places, writes,
+--- tests, functions, operands, calls, narrowing, generic_calls, operators, and entry. A module that this file
+--- requires calls the walk through `ctx.walk` ([`Context.Ctx.Walk`]), which [`Check.check`] fills with the functions
+--- of this file and of [`lang.check.expressions`].
 ---
 --- **What it checks.** Literals, names, fields, indexes, operators and concatenation; calls, with the first-match
 --- rule of overloads; table literals against the expected type (records included); assignments, writes to fields
