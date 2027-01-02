@@ -2,7 +2,6 @@
 --- config. [`cosmic.fs`] has the globs of a shell.
 
 local record GitGlob
-
 end
 
 --- The Lua pattern class of each POSIX class a bracket may name, as

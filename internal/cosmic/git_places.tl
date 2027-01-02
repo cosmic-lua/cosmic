@@ -13,7 +13,6 @@ local GitConfig = require("internal.cosmic.git_config")
 local refuse <const> = Failure.refuser("git")
 
 local record GitPlaces
-
 end
 
 --- Reads at most `most` bytes from `path`, following symlinks. Returns nil if `path` is not a regular file or cannot
