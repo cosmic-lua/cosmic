@@ -90,7 +90,7 @@
 ---
 --- Other programs of this computer have the services of the machine there: `mount ~/.local/state/cosmic/machines/lab/srv/notes /n/notes`. You
 --- can also link a socket of this computer into the folder:
---- `ln -s ~/.local/state/cosmic/srv/claude.sock ~/.local/state/cosmic/machines/lab/srv/claude`. Delete the directory to delete the machine.
+--- `ln -s ~/.local/state/cosmic/srv/notes.sock ~/.local/state/cosmic/machines/lab/srv/notes`. Delete the directory to delete the machine.
 ---
 --- The name is no boundary: the programs have your rights. They also have your variables, but for `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. A
 --- machine that a command of `--page` starts sends its requests through that one's proxy, which puts its keys in too. In a machine with a

@@ -50,16 +50,20 @@ local Unix = require("cosmic.net.unix.srv")
 assert(Unix.relay("/run/cert.sock", "/n/unix", "/Users/ann/cert.sock"))
 ```
 
-The agent of the page uses Claude Code of your computer, with the key
-or the sign-in that it has, as the service `claude`:
+To have the conversations of your computer in the page, with your keys
+and the Claude Code there, serve them. use.cosmic.as has a service
+`agent` of its own, so give this one another name:
 
 ```text
-cosmic serve claude
-cosmic machine --page 8100 --service claude
+cosmic serve agent
+ln -s agent.sock ~/.local/state/cosmic/srv/mine.sock
+cosmic machine --page 8100 --service mine
 ```
 
-Each of the two runs until you press Ctrl-C. `claude` must be in the
-`PATH` of the first.
+The first and the last command run until you press Ctrl-C. In the page,
+`bind /n/mine /mnt/agent` puts these conversations in the place of its
+own. `claude` must be in the `PATH` of the first command for models such
+as `claude/opus`.
 
 To give the page less, serve less at the socket. All programs of the
 page, and its agents, have the same services.

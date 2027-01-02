@@ -13,7 +13,7 @@ policy holds.
 
 A service in the standard library is a module named `cosmic.X.srv`, and
 [`cosmic.service`] lists them. `cosmic serve` starts those that a
-terminal can use, such as `cosmic serve claude`.
+terminal can use, such as `cosmic serve agent`.
 
 ## the files
 
@@ -176,8 +176,8 @@ The folder `srv` is open to you alone, so these are your own programs.
 
 To serve other computers, choose what checks the caller:
 
-- ssh can forward the socket, as in [the guide for Claude
-  Code](claude.md).
+- ssh can forward the socket, as in [the guide for the
+  agent](agent.md).
 - [`Directory.accept`] serves the files over a WebSocket. Your web server
   decides who connects.
 - [`Directory.serve_connections`] serves each connection of a listener,

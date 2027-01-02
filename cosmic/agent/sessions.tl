@@ -64,12 +64,11 @@
 ---                   came before those. A message that holds a `clear`
 ---                   block marks that a request sends only what follows
 ---
---- A conversation that an agent service answers ([`cosmic.agent.srv`]) has a row in `served` too: the service, its name for
---- the conversation (talk), how much of its log is in `messages` (read, in bytes, and settled, the same in `logs`), whether the last text there has no whole answer
---- yet (open), who sent that text (by), when the last text came (used), the texts that wait behind it, each with its `by` (asked), the calls that wait for a permission (questions), why the last answer
---- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
---- A talk of "" is for a module of this program ([`cosmic.agent.runner`]): the service is then the name of the module, and memory is
---- what the module keeps. The service is "" for the API of a model, and then read and settled say nothing.
+--- A conversation of [`cosmic.agent.srv`] has a row in `served` too: the module that answers it ([`cosmic.agent.runner`]), which is
+--- null before the first text and "" for the API of a model, how many bytes of its log are in `messages` (settled, which says nothing for
+--- an API), whether the last text there has no whole answer yet (open), who sent that text (by), when the last text came (used), the
+--- texts that wait behind it, each with its `by` (asked), why the last answer failed (ending), whether the listing leaves it out
+--- (archived), the settings, and what the module keeps (memory). Asked and settings are JSON.
 --- Its log is in `logs`, in pieces with the offset of each (at), and its images are in `files`.
 ---
 --- A database of another version is refused: move it away or delete it, and the next run makes a new one.
@@ -165,32 +164,24 @@ local record Sessions
     by: string
   end
 
-  --- A conversation that an agent service answers ([`cosmic.agent.srv`]).
+  --- A conversation of [`cosmic.agent.srv`].
   record Served
     --- The session's id.
     id: string
-    --- The service, or the module of this program that answers: "" for the API of a model.
-    service: string
-    --- What the service calls the conversation, or "" if a module of this program answers.
-    talk: string
-    --- How many bytes of the service's log the session has.
-    read: integer
-    --- How many bytes of the session's own log are in its messages.
+    --- The module that answers: "" for the API of a model, nil before the first text.
+    module?: string
+    --- How many bytes of the log are in the messages.
     settled: integer
     --- Whether the last text of the session has no whole answer yet.
     open: boolean
-    --- The texts that the service was sent, and its log did not have yet.
+    --- The texts that wait for their turn.
     asked: {Waiting}
-    --- The calls that wait for a permission: the `id`, `name` and `input` of each.
-    questions: {{string: Json.Value}}
     --- Why the last answer failed or was stopped; nil for one that is whole.
     ending?: string
     --- Whether the listing leaves it out.
     archived: boolean
     --- The settings, by name.
     settings: {string: string}
-    --- Whether an answer that is still to come can have the tools of this machine. `settings` counts for the next one.
-    machine: boolean
     --- What the module keeps of the conversation ([`Runner.Turn.remember`]).
     memory: string
     --- When the last text came, in nanoseconds since 1970.
@@ -295,9 +286,9 @@ local record Sessions
 end
 
 --- The version of the schema. Raise it with each change of [`SCHEMA`].
-local VERSION <const> = 18
+local VERSION <const> = 19
 
---- The schema of a new database. The only steps from an older one are [`MEMORY`] and [`NAMES`].
+--- The schema of a new database. The only steps from an older one are [`MEMORY`], [`NAMES`] and [`MODULES`].
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, cwd TEXT NOT NULL, started INTEGER NOT NULL,
   model TEXT NOT NULL, restarts INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 1);
@@ -331,9 +322,9 @@ CREATE TABLE pushed (session TEXT NOT NULL REFERENCES sessions (id), repo TEXT N
   oid TEXT NOT NULL, PRIMARY KEY (session, repo, branch));
 CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions (id), does TEXT NOT NULL,
   given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
-CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
-  read INTEGER NOT NULL, settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
-  settings TEXT NOT NULL, machine INTEGER NOT NULL, memory TEXT NOT NULL DEFAULT '', used INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL DEFAULT '');
+CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), module TEXT,
+  settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
+  settings TEXT NOT NULL, memory TEXT NOT NULL, used INTEGER NOT NULL, by TEXT NOT NULL);
 CREATE TABLE files (session TEXT NOT NULL REFERENCES sessions (id), name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, name));
 CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
 ]]
@@ -348,6 +339,19 @@ ALTER TABLE served ADD COLUMN by TEXT NOT NULL DEFAULT '';
 UPDATE served SET used = coalesce((SELECT max(at) * 1000000 FROM messages WHERE session = served.session),
     (SELECT started * 1000000000 FROM sessions WHERE id = served.session)),
   asked = (SELECT json_group_array(json_object('text', value, 'by', '')) FROM json_each(served.asked));
+]]
+
+--- The step from version 18 to version 19. A conversation that an agent service answered (talk) keeps its log and its messages. No module has
+--- it, because that service had what the agent knew.
+local MODULES <const> = [[
+CREATE TABLE renewed (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), module TEXT,
+  settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
+  settings TEXT NOT NULL, memory TEXT NOT NULL, used INTEGER NOT NULL, by TEXT NOT NULL);
+INSERT INTO renewed SELECT session, iif(talk = '', service, service || ' of an older cosmic'),
+  iif(talk = '', settled, coalesce((SELECT max(at + length(bytes)) FROM logs WHERE session = served.session), 0)), iif(talk = '', open, 0), iif(talk = '', asked, '[]'),
+  iif(talk <> '' AND (open OR asked <> '[]'), 'an older cosmic did not get the end of the answer', ending), archived, settings, memory, used, by FROM served ORDER BY rowid;
+DROP TABLE served;
+ALTER TABLE renewed RENAME TO served;
 ]]
 
 --- Refuses a database of an older version, in place of each step of [`Sqlite.Handle.migrate`].
@@ -402,11 +406,12 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   -- Runs in one IMMEDIATE transaction, so another run that opened the database at the same time waits for the lock
   -- and finds the schema ready.
   local steps: mut {Sqlite.Migration} = {}
-  for version = 1, VERSION - 2 do
+  for version = 1, VERSION - 3 do
     steps[version] = outdated
   end
   steps[#steps + 1] = MEMORY
   steps[#steps + 1] = NAMES
+  steps[#steps + 1] = MODULES
   local migrated, migrate_why = db:migrate(steps, { fresh = SCHEMA })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) run alongside a writer once the file is known to be ours. A database
@@ -566,40 +571,48 @@ function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (n
   for i, one in ipairs(served.asked) do
     asked[i] = { text = one.text, by = one.by }
   end
-  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine, memory, used, by)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) ON CONFLICT (session) DO UPDATE SET
-    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11, machine = ?12, memory = ?13, used = ?14, by = ?15]],
-    { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
-      { text = assert(Json.encode(Json.array(asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
-      if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) },
-      { integer = if served.archived then 1 else 0 end }, { integer = served.settled }, { integer = if served.machine then 1 else 0 end }, { text = served.memory }, { integer = served.used }, { text = served.by } })
+  local module = served.module
+  return db:run([[INSERT INTO served (session, module, settled, open, asked, ending, archived, settings, memory, used, by)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (session) DO UPDATE SET
+    module = ?2, settled = ?3, open = ?4, asked = ?5, ending = ?6, archived = ?7, settings = ?8, memory = ?9, used = ?10, by = ?11]],
+    { { text = served.id }, if module ~= nil then { text = module } else {} end, { integer = served.settled }, { integer = if served.open then 1 else 0 end },
+      { text = assert(Json.encode(Json.array(asked))) }, if ending ~= nil then { text = ending } else {} end, { integer = if served.archived then 1 else 0 end },
+      { text = assert(Json.encode_any(served.settings)) }, { text = served.memory }, { integer = served.used }, { text = served.by } })
 end
 
---- Returns the sessions that an agent service answers, the oldest first.
+--- Gives session `id` the folder `cwd` and the model `model`.
+function Sessions.place(db: Sqlite.Handle, id: string, cwd: string, model: string): (true) | (nil, Failure)
+  return db:run("UPDATE sessions SET cwd = ?2, model = ?3 WHERE id = ?1", { { text = id }, { text = cwd }, { text = model } })
+end
+
+--- Deletes the conversations of [`cosmic.agent.srv`] that nobody used: they have no setting, text or file, and are not in the archive.
+function Sessions.sweep(db: Sqlite.Handle): (true) | (nil, Failure)
+  local ids, why = db:map([[SELECT session FROM served WHERE module IS NULL AND settings = '{}' AND archived = 0
+    AND NOT EXISTS (SELECT 1 FROM files WHERE session = served.session) AND NOT EXISTS (SELECT 1 FROM messages WHERE session = served.session)]], {},
+    function(row: Sqlite.Row): string return row:text(1) end)
+  if ids == nil then return nil, why end
+  for _, id in ipairs(ids) do
+    local deleted, undeleted = Sessions.delete(db, id)
+    if deleted == nil then return nil, undeleted end
+  end
+  return true
+end
+
+--- Returns the conversations of [`cosmic.agent.srv`], the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine, memory, used, by FROM served ORDER BY rowid")
-  if rows == nil then return nil, why end
-  local out: mut {Sessions.Served} = {}
-  for _, row in ipairs(rows) do
+  return db:map("SELECT session, module, settled, open, asked, ending, archived, settings, memory, used, by FROM served ORDER BY rowid", {}, function(row: Sqlite.Row): Sessions.Served
     local asked: mut {Sessions.Waiting} = {}
-    for _, value in ipairs(assert(Json.decode_array(row:text(6)))) do
+    for _, value in ipairs(assert(Json.decode_array(row:text(5)))) do
       local one = Json.object_of(value) or {}
       asked[#asked + 1] = { text = Json.string_of(one["text"]) or "", by = Json.string_of(one["by"]) or "" }
     end
-    local questions: mut {{string: Json.Value}} = {}
-    for _, one in ipairs(assert(Json.decode_array(row:text(7), { null_value = Json.null }))) do
-      local question = Json.object_of(one)
-      if question ~= nil then questions[#questions + 1] = question end
-    end
     local settings: mut {string: string} = {}
-    for name, value in pairs(assert(Json.decode_object(row:text(9)))) do
+    for name, value in pairs(assert(Json.decode_object(row:text(8)))) do
       if value is string then settings[name] = value end
     end
-    out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), settled = row:integer(11), open = row:integer(5) == 1,
-      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings,
-      machine = row:integer(12) == 1, memory = row:text(13), used = row:integer(14), by = row:text(15) }
-  end
-  return out
+    return { id = row:text(1), module = if row:null(2) then nil else row:text(2) end, settled = row:integer(3), open = row:integer(4) == 1, asked = asked,
+      ending = if row:null(6) then nil else row:text(6) end, archived = row:integer(7) == 1, settings = settings, memory = row:text(9), used = row:integer(10), by = row:text(11) }
+  end)
 end
 
 --- Keeps `bytes` as the file `name` of session `id`, in place of what it had.
@@ -881,7 +894,7 @@ function Sessions.marked(db: Sqlite.Handle, mark: string): (string | false) | (n
   return session
 end
 
---- Returns the newest `n` sessions in `cwd`, newest first.
+--- Returns the newest `n` sessions in `cwd`, newest first, without the conversations of [`cosmic.agent.srv`] that have no text yet.
 function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): ({Sessions.Summary}) | (nil, Failure)
   local answered, answer_why = db:map([[SELECT s.id, datetime(s.started, 'unixepoch', 'localtime'), s.model,
       (SELECT count(*) FROM messages m WHERE m.session = s.id),
@@ -889,7 +902,8 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): ({Sessions.S
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
         AND summary = 0 AND judge = 0 ORDER BY id DESC LIMIT 1), 0)
-    FROM sessions s WHERE s.cwd = ?1 ORDER BY s.rowid DESC LIMIT ?2]],
+    FROM sessions s WHERE s.cwd = ?1 AND (EXISTS (SELECT 1 FROM messages m WHERE m.session = s.id)
+      OR NOT EXISTS (SELECT 1 FROM served v WHERE v.session = s.id AND v.module IS NULL)) ORDER BY s.rowid DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:text(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
         first = words(r:text(5)), cost = r:number(6), context = r:integer(7) }

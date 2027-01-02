@@ -13,7 +13,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 18)
+  assert(version:integer(1) == 19)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -24,23 +24,38 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   assert(again:close())
 end
 
-local function test_the_versions_before_get_the_new_columns(tmp: string)
+--- `served` as version 16 had it.
+local BEFORE <const> = [[
+DROP TABLE served;
+CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
+  read INTEGER NOT NULL, settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
+  settings TEXT NOT NULL, machine INTEGER NOT NULL);
+INSERT INTO served VALUES ('here1', 'claude', '', 0, 5, 1, '["a \"b\"","c"]', '[]', NULL, 1, '{"model":"claude/opus"}', 0),
+  ('away1', 'claude', 't', 9, 5, 1, '["a"]', '[{"id":"q"}]', NULL, 0, '{}', 1), ('away2', 'claude', 't', 9, 5, 0, '[]', '[]', 'why', 0, '{}', 1);
+PRAGMA user_version = 16;
+]]
+
+local function test_the_versions_before_become_the_new_one(tmp: string)
   local path = tmp .. "/sessions.db"
   local db = assert(Sessions.open(path))
-  local id = assert(Sessions.start(db, "/", "m", 9))
-  local row: Sessions.Served = { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false, memory = "", used = 7, by = "" }
-  assert(Sessions.serve(db, row))
+  for _, id in ipairs({ "here1", "away1", "away2" }) do
+    assert(Sessions.start(db, "/", "m", 9, id))
+  end
+  assert(Sessions.log(db, "away1", 0, "one\n") and Sessions.log(db, "away1", 4, "two\n"))
   assert(db:close())
   local before = assert(Sqlite.open(path, { writable = true }))
-  assert(before:exec([[ALTER TABLE served DROP COLUMN memory; ALTER TABLE served DROP COLUMN used; ALTER TABLE served DROP COLUMN by;
-    UPDATE served SET asked = '["a \"b\"","c"]'; PRAGMA user_version = 16]]))
+  assert(before:exec(BEFORE))
   assert(before:close())
   local again <close> = assert(Sessions.open(path))
-  assert(Sessions.serve(again, { ...assert(Sessions.served(again))[1]!, memory = "kept" }))
-  local kept = assert(Sessions.served(again))[1]!
-  assert(kept.memory == "kept" and kept.talk == "t" and kept.settled == 5)
-  assert(kept.by == "" and kept.used == Clock.seconds(9))
-  assert(#kept.asked == 2 and kept.asked[1]!.text == 'a "b"' and kept.asked[2]!.text == "c" and kept.asked[2]!.by == "")
+  local here, away, whole = table.unpack(assert(Sessions.served(again)))
+  assert(here!.id == "here1" and here!.module == "claude" and here!.settled == 5 and here!.open and here!.archived)
+  assert(here!.memory == "" and here!.by == "" and here!.used == Clock.seconds(9) and here!.settings["model"] == "claude/opus")
+  assert(#here!.asked == 2 and here!.asked[1]!.text == 'a "b"' and here!.asked[2]!.text == "c" and here!.asked[2]!.by == "")
+  -- A service of its own answered these, and no module of this program can go on with them.
+  assert(away!.module == "claude of an older cosmic" and away!.settled == 8 and not away!.open and #away!.asked == 0)
+  assert(away!.ending == "an older cosmic did not get the end of the answer" and whole!.ending == "why")
+  assert(Sessions.serve(again, { ...here!, memory = "kept" }))
+  assert(assert(Sessions.served(again))[1]!.memory == "kept")
 end
 
 local function test_another_version_or_program_is_refused(tmp: string)
@@ -218,7 +233,7 @@ local function test_a_session_is_deleted_with_all_it_has(tmp: string)
     assert(Sessions.output(db, id, { tool = "run", input = "{}", text = "needle " .. id, is_error = false, call = "c1" }))
     assert(Sessions.keep_allowed(db, id, "push", "x"))
     assert(Sessions.keep_push(db, id, "o/r", "b", "c"))
-    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false, memory = "", used = 7, by = "" }))
+    assert(Sessions.serve(db, { id = id, module = "m", settled = 5, open = false, asked = {}, ending = nil, archived = false, settings = {}, memory = "", used = 7, by = "" }))
     assert(Sessions.log(db, id, 0, "one\n") and Sessions.log(db, id, 4, "two\n"))
     assert(Sessions.logged(db, id) == 8 and Sessions.log_part(db, id, 2, 4) == "e\ntw")
   end
