@@ -514,11 +514,14 @@ local class Talk
       -- Each piece of this log is a line.
       local line = assert(Json.decode_object(bytes))
       if line["kind"] == "reply" then
-        table.insert(words, 1, Json.string_of(line["text"]) or "")
+        local said = Json.string_of(line["text"]) or ""
+        words[#words + 1] = said
       end
       return line["kind"] ~= "ask"
     end)
-    answer:append(table.concat(words))
+    for i = #words, 1, -1 do
+      answer:append(words[i]!)
+    end
     return answer
   end
 
@@ -979,7 +982,7 @@ local class Talk
         self.current = table.remove(self.asked, 1)!.answer
       else
         -- Another program sent it.
-        self.used = at
+        self.used = math.max(self.used, at)
         local answer = Service.log()
         self.current = answer
         if not self:awaits(by) then self.last[by] = answer end
