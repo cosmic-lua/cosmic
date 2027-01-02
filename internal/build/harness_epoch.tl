@@ -45,8 +45,14 @@ harness_epoch.epoch = "2026-12-23-33545359" -- to bump it, or on a conflict: set
 harness_epoch.library = {
   ["cosmic.child"] = "its `start` turns a worker's plan into the unveils, binds and " ..
     "offline spawn holds it to; held alone, what it requires is not walked",
+  ["cosmic.child.handle"] = "a worker's handle: its streams, its wait and its end, which its verdict is read from; " ..
+    "held alone, as cosmic.child is",
   ["cosmic.child.hold"] = "the half of cosmic.child's `start` that makes a worker's hold of its policy: " ..
     "the unveils, the user it runs as and the cores it shares; held alone, as cosmic.child is",
+  ["cosmic.child.options"] = "the check of a worker's start options; held alone, as cosmic.child is",
+  ["cosmic.child.plan"] = "the part of cosmic.child's `start` that turns a worker's policy into the sandbox spawn applies: " ..
+    "the binds, the grants and the environment; held alone, as cosmic.child is",
+  ["cosmic.child.wiring"] = "the descriptors a worker starts with; held alone, as cosmic.child is",
   ["cosmic.codec"] = "cosmic.hash requires it to spell a file's digest (`hex_file`), which no " ..
     "module of the harness asks for",
   ["cosmic.coverage"] = "the worker starts and stops the coverage a test's lines are " ..
