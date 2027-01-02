@@ -169,9 +169,9 @@ Three facts shape the answer:
 
 [`embed.database`]: ../../internal/build/embed.tl
 [`Git.open`]: ../../cosmic/git.tl
-[`Repo:commit_info`]: ../../cosmic/git.tl
-[`Repo:head`]: ../../cosmic/git.tl
-[`Repo:status`]: ../../cosmic/git.tl
+[`Repo:commit_info`]: ../../internal/cosmic/git_types.tl
+[`Repo:head`]: ../../internal/cosmic/git_types.tl
+[`Repo:status`]: ../../internal/cosmic/git_types.tl
 [`Store.meta`]: ../../cosmic/store.tl
 [`Store.own_database`]: ../../cosmic/store.tl
 [`Store.stamp()`]: ../../cosmic/store.tl
