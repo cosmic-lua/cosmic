@@ -957,7 +957,7 @@ return function(_argv: {string}): integer
   print(weak["held"] ~= nil)
   return 0
 end
-]))
+]]))
   assert(embed.tree(tmp, true))
   local ran = run_program(support.build_dir(tmp) .. "/bin/young")
   assert(ran.ok and ran.stdout == "true\n", ran.stdout! .. ran.stderr!)

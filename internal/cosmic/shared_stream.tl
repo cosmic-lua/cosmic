@@ -105,24 +105,13 @@ function shared_stream.ahead(stream: Stream.Reader, most: integer): Stream.Reade
   return made
 end
 
---- Returns the `read` of one open file ([`Directory.Open`]) of what `stream` returns: a function that returns nil and a
---- Failure while there is none. A program whose read was cut off as its reply came asks again at the same offset, and has the same
---- bytes again.
-function shared_stream.reads(stream: function(): (SharedStream) | (nil, Failure)): function(integer, integer): (string) | (nil, Failure)
-  -- What came and was not given yet is in `rest`.
-  local last, last_at, rest = "", -1, ""
-  return function(at: integer, count: integer): (string) | (nil, Failure)
-    if at == last_at then rest = last .. rest end
-    if rest == "" then
-      local from, none = stream()
-      if from == nil then return nil, none end
-      local got, why = from:read(count)
-      if got == nil then return nil, why end
-      rest = got
-    end
-    last, last_at = rest:sub(1, count), at
-    rest = rest:sub(count + 1)
-    return last
+--- Returns the `next` of one open file ([`Directory.Open`]) of what `stream` returns: a function that returns nil and a
+--- Failure while there is none.
+function shared_stream.reads(stream: function(): (SharedStream) | (nil, Failure)): function(integer): (string) | (nil, Failure)
+  return function(most: integer): (string) | (nil, Failure)
+    local from, none = stream()
+    if from == nil then return nil, none end
+    return from:read(most)
   end
 end
 

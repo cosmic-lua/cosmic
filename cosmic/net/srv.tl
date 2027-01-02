@@ -30,8 +30,7 @@
 --- - `hangup` ends the connection, or the `connect` that another program waits for.
 ---
 --- **tcp/N/data** has what the other end sends, and takes what to send. A read waits until there is something, and gives
---- nothing at the end. Read it by one task at a time: a read at the offset of the last one is taken for the same read, whose
---- answer was lost, and gets the same bytes. **tcp/N/local** and **tcp/N/remote** have the addresses of the two ends, as `HOST!PORT`, and
+--- nothing at the end. Read it by one task at a time ([`Directory.Open`]). **tcp/N/local** and **tcp/N/remote** have the addresses of the two ends, as `HOST!PORT`, and
 --- **tcp/N/status** has `Closed`, `Syn_sent`, `Established`, or `Close_wait` once the other end sends no more.
 ---
 --- **tcp/N/socket** is for a program on the same computer, which then needs these files no more: a read gives
@@ -52,7 +51,6 @@
 --- @public
 
 local Clock = require("cosmic.clock")
-local Defer = require("cosmic.defer")
 local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -274,7 +272,7 @@ function NetSrv.tree(router: Router): Service.At
   --- Returns `open`, which counts as a file of `line` until it is closed.
   local function held(id: string, line: Line, open: Directory.Open): Directory.Open
     line.holders = line.holders + 1
-    return { read = open.read, write = open.write, close = function(_: boolean): true
+    return { read = open.read, next = open.next, write = open.write, close = function(_: boolean): true
       line.holders = line.holders - 1
       if line.holders == 0 then
         lines[id] = nil
@@ -342,22 +340,11 @@ function NetSrv.tree(router: Router): Service.At
       return nil, NOT_CONNECTED
     end
     if line.given then return nil, GIVEN end
-    local turn = Poll.lock("a read of data outside a task")
-    -- The offset and the bytes of the last read. A read that is not past them did not get them, because it was given up as
-    -- they came, and has them again.
-    local last_at, last = -1, ""
     return held(id, line, {
-      read = function(at: integer, count: integer): (string) | (nil, Failure)
-        local mine, ended = turn:acquire()
-        if mine == nil then return nil, ended end
-        local _ <close> = Defer.new(function() turn:release() end)
-        if at >= last_at and at < last_at + #last then
-          return last:sub(at - last_at + 1, at - last_at + count)
-        end
-        local got, why = conn:read(count)
+      next = function(most: integer): (string) | (nil, Failure)
+        local got, why = conn:read(most)
         if got == nil then return nil, why end
-        last_at, last = at, if got is string then got else "" end
-        return last
+        return if got is string then got else "" end
       end,
       write = function(bytes: string): (true) | (nil, Failure)
         return conn:write(bytes)
