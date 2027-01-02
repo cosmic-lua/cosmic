@@ -433,26 +433,25 @@ end
 --- The most bytes of a program's output told when the snippet's time ended the program.
 local CUT_OFF <const> = 4096
 
---- Returns why a program that the snippet's time ended has no result, with the end of `output`, what it wrote.
-local function cut_off(what: string, output: string): string
+--- Returns why a program that the snippet's time ended has no result, with the end of `output`, what it wrote. `cut` says
+--- that it wrote more than `output` holds.
+local function cut_off(what: string, output: string, cut: boolean): string
   local told = what .. " was still running when the time of this run ended, so it was ended. " .. Worker.LONGER .. ". It wrote "
   if output == "" then return told .. "nothing" end
   local shown = Worker.tail(output, CUT_OFF)
-  return told .. String.counted(#output, "byte") .. (if #shown < #output then ", the last " ..
+  return told .. (if cut then "more than " else "" end) .. String.counted(#output, "byte") .. (if #shown < #output then ", the last " ..
       String.counted(#shown, "byte") .. " here" else "" end) .. ":\n" .. shown
 end
 
 --- How often a wait for a command looks for a signal that ends the worker.
-local SIGNAL_CHECK <const> = Clock.ms(200)
+local SIGNAL_CHECK <const> = Clock.ms(50)
 
 --- Runs `argv` to its end and returns its result, and whether the snippet's time ended it. The agent tells that time,
 --- and is asked again when it is over, because the time a person takes to answer a question is added to it.
 local function ran_within(argv: {string}, opts: Child.Options): (Child.Result, boolean) | (nil, Failure)
-  local function left(): integer?
-    local told, _ = Host.call("program_left", Json.null)
-    return if told ~= nil then Json.integer_of(told) else nil end
-  end
-  local limit = left()
+  -- With no agent, or from one that tells no time, the command has no limit.
+  local told, _ = Host.call("program_left", Json.null)
+  local limit = if told ~= nil then Json.integer_of(told) else nil end
   if limit == nil then
     local result, why = Child.run(argv, opts)
     if result == nil then return nil, why end
@@ -469,7 +468,9 @@ local function ran_within(argv: {string}, opts: Child.Options): (Child.Result, b
   while true do
     local more = deadline - Clock.monotonic_ns()
     if more <= 0 then
-      more = left() or 0
+      local again, again_why = Host.call("program_left", Json.null)
+      if again == nil then return nil, again_why end
+      more = Json.integer_of(again) or 0
       deadline = Clock.monotonic_ns() + more
     end
     local over = more <= 0
@@ -501,7 +502,7 @@ function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local res, over = ran_within({ found or "/bin/sh", "-c", command }, { stdin = "null", stdout = "capture",
     stderr = "stdout", timeout_ns = if seconds ~= nil then Clock.seconds(seconds) else Child.FOREVER end })
   if res == nil then raise("bash", over) end
-  if over then raise("bash", cut_off("the command", res.stdout or "")) end
+  if over then raise("bash", cut_off("the command", res.stdout or "", res.truncated)) end
   return { output = String.as_utf8(res.stdout or ""), cut = res.truncated, code = res.code, signal = res.signal,
     ok = res.ok, timed_out = res.timed_out }
 end
@@ -673,7 +674,9 @@ local function cosmic_ran(verb: string, args: {string}): Host.Ran
   local fields, _ = Json.to_object(value)
   local got: {string: Json.Value} = fields or {}
   local output = Json.string_of(got["output"]) or ""
-  if got["timed_out"] == true then error("host: " .. cut_off("cosmic " .. verb, output), 3) end
+  if got["timed_out"] == true then
+    error("host: " .. cut_off("cosmic " .. verb, output, got["cut"] == true), 3)
+  end
   return { output = output, cut = got["cut"] == true, code = Json.integer_of(got["code"]),
     signal = Json.integer_of(got["signal"]), ok = got["ok"] == true, timed_out = got["timed_out"] == true }
 end
@@ -739,8 +742,7 @@ end
 function Host.unused(paths?: {string}): mut {string}
   local ran, found = cosmic_json("uses", "--unused", paths)
   -- `uses --unused` fails on no path it is given: only where its docs cannot be read, the tool is stale, or the program
-  -- runs past the snippet's time, is ended or prints more than a capture keeps (16 MiB); an empty list would then be a
-  -- wrong answer.
+  -- is ended or prints more than a capture keeps (16 MiB); an empty list would then be a wrong answer.
   -- mutation: race: only a failing host or program reaches it, which no test makes cheaply
   if not ran.ok or ran.cut then error("host: unused: " .. ran.output, 2) end
   local names: mut {string} = {}
@@ -755,7 +757,8 @@ end
 --- method as [`Host.uses`] names it (`Money.format`, `Invoice.Line.name`), and `new` is a bare name (`render`). It
 --- updates the declaration, every place `uses` finds, and every table key, write, or method call that the checker
 --- rejects under the old name, then formats and builds the tree. Any ambiguous line is reported in `output` and left
---- unchanged. `ok` is true if the tree builds afterward.
+--- unchanged. `ok` is true if the tree builds afterward. Raises if the snippet's time ends it, when some files may have
+--- changed already.
 --- @entry an agent's snippet calls it by name
 function Host.rename(old: string, new: string): Host.Ran
   return cosmic_ran("fix", { "--rename", old .. "=" .. new })
@@ -862,7 +865,7 @@ end
 
 --- Runs the tests in `paths` (test files or directories, or the whole tree if omitted) in the snippet's sandbox, as
 --- `cosmic test` does. Returns the output and `ok` true if every test passed. It runs with or without commands, as
---- only cosmic itself may run.
+--- only cosmic itself may run. Raises with what they wrote if the snippet's time ends them.
 --- @entry an agent's snippet calls it by name
 function Host.test(paths?: {string}): Host.Ran
   local ran = cosmic_ran("test", paths or {})
