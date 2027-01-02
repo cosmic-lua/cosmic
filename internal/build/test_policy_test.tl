@@ -7,11 +7,11 @@
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
+local Array = require("cosmic.array")
 local confine = require("internal.build.confine")
 local test_inputs = require("internal.build.test_inputs")
 local test_policy = require("internal.build.test_policy")
 local test_sandbox = require("internal.build.test_sandbox")
-local support = require("internal.build.test_support_fixture")
 
 --- An `Effective` that declares nothing.
 local function effective(): test_inputs.Effective
@@ -104,17 +104,17 @@ local function test_the_declaration_beside_the_paths_is_the_policys_other_fields
   local policy = worker_of(plan, inputs)
   assert(#assert(policy.isolate) == 1 and assert(policy.isolate)[1] == "file")
   local promises = Sandbox.calls(policy)
-  assert(support.holds(promises, "fork") and support.holds(promises, "fattr") and
-      support.holds(promises, "jit") and not support.holds(promises, "nest") and
-      not support.holds(promises, "setid"),
+  assert(Array.contains(promises, "fork") and Array.contains(promises, "fattr") and
+      Array.contains(promises, "jit") and not Array.contains(promises, "nest") and
+      not Array.contains(promises, "setid"),
     table.concat(promises, ","))
   assert(#Sandbox.profiles(policy) == 0 and #Sandbox.loopback(policy) == 0)
   policy = worker_of(plan, { ...inputs, nests = true, system = true, tool = true,
     network = { ["127.0.0.3"] = true, ["127.0.0.1"] = true } })
   promises = Sandbox.calls(policy)
-  assert(support.holds(promises, "nest") and not support.holds(promises, "setid"), table.concat(promises, ","))
+  assert(Array.contains(promises, "nest") and not Array.contains(promises, "setid"), table.concat(promises, ","))
   promises = Sandbox.calls(worker_of(plan, { ...inputs, setid = true }))
-  assert(support.holds(promises, "setid") and not support.holds(promises, "nest"), table.concat(promises, ","))
+  assert(Array.contains(promises, "setid") and not Array.contains(promises, "nest"), table.concat(promises, ","))
   assert(table.concat(Sandbox.profiles(policy), ",") == "system,programs", table.concat(Sandbox.profiles(policy), ","))
   local loopback = Sandbox.loopback(policy)
   assert(table.concat(loopback, " ") == "127.0.0.1 127.0.0.3", table.concat(loopback, " "))

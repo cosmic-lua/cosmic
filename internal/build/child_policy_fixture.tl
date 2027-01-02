@@ -2,6 +2,7 @@
 --- Detects when a start fails because the host does not support sandboxing, runs the fake program under a policy, and
 --- sets up the directories for `nest` tests.
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
@@ -143,10 +144,7 @@ end
 
 --- Returns a copy of `grants` with `more` appended.
 function child_policy_fixture.with(grants: {Sandbox.Grant}, ...: Sandbox.Grant): {Sandbox.Grant}
-  local out: mut {Sandbox.Grant} = {}
-  for _, grant in ipairs(grants) do
-    out[#out + 1] = grant
-  end
+  local out = Array.copy(grants)
   for _, grant in ipairs({ ... }) do
     out[#out + 1] = grant
   end

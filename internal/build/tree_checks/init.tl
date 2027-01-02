@@ -35,6 +35,7 @@
 --- list.
 
 local type tree_standing = require("internal.build.tree")
+local Map = require("cosmic.map")
 local build_paths = require("internal.build.paths")
 local work_schema = require("internal.build.work_schema")
 local c_functions = require("internal.build.c_functions")
@@ -317,10 +318,7 @@ local function promise_findings(root: string, build: work_schema.Database): {str
   if modules == nil then return { "tree checks: " .. declared_trouble } end
   if fixtures == nil then return { "tree checks: " .. fixtures_trouble } end
   if unguarded == nil then return { "tree checks: " .. unguarded_trouble } end
-  local declared: mut {string: {string}} = {}
-  for module, names in pairs(modules) do
-    declared[module] = names
-  end
+  local declared = Map.copy(modules)
   for key, name in pairs(c_functions.prerequisites()) do
     -- No leg can promise a feature of the processor: the hosts a leg runs
     -- on differ, so a host that has it is held to it, and one that lacks it
@@ -427,11 +425,7 @@ local function run_memo(root: string, db: Build, help?: {string: string}): RunMe
   local projected = if signed ~= nil then signed:as_text(1) or "" else "" end
   if projected == "" then return nil end
   local code = check_memo.salt(root, { "internal/build/tree_checks/init.tl" }, "tree run 1")
-  local verbs: mut {string} = {}
-  for verb in pairs(help) do
-    verbs[#verbs + 1] = verb
-  end
-  table.sort(verbs)
+  local verbs = Map.sorted_keys(help)
   local parts: mut {string} = { code, projected }
   for _, verb in ipairs(verbs) do
     parts[#parts + 1] = verb .. "\0" .. (help[verb] or "")

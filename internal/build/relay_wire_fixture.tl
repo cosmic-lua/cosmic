@@ -2,6 +2,7 @@
 --- sends the relay, whole or damaged by a test, and a read of its
 --- reply.
 
+local Array = require("cosmic.array")
 local type Net = require("cosmic.net")
 
 local record relay_wire_fixture
@@ -135,10 +136,7 @@ function relay_wire_fixture.ipv6_bytes(text: string): string
   local gap = text:find("::", 1, true)
   local left = side((gap and text:sub(1, gap - 1)) or text)
   local right = (gap and side(text:sub(gap + 2))) or {}
-  local all: mut {integer} = {}
-  for _, g in ipairs(left) do
-    all[#all + 1] = g
-  end
+  local all = Array.copy(left)
   for _ = 1, 8 - #left - #right do
     all[#all + 1] = 0
   end

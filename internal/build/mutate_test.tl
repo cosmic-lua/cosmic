@@ -1,3 +1,4 @@
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local mutate = require("internal.build.mutate")
 
@@ -205,11 +206,7 @@ end
 local function test_a_runs_failed_modules_are_read()
   local failed = mutate.failed_modules("test: sandbox\ntest: FAIL  a.b_test test_x: no\n  test: FAIL  c_test t\n" ..
       "test: FAIL  a.b_test test_y: no\ntest: FAIL  bad_test: the module failed to load\ntest: 2 of 3 tests failed\n")
-  local names: mut {string} = {}
-  for name in pairs(failed) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(failed)
   assert(table.concat(names, ",") == "a.b_test,bad_test", table.concat(names, ","))
 end
 

@@ -5,6 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
+local Map = require("cosmic.map")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 
@@ -58,11 +59,7 @@ local function main(argv: {string}): integer
         assert(conn:close())
       end
     end
-    local names: mut {string} = {}
-    for name in pairs(asked) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(asked)
     print("asked " .. table.concat(names, " "))
     serving:cancel()
     assert(server:close())

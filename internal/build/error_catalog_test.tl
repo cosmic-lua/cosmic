@@ -59,14 +59,6 @@ local function missing_from(list: {string}, other: {string}): {string}
   return out
 end
 
-local function strings(list: {string}): {string}
-  local out: mut {string} = {}
-  for _, code in ipairs(list) do
-    out[#out + 1] = code
-  end
-  return out
-end
-
 local function emitted_codes(): {string}
   local out: mut {string} = {}
   for _, e in ipairs(ErrorCatalog.emitted()) do
@@ -112,13 +104,13 @@ local function test_the_codes_each_module_lists_are_the_codes_of_its_enum_so_tha
   local Codegen = require("lang.codegen")
   local BuildCodes = require("lang.build_codes")
   local modules: {Listed} = {
-    { path = "lang/syntax_codes.tl", named = "LexerCode", listed = joined(strings(Lexer.codes)) },
-    { path = "lang/syntax_codes.tl", named = "ParserCode", listed = joined(strings(Parser.codes)) },
-    { path = "lang/syntax_codes.tl", named = "ScopesCode", listed = joined(strings(Scopes.codes)) },
-    { path = "lang/declarations.tl", named = "Code", listed = joined(strings(Declarations.codes)) },
-    { path = "lang/check_codes.tl", named = "Code", listed = joined(strings(Codes.codes)) },
-    { path = "lang/syntax_codes.tl", named = "GeneratorCode", listed = joined(strings(Codegen.codes)) },
-    { path = "lang/build_codes.tl", named = "Code", listed = joined(strings(BuildCodes.codes)) },
+    { path = "lang/syntax_codes.tl", named = "LexerCode", listed = joined(Lexer.codes) },
+    { path = "lang/syntax_codes.tl", named = "ParserCode", listed = joined(Parser.codes) },
+    { path = "lang/syntax_codes.tl", named = "ScopesCode", listed = joined(Scopes.codes) },
+    { path = "lang/declarations.tl", named = "Code", listed = joined(Declarations.codes) },
+    { path = "lang/check_codes.tl", named = "Code", listed = joined(Codes.codes) },
+    { path = "lang/syntax_codes.tl", named = "GeneratorCode", listed = joined(Codegen.codes) },
+    { path = "lang/build_codes.tl", named = "Code", listed = joined(BuildCodes.codes) },
   }
   local emitted = emitted_codes()
   for _, m in ipairs(modules) do

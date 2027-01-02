@@ -20,6 +20,7 @@
 --- A module is keyed by its text, markers included. The whole compile is keyed by the code that compiles
 --- ([`code_identity.coded`]), so an edit to a module or to the checker judges a module from another run again. The
 --- standard library the module was checked against is in that identity too, through the runtime basis.
+local Map = require("cosmic.map")
 local Alone = require("lang.alone")
 local AnalysisSchema = require("lang.analysis_schema")
 local Ceilings = require("lang.ceilings")
@@ -269,10 +270,7 @@ local function stubs_of(built: Pipeline.Built): {string: Driver.Source}
   if held ~= nil then
     return held
   end
-  local texts: mut {string: string} = {}
-  for module, text in pairs(built.given) do
-    texts[module] = text
-  end
+  local texts = Map.copy(built.given)
   if next(built.given) == nil then
     for _, source in ipairs(built.index.sources) do
       if built.index.by_module[source.module] == source and judges_stub(source.filename, source.module) then

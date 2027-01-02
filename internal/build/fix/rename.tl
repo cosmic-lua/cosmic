@@ -25,6 +25,7 @@
 ---
 --- Teal code blocks in Markdown files are not changed. Each line in a Teal block with `.old` or `:old` is reported if
 --- the file names the module or a type that has the member.
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
@@ -955,12 +956,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
         still[#still + 1] = one
       end
       left = still
-      local more_files: mut {string} = {}
-      for file in pairs(more.texts) do
-        more_files[#more_files + 1] = file
-      end
-      table.sort(more_files)
-      for _, file in ipairs(more_files) do
+      for _, file in ipairs(Map.sorted_keys(more.texts)) do
         local path = root .. "/" .. file
         local was, read_trouble = Fs.read(path)
         if was == nil then return nil, tostring(read_trouble) end

@@ -23,6 +23,8 @@
 --- builds the tool, and `cosmic build` there prints its path
 --- ([`embed.tree_tool`]).
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Findings = require("internal.build.findings")
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
@@ -561,10 +563,7 @@ local function begun(binary: Sqlite.Handle, building: string, keeping: string): 
   end
   if held ~= nil then
     -- Record the reads this cached copy stands for: the library by name, and each other table whole.
-    local told: mut {string} = {}
-    for _, name in ipairs(names) do
-      told[#told + 1] = name
-    end
+    local told = Array.copy(names)
     for _, common in ipairs(common_tables) do
       told[#told + 1] = "table " .. common.name
     end
@@ -1064,11 +1063,7 @@ end
 
 --- Writes `held` as the manifest, or removes the manifest if `held` is empty.
 local function manifest_write(root: string, held: {string:string})
-  local keys: mut {string} = {}
-  for key, _ in pairs(held) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
+  local keys = Map.sorted_keys(held)
   if #keys == 0 then
     local _, _ = Fs.remove(manifest_path(root))
     return

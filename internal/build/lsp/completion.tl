@@ -44,6 +44,7 @@
 --- current text with the placeholder in place: the lexer tells whether the cursor is in a comment or string, and the
 --- parser tells which node holds the placeholder. Nothing is offered in a document that the checker read nothing of.
 
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Driver = require("lang.driver")
@@ -947,12 +948,7 @@ local function nested_items(request: Request, decl: Types.Decl, context: Context
       end
     end
   end
-  local sorted: mut {string} = {}
-  for name in pairs(found) do
-    sorted[#sorted + 1] = name
-  end
-  table.sort(sorted)
-  for _, name in ipairs(sorted) do
+  for _, name in ipairs(Map.sorted_keys(found)) do
     local kind = assert(found[name])
     out[#out + 1] = { label = name, kind = kind, detail = nil, documentation = nil, sortText = nil,
       textEdit = { range = edit, newText = name }, insertTextFormat = nil, data = nil }
@@ -985,11 +981,7 @@ end
 local function name_items(request: Request, scope: {string: Scopes.Var}, types: boolean, context: Context,
                           out: mut {protocol.CompletionItem}, edit: protocol.Range)
   local checked = request.outcome.checked
-  local names: mut {string} = {}
-  for name in pairs(scope) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(scope)
   local program = request.program
   for _, name in ipairs(names) do
     local var = assert(scope[name])

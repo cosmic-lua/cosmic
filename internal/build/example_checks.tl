@@ -28,6 +28,7 @@
 --- block, so any finding in a guide block is refused.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local check_memo = require("internal.build.check_memo")
 local Markers = require("lang.markers")
@@ -284,12 +285,7 @@ local function held(where: string, text: string, said: {Driver.Told}, marks: boo
   end
   table.sort(marked_lines)
   for _, y in ipairs(marked_lines) do
-    local keys: mut {string} = {}
-    for key in pairs(assert(marked[y])) do
-      keys[#keys + 1] = key
-    end
-    table.sort(keys)
-    for _, key in ipairs(keys) do
+    for _, key in ipairs(Map.sorted_keys(assert(marked[y]))) do
       local n = assert(assert(marked[y])[key])
       local has = (found[y] or {})[key] or 0
       local code = assert(key:match("^%S* (%S+)$"))

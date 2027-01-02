@@ -13,6 +13,7 @@
 --- key is kept only when a run exits 0 without changing anything, and only when the key read after the run matches
 --- the key read before it, so a file changed during the run is never recorded as passed. Setting [`OFF`] to `0`
 --- forces a full run.
+local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -151,10 +152,7 @@ end
 
 function verdict.held(path: string, key: string): boolean
   if not private(path) then return false end
-  for _, kept in ipairs(keys_of(path)) do
-    if kept == key then return true end
-  end
-  return false
+  return Array.contains(keys_of(path), key)
 end
 
 function verdict.keep(path: string, key: string): boolean, string
