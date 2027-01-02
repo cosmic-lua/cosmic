@@ -11,6 +11,7 @@
 --- size, modification and change times, inode and device all match the row, the bytes and hash on the row are still
 --- right and the file is not read again.
 
+local Map = require("cosmic.map")
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -1196,12 +1197,7 @@ local function static_refusal(root: string, real_root: string, file: string, siz
   local lowered = asset.path:lower()
   local held: mut {string:string} = seen[lowered] or {}
   seen[lowered] = held
-  local programs: mut {string} = {}
-  for other in pairs(held) do
-    programs[#programs + 1] = other
-  end
-  table.sort(programs)
-  for _, other in ipairs(programs) do
+  for _, other in ipairs(Map.sorted_keys(held)) do
     local earlier = assert(held[other], "a program listed holds a file")
     local spelled = analysis_schema.static_asset(earlier)
     if (spelled == nil or spelled.path ~= asset.path) and (other == program or other == "" or program == "") then
@@ -1933,12 +1929,7 @@ function work.write_zones(db: Sqlite.Handle, zones: {string:string}): boolean, s
   if not cleared then
     return false, tostring(trouble)
   end
-  local names: mut {string} = {}
-  for name in pairs(zones) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(zones)) do
     local ok, why = db:run(
       "INSERT INTO zoneinfo (name, data) VALUES (?1, ?2)",
       { text(name), { blob = zones[name] } })

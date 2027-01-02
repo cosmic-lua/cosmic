@@ -3,7 +3,7 @@
 --- agents:
 ---
 ---     local db = assert(Sessions.open("/home/agents.db"))
----     local agents <close> = assert(Files.open({ db = db, cwd = "/home", runners = { claude = ClaudeAnswers.runner(Program.here) } }))
+---     local agents <close> = assert(Files.open({ db = db, cwd = "/home", runners = { claude = ClaudeAnswers.runner(ClaudeCode.start()) } }))
 ---     local served <close> = assert(Directory.serve("/mnt/agent", agents.at))
 ---
 --- `README` there says what each file is, and which models can answer ([`Service.readme`]). Who has `confirm` can say yes to
@@ -860,19 +860,12 @@ local class Talk
     local there: Channel.Queue<string> = Channel.new()
     local back: Channel.Queue<string> = Channel.new()
     local held = self:holds(ends_of(back, there), function() there:close() end, false)
-    local unread, from = "", 1
     local splits = Loop.splitter()
     return {
-      read = function(_: integer, count: integer): (string) | (nil, Failure)
-        if from > #unread then
-          local text, why = there:receive()
-          if text == nil then return nil, why end
-          if text == false then return "" end
-          unread, from = text .. "\n", 1
-        end
-        local part = unread:sub(from, from + count - 1)
-        from = from + #part
-        return part
+      next = function(_: integer): (string) | (nil, Failure)
+        local text, why = there:receive()
+        if text == nil then return nil, why end
+        return if text == false then "" else text .. "\n" end
       end,
       write = function(data: string): (true) | (nil, Failure)
         if self.held ~= held then

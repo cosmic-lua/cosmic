@@ -119,7 +119,8 @@ the train runs the whole checked suite
 product suite (on Linux) run in the daily run and before a prerelease.
 
 A pull request that changes how a program starts, spawns a child, or is
-sandboxed (the paths [`.github/workflows/macos.yml`] lists) also runs
+sandboxed, or a fuzz test with rules for macOS (the paths
+[`.github/workflows/macos.yml`] lists), also runs
 most of the native suite on macOS. That run takes up to 25 minutes, and no train
 takes the pull request until it passes. If main itself fails on macOS,
 wait for a fix, merge main, and push. Because no train runs macOS, any

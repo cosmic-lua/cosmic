@@ -50,7 +50,7 @@
 ---   `cosmic docs cosmic.agent.gemini`) takes `carbon`, `neon`, `helium` or `lite`, or a full `gemini-...` name.
 ---   OpenRouter (`OPENROUTER_API_KEY`, `cosmic docs cosmic.agent.openrouter`) takes a maker and model
 ---   (`anthropic/claude-haiku-5.5`), any model that takes tools. `claude/opus`, `claude/sonnet` or `claude/haiku` is
----   that model of the Claude Code of this computer, with its own sign-in (`cosmic docs cosmic.agent.claude_code`).
+---   that model of the Claude Code of this computer, with the token of `cosmic keys add claude` or its own sign-in (`cosmic docs cosmic.agent.claude_code`).
 --- - Without `--model`, an existing session keeps its own model. A fresh session uses what `cosmic agent model`
 ---   chose. If none is set, it uses the first provider with a key, in order: `opus` (Anthropic), `sol` (OpenAI),
 ---   `helium` (Google), or `anthropic/claude-sonnet-5.6` (OpenRouter). Unless only Anthropic's key is set, a line on

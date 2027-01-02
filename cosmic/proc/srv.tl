@@ -21,6 +21,7 @@ local programs = require("internal.cosmic.programs")
 local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
+local signals = require("internal.cosmic.signals")
 local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
 
@@ -64,15 +65,14 @@ begin it again, so a write fails.
 
     kill             ends the program at once
     killgrp          ends all programs of its process group at once
-    signal NUMBER    sends a signal to the program
-    signalgrp NUMBER
-                     sends a signal to all programs of its process group
+    signal NAME      sends a signal to the program, such as TERM or 15
+    signalgrp NAME   sends a signal to all programs of its process group
 
 # Examples
 
     cat [0-9]*/status
     grep make [0-9]*/status
-    echo signal 15 > 4711/ctl
+    echo signal TERM > 4711/ctl
     echo '{"dir":"/home","argv":["edit","notes"]}' > self/resume
 ]]
 
@@ -114,11 +114,13 @@ end
 
 --- Returns what `ctl` of the program `pid` takes.
 local function commands(pid: integer): {string: Service.Take}
-  --- Returns the command `name`, which gives the number of a signal to `sends`.
+  --- Returns the command `name`, which gives the number of the signal that it names to `sends`.
   local function numbered(name: string, sends: function(integer, integer): (true) | (nil, Failure)): Service.Take
     return function(value: string): (true) | (nil, Failure)
-      local number = math.tointeger(tonumber(value))
-      if number == nil then return nil, Failure.new("use: " .. name .. " NUMBER") end
+      local number = signals.number(value)
+      if number == nil then
+        return nil, Failure.new("use: " .. name .. " NAME, such as TERM, or a number up to 64")
+      end
       return sends(pid, number)
     end
   end

@@ -7,6 +7,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local launcher_cache_fixture = require("internal.build.launcher_cache_fixture")
@@ -72,8 +73,7 @@ local function launch_with_mode(program: string, tmp: string, name: string, mode
   assert(Fs.mkdirs(cache))
   assert(Fs.chmod(cache, mode))
   assert(Fs.write(tmp .. "/ok.tl", "return function(): integer print('ok') return 0 end\n"))
-  local env: mut {string:string} = {}
-  for key, value in pairs(environment()) do env[key] = value end
+  local env = Map.copy(environment())
   name_leaf(env, cache)
   local r = assert(Child.run({ program, "ok.tl" }, { env = env, cwd = tmp,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))

@@ -7,6 +7,7 @@
 ---
 --- Any other GET is for a file of the page, with the status and the headers that its site gives.
 
+local Map = require("cosmic.map")
 local configuration = require("internal.cosmic.configuration")
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
@@ -243,11 +244,7 @@ local class Page
       if plain == nil then return reply(400, tostring(why)) end
       return self:connect(plain, request)
     end
-    local names: mut {string} = {}
-    for one in pairs(self.services) do
-      names[#names + 1] = one
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(self.services)
     return { status = 200, body = assert(Json.encode({ services = Json.array(names) })), headers = { ["Content-Type"] = "application/json" } }
   end
 end

@@ -1,5 +1,6 @@
 --- Draws programs for the checker's fuzz properties ([`lang.check_flow_fuzz_test`], [`lang.check_total_fuzz_test`]).
 --- Those properties specify what the checker does with them.
+local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 
 --- What the program can name at a point in the draw: locals of type `integer?` (`ints`), locals of type `R?`
@@ -103,26 +104,11 @@ local function header(seed: integer): string
   }, "\n")
 end
 
-local function dup(list: {string}): mut {string}
-  local out: mut {string} = {}
-  for i, s in ipairs(list) do
-    out[i] = s
-  end
-  return out
-end
-
-local function has(list: {string}, s: string): boolean
-  for _, e in ipairs(list) do
-    if e == s then return true end
-  end
-  return false
-end
-
 --- Returns a scope nested inside `v`. What its block declares or learns is discarded when the block ends.
 local function nest(v: Vis): Vis
   return {
-    ints = dup(v.ints), recs = dup(v.recs), procs = dup(v.procs), funs = dup(v.funs),
-    focus = dup(v.focus), rfocus = dup(v.rfocus), outer = dup(v.outer), globals = v.globals,
+    ints = Array.copy(v.ints), recs = Array.copy(v.recs), procs = Array.copy(v.procs), funs = Array.copy(v.funs),
+    focus = Array.copy(v.focus), rfocus = Array.copy(v.rfocus), outer = Array.copy(v.outer), globals = v.globals,
     in_loop = v.in_loop, continues = v.continues, ret = v.ret,
   }
 end
@@ -138,7 +124,7 @@ local function fresh(g: Gen, prefix: string): string
 end
 
 local function places(v: Vis): {string}
-  local out = dup(v.ints)
+  local out = Array.copy(v.ints)
   for _, f in ipairs(FIELDS) do
     out[#out + 1] = f
   end
@@ -151,7 +137,7 @@ end
 --- Returns the places a function may assign regardless of where it is defined: the fields of `r` and `s`, and the
 --- globals.
 local function shared(v: Vis): {string}
-  local out = dup(FIELDS)
+  local out = Array.copy(FIELDS)
   for _, name in ipairs(v.globals) do
     out[#out + 1] = name
   end
@@ -171,14 +157,14 @@ end
 local function target(g: Gen, v: Vis): string
   local choices: mut {string} = {}
   for _, p in ipairs(places(v)) do
-    if not has(v.outer, p) then choices[#choices + 1] = p end
+    if not Array.contains(v.outer, p) then choices[#choices + 1] = p end
   end
   return Fuzz.pick(g.src, choices)
 end
 
 --- Returns `p` if the function being drawn may assign to it, otherwise a field.
 local function writable(g: Gen, v: Vis, p: string): string
-  if has(v.outer, p) then return Fuzz.pick(g.src, shared(v)) end
+  if Array.contains(v.outer, p) then return Fuzz.pick(g.src, shared(v)) end
   return p
 end
 
@@ -210,7 +196,7 @@ end
 --- default so that drawn programs are not all refused.
 local function operand(g: Gen, v: Vis): string
   local p = place(g, v)
-  if has(v.focus, p) then return p end
+  if Array.contains(v.focus, p) then return p end
   if not g.calm and g.src:int(0, 1) == 0 then return p end
   return "(" .. p .. " or 0)"
 end
@@ -238,7 +224,7 @@ local function int_expr(g: Gen, v: Vis): string
 end
 
 local function union_of(a: {string}, b: {string}): {string}
-  local out = dup(a)
+  local out = Array.copy(a)
   for _, s in ipairs(b) do
     out[#out + 1] = s
   end
@@ -373,7 +359,7 @@ local function proc(g: Gen, outside: Vis)
   local name = fresh(g, "p")
   add(g, "local function " .. name .. "()")
   local v = nest(outside)
-  v.outer = dup(outside.ints)
+  v.outer = Array.copy(outside.ints)
   g.depth = g.depth + 1
   g.fn = g.fn + 1
   local n = 0
@@ -401,7 +387,7 @@ local function fun(g: Gen, v: Vis, depth: integer)
   inner.in_loop = false
   inner.continues = false
   inner.ret = "return st.sink"
-  inner.outer = dup(v.ints)
+  inner.outer = Array.copy(v.ints)
   inner.ints[#inner.ints + 1] = param
   -- The body is checked where it is defined, though it runs wherever it is called. It begins without any surrounding
   -- tests that may change.
@@ -438,7 +424,9 @@ local function declare(g: Gen, v: Vis)
     -- Usually picks a local narrowed by a surrounding test, in its declaring scope or an inner scope.
     local tested: mut {string} = {}
     for _, f in ipairs(v.focus) do
-      if not f:find(".", 1, true) and not has(v.globals, f) then tested[#tested + 1] = f end
+      if not f:find(".", 1, true) and not Array.contains(v.globals, f) then
+        tested[#tested + 1] = f
+      end
     end
     if #tested > 0 and g.src:int(0, 2) > 0 then p = Fuzz.pick(g.src, tested) end
     -- Explicitly typed: without a type, a copy of a narrowed local has type `integer`, to which a later nil can be
@@ -537,7 +525,7 @@ end
 --- Returns what a function made to clear `p` writes: `p` itself if `p` is a field; otherwise either a field or `p`
 --- (drawn only to be refused, because a function cannot assign a local).
 local function cleared(g: Gen, v: Vis, p: string): string
-  if p:find(".", 1, true) ~= nil or has(v.globals, p) then return p end
+  if p:find(".", 1, true) ~= nil or Array.contains(v.globals, p) then return p end
   if g.src:int(0, 1) == 0 then return p end
   return Fuzz.pick(g.src, shared(v))
 end
@@ -611,7 +599,7 @@ local function drop_plan(g: Gen, v: Vis, p: string, hoist: boolean): Plan
     else
       body = { "touch(" .. base .. ")" }
     end
-  elseif has(v.globals, p) then
+  elseif Array.contains(v.globals, p) then
     if k <= 1 then
       body = { p .. " = nil" }
     elseif k == 2 then
@@ -745,7 +733,7 @@ local function guarded_use(g: Gen, v: Vis, depth: integer)
     end
   end
   local wrote = false
-  if close and not has(v.outer, p) and g.src:int(0, 3) == 0 then
+  if close and not Array.contains(v.outer, p) and g.src:int(0, 3) == 0 then
     -- A function that reads the place under the test, called after a write.
     local reader = fresh(g, "g")
     add(g, "local function " .. reader .. "(): integer return " .. p .. " + 1 end")
@@ -967,7 +955,7 @@ end
 local function loop_drop(g: Gen, v: Vis)
   local pool: mut {string} = {}
   for _, c in ipairs(places(v)) do
-    if not has(v.outer, c) then pool[#pool + 1] = c end
+    if not Array.contains(v.outer, c) then pool[#pool + 1] = c end
   end
   local p = Fuzz.pick(g.src, pool)
   -- Usually clears the place being read, and occasionally another place (which the checker may accept when no write
@@ -1010,7 +998,7 @@ local function loop_drop(g: Gen, v: Vis)
   if g.shapes and g.src:int(0, 3) == 0 then
     -- A `break` that leaves the block of a `<close>` local runs its `__close`.
     local who = "r"
-    if has(v.globals, p) then
+    if Array.contains(v.globals, p) then
       who = "g"
     elseif is_field(p) then
       who = p:sub(1, 1)

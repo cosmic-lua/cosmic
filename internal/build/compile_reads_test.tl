@@ -1,5 +1,6 @@
 --- What moves the digest a compile is keyed by ([`internal.build.compile_reads`]): an edit to a part of a module that the
 --- module compiled names, or that such a part names in turn, and no other.
+local Map = require("cosmic.map")
 local CompileReads = require("internal.build.compile_reads")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
@@ -173,10 +174,7 @@ end
 
 --- Whether the digest of `user` moves where the module `name` of `texts` is `text` instead.
 local function changes(texts: {string: string}, name: string, text: string): boolean
-  local edited: mut {string: string} = {}
-  for module, one in pairs(texts) do
-    edited[module] = one
-  end
+  local edited = Map.copy(texts)
   edited[name] = text
   assert(edited[name] ~= texts[name], "the edit changed nothing")
   return digest(edited, "user") ~= digest(texts, "user")

@@ -1,6 +1,7 @@
 --- Reads document information for `cosmic lsp` ([`internal.build.lsp.check`]) from the new checker's syntax tree:
 --- pre-check build refusals and the compilation plan, the stub read by a `require` of the document, the key of what
 --- the document serves its dependents, and the pipeline compilation of the document ([`internal.build.pipeline`]).
+local Array = require("cosmic.array")
 local AnalysisSchema = require("lang.analysis_schema")
 local Ast = require("lang.ast")
 local Ceilings = require("lang.ceilings")
@@ -250,10 +251,7 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
   if outcome == nil then
     return {}, {}
   end
-  local told: mut {Driver.Told} = {}
-  for _, line in ipairs(build:held(outcome, pipeline.project ~= true, nil, stale)) do
-    told[#told + 1] = line
-  end
+  local told = Array.copy(build:held(outcome, pipeline.project ~= true, nil, stale))
   return syntax_read.refusals_of(told), stale
 end
 

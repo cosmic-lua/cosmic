@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Stream = require("cosmic.stream")
@@ -134,10 +135,7 @@ function artifact_fd_fixture.swapped_link_changes_nothing(tmp: string, policy?: 
   assert(Fs.write(plain, "text"))
   assert(sys.symlink(plain, link))
   local values = { LINK = link, PLAIN = plain, THROUGH = through, STOP = stop }
-  local env: mut {string: string} = {}
-  for name, value in pairs(relaunch.env) do
-    env[name] = value
-  end
+  local env = Map.copy(relaunch.env)
   local held: Sandbox.Policy? = if policy ~= nil then { ...policy, setup = { ...(policy.setup or {}), set_env = env } } else nil end
   local opened = assert(sys.open(copy, sys.O_RDONLY))
   local fds = { [slot] = opened, [core_slot] = artifact_fd_fixture.fd_of(relaunch, core_slot) }

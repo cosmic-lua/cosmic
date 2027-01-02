@@ -2,11 +2,13 @@
 --- cmd/cosmic/acme_test.tl). Every request is a JWS whose signature, nonce and URL the server checks. When
 --- finalizing, it reads back the certificate signing request and checks its signature. Test support.
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Acme = require("cosmic.acme")
 local Codec = require("cosmic.codec")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 -- Raw signing operations on bytes, which the fixtures use to build keys.
 local Sign = require("internal.cosmic.sign")
 
@@ -389,10 +391,7 @@ local function new_server(): Server
     if server.rate_limited > 0 then
       server.rate_limited = server.rate_limited - 1
       local limited = problem(429, "rateLimited", "too many new orders")
-      local headers: mut {string: string} = {}
-      for k, v in pairs(limited.headers) do
-        headers[k] = v
-      end
+      local headers = Map.copy(limited.headers)
       if server.rate_retry_after ~= "" then headers["retry-after"] = server.rate_retry_after end
       return { payload = {}, payload_text = "", refused = { status = 429, body = limited.body, headers = headers } }
     end
@@ -551,10 +550,7 @@ local function new_server(): Server
         local prefix = if a.wildcard then "*." else "" end
         asked[#asked + 1] = prefix .. a.domain
       end
-      local named: mut {string} = {}
-      for _, name in ipairs(read_csr(server.csr).names) do
-        named[#named + 1] = name
-      end
+      local named = Array.copy(read_csr(server.csr).names)
       table.sort(asked)
       table.sort(named)
       if table.concat(asked, " ") ~= table.concat(named, " ") then

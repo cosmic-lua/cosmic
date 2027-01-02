@@ -21,9 +21,11 @@
 --- that reads the process environment directly (the core's startup, coverage) sees this process's environment.
 --- Nothing times the run out except the test's own limit.
 
+local Array = require("cosmic.array")
 local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Store = require("cosmic.store")
 local dispatch = require("cmd.cosmic.dispatch")
 local exit_status = require("internal.build.exit_status")
@@ -91,10 +93,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
     error("invoke: `" .. tostring(args[1]) .. "` runs a file, which loads its " ..
         "modules into the process: start the binary instead", 2)
   end
-  local argv: mut {string} = {}
-  for _, word in ipairs(args) do
-    argv[#argv + 1] = word
-  end
+  local argv = Array.copy(args)
 
   local dir = assert(Fs.mkdtemp("cosmic-invoke-"))
   local held: mut {integer} = {}
@@ -163,11 +162,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
       local given_env: {string:string} = env
       sys.getenv = function(name: string): string? return given_env[name] end -- checked: field_fixed
       sys.environ = function(): {string:string} -- checked: field_fixed
-        local copy: mut {string:string} = {}
-        for name, value in pairs(given_env) do
-          copy[name] = value
-        end
-        return copy
+        return Map.copy(given_env)
       end
     end
     sys.exit = function(_?: integer) refuse("sys.exit") end -- checked: field_fixed

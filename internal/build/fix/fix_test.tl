@@ -1,6 +1,7 @@
 --- What `cosmic fix` chooses to cover, and how it reads what it chooses: the files a run names and the files a walk
 --- finds, which of them make the run whole, what `--changed` narrows to, and the links it checks in each kind of file.
 
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local fix = require("internal.build.fix")
 local check_memo = require("internal.build.check_memo")
@@ -198,10 +199,7 @@ local function test_changed_lays_out_only_the_paths_named(tmp: string)
   assert(every.whole and #every.c_files == 2, "the fixture is no tree of cosmic's own")
   local db = program_modules()
   local function names(files: {string}): string
-    local sorted: mut {string} = {}
-    for _, file in ipairs(files) do
-      sorted[#sorted + 1] = file
-    end
+    local sorted = Array.copy(files)
     table.sort(sorted)
     return table.concat(sorted, " ")
   end

@@ -1,6 +1,7 @@
 --- Tree checks for module declarations: every quieted method is declared by a module, restricted members are used
 --- only by allowed files, and every declaration's requires are declared.
 
+local Map = require("cosmic.map")
 local closure_store = require("internal.build.closure_store")
 local ContractRules = require("lang.contract_rules")
 local LibraryNames = require("internal.cosmic.library_names")
@@ -63,12 +64,7 @@ local restricted: {string: Restriction} = {
 --- restricted module ([`tree_declares.requirers`]).
 function tree_declares.restricted(db: Build, rules?: {string: Restriction}): {string}
   local out: mut {string} = {}
-  local names: mut {string} = {}
-  for name in pairs(rules or restricted) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(rules or restricted)) do
     local rule = assert((rules or restricted)[name], "a name listed is one of the rules")
     local module, symbol = name:match("^(%S+) (%S+)$")
     local rows, trouble = db:rows(

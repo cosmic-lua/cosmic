@@ -309,6 +309,27 @@ GITHUB_TOKEN='key:api.github.com'
   end, github, made, "mine")
 end
 
+--- The API of Claude gets an API key and the token of a subscription, each for its own name.
+local function test_the_api_of_claude_gets_two_keys(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local token <const> = "sk-ant-oat01-0123456789"
+  local function get_it(name: string): string
+    return get(tmp, "api.anthropic.com", "Authorization", "Bearer " .. name)
+  end
+  local made = assert(Certificate.make({ "api.anthropic.com" }))
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local said = says(tmp, env, add("api.anthropic.com", KEY) .. get_it("key:api.anthropic.com") .. get_it("key:claude.ai") ..
+        add("claude.ai", token) .. get_it("key:claude.ai") .. get_it("key:api.anthropic.com") .. "grep CLAUDE /mnt/factotum/env; echo \"[$CLAUDE_CODE_OAUTH_TOKEN]\"")
+    assert(table.concat(seen, " ") == ("Bearer %s Bearer key:claude.ai Bearer %s Bearer %s"):format(KEY, token, KEY), said)
+    assert(said:find(token, 1, true) == nil and said:find("CLAUDE_CODE_OAUTH_TOKEN='key:claude.ai'\n[]\n", 1, true) ~= nil, said)
+    -- The next machine gives its programs the name. A sign-in to GitHub of the person's own does not change that.
+    said = says(tmp, { ...env, GH_TOKEN = "mine" }, "echo \"[$CLAUDE_CODE_OAUTH_TOKEN]\"")
+    assert(said == "[key:claude.ai]\n", said)
+    said = says(tmp, { ...env, CLAUDE_CODE_OAUTH_TOKEN = "mine" }, "echo \"[$CLAUDE_CODE_OAUTH_TOKEN]\"")
+    assert(said == "[mine]\n", said)
+  end, nil, made)
+end
+
 --- A program cannot open the input of the machine, where the keys of a client come.
 local function test_a_program_cannot_take_the_input_of_the_machine(tmp: string)
   unix_socket.skip_if_refused(tmp)

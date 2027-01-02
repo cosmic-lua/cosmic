@@ -1,3 +1,4 @@
+local Map = require("cosmic.map")
 local Checks = require("internal.build.todo_checks")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -1128,10 +1129,7 @@ local commands: {string:Flags.Command} = {
         local change: Todos.Change? = nil
         local problem: string? = nil
         if not only_unblock then
-          local asked: mut {string: string} = {}
-          for name, value in pairs(line.fields) do
-            asked[name] = value
-          end
+          local asked = Map.copy(line.fields)
           if unblock then asked["blocked_by"] = "" end
           change, problem = change_of(asked)
         end

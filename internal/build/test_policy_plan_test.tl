@@ -6,6 +6,7 @@
 --- runs under a policy are in `test_policy_tool_test.tl`, and the plans for
 --- a portable artifact in `test_policy_plan_portable_tool_test.tl`.
 
+local Array = require("cosmic.array")
 local type Sandbox = require("cosmic.sandbox")
 local TestInputsFixture = require("internal.build.test_inputs_fixture")
 local Fs = require("cosmic.fs")
@@ -30,9 +31,9 @@ local function test_a_plan_for_the_policy_leaves_the_system_and_proc_to_the_poli
   local policy = test_sandbox.plan(root, scratch, inputs, {})
   assert(policy.trouble == "", policy.trouble)
   local reads = policy.reads
-  assert(not support.holds(reads, "/proc") and not support.holds(reads, "/usr") and not support.holds(reads, "/etc"),
+  assert(not Array.contains(reads, "/proc") and not Array.contains(reads, "/usr") and not Array.contains(reads, "/etc"),
     table.concat(reads, " "))
-  assert(support.holds(reads, "/dev/urandom") and support.holds(reads, "/dev/null"))
+  assert(Array.contains(reads, "/dev/urandom") and Array.contains(reads, "/dev/null"))
   assert(policy.runs[support.build_dir(root) .. "/bin"] == true)
 end
 
@@ -57,7 +58,7 @@ local function test_a_plan_runs_only_the_paths_of_the_tree_declared_run(tmp: str
   local plan = test_sandbox.plan(root, scratch, inputs, {})
   assert(plan.trouble == "", plan.trouble)
   local reads = plan.reads
-  assert(support.holds(reads, root .. "/data") and support.holds(reads, root .. "/bin/run.sh"),
+  assert(Array.contains(reads, root .. "/data") and Array.contains(reads, root .. "/bin/run.sh"),
     table.concat(reads, " "))
   assert(plan.runs[root .. "/data"] ~= true, "a declared read is not run")
   assert(plan.runs[root .. "/bin/run.sh"] == true, "a declared run is run")
@@ -99,10 +100,10 @@ local function test_a_plan_rebound_to_another_scratch_is_the_plan_made_for_it(tm
     for path in pairs(fresh.runs) do
       assert(rebound.runs[path] == true, path)
     end
-    assert(not support.holds(rebound.writes, first))
+    assert(not Array.contains(rebound.writes, first))
     -- Changing the copy leaves the plan it came from alone: its environment is a table of its own.
     table.insert(rebound.reads, "/changed") -- checked: overload_none
-    assert(not support.holds(made.reads, "/changed") and rebound.env ~= made.env)
+    assert(not Array.contains(made.reads, "/changed") and rebound.env ~= made.env)
   end
 end
 

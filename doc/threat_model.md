@@ -215,7 +215,12 @@ out of the files.
   password, because every user of the computer can reach its port. A
   program can add a key, or start a sign-in, for a host that has none. It
   cannot replace or delete one through the files. A sign-in serves all
-  hosts of its service, such as those of GitHub.
+  hosts of its service, such as those of GitHub. The token for a Claude
+  subscription, which has the host `claude.ai`, also goes to
+  `api.anthropic.com`. If there is none, a program of the machine can add
+  one of its own, and the Claude Code that `cosmic` starts then uses that
+  account. Claude Code gets the proxy with the token, so its tools can use
+  every key too.
 - **Messages**: A client and a server of 9P take any bytes from the
   other side as data. A message that is not valid is refused.
 

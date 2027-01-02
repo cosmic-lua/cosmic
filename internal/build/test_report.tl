@@ -2,6 +2,7 @@
 --- and counts; no job, verdict, database or cache is handed to this module.
 --- The runner decides outcomes and exit codes independently of these strings.
 
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
@@ -379,10 +380,7 @@ end
 --- `test: FAIL  <module> <name>: <message>`, which CI reads, or `<module>: <message>` for a module that failed to
 --- load (CI reads `test: FAIL` alone).
 function test_report.failures(given: {test_report.Failure}, prefix: string): {string}
-  local failures: mut {test_report.Failure} = {}
-  for _, failure in ipairs(unloaded(given)) do
-    failures[#failures + 1] = failure
-  end
+  local failures = Array.copy(unloaded(given))
   table.sort(failures, function(a: test_report.Failure, b: test_report.Failure): boolean
     return a.message < b.message
   end)

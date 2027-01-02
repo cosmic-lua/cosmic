@@ -1,5 +1,6 @@
 --- `cosmic mcp`'s command line, and what it prints from a [`cosmic.mcp.server`] served on the worker's loopback.
 
+local Array = require("cosmic.array")
 local bare_fixture = require("internal.build.bare_fixture")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -95,10 +96,7 @@ local function test_it_prints_what_a_server_over_http_answers()
   }, function(address: Net.Address)
     local url = "http://127.0.0.1:" .. tostring(address.port) .. "/mcp"
     local function asked(words: {string}, token?: string): bare_fixture.Ran
-      local all: mut {string} = {}
-      for _, w in ipairs(words) do
-        all[#all + 1] = w
-      end
+      local all = Array.copy(words)
       for _, w in ipairs({ "--url", url, "--token-env", "MCP_TOKEN", "--timeout", "20" }) do
         all[#all + 1] = w
       end

@@ -9,7 +9,7 @@ local files_fixture = require("internal.build.files_fixture")
 local Types = require("js.types")
 local tool_fixture = require("internal.build.tool_fixture")
 
-Test.policy{ profiles = { "cosmic" }, grants = {
+Test.policy{ profiles = { "cosmic" }, timeout = 110, grants = {
   { path = "o/bin", letters = "rx" }, { path = "cosmic", letters = "r" }, { path = "internal/cosmic", letters = "r" }, { path = "js", letters = "r" },
 } }
 
@@ -151,6 +151,7 @@ local function test_the_glue_of_every_module_passes_the_checker(tmp: string)
     files[path] = text
   end
   files_fixture.write(tmp, files)
-  local ran = tool_fixture.cosmic(tmp, { "build", "--host", "cmd/js" })
+  -- The checker reads 17,000 lines of glue: 6 s on the release core and 19 s on the checked one, on an idle machine.
+  local ran = tool_fixture.cosmic(tmp, { "build", "--host", "cmd/js" }, nil, 100)
   assert(ran.code == 0, ran.err)
 end

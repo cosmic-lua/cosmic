@@ -5,6 +5,7 @@
 --- needs the whole system in the test's key, and
 --- cosmic/agent/policy_test.tl holds the tools to one already.
 
+local Array = require("cosmic.array")
 local bare_fixture = require("internal.build.bare_fixture")
 local Agent = require("cosmic.agent")
 local Models = require("cosmic.agent.models")
@@ -82,10 +83,7 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
                    meanwhile?: {string}, waited?: Waited): bare_fixture.Ran, Api
   if home == "" then home = scratch() end
   local a = agent_fixture.api(replies)
-  local early: mut {string} = {}
-  for _, line in ipairs(meanwhile or {}) do
-    early[#early + 1] = line
-  end
+  local early = Array.copy(meanwhile or {})
   local at = 0
   local full: mut {string} = { "agent" }
   local named = false

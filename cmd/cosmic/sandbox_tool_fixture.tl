@@ -6,6 +6,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local searchable = require("internal.build.searchable")
@@ -96,10 +97,7 @@ local last: Starts? = nil
 --- unless the caller is root, the run seals in its `cosmic/starts`.
 function sandbox_tool_fixture.sealing(dir: string, words: {string}, cache?: string): sandbox_tool_fixture.Ran
   searchable.open(dir)
-  local env: mut {string:string} = {}
-  for name, value in pairs(Test.environment()) do
-    env[name] = value
-  end
+  local env = Map.copy(Test.environment())
   if cache ~= nil then env["XDG_CACHE_HOME"] = cache end
   last = sandbox_tool_fixture.starts(cache)
   local started = Test.cosmic(words, {

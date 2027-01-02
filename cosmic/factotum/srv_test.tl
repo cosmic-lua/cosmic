@@ -497,6 +497,26 @@ local function test_a_request_of_a_client_gets_the_key_in_place_of_its_name(tmp:
   end)
 end
 
+--- The API of Claude takes an API key and the token of a subscription, each by its own name.
+local function test_the_api_of_claude_has_two_keys(tmp: string)
+  served(tmp, function(keys: Factotum.Keys, _: string)
+    local function sent(host: string, name: string): string
+      local headers, why = keys:signed(host, "POST", { authorization = "Bearer " .. name })
+      return if headers == nil then why.message else headers["authorization"]! end
+    end
+    assert(next(assert(keys:tokens())) == nil)
+    assert(keys:add("claude.ai", "sk-ant-oat01-a"))
+    assert(assert(keys:tokens())["CLAUDE_CODE_OAUTH_TOKEN"] == "key:claude.ai")
+    assert(sent("api.anthropic.com", "key:claude.ai") == "Bearer sk-ant-oat01-a")
+    assert(sent("api.anthropic.com", "key:api.anthropic.com"):find("there is no key for api.anthropic.com", 1, true) ~= nil)
+    assert(keys:add("api.anthropic.com", "sk-ant-api03-a"))
+    assert(sent("api.anthropic.com", "key:claude.ai") == "Bearer sk-ant-oat01-a")
+    assert(sent("api.anthropic.com", "key:api.anthropic.com") == "Bearer sk-ant-api03-a")
+    assert(sent("claude.ai", "key:api.anthropic.com") == "Bearer key:api.anthropic.com")
+    assert(sent("a.example", "key:claude.ai") == "Bearer key:claude.ai")
+  end)
+end
+
 local function test_a_request_to_github_gets_the_token(tmp: string)
   signing(tmp, {}, function(keys: Factotum.Keys, _: string, _: {string})
     signed_in(tmp, 5000)
@@ -532,14 +552,14 @@ local function test_a_key_of_one_host_has_no_name_of_another(tmp: string)
   signing(tmp, {}, function(keys: Factotum.Keys, _: string, _: {string})
     assert(keys:add("github.com", "sk-mine"))
     local own, _ = keys:found("github.com")
-    assert(own ~= nil and own ~= false and own.names == nil and keys:found("api.github.com") == false)
+    assert(own ~= nil and #own == 1 and #own[1]!.names == 1 and #assert(keys:found("api.github.com")) == 0)
     assert(keys:delete("github.com") == true)
     signed_in(tmp, 1000)
     local signed, _ = keys:found("api.github.com")
-    assert(signed ~= nil and signed ~= false and #signed.names! == 2)
+    assert(signed ~= nil and #signed == 1 and #signed[1]!.names == 2)
     signed_in(tmp, -1, "ghr_1")
     local late, _ = keys:found("api.github.com")
-    assert(late ~= nil and late ~= false and late.value == "" and late.unfit!:find("is not renewed", 1, true) ~= nil)
+    assert(late ~= nil and late[1]!.value == "" and late[1]!.unfit!:find("is not renewed", 1, true) ~= nil)
   end)
 end
 

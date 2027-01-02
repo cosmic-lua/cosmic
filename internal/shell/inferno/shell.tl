@@ -3,6 +3,7 @@
 --- the jobs are those of a shell of [`internal.shell.shell`], which each process of this one has.
 
 local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Flow = require("internal.shell.flow")
 local Pattern = require("internal.shell.pattern")
 local Poll = require("cosmic.poll")
@@ -268,10 +269,7 @@ local class Inferno
   end
 
   function push(self)
-    local options: mut {string: boolean} = {}
-    for letter, on in pairs(self.scope.options) do
-      options[letter] = on
-    end
+    local options = Map.copy(self.scope.options)
     self.scope = { vars = {}, parent = self.scope, options = options }
   end
 
@@ -601,10 +599,7 @@ local class Inferno
       for name, held in pairs(from.vars) do
         vars[name] = { value = held.value, raw = held.raw }
       end
-      local options: mut {string: boolean} = {}
-      for letter, on in pairs(from.options) do
-        options[letter] = on
-      end
+      local options = Map.copy(from.options)
       scope = { vars = vars, parent = scope, options = options }
     end
     local child: Inferno = {

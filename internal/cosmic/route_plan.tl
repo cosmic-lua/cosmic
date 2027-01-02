@@ -9,6 +9,7 @@
 ---     Route.serve(channel, plan.dial)
 
 local Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local Grant = require("cosmic.relay.grant")
 local type RelayRoute = require("internal.cosmic.relay_route")
 local type Stream = require("cosmic.stream")
@@ -64,12 +65,7 @@ local function own_routes(connect: {string}, routes: {string: RelayRoute.Dial}?)
     local parsed, _ = Grant.parse(text)
     if parsed ~= nil then granted[parsed.text] = true end
   end
-  local keys: mut {string} = {}
-  for key in pairs(routes) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(routes)) do
     if key:find("^tag:") or key:find("^user:") then
       return nil, "routes \"" .. key .. "\" matches tailnet nodes, which the tailnet option routes: route a host and port"
     end

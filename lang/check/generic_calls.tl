@@ -1,5 +1,6 @@
 --- The calls of generic functions: the instance a call takes and what it knows after it returns.
 
+local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Types = require("lang.types")
 local Context = require("lang.check.context")
@@ -60,10 +61,7 @@ function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Ty
         receiver = f.params[1]
       end
       if (f.tag == "fn") and receiver ~= nil and receiver.type == m and not is_text(m) then
-        local params: mut {Types.Param} = {}
-        for j, p in ipairs(f.params) do
-          params[j] = p
-        end
+        local params = Array.copy(f.params)
         params[1] = { type = u, omittable = receiver.omittable }
         f = store:fn({ tparams = f.tparams, params = params, rest = f.rest, rets = f.rets })
       end

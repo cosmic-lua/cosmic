@@ -1,4 +1,5 @@
 --- The documentation that a run of comments holds, as `cosmic docs` shows it and a schema describes a field by it.
+local Array = require("cosmic.array")
 local AnalysisSchema = require("lang.analysis_schema")
 local type Lexer = require("lang.lexer")
 local TodoScan = require("lang.todo_scan")
@@ -44,10 +45,7 @@ local function is_build_tag(c: Lexer.Comment): boolean
   if line == AnalysisSchema.public_tag() or line == AnalysisSchema.tree_tag() or line == AnalysisSchema.computes_tag() then
     return true
   end
-  for _, tag in ipairs(AnalysisSchema.kind_tags()) do
-    if line == tag then return true end
-  end
-  return false
+  return Array.contains(AnalysisSchema.kind_tags(), line)
 end
 
 function DocComment.bodies(run: {Lexer.Comment}): {string}

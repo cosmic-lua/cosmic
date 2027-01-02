@@ -34,6 +34,8 @@ local TAIL <const> = 4096
 --- A child of this process.
 local class Here is Program.Running
   child: Child.Handle
+  --- Called after the end of the child.
+  mut ended?: function()
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     return assert(self.child.stdout_stream):read(max_bytes)
@@ -54,16 +56,23 @@ local class Here is Program.Running
 
   function close(self): (true) | (nil, Failure)
     local _, _ = self.child:close()
+    local ended = self.ended
+    self.ended = nil
+    if ended ~= nil then ended() end
     return true
   end
 end
 
 --- Starts a program on this computer. It is not one of cosmic, so it finds no files on the disk of a `cosmic machine`. If HOME or the
 --- current directory is there, the program has the home folder of the computer instead, with its sign-in and its settings.
-function Program.here(words: {string}): (Program.Running) | (nil, Failure)
+--- `more` has variables that it gets beside those of this process. If it starts, `close` calls `ended` once it is gone.
+function Program.here(words: {string}, more?: {string: string}, ended?: function()): (Program.Running) | (nil, Failure)
   local path, missing = Proc.find(words[1]!)
   if path == nil then return nil, missing end
   local env = Env.all()
+  for name, value in pairs(more or {}) do
+    env[name] = value
+  end
   local cwd: string? = nil
   local home, mounted = Env.get("COSMIC_HOST_HOME"), Mounts.now
   if home ~= nil and mounted ~= nil then
@@ -75,7 +84,7 @@ function Program.here(words: {string}): (Program.Running) | (nil, Failure)
   local child, why = Child.start({ path, table.unpack(words, 2) }, { env = env, cwd = cwd, stdin = "stream", stdout = "stream", stderr = "stream",
     timeout_ns = Child.FOREVER, ends_with_parent = true })
   if child == nil then return nil, why end
-  local running: Here = { child = child, skip = nil }
+  local running: Here = { child = child, ended = ended, skip = nil }
   return running
 end
 

@@ -5,6 +5,7 @@
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local reflow = require("cmd.cosmic.reflow")
 local logger = require("internal.build.logger")
@@ -505,11 +506,7 @@ end
 function help.verbs(): help_source.Verbs
   local Cli = require("cmd.cosmic.cli")
   local Flags = require("cosmic.flags")
-  local names: mut {string} = {}
-  for verb in pairs(Cli.verbs) do
-    names[#names + 1] = verb
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(Cli.verbs)
   local commands: mut {Doc.Command} = {}
   for _, verb in ipairs(names) do
     local spec = assert(Cli.verbs[verb]).spec

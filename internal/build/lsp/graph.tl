@@ -7,6 +7,7 @@
 --- The document uses the requires from its editor text, other open documents use those from their last check, and all
 --- other modules use the stage's `requires` rows.
 
+local Map = require("cosmic.map")
 local AnalysisSchema = require("lang.analysis_schema")
 local Store = require("cosmic.store")
 local plans = require("internal.build.plans")
@@ -148,11 +149,7 @@ local function cycle(src: source.View, subject: Module, requires: {Require},
   local back = reaching(edges, subject.path)
   for _, at in ipairs(requires) do
     if back[at.name] == true then
-      local names: mut {string} = {}
-      for name in pairs(edges) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
+      local names = Map.sorted_keys(edges)
       local members: mut {Module} = {}
       for _, name in ipairs(names) do
         local named = edges[name]

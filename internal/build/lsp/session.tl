@@ -31,7 +31,9 @@
 --- A message with no method is a response to a request sent by the session itself and gets no response, regardless of
 --- its id.
 
+local Array = require("cosmic.array")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
@@ -517,11 +519,7 @@ end
 --- Returns the session state to hand to a successor: the root, negotiated settings, open documents sorted by URI, and
 --- the unhandled messages in `input`.
 local function handed_of(s: Session, input: string): handoff.Session
-  local uris: mut {string} = {}
-  for uri in pairs(s.documents) do
-    uris[#uris + 1] = uri
-  end
-  table.sort(uris)
+  local uris = Map.sorted_keys(s.documents)
   local opened: mut {handoff.Document} = {}
   for _, uri in ipairs(uris) do
     local document = s.documents[uri]
@@ -584,10 +582,7 @@ local function answers(s: Session, body: string, unanswered: function(): string)
       if shown ~= nil then
         s.told_outside = true
         local note = protocol.shown(3, shown)
-        local with_note: mut {string} = {}
-        for _, reply in ipairs(handled) do
-          with_note[#with_note + 1] = reply
-        end
+        local with_note = Array.copy(handled)
         with_note[#with_note + 1] = note
         return with_note, told
       end

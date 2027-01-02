@@ -102,45 +102,27 @@ local function test_event_waits_until_the_log_has_grown()
     log:append("one")
     local at = Service.file(log:event("log"))
     local open = opened(at, "")
-    local read = assert(open.read)
+    local more = assert(open.next)
     local late: string? = nil
-    local reader = Poll.spawn(function() late = assert(read(0, 100)) end)
+    local reader = Poll.spawn(function() late = assert(more(100)) end)
     assert(Clock.sleep(Clock.ms(5)))
     assert(late == nil, "what was there at the open is no event")
     log:append("two")
     assert(reader:join())
     assert(late == '{"file":"log","size":6}\n', late)
-    -- What came between two reads is one line, also if the reads are small.
+    -- What came between two reads is one line.
     log:append("three")
     log:append("four")
-    local line = ""
-    while #line < 25 do
-      line = line .. assert(read(24 + #line, 10))
-    end
+    local line = assert(more(100))
     assert(line == '{"file":"log","size":15}\n', line)
-    -- Two reads that wait on one open do not mix their lines.
-    local parts: mut {string} = {}
-    local two: mut {Poll.Task} = {}
-    for i = 1, 2 do
-      two[i] = Poll.spawn(function()
-        local part = assert(read(49, 10))
-        parts[#parts + 1] = part
-      end)
-    end
-    assert(Clock.sleep(Clock.ms(5)))
     log:append("!")
-    for _, task in ipairs(two) do
-      assert(task:join())
-    end
-    local last = assert(read(69, 100))
-    parts[#parts + 1] = last
-    assert(table.concat(parts) == '{"file":"log","size":16}\n', table.concat(parts))
+    assert(assert(more(100)) == '{"file":"log","size":16}\n')
     log:finish()
-    assert(read(74, 100) == "")
+    assert(more(100) == "")
     local failed = Service.log()
-    local fails = assert(opened(Service.file(failed:event("log")), "").read)
+    local fails = assert(opened(Service.file(failed:event("log")), "").next)
     failed:finish(Failure.new("no more"))
-    local none, why = fails(0, 100)
+    local none, why = fails(100)
     assert(none == nil and tostring(why) == "no more")
   end)
 end

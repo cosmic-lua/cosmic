@@ -3,6 +3,7 @@
 --- option draws, and what it refuses. cmd/cosmic/qr_tool_test.tl starts the
 --- program for what a process alone shows.
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local bare_fixture = require("internal.build.bare_fixture")
 local Qr = require("cosmic.qr")
@@ -115,10 +116,7 @@ local function test_read_prints_the_text_of_each_drawing()
   local text = "https://example.com/ ✓"
   local drawings: {{string}} = { { "--invert" }, { "--ascii", "--border", "0" }, {}, { "--color" } }
   for _, words in ipairs(drawings) do
-    local argv: mut {string} = {}
-    for _, word in ipairs(words) do
-      argv[#argv + 1] = word
-    end
+    local argv = Array.copy(words)
     argv[#argv + 1] = text
     local drawn = run(argv)
     local read = run({ "read" }, drawn.out)

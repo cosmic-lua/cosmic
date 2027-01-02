@@ -33,6 +33,10 @@ local class Disk is Git.Carrier
     return { cut = {}, uncut = {} }
   end
 
+  function holds(self, oid: string): (boolean) | (nil, Failure)
+    return self.told.refs["refs/heads/main"] == oid
+  end
+
   function send(self, _: Git.Repo, _: {string}, _: Git.Update): (true) | (nil, Failure)
     return nil, Failure.new(self.told.head or "no push")
   end

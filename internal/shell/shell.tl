@@ -2,6 +2,7 @@
 --- run beside one another as tasks of the [`Poll.run`] it is used in. A command is one of the shell's own, whose tables it is
 --- given, or a program that `launch` starts.
 
+local Map = require("cosmic.map")
 local Arithmetic = require("internal.shell.arithmetic")
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
@@ -70,6 +71,8 @@ local record Session
   launch: function(Launch): integer?
   --- Where a program of that name is, or nil.
   find: function(name: string, path: string, cwd: string, names?: Environment.Names): string?
+  --- What follows the name of each command of the shell itself on a line.
+  usages: {string: string}
   --- Whether files are marked as programs.
   marked: boolean
   --- Whether `name`, typed with no words after it, is the page's: its `install` keeps the page, and a file's needs words.
@@ -788,18 +791,9 @@ local class Shell is Environment.Variables
     for name, held in pairs(self.vars) do
       vars[name] = { value = held.value, exported = held.exported, fixed = held.fixed }
     end
-    local functions: mut {string: Syntax.Node} = {}
-    for name, body in pairs(self.functions) do
-      functions[name] = body
-    end
-    local aliases: mut {string: string} = {}
-    for name, body in pairs(self.aliases) do
-      aliases[name] = body
-    end
-    local options: mut {string: boolean} = {}
-    for name, on in pairs(self.options) do
-      options[name] = on
-    end
+    local functions = Map.copy(self.functions)
+    local aliases = Map.copy(self.aliases)
+    local options = Map.copy(self.options)
     local fds: mut {integer: Flow.Open} = {}
     for fd, open in pairs(self.fds) do
       if streams[fd] == nil then fds[fd] = open:hold() end
@@ -812,10 +806,7 @@ local class Shell is Environment.Variables
     for name, action in pairs(self.traps) do
       if action == "" then traps[name] = "" end
     end
-    local limits: mut {string: sys.Limits} = {}
-    for letter, one in pairs(self.limits) do
-      limits[letter] = one
-    end
+    local limits = Map.copy(self.limits)
     return {
       session = self.session, builtins = if own == true then self.commands else self.builtins end, commands = self.commands, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
       options = options, args = self.args, name = self.name, cwd = self.cwd, names = self.names, beginning = false, status = self.status, fds = fds, traps = traps,
@@ -1406,7 +1397,7 @@ local class Shell is Environment.Variables
   --- What `run` returns for the command `name`, or the status it was ended with, having said why.
   function attempt(self, name: string, applet: Commands.Applet?, run: function(Commands.Command): integer, args?: {string}): integer
     local command = Commands.new(name, args or {}, { input = self:reads(), out = self:writes(1), err = self:writes(2) },
-      self, if applet ~= nil then applet.usage else "" end)
+      self, if applet ~= nil then applet.usage else self.session.usages[name] or "" end)
     local status = 0
     local ok, trouble = pcall(function()
       status = run(command)
@@ -1622,10 +1613,7 @@ end
 
 --- The first shell of `session`.
 function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
-  local fds: mut {integer: Flow.Open} = {}
-  for fd, open in pairs(start.fds) do
-    fds[fd] = open
-  end
+  local fds = Map.copy(start.fds)
   return {
     session = session, builtins = start.builtins, commands = start.commands, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
     options = start.options, args = start.args, name = start.name, cwd = start.cwd, names = nil, beginning = false, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
