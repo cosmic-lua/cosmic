@@ -276,7 +276,7 @@ local function main(words: {string}): integer
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
         beside = function(run: Running)
           until_said(run, '"said"')
-          local deletes: Case = { name = "deletes", words = { "machine", "--encrypted", "--keys", "/tmp/keys.db" }, closes = '"done"',
+          local deletes: Case = { name = "deletes", words = { "keys", "serve", "--encrypted", "/tmp/keys.db" }, closes = '"done"',
             input = KEYS_KEY .. '{"id":"1","delete":"api.a.test"}\n' }
           local _ = runs(deletes, { root = run.root, said = "" }, scratch .. "/tool.db")
         end },

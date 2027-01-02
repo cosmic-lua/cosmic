@@ -388,7 +388,7 @@ a passkey, and the page gives it to the program.
 
 A page can also keep a person's API keys outside of its host
 ([`core/wasm/keys.mjs`]). A program sends `key:HOST` in an authorization
-header. `Keys` asks `cosmic machine --keys`, in a host of its own, for
+header. `Keys` asks `cosmic keys serve`, in a host of its own, for
 the key of each such request before the browser makes it
 ([`cosmic.factotum.page`]). That program runs the same service as on a
 computer, and the page leads its programs to the service's files. So the
