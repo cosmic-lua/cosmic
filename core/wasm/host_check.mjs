@@ -1206,6 +1206,23 @@ async function keysOfPage() {
   assert.deepEqual([await keys.hosts(), await keys.state('node'), (await sent(keys, {authorization: NAME}))[0].authorization], [[HOST, 'typed.example'], '{"a":1}', KEY]);
   await keys.close();
 
+  // Those of a machine, which its client asks among the lines of its screen.
+  const told = [], mine = Keys.of({stdin: {push: bytes => told.push(JSON.parse(Buffer.from(bytes)))}}, options), added = mine.add(HOST, KEY);
+  mine.heard({id: '', hosts: []});
+  await new Promise(done => setTimeout(done));
+  assert.deepEqual(told, [{id: '', keys: {id: '1', add: {host: HOST, key: KEY}}}]);
+  mine.heard({id: '', hosts: [{host: HOST, proto: 'header'}]});
+  mine.heard({id: '1', done: true});
+  await added;
+  assert.deepEqual(await mine.hosts(), [HOST]);
+  const refused = mine.delete('none.example'), unanswered = mine.state('node');
+  await new Promise(done => setTimeout(done));
+  mine.heard({id: '2', error: 'no'});
+  await assert.rejects(refused, /^Error: no$/);
+  const closes = assert.rejects(unanswered, /closed/);
+  await mine.close();
+  await closes;
+
   // In memory alone.
   keys = await Keys.open(null, options);
   await keys.add(HOST, KEY);

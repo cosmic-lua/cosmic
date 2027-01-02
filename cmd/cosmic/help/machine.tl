@@ -33,7 +33,7 @@
 --- what the program left in the background goes on.
 ---
 --- With `--screen`, the client is a screen for what programs draw by the service `draw`: `cosmic machine --screen home.db windows.tl`. Then standard output
---- has only what they draw, and standard input what the person does there ([`Machine.host`]). The first program reads nothing, and what it writes goes to
+--- has only what they draw, and standard input what the person does there ([`Machine.host`]). With `--keys`, both also have lines about the keys. The first program reads nothing, and what it writes goes to
 --- standard error. Once standard input ends, a program that draws has 5 seconds to store its state and end, and another one is killed
 --- (status 137). A signal ends the programs, and then the machine.
 ---
@@ -118,8 +118,9 @@
 --- writes to standard input, after the key of the disk if the disk is encrypted. The machine does not start if the key does not open
 --- the file.
 ---
---- No file of that service deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
---- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
+--- No file of that service deletes a key. The client does that, and can add one that no program sees. With `--screen` it writes the line
+--- `{"id":"","keys":{"id":"1","delete":"HOST"}}` to the machine. Or it starts `cosmic machine --encrypted --keys keys.db` while the machine
+--- runs, and writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
 ---
 --- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
 --- files of this computer, by the paths that its programs have ([`cosmic.fs.srv`]). A service in `/dev/machine` or `/srv` is a folder with its files there, and not a

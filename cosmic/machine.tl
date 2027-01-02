@@ -24,13 +24,18 @@ local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
 local record Machine
-  --- What the person did, for a program that draws: a line that [`Machine.host`] reads.
+  --- A line that [`Machine.host`] reads. It has `act` or `keys`.
   record Act
-    --- The program's id, which each line that it draws has.
+    --- For `act`, the program's id, which each line that it draws has; "" for `keys`.
     id: string
-    --- A JSON object.
-    act: any
+    --- What the person did, for a program that draws: a JSON object.
+    act?: any
+    --- What the client asks for the keys of the machine: a JSON object.
+    keys?: any
   end
+
+  --- Takes what the client asks for the keys, each as JSON.
+  type Asks = function(request: string)
 end
 
 local ACT <const> = Shape.record_of("Machine.Act")
@@ -56,18 +61,34 @@ local function ended(task: Poll.Task)
   local _, _ = task:join()
 end
 
---- Gives `screen` each line of `input` ([`Machine.Act`]), until `input` ends.
-local function hears(input: Stream.Reader, screen: Draw.Screen): (true) | (nil, Failure)
+--- Returns the JSON of `object`, the field `name` of a line of the client.
+local function object_of(name: string, object: any): (string) | (nil, Failure)
+  local text, unsaid = Json.encode_any(object)
+  if text == nil then return nil, unsaid end
+  if text:sub(1, 1) ~= "{" then
+    return nil, Failure.new("a line of the client: " .. name .. " is a JSON object")
+  end
+  return text
+end
+
+--- Gives `screen` and `asks` each line of `input` ([`Machine.Act`]), until `input` ends.
+local function hears(input: Stream.Reader, screen: Draw.Screen, asks?: Machine.Asks): (true) | (nil, Failure)
   local lines = Stream.lines(input, math.maxinteger)
   for line in lines:each() do
     -- It can hold a null, which its program must get.
     local act, unread = Shape.decode_into(line, ACT.spec, { null_value = Json.null })
     if act == nil then return nil, Failure.within(unread, "a line of the client") end
-    local text, unsaid = Json.encode_any(act.act)
-    if text == nil then return nil, unsaid end
-    if text:sub(1, 1) ~= "{" then
-      return nil, Failure.new("a line of the client: act is a JSON object")
+    if act.keys ~= nil then
+      if asks == nil then
+        return nil, Failure.new("a line of the client: this machine has no keys of a client")
+      end
+      local text, unsaid = object_of("keys", act.keys)
+      if text == nil then return nil, unsaid end
+      asks(text)
+      continue
     end
+    local text, unsaid = object_of("act", act.act)
+    if text == nil then return nil, unsaid end
     screen:act(act.id, text)
   end
   local trouble = lines:failure()
@@ -156,13 +177,20 @@ end
 ---     {"id": "k3f9a2xq", "act": {"path": "page/ctl", "data": "press Newcol"}}
 ---     {"id": "k3f9a2xq", "eof": true}
 ---
+--- `keys`, if it is given, starts what answers the client's questions for the keys of the machine, and returns what takes them. The function
+--- that it gets sends an event, which is JSON. No program sees either of them. [`cosmic.factotum.page`] tells what they have:
+---
+---     {"id": "", "keys": {"id": "1", "add": {"host": "api.example.com", "key": "sk-..."}}}
+---     {"id": "", "keys": {"id": "1", "done": true}}
+---
 --- When this returns, every program is gone, also one that has had no `eof`. When `input` ends, the screen is gone: each program that draws reads the end, and can store its state. The first program has 5 seconds to
 --- end then, or none if nothing has drawn or opened the screen. It is the same if `input` fails. Returns nil and a [`Failure`] if the program cannot start, or if `input` fails or has
 --- another line. On Linux this process can no longer be dumped or traced by its user from then on ([`sys.dumpable`]).
 ---
 --- A read from `input` with no data ready must wait with [`Poll.wait`], as a non-blocking descriptor does, so that the programs
 --- are served meanwhile. A write to `output` with no room must wait the same way.
-function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {string}, screen: Draw.Screen): (integer) | (nil, Failure)
+function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {string}, screen: Draw.Screen,
+                      keys?: function(send: function(event: string)): Machine.Asks): (integer) | (nil, Failure)
   local _, _ = sys.dumpable(0)
   -- A client that is gone must not end this process before its program has stored its state.
   local ignored, unignored = process.ignore_sigpipe()
@@ -171,13 +199,17 @@ function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {strin
   if argv == nil then return nil, env end
   local turn = Poll.lock("machine: outside a task")
   local drew = false
-  shows(screen, function(text: string)
-    drew = true
+  local function sends(text: string)
     if turn:acquire() == nil then return end
     local _ <close> = Defer.new(function() turn:release() end)
     -- A client that is gone ends `input` too.
     local _, _ = output:write(text)
+  end
+  shows(screen, function(text: string)
+    drew = true
+    sends(text)
   end)
+  local asks = if keys ~= nil then keys(function(event: string) sends('{"id":"","keys":' .. event .. "}\n") end) else nil end
   local started, unstarted = Child.start(argv, {
     env = env, fds = fds, timeout_ns = Child.FOREVER, ends_with_parent = true, stdin = "null", stdout = 2, stderr = "inherit",
   })
@@ -185,7 +217,7 @@ function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {strin
   local child <close> = started
   local trouble: Failure? = nil
   local hearing = Poll.spawn(function()
-    local heard, why = hears(input, screen)
+    local heard, why = hears(input, screen, asks)
     if heard == nil then trouble = why end
     local draws = drew or next(screen.acts) ~= nil
     screen:close()
