@@ -2,6 +2,7 @@
 --- serves them is the only one that reads and writes the database: the others ask it.
 
 local changes = require("internal.cosmic.changes")
+local database_locks = require("internal.cosmic.database_locks")
 local FileTree = require("internal.cosmic.file_tree")
 local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
@@ -57,6 +58,11 @@ local class Opened is FileTree.Lockable
   number: integer
   holder: volume_files.Holder
   key: integer
+  --- What the name of the file begins with that has SQLite's locks for who reads here, if this is open for a program that does not take
+  --- those itself; "" if only `files` has the locks.
+  beside?: string
+  --- The locks at that file, from the first call for one on.
+  mut taken?: database_locks.Locks
   --- This file itself.
   mut locks?: FileTree.Lockable
 
@@ -96,6 +102,7 @@ local class Opened is FileTree.Lockable
       local _, _, _ = self.files:lock_log(self.id, self.key, part, false)
     end
     local _, _, _ = self.files:lock_database(self.id, self.key, 0)
+    if self.taken ~= nil then self.taken!:close() end
     return self.files:count(self.id, -1)
   end
 
@@ -107,16 +114,38 @@ local class Opened is FileTree.Lockable
     return self.files:lock(self.id, self.holder, how)
   end
 
-  function lock_database(self, level: integer): (boolean) | (nil, string, integer)
-    return self.files:lock_database(self.id, self.key, level)
+  --- Returns the locks that the programs here take themselves, or false if this one's program does that too, or if there are none.
+  function locked_by(self): (database_locks.Locks | false) | (nil, string, integer)
+    local known, beside = self.taken, self.beside
+    if known ~= nil then return known end
+    if beside == nil or beside == "" then return false end
+    local made, why, errno = database_locks.at(Mounts.first(beside .. tostring(self.id) .. "-db"))
+    if made == nil then return nil, why, errno end
+    self.taken = made
+    return made
   end
 
+  function lock_database(self, level: integer): (boolean) | (nil, string, integer)
+    local function own(to: integer): (boolean) | (nil, string, integer)
+      return self.files:lock_database(self.id, self.key, to)
+    end
+    local taken, why, errno = self:locked_by()
+    if taken == nil then return nil, why, errno end
+    if taken == false then return own(level) end
+    return taken:go_with(level, own)
+  end
+
+  --- A program that is far away has no memory in common with those here, so it has no open log.
   function lock_log(self, part: integer, takes: boolean): (boolean) | (nil, string, integer)
+    if self.beside ~= nil then return nil, refused(sys.EOPNOTSUPP) end
     return self.files:lock_log(self.id, self.key, part, takes)
   end
 
   function reserved(self): (boolean) | (nil, string, integer)
-    return self.files:reserved(self.id)
+    local taken, why, errno = self:locked_by()
+    if taken == nil then return nil, why, errno end
+    if taken == false then return self.files:reserved(self.id) end
+    return taken:reserved()
   end
 end
 
@@ -125,6 +154,8 @@ local class VolumeTree is FileTree.Disk
   changes: changes.Count
   --- What `files` calls after each.
   told: function(names: {string}, id: integer?)
+  --- As [`Opened.beside`].
+  beside?: string
   --- The tree itself.
   mut disk?: FileTree.Disk
 
@@ -154,7 +185,8 @@ local class VolumeTree is FileTree.Disk
     if not counted then return nil, count_why, count_errno end
     last_key = last_key - 1
     local opened: Opened = {
-      is_dir = node.kind == "dir", files = self.files, id = id, how = how, number = id, holder = { lock = -1 }, key = last_key, locks = nil,
+      is_dir = node.kind == "dir", files = self.files, id = id, how = how, number = id, holder = { lock = -1 }, key = last_key, beside = self.beside,
+      taken = nil, locks = nil,
     }
     opened.locks = opened
     return opened
@@ -283,9 +315,19 @@ function volume_tree.new(files: VolumeFiles): volume_tree.VolumeTree
     end
     its:add(changed)
   end
-  local made: VolumeTree = { files = files, disk = nil, changes = changes.new(), told = told, whole = nil, hear = nil, fetch = nil, listen = nil }
+  local made: VolumeTree = { files = files, disk = nil, changes = changes.new(), told = told, beside = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
   tree, made.disk = made, made
   files.told[#files.told + 1] = told
+  return made
+end
+
+--- Returns `tree` for programs that do not take SQLite's locks at the files here whose names begin with `beside`
+--- ([`./internal/cosmic/volume_calls.tl`]), such as those of another computer. It takes them for each. It ends with `tree`.
+function volume_tree.far(tree: volume_tree.VolumeTree, beside: string): volume_tree.VolumeTree
+  local made: VolumeTree = {
+    files = tree.files, disk = nil, changes = tree.changes, told = tree.told, beside = beside, whole = nil, hear = nil, fetch = nil, listen = nil,
+  }
+  made.disk = made
   return made
 end
 

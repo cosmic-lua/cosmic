@@ -3,12 +3,14 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
 local Fake = require("cosmic.fake")
 local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local type MountedFiles = require("internal.cosmic.mounted_files")
 local ninep = require("internal.cosmic.ninep")
+local ninep_client = require("internal.cosmic.ninep_client")
 local ninep_limiter = require("internal.build.ninep_limiter")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Net = require("cosmic.net")
@@ -65,6 +67,65 @@ local function store(files: MountedFiles.Files, path: string, mode: integer, dat
   if files.store == nil then error("these files cannot store one at once") end
   local _, _, errno = files:store(path, mode, data, kept)
   return errno
+end
+
+--- Another computer has the disk by [`volume_server.Served.listen`], with no lock file here. A program here that reads a database tells no server,
+--- but the two keep each other out.
+local function test_locks_of_who_is_elsewhere(tmp: string)
+  served(tmp, function(_: Volume.Open, server: volume_server.Served)
+    local far = ninep_client.disk(assert(server:listen(Net.tcp("127.0.0.1", 0))), 0)
+    local here <close> = assert(Sqlite.open(tmp .. "/v/t.db", { writable = true, create = true, busy_timeout_ns = 0 }))
+    local function runs(sql: string): boolean
+      local done, _ = here:exec(sql)
+      return done == true
+    end
+    assert(runs("PRAGMA journal_mode = DELETE; CREATE TABLE t (x); INSERT INTO t VALUES (1)"))
+    local file = assert(far:open("/t.db", { reads = true, writes = true, appends = false, empties = false }))
+    local locks = file.locks!
+    assert(runs("BEGIN; SELECT * FROM t"))
+    assert(locks:reserved() == false and locks:lock_database(1) == true and locks:lock_database(2) == true)
+    assert(locks:lock_database(4) == false, "it can write while a program here reads")
+    assert(runs("COMMIT") and locks:lock_database(4) == true)
+    assert(not runs("SELECT * FROM t"), "a program here reads while it writes")
+    assert(locks:lock_database(0) == true and runs("BEGIN IMMEDIATE"))
+    assert(locks:reserved() == true and locks:lock_database(1) == true and locks:lock_database(2) == false)
+    -- A commit takes all, also if nothing was written.
+    assert(not runs("COMMIT") and locks:lock_database(0) == true and runs("COMMIT"))
+    assert(locks:lock_database(1) == true and locks:lock_database(2) == true and not runs("BEGIN IMMEDIATE"))
+    -- It has no log in common with the programs here.
+    local logged, _, errno = locks:lock_log(0, true)
+    assert(logged == nil and errno == sys.EOPNOTSUPP)
+    assert(file:close(true))
+    -- The close is told to the server with no wait for an answer.
+    for _ = 1, 1000 do
+      if runs("BEGIN IMMEDIATE") then break end
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(runs("COMMIT"), "a closed file kept its locks")
+  end)
+end
+
+--- Another computer that keeps what it reads hears of each change that a program here makes, and one here of each that it makes.
+local function test_changes_are_told_elsewhere(tmp: string)
+  served(tmp, function(_: Volume.Open, server: volume_server.Served)
+    assert(Fs.write(tmp .. "/v/d/f", "one"))
+    local address = assert(server:listen(Net.tcp("127.0.0.1", 0)))
+    local far <close> = assert(Directory.mount(tmp .. "/far", address, { disk = true, cache = true }))
+    local function soon(path: string, wants: string)
+      for _ = 1, 1000 do
+        if Fs.read(path) == wants then return end
+        assert(Clock.sleep(Clock.ms(3)))
+      end
+      error("it did not come", 2)
+    end
+    for _, text in ipairs({ "one", "two", "three" }) do
+      assert(Fs.write(tmp .. "/v/d/f", text))
+      soon(tmp .. "/far/d/f", text)
+    end
+    assert(Fs.write(tmp .. "/far/d/g", "new"))
+    assert(Fs.read(tmp .. "/v/d/g") == "new")
+    far:close()
+  end)
 end
 
 --- The pieces of a large file go a few at a time, and other tasks run between them. What they remove goes too, and they do not
