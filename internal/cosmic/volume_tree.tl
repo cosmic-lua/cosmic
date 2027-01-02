@@ -32,20 +32,6 @@ local function path_of(files: VolumeFiles, id: integer): (string) | (nil, string
   return path
 end
 
---- Has the disk keep all that was written. The database's log holds it.
---- TODO: use full_fsync where the client asked for that, once a program on macOS uses a served volume: a Tfsync does not say
---- which.
-local function keep(files: VolumeFiles): (true) | (false, string, integer)
-  local log = files.log
-  if log == nil then return true end
-  local fd, why, errno = sys.open(Mounts.first(log), sys.O_RDONLY)
-  if fd == nil then return false, why, errno end
-  local done, sync_why, sync_errno = sys.fsync(fd)
-  local _, _ = sys.close(fd)
-  if not done then return false, sync_why, sync_errno end
-  return true
-end
-
 --- The last number below 0 by which an open file has SQLite's locks. The descriptors of this process are not below 0.
 local last_key = 0
 
@@ -93,7 +79,7 @@ local class Opened is FileTree.Lockable
   end
 
   function sync(self): (true) | (false, string, integer)
-    return keep(self.files)
+    return self.files:keep()
   end
 
   function close(self, _: boolean): (true) | (false, string, integer)
@@ -222,7 +208,7 @@ local class VolumeTree is FileTree.Disk
   function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
     local done, why, errno = self.files:replace(path, mode, data)
     if not done then return false, why, errno end
-    if kept then return keep(self.files) end
+    if kept then return self.files:keep() end
     return true
   end
 

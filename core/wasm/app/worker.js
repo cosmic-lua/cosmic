@@ -1,19 +1,25 @@
-// Runs the program of this page. What it keeps below /home stays in this browser. `cosmic pack --page DIR --app` wrote this file once: it is yours to change.
-import {Host, PrivateFiles, loadProgram} from './host.mjs';
+// Runs the program of this page. Its disk, the folder /disk, holds one database that stays in this browser, and no other file of the program does:
+//
+//   local volume <close> = assert(Volume.open("/disk/disk.db", { exclusive = true }))
+//   assert(volume:mount("/home"))
+//
+// The program then keeps its files below /home. `cosmic pack --page DIR --app` wrote this file once: it is yours to change.
+import {Disk} from './disk.mjs';
+import {Host, loadProgram} from './host.mjs';
 import {fetched} from './worker_http.mjs';
 
-// What a browser keeps for a site lies beside whatever could open it, so this key is no secret.
-const KEY = new Uint8Array(32), encoder = new TextEncoder(), early = [];
+const encoder = new TextEncoder(), early = [];
 let host;
 onmessage = ({data}) => { if (host) host.stdin.push(encoder.encode(data)); else early.push(data); };
 
 try {
   const {module, bytes, rest} = await loadProgram('.');
   rest.then(() => postMessage({loaded: true}));
-  const files = await PrivateFiles.open(`app ${encodeURIComponent(new URL('.', location).pathname)}`, {key: KEY, module, wait: 5000}), decoders = {1: new TextDecoder(), 2: new TextDecoder()};
+  const disk = await Disk.open(`app ${encodeURIComponent(new URL('.', location).pathname)}`, {wait: 5000}), decoders = {1: new TextDecoder(), 2: new TextDecoder()};
   const made = new Host({args: ['app', '--database', '/app.db'], files: {'/app.db': bytes}, env: {HOME: '/home', PWD: '/home', PATH: '/bin', TERM: 'dumb'},
     schemes: {tls: fetched}, workers: crossOriginIsolated, out: (fd, some) => postMessage({text: decoders[fd].decode(some, {stream: true})})});
-  made.mount('/home', files);
+  made.parents('/home/');
+  made.mount('/disk', disk);
   made.stdin.opened();
   host = made;
   for (const text of early) made.stdin.push(encoder.encode(text));

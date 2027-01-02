@@ -76,12 +76,10 @@ struct policy {
   struct policy *next;
 };
 
-/* Bytes that are put together, or read again from `at`. */
+/* Bytes that are put together. */
 struct bytes {
   char *data;
-  size_t length, room, at;
-  /* More was read than is there. */
-  bool cut;
+  size_t length, room;
 };
 
 /* What a descriptor is. */
@@ -127,19 +125,13 @@ struct open {
    * whose turn it is with that one. */
   int stream;
   pthread_mutex_t *app;
-  /* Of the two ends of a pipe and of a connection within the host: a number
-   * that both have. */
-  int pair;
   /* Of one that says when a process has ended. */
   int pid;
   /* The lock of the open file, `r` or `w` (flock(2)). */
   char locked;
-  /* The place in the image of a machine that is saved, from 1. */
-  int number;
   /* Of what is read of the host itself: the text, and of one that is asked
    * (IS_ASKS) what is asked, the words that are written being the text until
-   * the first read. Of a stream, what comes before all that its descriptor
-   * has: bytes that a save found there. */
+   * the first read. */
   char *text;
   size_t length, at;
   char asks[48];
@@ -180,17 +172,12 @@ struct w2c_wasi__snapshot__preview1 {
   /* The mode of the file that is made next, or -1. */
   int making;
   /* The other end of a pipe, asked for next. */
-  int pipe_writer, pipe_pair;
+  int pipe_writer;
   struct request *becomes;
   /* What holds the program that it becomes too, or NULL. */
   struct policy *confined;
   struct policy **policies;
   size_t policy_count;
-  /* What it goes on from, in the image of the host, or NULL. */
-  const char *image;
-  /* By the lock of the host: it waits, and touches nothing until the host is
-   * saved. */
-  bool still;
   /* What [`host_room`] gives. */
   struct { void *data; size_t size; } rooms[3];
   /* Shared: `wake[1]` is written to as one of these changes. */
@@ -200,7 +187,7 @@ struct w2c_wasi__snapshot__preview1 {
   _Atomic long long stamp;
   /* Shared, by the lock of the host: where the signals go that a guard of
    * the program holds, or -1. */
-  int signals, signals_pair;
+  int signals;
 };
 
 /* One line of the table of processes. */
@@ -223,17 +210,10 @@ struct listener {
   struct policy **policies;
   size_t policy_count;
   size_t most, count;
-  struct waiting { int fd, pair; } *waiting;
+  int *waiting;
   /* The ends of a pipe with a byte for each that waits. */
   int ear, bell;
   struct listener *next;
-};
-
-/* What a program wrote as the host was saved, to a stream with no room. */
-struct late {
-  struct open *open;
-  struct bytes bytes;
-  struct late *next;
 };
 
 struct mount {
@@ -252,22 +232,6 @@ struct cosmic_host {
   struct listener *ports;
   uint64_t last_listener;
   int next, running;
-  _Atomic int next_pair;
-  /* The programs come to stand still, and what is written meanwhile. */
-  _Atomic bool saving;
-  struct late *late;
-  /* How far the programs' clock is before the system's, in nanoseconds. */
-  int64_t ahead;
-  /* What an image must have been made with. */
-  struct bytes fits;
-  /* The image that the programs go on from. */
-  char *image;
-  size_t image_size;
-  /* The file of it, whose pages of memory stay sealed until a program takes
-   * them, and the key of this one image. */
-  uint8_t *sealed;
-  size_t sealed_size, sealed_pages;
-  uint8_t image_key[32];
   pthread_cond_t less;
   struct open *folders;
   struct policy *policies;
@@ -301,8 +265,6 @@ struct place {
 /* Takes one byte out of a pipe, if one is there. */
 void host_take_byte (int fd);
 uint32_t host_errno (int number);
-/* Fills `to` with random bytes of the system's. */
-void host_random (uint8_t *to, size_t size);
 /* How a thread leaves the C of its program: the instance ends there, and
  * nothing that a call holds is given back, so none may hold anything. */
 enum leaves { ENDS = 1, STOPS, CRASHES, BECOMES };
@@ -330,53 +292,18 @@ struct want {
   uint32_t bytes;
   int failed;
 };
-enum waited { WAITED_READY, WAITED_LATE, WAITED_SIGNAL, WAITED_SAVES };
-/* What else ends a wait: a signal that a guard holds, and a save. */
-enum { BREAKS_SIGNAL = 1, BREAKS_SAVE = 2 };
+enum waited { WAITED_READY, WAITED_LATE, WAITED_SIGNAL };
 /* Waits until one of `wants` is ready, `until` (of `host_now(1)`; 0 for no
- * wait, below 0 for no end), or what `breaks` says. It does not return for a
- * program that is stopped. */
-enum waited host_waits (program *p, struct want *wants, size_t count, int64_t until, int breaks, long long stamp);
+ * wait, below 0 for no end), or, if `breaks`, a signal that a guard holds
+ * since `stamp`. It does not return for a program that is stopped. */
+enum waited host_waits (program *p, struct want *wants, size_t count, int64_t until, bool breaks, long long stamp);
 uint32_t host_write (program *p, struct open *open, struct iovec *parts, int count, size_t *done);
-/* Writes at most PIPE_BUF bytes to a stream of the app's, or fails with
- * EAGAIN if it has no room. */
-ssize_t host_write_app (const struct open *open, const void *data, size_t size);
 uint32_t host_read (struct open *open, const struct iovec *parts, int count, size_t *done);
 
-program *host_new_program (cosmic_host *host, int pid, int group);
-void host_free_program (program *p);
-void host_stop (program *p, int signal);
-void host_wake (program *p);
 void host_free_open (cosmic_host *host, struct open *open);
-void host_forget_process (cosmic_host *host, struct process *gone);
-struct open *host_stream_of (cosmic_host *host, int i);
 void host_folder (cosmic_host *host, struct open *open);
 
-/* seal.c */
-#define SEAL_KEY 32
-#define SEAL_SALT 16
-#define SEAL_TAG 16
-/* Makes the key of the one image that has this salt. */
-void host_seal_key (uint8_t own[SEAL_KEY], const uint8_t key[SEAL_KEY], const uint8_t salt[SEAL_SALT]);
-/* Seals `size` bytes as the piece `number`. `to` takes SEAL_TAG more. */
-void host_seal (const uint8_t own[SEAL_KEY], uint64_t number, uint8_t *to, const void *from, size_t size);
-/* Returns whether the `size` bytes at `from`, and the tag after them, are the
- * piece `number` as it was sealed. */
-bool host_sealed (const uint8_t own[SEAL_KEY], uint64_t number, const uint8_t *from, size_t size);
-/* Opens the piece `number`, or returns false, with no
- * more than sealed bytes at `to`, if it is not as it was sealed. */
-bool host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size);
-
-/* image.c */
 void host_puts (struct bytes *to, const void *data, size_t size);
-void host_puts_number (struct bytes *to, int64_t number);
-void host_puts_text (struct bytes *to, const char *text);
-int64_t host_takes_number (struct bytes *from);
-const char *host_takes_text (struct bytes *from);
-void host_goes_on (program *p);
-void host_writes_late (cosmic_host *host);
-void host_forget_image (cosmic_host *host);
-void host_forget_late (cosmic_host *host);
 
 /* The linker's name of the core that this is, of core_id.h. */
 extern const char cosmic_core_build_id[];
@@ -400,8 +327,6 @@ uint32_t host_lock (program *p, struct open *open, char kind, long long start, l
 uint32_t host_lock_whole (cosmic_host *host, struct open *open, char kind);
 void host_unlock (cosmic_host *host, int pid, dev_t dev, ino_t ino);
 void host_unlock_all (cosmic_host *host, int pid);
-void host_save_locks (cosmic_host *host, struct bytes *to);
-bool host_resume_locks (cosmic_host *host, struct bytes *from, struct open **opens, size_t count);
 
 /* policy.c */
 struct policy *host_policy_read (const char *text, size_t length);
@@ -423,10 +348,6 @@ uint32_t host_open_url (program *p, const char *url, struct open **out);
 void host_close_listener (cosmic_host *host, struct open *open);
 void host_forget_connection (struct open *open);
 bool host_connecting (struct open *open);
-int host_pair (int ends[2]);
-/* Opens a listener at `port` for `most` connections that wait. */
-uint32_t host_listens (cosmic_host *host, int port, size_t most, struct policy *const *policies, size_t policy_count, struct open **out);
-bool host_awaits (cosmic_host *host, int port, uint64_t serial, int fd, int pair);
 
 /* watch.c */
 uint32_t host_watch_open (struct open **out);
@@ -434,7 +355,5 @@ uint32_t host_watch_add (program *p, struct open *open, const char *path, bool w
 uint32_t host_watch_remove (struct open *open, long long id);
 uint32_t host_watch_read (struct open *open, char *to, size_t size, size_t *got);
 void host_watch_free (struct open *open);
-void host_watch_save (struct open *open, struct bytes *to);
-void host_watch_resume (cosmic_host *host, struct open *open, struct bytes *from);
 
 #endif
