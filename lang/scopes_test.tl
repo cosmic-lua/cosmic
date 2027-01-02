@@ -21,7 +21,8 @@ local GLOBALS <const>: {string: Scopes.Global} = {
   pairs = { space = "value", const = true },
 }
 
---- A case: the source parsed and its scopes built, with the check that the build is consistent.
+--- A case: the source parsed and its scopes built, with the checks that the build is consistent, and that
+--- [`Scopes.declared`] gives the globals it exports.
 local record Case
   parsed: Parser.Parsed
   scoped: Scopes.Scoped
@@ -33,6 +34,15 @@ local function scope(source: string, dialect?: Ast.Dialect): Case
   local scoped = Scopes.build(parsed.chunk, "t.tl", GLOBALS)
   local ok, why = Cover.check(parsed.chunk, scoped, GLOBALS)
   assert(ok, why .. "\n" .. source)
+  local exported: mut {string: string} = {}
+  for _, v in ipairs(Scopes.build(parsed.chunk, "", {}).list) do
+    if v.exported then exported[v.name] = v.space .. " " .. tostring(v.attr == "const") end
+  end
+  for name, g in pairs(Scopes.declared(parsed.chunk)) do
+    assert(exported[name] == g.space .. " " .. tostring(g.const), name .. " is declared so\n" .. source)
+    exported[name] = nil
+  end
+  assert(next(exported) == nil, "every global is declared\n" .. source)
   return { parsed = parsed, scoped = scoped, tokens = parsed.chunk.tokens }
 end
 
@@ -361,6 +371,22 @@ local function test_a_shadow_of_a_variable_of_another_function_is_told_to_rename
   local e = one_error("local x = 1\nlocal function f() local x = 2 return x end")
   assert(e.code == "shadows" and e.y == 2 and e.x == 26)
   assert(e.fix == "rename the new `x` (the old one is declared at 1:7 and stays visible if this one has another name)")
+end
+
+local function test_the_globals_a_declaration_file_declares_are_read_with_their_space_and_const()
+  local function declared(source: string): string
+    local out: mut {string} = {}
+    for name, g in pairs(Scopes.declared(scope(source, "decl").parsed.chunk)) do
+      out[#out + 1] = name .. " " .. g.space .. " " .. tostring(g.const)
+    end
+    table.sort(out)
+    return table.concat(out, "; ")
+  end
+  local plain = "global record R n: integer end\nglobal enum E \"a\" end\nlocal record L end\nglobal f <const>: function(): R\n"
+  assert(declared(plain) == "E type false; R both false; f value true", declared(plain))
+  assert(declared("do\n  global x: integer\nend\n" .. plain) == "E type false; R both false; f value true; x value false")
+  -- A statement of another kind is read through the whole build, and gives the same.
+  assert(declared(plain .. "if true then global y: integer end") == "E type false; R both false; f value true; y value false")
 end
 
 local function test_a_declaration_that_hides_a_declared_global_shadows_it()
