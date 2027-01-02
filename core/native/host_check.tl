@@ -2,7 +2,7 @@
 ---
 ---     bin/cosmic core/native/host_check.tl HOST PROGRAM TOOL [CASE...]
 ---
---- HOST is `cosmic-host` as `bin/zig build native-host` leaves it, and PROGRAM is internal/ci/testdata/wasm/cmd/page, built with
+--- HOST is `cosmic-host` as `bin/zig build native-host-here` leaves it, and PROGRAM is internal/ci/testdata/wasm/cmd/page, built with
 --- `--arch wasi-wasm32`. TOOL is cosmic itself as such a module, as `cosmic pack --without launcher --arch wasi-wasm32 -o TOOL`
 --- writes it. All cases run if none is named. Prints a line for each, and exits 1 if one fails.
 

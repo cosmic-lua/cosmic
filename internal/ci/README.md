@@ -482,8 +482,9 @@ runs nothing.
   native suite in its own run (`macos`), which a train waits for. A
   change to a path js.yml lists checks the JavaScript modules and a
   program as a Worker (`js`), and a page in Safari (`safari`). A change
-  to a path native-host.yml lists builds the core's native host and runs
-  its cases (`native-host`).
+  to a path native-host.yml lists builds the core's native host for Linux,
+  compiles its own C for macOS and iOS, and runs its cases
+  (`native-host`).
 - **a train** (a push to `train/**`) is a branch on main that holds
   several reviewed changes, one merge commit each. Main's ruleset
   accepts only a commit whose `ci` check passed, and only a push's gate
