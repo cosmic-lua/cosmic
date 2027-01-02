@@ -11,6 +11,7 @@ local SyntaxLinks = require("internal.build.syntax_links")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
+local files_fixture = require("internal.build.files_fixture")
 local StringListFixture = require("internal.build.string_list_fixture")
 
 --- The docs fixture builds its database with the tree's own code.
@@ -1037,10 +1038,7 @@ local function test_one_declaration_is_one_answer_and_two_spelled_alike_are_told
       "return meta"),
   }
   -- On disk too, so the spelling offered for the module, its file, is seen to resolve.
-  assert(Fs.mkdirs(dir .. "/lib/rundb"))
-  for path, text in pairs(files) do
-    assert(Fs.write(dir .. "/" .. path, text))
-  end
+  files_fixture.write(dir, files)
   local db = fixture.database(dir, files)
   local context = links.context(dir, function(): Doc.View?, string
     return docs.view({ db })

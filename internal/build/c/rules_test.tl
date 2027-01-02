@@ -9,6 +9,7 @@ local c = require("internal.build.c")
 local rules = require("internal.build.c.rules")
 local confine = require("internal.build.confine")
 local tree = require("internal.build.c.tree")
+local files_fixture = require("internal.build.files_fixture")
 
 --- The core's C and the headers it includes, which zig parses to a syntax
 --- tree, and the pinned zig, which a check starts itself where it is
@@ -707,9 +708,7 @@ end
 --- source, together.
 local function checked(tmp: string, sources: {string: string}, files: {string}):
     {rules.Finding}
-  for name, source in pairs(sources) do
-    assert(Fs.write(tmp .. "/" .. name, source))
-  end
+  files_fixture.write(tmp, sources)
   local out: mut {rules.Finding} = {}
   for _, outcome in ipairs(c.check(root, files, tmp)) do
     local outcome_findings = outcome.findings
@@ -831,9 +830,7 @@ local function test_an_unreadable_file_says_nothing_of_sharing(tmp: string)
     sources[name] = source
   end
   sources["b.c"] = "int total (void) { return undeclared; }\n"
-  for name, source in pairs(sources) do
-    assert(Fs.write(tmp .. "/" .. name, source))
-  end
+  files_fixture.write(tmp, sources)
   local outcomes = c.check(root, { "a.c", "b.c" }, tmp)
   assert(Array.at(outcomes, 2).findings == nil, "b.c was read")
   none(only(assert(Array.at(outcomes, 1).findings), "single-file"))

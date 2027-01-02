@@ -20,6 +20,7 @@ local Hash = require("cosmic.hash")
 local GrammarMode = require("internal.build.grammar_mode")
 local code_identity = require("internal.build.code_identity")
 local CodeWalk = require("internal.build.code_walk")
+local files_fixture = require("internal.build.files_fixture")
 local type _ = require("internal.build.test_inputs")
 -- Read as source by the closure checks below, though the modules above
 -- name it only by type, which no closure follows.
@@ -2264,10 +2265,7 @@ local function identity_fixture(case: string): string
   for _, dir in ipairs({ "core", "cmd/cosmic", "bin" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
   end
-  for name, source in pairs(files) do
-    assert(Fs.mkdirs(root .. "/" .. (name:match("^(.+)/[^/]+$") or ".")))
-    assert(Fs.write(root .. "/" .. name, source))
-  end
+  files_fixture.write(root, files)
   return root
 end
 

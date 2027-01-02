@@ -9,6 +9,7 @@
 --- holds one already.
 
 local Fs = require("cosmic.fs")
+local files_fixture = require("internal.build.files_fixture")
 local importer = require("internal.build.importer")
 local work = require("internal.build.work")
 
@@ -33,9 +34,7 @@ local function test_the_graph_key_is_pinned(tmp: string)
     ["greet_test.tl"] = 'local greet = require("greet")\nlocal function test_hello()\n' ..
       '  assert(greet.hello() ~= "")\nend\n',
   }
-  for name, text in pairs(files) do
-    assert(Fs.write(root .. "/" .. name, text))
-  end
+  files_fixture.write(root, files)
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
   local result = assert(importer.compile(handle, "declared-key-pins-test"))

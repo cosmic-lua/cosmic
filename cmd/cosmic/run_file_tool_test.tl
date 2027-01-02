@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 
 --- The program itself, which builds the tree around the file it runs.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -119,11 +120,7 @@ end
 --- A tree of `files`, by name, under `tmp`.
 local function tree_of(tmp: string, name: string, files: {string:string}): string
   local root = tmp .. "/" .. name
-  assert(Fs.mkdirs(root))
-  for file, source in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. file)))
-    assert(Fs.write(root .. "/" .. file, source))
-  end
+  files_fixture.write(root, files)
   return root
 end
 

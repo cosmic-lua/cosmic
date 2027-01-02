@@ -8,6 +8,7 @@ local Fs = require("cosmic.fs")
 local Markers = require("lang.markers")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local Tree = require("internal.build.tree")
 local build_paths = require("internal.build.paths")
 local fix = require("internal.build.fix")
@@ -49,10 +50,7 @@ local function own_tree(dir: string, name: string, files: {string: string}): str
   for path, text in pairs(files) do
     all[path] = text
   end
-  for path, text in pairs(all) do
-    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
-    assert(Fs.write(root .. "/" .. path, text))
-  end
+  files_fixture.write(root, all)
   return root
 end
 

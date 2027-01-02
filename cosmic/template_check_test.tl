@@ -11,10 +11,10 @@
 -- The project is built with the checker, which holds it to no ceiling: the Teal that [`cosmic.template`] writes is the new
 -- grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Array = require("cosmic.array")
-local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local importer = require("internal.build.importer")
 local template_fixture = require("internal.build.template_fixture")
 local work = require("internal.build.work")
@@ -188,14 +188,7 @@ return util
 --- of `tmp`: the Lua of every module (by path), or nil and what refused.
 local function build(tmp: string, case: string, files: {string: string}): {string: string}?, string
   local root = tmp .. "/" .. case
-  assert(Fs.mkdirs(root))
-  for name, text in pairs(files) do
-    local dir = name:match("^(.*)/[^/]*$")
-    if dir ~= nil then
-      assert(Fs.mkdirs(root .. "/" .. dir))
-    end
-    assert(Fs.write(root .. "/" .. name, text))
-  end
+  files_fixture.write(root, files)
   local handle, open_trouble = work.open(root)
   if handle == nil then
     return nil, open_trouble

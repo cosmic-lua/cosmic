@@ -5,6 +5,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local fanout = require("internal.build.compile_fanout")
+local files_fixture = require("internal.build.files_fixture")
 
 --- A build with few modules, or one processor, makes no copy; one with
 --- many gets a copy a processor, up to the most, and up to what the
@@ -41,10 +42,7 @@ end
 
 --- Writes the files of one control group directory under `root`.
 local function group(root: string, path: string, files: {string:string})
-  assert(Fs.mkdirs(root .. path))
-  for name, text in pairs(files) do
-    assert(Fs.write(root .. path .. "/" .. name, text))
-  end
+  files_fixture.write(root .. path, files)
 end
 
 --- A container's memory limit bounds the copies where the host's meminfo has more: a v2 group's limit less what it
