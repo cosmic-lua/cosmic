@@ -36,7 +36,6 @@
 --- first. The shared file's location ([`check_memo.shared_path`]) stays in the cache directory whether or not
 --- `COSMIC_BUILD_CACHE` moves the compiles, so CI, which moves them, keeps these apart (internal/ci/checks_seal.tl).
 --- When `COSMIC_BUILD_CACHE` is `0`, a run shares no rows, just as a test worker does not.
-local artifact = require("internal.build.artifact")
 local Clock = require("cosmic.clock")
 local CodeWalk = require("internal.build.code_walk")
 local Env = require("cosmic.env")
@@ -126,7 +125,7 @@ local record check_memo
   --- neither waits on that run nor makes it wait.
   buffer_writes: function(on: boolean)
   --- Returns how a salt names the running core, using `digest` for the digest of the core's exact bytes. Returns nil
-  --- if `digest` returns nil (the tool cannot be read). On CI (`GITHUB_ACTIONS` is `true`), or when
+  --- if the bytes are to name it and `digest` returns nil (the tool cannot be read). On CI (`GITHUB_ACTIONS` is `true`), or when
   --- `COSMIC_CORE_SALT` is `bytes`, uses those bytes: what lands is checked against the exact core. Elsewhere, uses
   --- its declarations (`declared`): the global declarations (lang/prelude.d.tl and lang/stdlib.d.tl, as the tool
   --- carries them) here, and each binding module's declaration as each salt's closure holds it, falling back to its
@@ -609,27 +608,18 @@ function check_memo.core_name(digest: function(): string?, environment?: {string
     if environment ~= nil then return environment[name] end
     return Env.read(name)
   end
-  -- Read the digest even when it is not used, so an unreadable tool names no core here either.
-  local bytes = digest()
-  if bytes == nil then return nil end
   if get("GITHUB_ACTIONS") == "true" or get("COSMIC_CORE_SALT") == "bytes" then
-    return bytes
+    return digest()
   end
-  -- A tool that carries no declarations of the globals (a test's closure store) names its core by its bytes.
-  return declared() or bytes
+  -- A tool that carries no declarations of the globals (a test's closure store) names its core by its bytes. Any other
+  -- leaves the digest unread: it takes a hash of the whole core, a third of a check with nothing to do.
+  return declared() or digest()
 end
 
---- The digest of the running core's exact bytes, which are its bindings, read once, or nil if the tool cannot read
---- them.
-local core_read = false
-local core_digest: string? = nil
+--- Returns the digest of the running core's exact bytes, which are its bindings, or nil if the core does not match its
+--- manifest.
 local function tool_core(): string?
-  if not core_read then
-    core_read = true
-    local core, _ = artifact.trusted_core()
-    if core ~= nil then core_digest = Hash.hex_sha256(core.bytes) end
-  end
-  return core_digest
+  return Store.meta("host_image")
 end
 
 --- Cached code digest for each list of modules read from the running tool in this process, keyed by the joined module
