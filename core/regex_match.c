@@ -374,12 +374,8 @@ static bool match_one_way (const struct program *p, struct scratch *sc,
   }
 }
 
-/* Searches `s` from offset `from` for the first match, of the earliest
- * start and of its alternatives the first the pattern lists. With `nslots`
- * zero it only says whether there is one; else it leaves the offsets of the
- * first `nslots` captures in `sc->best`. */
 bool cosmic_regex_run (const struct program *p, struct scratch *sc,
-                 const unsigned char *s, size_t n, size_t from, u32 nslots) {
+                       const unsigned char *s, size_t n, size_t from, u32 nslots) {
   const struct start *st = &p->start;
   size_t pos = from;
   /* Where `need` is next, at or after `pos` while it is at most this. */
@@ -476,7 +472,6 @@ size_t cosmic_regex_scratch_bytes (const struct program *p) {
          2 * (ninst * sizeof(u32) + ninst * slots * sizeof(int32_t));
 }
 
-/* Lays out the scratch memory for `p` in the block `sc` of scratch_bytes. */
 void cosmic_regex_place_scratch (struct scratch *sc, const struct program *p) {
   u32 slots = 2 * (p->ngroups + 1);
   size_t ninst = p->ninst;

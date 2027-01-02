@@ -1039,7 +1039,6 @@ static bool parse_alt (struct compiler *c, u32 parens, u32 *out) {
   return measure(c, node, size + 2 * (uint64_t)(count - 1), at);
 }
 
-/* The flags of `text`, or false where a letter is not one. */
 bool cosmic_regex_flags (const char *text, size_t length, u32 *flags) {
   *flags = 0;
   for (size_t i = 0; i < length; i++) {

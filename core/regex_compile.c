@@ -604,7 +604,7 @@ static void find_one_way (struct compiler *c) {
 }
 
 bool cosmic_regex_compile (struct compiler *c, const char *pattern, size_t length,
-                             u32 flags) {
+                           u32 flags) {
   if (length > PATTERN_MAX) return refuse(c, 0, "the pattern is more than 65536 bytes");
   c->source = (const unsigned char *)pattern;
   c->length = length;
@@ -644,7 +644,6 @@ size_t cosmic_regex_program_bytes (const struct compiler *c) {
          c->npath * sizeof *c->path;
 }
 
-/* Copies the program `c` built into the block `p` of program_bytes. */
 void cosmic_regex_place_program (struct program *p, const struct compiler *c) {
   p->ninst = (u32)c->ncode;
   p->ncls = (u32)c->ncls;
