@@ -383,7 +383,8 @@ local class Session
       end
       whole = self.wire:write(table.concat(frames)) ~= nil
     end)
-    if self.overdue and self.sending == 0 and (parks() or not self.wire.carried) then
+    -- Once the connection is gone, `send` returns before it clears `overdue`, so this would call itself without end.
+    if self.overdue and not self.gone and self.sending == 0 and (parks() or not self.wire.carried) then
       local _ = self:send()
     end
     return slots
