@@ -1683,7 +1683,7 @@ end
 --- doc/testing.md's "checked narrowing"). A checked run stands on verdicts of its own, kept in `narrowing.db`
 --- ([`suite_verdicts`]): where [`stands`] says it may, it runs the tests whose key moved, else every test
 --- (`--all`). ci.yml runs it in the `checked` job's `narrowing` phase, after `boot`. It need make no check that some test enters
---- each C function (internal/build/test.tl): that check
+--- each C function (internal/build/test_settle.tl): that check
 --- is held on this core by the linux-x86_64 leg's whole native suite in every
 --- run, since a checked run enters no C function a plain one does not:
 --- the tests that run differently in a checked run only skip there.

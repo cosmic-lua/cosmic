@@ -152,7 +152,7 @@ local function chunks(path: string): Next, Close
   end
 end
 
---- Prefix of the line `cosmic test` prints at the end of a slow test (internal/build/test.tl's `slow_ns`).
+--- Prefix of the line `cosmic test` prints at the end of a slow test (internal/build/test_finish.tl's `slow_ns`).
 local slow_prefix <const> = "test: slow: "
 local stopped_prefix <const> = "test: fuzz: "
 local slow_lines <const> = 60
@@ -209,7 +209,7 @@ function Fuzz.execute(r: Fuzz.Run): integer
   local seed, iters = r.env["FUZZ_SEED"] or "", r.env["FUZZ_ITERS"] or ""
   r.summarize(Fuzz.header(seed, iters))
   -- A failing test's directory is left under TMPDIR, holding the
-  -- shrunk input it kept (internal/build/test.tl's sweep).
+  -- shrunk input it kept (internal/build/test_pool.tl's sweep).
   local scratch = r.temp .. "/fuzz"
   assert(Fs.mkdirs(scratch))
   local env: mut {string:string} = {}

@@ -2598,7 +2598,7 @@ end
 
 --- A manual run of a branch runs the checked suite in six shares at once and the narrowing suite in four, each a job named
 --- for its share, which saves no verdicts, and a train the shares internal/ci/train_suites.tl names; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
---- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
+--- run checks the C functions, which a share cannot (internal/build/test_settle.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
 --- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). Each phase keys its
 --- verdicts under a worker of its own, and each job's uploads are named for it, so the shares' do not collide.

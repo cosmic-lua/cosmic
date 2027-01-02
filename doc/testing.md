@@ -1746,7 +1746,8 @@ everything a worker runs and the standard-library modules listed in
 `library` in [`internal.build.harness_epoch`]. The outer runner
 ([`internal/build/test.tl`]), its parts
 ([`internal.build.test_selection`], [`internal.build.test_hits`],
-[`internal.build.test_coverage`]) and their shared types
+[`internal.build.test_coverage`], and the steps of a run from
+[`internal.build.test_setup`] to [`internal.build.test_settle`]) and their shared types
 ([`internal/build/test_state.tl`]) are not part of the harness. Editing
 them (a progress line, coverage or the summary) does not change the
 digest. If a part of the runner could belong to either, it goes in
@@ -1874,6 +1875,8 @@ Other rules:
 [`internal.build.test_sandbox_probe`]: ../internal/build/test_sandbox_probe.tl
 [`internal.build.test_sandbox`]: ../internal/build/test_sandbox.tl
 [`internal.build.test_selection`]: ../internal/build/test_selection.tl
+[`internal.build.test_settle`]: ../internal/build/test_settle.tl
+[`internal.build.test_setup`]: ../internal/build/test_setup.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
 [`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
 [`internal.cosmic.symbols`]: ../internal/cosmic/symbols.tl

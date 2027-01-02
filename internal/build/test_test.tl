@@ -9,7 +9,8 @@ local Speed = require("lang.speed")
 local raw_text = require("internal.cosmic.text")
 local type PolicyRules = require("internal.build.policy_rules")
 local type plans = require("internal.build.plans")
-local test = require("internal.build.test")
+local TestFinish = require("internal.build.test_finish")
+local TestHistory = require("internal.build.test_history")
 local dispatch_sites = require("internal.build.dispatch_sites")
 local lua_tail = require("internal.build.lua_tail")
 local test_key = require("internal.build.test_key")
@@ -33,7 +34,7 @@ local function test_a_frame_of_a_numbered_chunk_is_shown_at_the_line_its_functio
     "  internal.build.gone: in function <internal.build.gone:" .. tostring(base + 1) .. ">\n" ..
     "  internal.build.lib: in function <internal.build.lib:" .. tostring(base + 1) .. ">\n" ..
     "  internal.build.lib: in function <internal.build.lib:" .. tostring(base + 2) .. ">"
-  local shown = test.placed_positions(said, files, defined_of)
+  local shown = TestFinish.placed_positions(said, files, defined_of)
   assert(shown == "internal.build.lib:-1: attempt to index a nil value\n" ..
       "  internal.build.lib_test:7: in function <internal.build.lib_test:5>\n" ..
       "  internal.build.gone: in function <internal.build.gone:" .. tostring(base + 1) .. ">\n" ..
@@ -41,7 +42,7 @@ local function test_a_frame_of_a_numbered_chunk_is_shown_at_the_line_its_functio
       "  internal.build.lib: in function <internal.build.lib:" .. tostring(base + 2) .. ">",
     shown)
   -- A module made from a guide keeps its name, at the generated line, for doctest.in_doc to say at the guide's.
-  local guide = test.placed_positions("  doc.x: in function <doc.x:" .. tostring(base + 1) .. ">",
+  local guide = TestFinish.placed_positions("  doc.x: in function <doc.x:" .. tostring(base + 1) .. ">",
     { ["doc.x"] = "doc/x.md" }, function(_: string): {integer:integer}?, string
       return { [1] = 40 }, ""
     end)
@@ -73,7 +74,7 @@ local function test_the_feature_check_reads_the_lines_of_the_files_that_turn_on_
   }
   local loading: {string:worker.Lines} = { ["core/crypto.c"] = lines_of("3,11", 11), ["internal.build.lib"] = lines_of("10", 10) }
   local ran: {string:worker.Lines} = { ["core/crypto.c"] = lines_of("40", 40), ["core/other.c"] = lines_of("7", 7) }
-  local reached = test.reached(reaches, loading, ran)
+  local reached = TestFinish.reached(reaches, loading, ran)
   local crypto = assert(reached["core/crypto.c"])
   assert(crypto[3] == true and crypto[11] == true and crypto[40] == true, "a line of the load or of the test was left out")
   assert(reached["internal.build.lib"] == nil and reached["core/other.c"] == nil and reached["core/vector.c"] == nil,
@@ -83,7 +84,7 @@ local function test_the_feature_check_reads_the_lines_of_the_files_that_turn_on_
   local said = dispatch_sites.failure(reaches, reached)
   assert(said == dispatch_sites.failure(reaches, whole) and said:find("core/crypto.c:aes", 1, true) ~= nil and
       said:find("core/crypto.c:sha", 1, true) ~= nil and said:find("core/vector.c", 1, true) == nil, said)
-  assert(dispatch_sites.failure(reaches, test.reached(reaches, { ["internal.build.lib"] = lines_of("10", 10) }, {})) == "")
+  assert(dispatch_sites.failure(reaches, TestFinish.reached(reaches, { ["internal.build.lib"] = lines_of("10", 10) }, {})) == "")
 end
 
 --- Four times the modules a worker loaded cost the check no more: it folded every line of every one of them, for
@@ -92,9 +93,9 @@ local function test_the_feature_check_costs_no_more_for_the_modules_a_worker_loa
   local reaches: {dispatch_sites.Reach} = { { key = "core/crypto.c:aes", path = "core/crypto.c", lines = { 10 }, why = "" } }
   local few, many = module_hits(100, 200), module_hits(400, 200)
   local ok, why = Speed.within(function()
-    local _ = test.reached(reaches, few, few)
+    local _ = TestFinish.reached(reaches, few, few)
   end, function()
-    local _ = test.reached(reaches, many, many)
+    local _ = TestFinish.reached(reaches, many, many)
   end, 1.5)
   assert(ok, "four times the modules loaded " .. why)
 end
@@ -102,17 +103,17 @@ end
 --- The first progress line of a run that names the longest-running tests
 --- points at where every test's time is; the later ones do not.
 local function test_the_first_longest_running_line_says_where_every_tests_time_is()
-  local first = test.longest_detail("a 31 s", false)
+  local first = TestFinish.longest_detail("a 31 s", false)
   assert(first:find("^longest running: a 31 s; every test's time: cosmic sql %-%-build \"select ") ~= nil, first)
   assert(first:find("from runs order by elapsed_ns desc", 1, true), first)
-  assert(test.longest_detail("a 61 s", true) == "longest running: a 61 s")
+  assert(TestFinish.longest_detail("a 61 s", true) == "longest running: a 61 s")
 end
 
 --- A run past its deadline names its slowest tests, slowest first, ties by id, at most as many as asked.
 local function test_the_slowest_tests_come_first_and_as_many_as_asked()
-  local got = test.slowest({ ["a.tl t"] = 2500000000, ["b.tl u"] = 12340000000, ["c.tl v"] = 2500000000 }, 2)
+  local got = TestFinish.slowest({ ["a.tl t"] = 2500000000, ["b.tl u"] = 12340000000, ["c.tl v"] = 2500000000 }, 2)
   assert(got == "b.tl u 12.3 s, a.tl t 2.5 s", got)
-  assert(test.slowest({}, 5) == "")
+  assert(TestFinish.slowest({}, 5) == "")
 end
 
 --- The census says a key's harness parts as one word: a bump of the epoch says a moved harness, as
@@ -359,7 +360,7 @@ local function test_coverage_is_kept_for_the_newest_ten_runs_only()
     assert(db:exec("INSERT INTO coverage_modules (ran_at_ns, path, lines, hit) VALUES (" .. tostring(run) ..
         ", 'a', '1 2', CAST('10' AS BLOB))"))
   end
-  assert(test.prune_history(db, 100))
+  assert(TestHistory.prune_history(db, 100))
   local kept = assert(assert(db:rows(
     "SELECT min(ran_at_ns), max(ran_at_ns), count(DISTINCT ran_at_ns), count(*) FROM coverage"))[1]):as_texts()
   assert(kept[1] == "4" and kept[2] == "13" and kept[3] == "10" and kept[4] == "20",
@@ -380,7 +381,7 @@ local function test_the_hits_of_a_pass_kept_with_its_reads_outlive_its_verdict()
       "(1, 'a_test test_y', 'y'), (2, 'a_test test_x', 'x'), (2, 'a_test test_y', 'y'); " ..
       "INSERT INTO verdicts VALUES ('k', 1, 2, 100, 1), ('old', 1, 1, 1, 1); " ..
       "INSERT INTO observed_passes VALUES ('r', 'a_test test_x', 'm', 'd', 1, 1)"))
-  assert(test.prune_history(db, 100))
+  assert(TestHistory.prune_history(db, 100))
   local kept: mut {string} = {}
   for _, row in ipairs(assert(db:rows("SELECT ran_at_ns || ' ' || test FROM hits_by_test ORDER BY ran_at_ns, test"))) do
     kept[#kept + 1] = row:text(1)
@@ -401,7 +402,7 @@ local function test_a_test_keeps_the_newest_four_passes_with_their_reads()
         ", 'a_test test_x', 'x'); INSERT INTO observed_passes VALUES ('r" .. at .. "', 'a_test test_x', 'm', 'd', " .. at .. ", 1)"))
   end
   assert(db:exec("INSERT INTO observed_passes VALUES ('other', 'a_test test_y', 'm', 'd', 1, 1)"))
-  assert(test.prune_history(db, 100))
+  assert(TestHistory.prune_history(db, 100))
   local kept = assert(assert(db:rows("SELECT (SELECT group_concat(rest_key, ' ' ORDER BY rest_key) FROM observed_passes), " ..
       "(SELECT group_concat(ran_at_ns, ' ' ORDER BY ran_at_ns) FROM hits_by_test)"))[1]):as_texts()
   assert(kept[1] == "other r3 r4 r5 r6" and kept[2] == "3 4 5 6", table.concat(kept, ", "))
@@ -415,11 +416,11 @@ local function test_failures_keep_each_tests_newest_ten()
   for _, statement in ipairs(work.schema) do
     assert(db:exec(statement))
   end
-  assert(test.record_failure(db, "a_test", "test_x", "boom", 1, "k", 1))
+  assert(TestHistory.record_failure(db, "a_test", "test_x", "boom", 1, "k", 1))
   for at = 2, 30 do
-    assert(test.record_failure(db, "a_test", "test_y", "again", at, "k", at))
+    assert(TestHistory.record_failure(db, "a_test", "test_y", "again", at, "k", at))
   end
-  assert(test.prune_history(db, 100))
+  assert(TestHistory.prune_history(db, 100))
   local kept = assert(db:rows(
     "SELECT test, count(*), min(ran_at_ns), max(ran_at_ns) FROM failures GROUP BY test ORDER BY test"))
   assert(#kept == 2, "failures kept of " .. tostring(#kept) .. " tests")
