@@ -112,6 +112,7 @@ function Caps.unreached(merged: rules.Policy, base?: string): string?
         "; name the real path, which is what a bind holds"
     end
   end
+  if #caps == 0 then return nil end
   local grants = rules.paths(merged)
   local names: mut {string} = {}
   local reals: mut {string} = {}

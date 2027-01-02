@@ -1,6 +1,6 @@
---- The policy layer shared by cosmic.sandbox and cosmic.sandbox.seatbelt: policy types, value checks, named profiles,
---- and policy merging. Use [`cosmic.sandbox`], which re-exports and documents all of it. This module is separate from
---- cosmic.sandbox only so cosmic.sandbox.seatbelt (which cosmic.sandbox requires) can require it.
+--- The policy layer shared by the modules of cosmic.sandbox: policy types, value checks, named profiles, and policy
+--- merging. Use [`cosmic.sandbox`], which re-exports and documents what a caller needs of it. This module is separate
+--- from cosmic.sandbox so that the modules cosmic.sandbox requires can require it.
 
 local Failure = require("cosmic.failure")
 local FieldPath = require("internal.cosmic.field_path")
