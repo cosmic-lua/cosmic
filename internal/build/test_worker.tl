@@ -1333,7 +1333,7 @@ end
 
 --- Cached hits for one module load, keyed by the report lines that encoded them. Every test worker for a module
 --- reports the same load lines, so each of the most recent blocks is decoded once and returned as the same table. The
---- runner uses that table identity to recognize a load it has already folded ([`internal.build.test`]'s `finish`).
+--- runner uses that table identity to recognize a load it has already folded ([`internal.build.test_finish`]'s `finish`).
 local record DecodedLoad
   text: string
   hits: {string:worker.Lines}
@@ -1723,7 +1723,7 @@ local RELAY_CAPTURE_LIMIT <const> = 256 * 1024 * 1024
 --- An unsandboxed worker leads a process group of its own, which its
 --- end ends. A sandboxed one is pid 2 of a pid namespace of its own,
 --- which ends with it, ending all it started: it has no group to end,
---- and no stray is left for the runner to adopt ([`internal.build.test`]'s
+--- and no stray is left for the runner to adopt ([`internal.build.test_pool`]'s
 --- `run_jobs`).
 function worker.invocation(given: worker.Invocation): worker.Command
   local argv: mut {string} = {}

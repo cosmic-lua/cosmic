@@ -752,7 +752,7 @@ end
 local suite_timeout_ns <const> = Clock.seconds(1520)
 
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
---- tests at (COSMIC_TEST_DEADLINE, internal/build/test.tl): `margin_ns` before
+--- tests at (COSMIC_TEST_DEADLINE, internal/build/test_pool.tl): `margin_ns` before
 --- `timeout_ns`, the bound the driver ends it at. The tests running then
 --- finish and the run keeps the verdicts it reached, so a suite of main's
 --- that runs out of time (every key moved, and nothing stood) leaves the
@@ -1229,7 +1229,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- where musl's units still name one, are no part of the key
   -- (internal/build/core_image.tl). It keeps its verdicts in checked.db
   -- ([`suite_verdicts`]), and says which key parts a run that stands on
-  -- none reached (`--census`, internal/build/test.tl).
+  -- none reached (`--census`, internal/build/test_lookup.tl).
   -- --all where it stands on no verdict (`stands`): CI is responsible for
   -- every test then, whatever its build directory holds.
   local checked_argv: mut {string} = { cosmic }
@@ -1683,7 +1683,7 @@ end
 --- doc/testing.md's "checked narrowing"). A checked run stands on verdicts of its own, kept in `narrowing.db`
 --- ([`suite_verdicts`]): where [`stands`] says it may, it runs the tests whose key moved, else every test
 --- (`--all`). ci.yml runs it in the `checked` job's `narrowing` phase, after `boot`. It need make no check that some test enters
---- each C function (internal/build/test.tl): that check
+--- each C function (internal/build/test_settle.tl): that check
 --- is held on this core by the linux-x86_64 leg's whole native suite in every
 --- run, since a checked run enters no C function a plain one does not:
 --- the tests that run differently in a checked run only skip there.

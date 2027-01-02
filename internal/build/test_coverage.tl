@@ -116,7 +116,7 @@ end
 
 --- Writes a new coverage snapshot for `run_at_ns` covering every line [`internal.build.coverage`] found in each
 --- non-vendor module in `modules`. Rows are never replaced and are only pruned later by `prune_history` in
---- [`internal.build.test`], so a file's coverage trend over the kept window of runs can be queried directly rather
+--- [`internal.build.test_history`], so a file's coverage trend over the kept window of runs can be queried directly rather
 --- than keeping only the latest run.
 ---
 --- Also writes the lines hit by each test that ran into `hits_by_test`, one row per test. Each row is tagged with the

@@ -4,7 +4,7 @@
 --- (`cosmic-ci unentered-join DIR`).
 ---
 --- Every C function of the core must be one some test enters, which only
---- a whole run settles (internal/build/test.tl, internal/build/c_functions.tl). Each
+--- a whole run settles (internal/build/test_settle.tl, internal/build/c_functions.tl). Each
 --- share is a job of its own (ci.yml's `platform` and `checked`), so no share could tell; the first whole run after a change
 --- landed was the first to: on 2026-11-27 three push runs of main failed on
 --- `core/text.c:cosmic_open_text: a C function no test enters` after the

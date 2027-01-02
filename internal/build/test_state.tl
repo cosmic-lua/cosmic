@@ -245,10 +245,10 @@ local record test_state
     --- by passing tests on lines of their workers' output ([`test_report.case_prefix`]).
     mut cases_checked: integer
     cases_skipped: mut {string}
-    --- Whether the run is held ([`internal.build.test.Run.held`]).
+    --- Whether the run is held ([`internal.build.test_setup.Run.held`]).
     held: boolean
-    --- The requirements the run's leg promises and the leg's name ([`internal.build.test.Run.promises`],
-    --- [`internal.build.test.Run.leg`]). The run fails a test that skips with a promised requirement ([`Test.skip`]'s
+    --- The requirements the run's leg promises and the leg's name ([`internal.build.test_setup.Run.promises`],
+    --- [`internal.build.test_setup.Run.leg`]). The run fails a test that skips with a promised requirement ([`Test.skip`]'s
     --- `need`).
     promises: {string}
     leg: string
