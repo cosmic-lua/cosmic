@@ -19,6 +19,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
 local Proc = require("cosmic.proc")
+local Signal = require("cosmic.signal")
 local String = require("cosmic.string")
 
 local record StageWuffsParsers
@@ -118,6 +119,8 @@ function StageWuffsParsers.run(root: string, argv: {string}): integer
     print("no Wuffs parser changed since " .. base)
     return 0
   end
+  -- A signal ends the compiler first. This program ends by it after the stage is gone.
+  local _ <close> = assert(Signal.guard())
   local stage = assert(Fs.mkdtemp("wuffs-parsers-"))
   local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(stage) end)
   local tree, status = compile(root, stage)
