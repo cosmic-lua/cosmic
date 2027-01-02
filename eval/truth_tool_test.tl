@@ -2,6 +2,7 @@
 --- tree. One that reads none (a constant that was renamed, a file with no such line) is unfit, and a round pays for
 --- its runs and grades none.
 local Agent = require("eval.agent")
+local AgentTasks = require("eval.agent_tasks")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -39,7 +40,7 @@ local function test_each_task_on_the_tree_has_an_answer()
   local script = assert(Fs.read("eval/testdata/files/truth/truth.tl"))
   local tail = assert(script:find("\n" .. TAIL, 1, true), "truth.tl does not end as this test knows it")
   local words: mut {string} = { "-" }
-  for _, task in ipairs(Agent.tasks) do
+  for _, task in ipairs(AgentTasks.all) do
     -- A task on a fixture project, or one that is served data, does not move with the tree.
     local name = task.truth:match('^"%$tool" %- ([%w%-]+)')
     if name ~= nil and task.fixture == nil and task.servers == nil and task.site == nil and task.setup == nil then

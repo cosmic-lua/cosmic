@@ -30,8 +30,10 @@
 --- Every run is a row of <out>/runs.db (eval/runs.tl), and the same command goes on where a round stopped.
 --- <out>/runs/<arm>/<task>-<rep> keeps the agent's words, its session, its change and the grade. `--run-usd` ends a run
 --- that has spent as much, and no run starts once the round's runs, with those under way at their limit, could pass
---- `--round-usd`. The report is <out>/report.md ([`Agent.report`]).
+--- `--round-usd`. The report is <out>/report.md ([`AgentReport.report`]).
 local Agent = require("eval.agent")
+local AgentReport = require("eval.agent_report")
+local AgentSpent = require("eval.agent_spent")
 local Child = require("cosmic.child")
 local Claude = require("eval.claude")
 local Clock = require("cosmic.clock")
@@ -514,7 +516,7 @@ function Tree.real(): Tree.World
   end, spent = function(path: string): Runs.Spent?
     local db, _ = Sqlite.open(path)
     if db == nil then return nil end
-    local spent = Agent.spent_in(db, "/work")
+    local spent = AgentSpent.of(db, "/work")
     local _, _ = db:close()
     return spent
   end }
@@ -725,7 +727,7 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
   for _, task in ipairs(options.tasks) do
     tasks[#tasks + 1] = { name = task.name, prompt = TreeTasks.prompt(task), truth = "", check = "" }
   end
-  assert(Fs.write(options.out .. "/report.md", Agent.report({ tools = tools, fixture = string.format("cosmic's own tree at each arm's commit, part %d of %d of the reps", options.part, options.parts),
+  assert(Fs.write(options.out .. "/report.md", AgentReport.report({ tools = tools, fixture = string.format("cosmic's own tree at each arm's commit, part %d of %d of the reps", options.part, options.parts),
     out = options.out, tasks = tasks, reps = options.reps, model = model, timeout = options.timeout }, results) .. "\n"))
   print(options.out .. "/report.md")
   if not whole then return 3 end
