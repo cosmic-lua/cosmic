@@ -1043,10 +1043,12 @@ local class Talk
     local current = self.current
     self.current = nil
     if self:is_api() then self:stored() end
-    if current ~= nil then current:finish(if why ~= nil then Failure.new(why) else nil end) end
-    -- Also if the line cannot be written: the answer is over.
     self.ending = why
-    return self:put("end", if why ~= nil then { { "why", String.as_utf8(why) } } else {} end)
+    local put, unput = self:put("end", if why ~= nil then { { "why", String.as_utf8(why) } } else {} end)
+    -- After the line, so that who read the answer finds its end in the log. Also if the line cannot be written: the answer is over.
+    if current ~= nil then current:finish(if why ~= nil then Failure.new(why) else nil end) end
+    if put == nil then return nil, unput end
+    return true
   end
 
   --- Takes away the words that the database has a message for.
