@@ -1,0 +1,37 @@
+name: probe syncs
+on:
+  push:
+    branches: ["claude/probe-test-syncs"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ["disk ram disk ram", "ram disk ram disk"]
+        half: ["1/2", "2/2"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo mkdir -p /mnt/ram /tmp/disk && sudo chmod 1777 /mnt/ram /tmp/disk
+          sudo mount -t tmpfs -o size=9g,mode=1777 tmpfs /mnt/ram
+          nproc; free -g; df -h /tmp /mnt/ram
+          bin/zig build boot > boot.log 2>&1 || { tail -50 boot.log; exit 1; }
+      - run: |
+          n=0
+          for way in ${{ matrix.order }}; do
+            n=$((n + 1))
+            if [ $way = ram ]; then export TMPDIR=/mnt/ram; else export TMPDIR=/tmp/disk; fi
+            a=$(cat /proc/diskstats | awk '{s+=$19} END{print s}')
+            s=$(date +%s)
+            timeout 1500 bin/cosmic test --all --shard ${{ matrix.half }} > run.$n.log 2>&1 || true
+            e=$(date +%s)
+            b=$(cat /proc/diskstats | awk '{s+=$19} END{print s}')
+            echo "RESULT $way half ${{ matrix.half }} run $n: $((e - s)) s, flushes $((b - a))"
+            grep -E "^test: (time|[0-9]+ )|FAIL" run.$n.log | cut -c1-250 || true
+            rm -rf $TMPDIR/cosmic-test-* || true
+          done
