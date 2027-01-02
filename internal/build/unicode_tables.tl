@@ -1,4 +1,4 @@
---- Generates the C Unicode tables for [`core/regex.c`] from three Unicode Character Database files in `vendor/`:
+--- Generates the C Unicode tables for [`core/regex_parse.c`] from three Unicode Character Database files in `vendor/`:
 --- `CaseFolding.txt` (vendor/ucd-case-folding), `DerivedGeneralCategory.txt` (vendor/ucd-categories), and
 --- `Scripts.txt` (vendor/ucd-scripts).
 ---
@@ -8,7 +8,7 @@
 --- - Properties: each two-letter general category except `Cn` (an unassigned character has no category to match) and
 ---   each script, by name, with its character ranges.
 ---
---- The generated C lives in core/regex_unicode.c, which regex.c includes. A test
+--- The generated C lives in core/regex_unicode.c, which regex_parse.c includes. A test
 --- ([`internal/build/unicode_tables_test.tl`]) verifies that it matches the vendored files. Run
 --- `bin/cosmic internal/build/write_unicode_tables.tl` to regenerate it after a version bump.
 
@@ -116,7 +116,7 @@ local function orbits(text: string): {{integer}}
     local status = fields[2]!
     if status == "C" or status == "S" then
       local from, to = code(fields[1]!), code(fields[3]!)
-      -- core/regex.c walks an orbit until it comes back to where it
+      -- core/regex_parse.c walks an orbit until it comes back to where it
       -- started: a character in two orbits would never come back.
       if seen[from] ~= nil or (seen[to] ~= nil and seen[to] ~= to) then
         local twice = if seen[from] ~= nil then from else to end
@@ -195,7 +195,7 @@ function UnicodeTables.render(sources: UnicodeTables.Sources): string
   end
   if #line > 0 then orbit_lines[#orbit_lines + 1] = "  " .. table.concat(line, " ") end
   return table.concat({
-    "/* The Unicode tables of core/regex.c, which includes this file: it is",
+    "/* The Unicode tables of core/regex_parse.c, which includes this file: it is",
     " * built only there (the checks of each core C file read it alone, so each table is",
     " * marked unused for them). Made by internal/build/unicode_tables.tl from Unicode " .. version .. "'s",
     " * CaseFolding.txt, DerivedGeneralCategory.txt and Scripts.txt (vendor/ucd-*):",
