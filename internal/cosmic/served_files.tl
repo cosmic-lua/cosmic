@@ -63,6 +63,8 @@ local class ServedFiles is MountedFiles.Files
   --- The number every [`sys.Stat`] of a file here has as its device.
   device: integer
   tree: FileTree.Tree
+  --- Whether the one who mounted them knew them to be one file and no directory.
+  alone: boolean
   drafts: mut {string: drafts.Draft}
   handles: mut {integer: Handle}
   mut last: integer
@@ -122,6 +124,10 @@ local class ServedFiles is MountedFiles.Files
     }
   end
 
+  function is_file(self): boolean
+    return self.alone or ninep_client.is_file(self.tree)
+  end
+
   function list(self, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
     local found, why, errno = self.tree:list(path)
     if found == nil then return nil, why, errno end
@@ -172,7 +178,7 @@ local class ServedFiles is MountedFiles.Files
   end
 
   function begin_in(self, path: string): integer
-    local start: Start = { is_dir = true, set = nil, where = nil, locks = nil }
+    local start: Start = { is_dir = true, set = nil, asked = nil, where = nil, locks = nil }
     self.last = self.last + 1
     self.handles[self.last] = { path = path, open = start, reads = false, users = 0, lost = nil }
     return self.last
@@ -213,6 +219,7 @@ local class ServedFiles is MountedFiles.Files
   function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
     local handle = self.handles[id]
     if handle == nil then return nil, refused(sys.EBADF) end
+    if handle.open.asked ~= nil then handle.open:asked(at) end
     return handle.open:read(at, count)
   end
 
@@ -320,9 +327,10 @@ local record Module
 end
 
 --- The files of `tree`, which the text `served` names for another process. `here` says that this process serves them.
-local function made(tree: FileTree.Tree, served: string?, here: boolean): ServedFiles
+local function made(tree: FileTree.Tree, served: string?, here: boolean, alone?: boolean): ServedFiles
   return {
     tree = tree,
+    alone = alone == true,
     served = served,
     here = here, beside = "", steady = nil,
     takes_locks = false,
@@ -386,9 +394,10 @@ function Module.services(folder: string, without?: string): ServedFiles
 end
 
 --- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the
---- `part` of them, "" for the whole. An address that is a string is a URL ([`./internal/cosmic/ninep_address.tl`]).
-function Module.away(address: Net.Address | string, server: integer, part?: string): ServedFiles
-  return made(ninep_client.new(address, server, part), named(address, server, part), false)
+--- `part` of them, "" for the whole. An address that is a string is a URL ([`./internal/cosmic/ninep_address.tl`]). `alone` says
+--- that the caller knows it to be one file.
+function Module.away(address: Net.Address | string, server: integer, part?: string, alone?: boolean): ServedFiles
+  return made(ninep_client.new(address, server, part), named(address, server, part), false, alone)
 end
 
 --- As [`Module.away`], or the files of a disk there if `disk`, with the tree that asks for them.

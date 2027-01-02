@@ -1,5 +1,5 @@
 --- The task long-letters of [`agent.tl`]: the letters its script writes, and the answer it says is right.
-local Agent = require("eval.agent")
+local AgentTasks = require("eval.agent_tasks")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -17,7 +17,7 @@ local function test_the_letters_outgrow_a_conversation_and_ask_what_the_prompt_n
     return result.stdout or ""
   end
   local prompt = ""
-  for _, task in ipairs(Agent.tasks) do
+  for _, task in ipairs(AgentTasks.all) do
     if task.name == "long-letters" then prompt = task.prompt end
   end
   assert(run("lay") == "")

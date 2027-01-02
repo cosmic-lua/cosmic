@@ -89,6 +89,8 @@ local interface Open
   look: function(Open): (Look) | (nil, string, integer)
   --- At most `count` bytes from `at` on; "" at the end.
   read: function(Open, at: integer, count: integer): (string) | (nil, string, integer)
+  --- Says that a read at `at` came, before the `read` for it, which can have to wait for others. nil where nobody has to know.
+  asked?: function(Open, at: integer)
   --- Writes `data` at `at`, or at the end where the file was opened to append.
   write: function(Open, at: integer, data: string): (true) | (false, string, integer)
   resize: function(Open, size: integer): (true) | (false, string, integer)
@@ -303,7 +305,7 @@ end
 
 --- An open directory, of which `look` is known.
 function FileTree.directory(look: Look): Open
-  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, where = nil, locks = nil }
+  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, asked = nil, where = nil, locks = nil }
   return open
 end
 

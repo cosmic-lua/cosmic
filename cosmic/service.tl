@@ -75,26 +75,7 @@ local Wasm = require("internal.cosmic.wasm")
 local function lines_of(opens: function(): (function(): (string) | (nil, Failure))): Directory.File
   return { mode = 0x124, open = function(_: Directory.How): Directory.Open
     local waits = opens()
-    -- What is still to be given, and what the last read gave, at which offset.
-    local left, gave, gave_at = "", "", -1
-    -- One read waits for the next line, and another one of the same open for what that leaves of it.
-    local turn = Poll.lock("a file whose reads wait is read outside a task")
-    return { read = function(at: integer, count: integer): (string) | (nil, Failure)
-      -- A read that was cancelled as the reply came did not get it, and its offset did not move.
-      if at == gave_at then left = gave .. left end
-      gave, gave_at = "", -1
-      local mine, cancelled = turn:acquire()
-      if mine == nil then return nil, cancelled end
-      local _ <close> = Defer.new(function() turn:release() end)
-      if left == "" then
-        local line, why = waits()
-        if line == nil then return nil, why end
-        left = line
-      end
-      gave, gave_at = left:sub(1, count), at
-      left = left:sub(count + 1)
-      return gave
-    end }
+    return { next = function(_: integer): (string) | (nil, Failure) return waits() end }
   end }
 end
 
@@ -318,7 +299,7 @@ local record Service
     remove?: function(name: string): (true) | (nil, Failure)
   end
 
-  --- Where a `cosmic machine` has the sockets of what it gives itself, such as `keys`, and the folder `host` with what the computer has: `/dev/machine`.
+  --- Where a `cosmic machine` has the sockets of what it gives itself, such as `factotum`, and the folder `host` with what the computer has: `/dev/machine`.
   --- The services that programs of the machine run are in [`Service.sockets`].
   MACHINE: string
 

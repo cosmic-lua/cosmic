@@ -64,12 +64,14 @@ local record Held
   events: Channel.Queue<string>
   --- How many have `event` open.
   mut open: integer
+  --- How many slow writes have begun.
+  mut slow: integer
   --- How many connections the server has.
   mut conns: integer
 end
 
 local function new_held(): Held
-  return { body = "hello\n", events = Channel.new({ capacity = 8 }), open = 0, conns = 0 }
+  return { body = "hello\n", events = Channel.new({ capacity = 8 }), open = 0, slow = 0, conns = 0 }
 end
 
 local function files(held: Held): Directory.At
@@ -85,16 +87,29 @@ local function files(held: Held): Directory.At
         read = function(): string return held.body end,
         write = function(data: string): (true) | (nil, Failure)
           if data == "spam" then return nil, Failure.new("nobody wants spam") end
+          if data == "slow" then
+            held.slow = held.slow + 1
+            local _, why = held.events:receive()
+            if why ~= nil then return nil, why end
+          end
           held.body = data
           return true
         end,
       }
+    elseif path == "ctl" then
+      return { append = function(data: string): (true) | (nil, Failure)
+        held.slow = held.slow + 1
+        local _, why = held.events:receive()
+        if why ~= nil then return nil, why end
+        held.body = held.body .. data
+        return true
+      end }
     elseif path == "event" then
       return {
         open = function(_: Directory.How): Directory.Open
           held.open = held.open + 1
           return {
-            read = function(_: integer, _: integer): (string) | (nil, Failure)
+            next = function(_: integer): (string) | (nil, Failure)
               local event, why = held.events:receive()
               if event == nil then return nil, why end
               return if event == false then "" else event .. "\n" end
@@ -203,6 +218,40 @@ local function test_files_are_mounted_over_a_socket(tmp: string)
     use(tmp, tmp .. "/w", mount, held)
     assert(conn:read() == nil, "the connection is still open")
     TestSupport.wait_for(function(): boolean return held.conns == 0 end)
+  end)
+end
+
+--- A cancel ends the wait for a program that is busy with what was written. The program goes on, and the mount too.
+local function test_a_cancel_ends_the_wait_for_a_slow_write(tmp: string)
+  connected(function(conn: Net.Conn, held: Held)
+    local mount <close> = assert(Directory.mount_connection(tmp .. "/w", conn))
+    assert(not mount.closed)
+    for i, file in ipairs({ "body", "ctl" }) do
+      held.body = ""
+      local said = ""
+      local writes = Poll.spawn(function()
+        local how = if file == "ctl" then Fs.append else Fs.write end
+        local done, why = how(tmp .. "/w/" .. file, "slow")
+        if done == nil then said = tostring(why) end
+      end)
+      TestSupport.wait_for(function(): boolean return held.slow == i end)
+      writes:cancel()
+      local _, _ = writes:join()
+      assert(said ~= "", file)
+      assert(held.body == "", "it is not done yet")
+      assert(Fs.read(tmp .. "/w/folder/inner") == "in a folder")
+      assert(held.events:send("go on"))
+      TestSupport.wait_for(function(): boolean return held.body == "slow" end)
+      assert(Fs.read(tmp .. "/w/body") == "slow")
+    end
+    -- Also if it comes while the file is opened or written.
+    for us = 0, 300, 60 do
+      local writes = Poll.spawn(function() local _, _ = Fs.write(tmp .. "/w/body", "slow") end)
+      assert(Clock.sleep(us * 1000))
+      writes:cancel()
+      local _, _ = writes:join()
+      assert(held.events:send("go on"))
+    end
   end)
 end
 

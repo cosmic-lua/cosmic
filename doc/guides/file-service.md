@@ -157,7 +157,7 @@ files there in these ways:
   such as one through a proxy, calls [`Directory.mount_connection`].
 - If `notes.tl` runs in a `cosmic machine`, the socket is
   `/srv/notes`, for the programs of that machine. They mount it:
-  `mount /srv/notes /n/notes`. Other programs of this computer
+  `mount /srv/notes /mnt/notes`. Other programs of this computer
   have it only if the machine has a name, as `cosmic machine --name lab`
   starts: at `~/.local/state/cosmic/machines/lab/srv/notes`.
 - `cosmic machine --page 8100 --service notes` gives them to

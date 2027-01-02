@@ -694,7 +694,7 @@ local function test_worktree_remove_keeps_the_main_worktree_of_a_dot_git_elsewhe
   assert(Fs.read(top .. "/big/main/a.txt") == "mine\n")
 end
 
---- An index with one submodule entry (mode 160000) and no checksum, which `read_index` accepts: `status` names the
+--- An index with one submodule entry (mode 160000) and no checksum, which [`GitIndex.read`] accepts: `status` names the
 --- submodule modified once its checked-out commit differs from the recorded one.
 local function test_status_of_a_gitlink(tmp: string)
   local root = tmp .. "/link"
@@ -1567,6 +1567,82 @@ local function test_an_index_write_keeps_the_extensions_that_hold(tmp: string)
   put(root, "a", "again\n")
   assert(repo:add({ "a" }))
   assert(extensions_of(root) == "")
+end
+
+--- Status reads no tree of HEAD that the index's cache tree knows, and reports the same: here the objects of the trees it
+--- knows are gone. It reads the others, and all of them when the cache tree is malformed.
+local function test_status_takes_the_trees_that_the_index_knows(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  for _, path in ipairs({ "a", "d/b", "d/c", "d/e/f", "g/h" }) do
+    put(root, path, path .. "\n")
+  end
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "a", "d/b", "d/c", "d/e/f", "g/h" }))
+  local commit = assert(repo:commit({ message = "one", author = WHO, committer = WHO }))
+  local trees: mut {string:string} = { [""] = assert(repo:commit_info(commit)).tree }
+  local function find(oid: string, above: string)
+    for _, entry in ipairs(assert(repo:tree(oid))) do
+      if entry.mode == "40000" then
+        trees[above .. entry.name] = entry.oid
+        find(entry.oid, above .. entry.name .. "/")
+      end
+    end
+  end
+  find(trees[""]!, "")
+  local function raw(dir: string): string
+    return assert(Codec.unhex(trees[dir]!))
+  end
+  local function staged(): string
+    local out: mut {string} = {}
+    for _, change in ipairs(assert(assert(Git.open(root)):status()).staged) do
+      out[#out + 1] = change.kind .. " " .. change.path
+    end
+    return table.concat(out, ", ")
+  end
+  local function object(dir: string): string
+    return root .. "/.git/objects/" .. trees[dir]!:sub(1, 2) .. "/" .. trees[dir]!:sub(3)
+  end
+  local plain = assert(Fs.read(root .. "/.git/index"))
+  local whole = "\0" .. "5 2\n" .. raw("") .. "d\0" .. "3 1\n" .. raw("d") .. "e\0" .. "1 0\n" .. raw("d/e") ..
+    "g\0" .. "1 0\n" .. raw("g")
+  local kept: mut {string:string} = {}
+  for dir in pairs(trees) do
+    kept[dir] = assert(Fs.read(object(dir)))
+    assert(Fs.remove(object(dir)))
+  end
+  local read, _ = repo:status()
+  assert(read == nil, "the trees are gone")
+  extend_index(root, ext("TREE", whole))
+  assert(staged() == "", staged())
+  -- One cut short is not used.
+  put(root, ".git/index", plain)
+  extend_index(root, ext("TREE", whole:sub(1, -2)))
+  assert(assert(Git.open(root)):status() == nil, "a cache tree cut short was used")
+  -- A change below `d` leaves `d/e` and `g` known, as git writes it.
+  for _, dir in ipairs({ "", "d" }) do
+    assert(Fs.write(object(dir), kept[dir]!))
+  end
+  put(root, ".git/index", plain)
+  extend_index(root, ext("TREE", whole))
+  put(root, "d/b", "changed\n")
+  put(root, "d/new", "new\n")
+  assert(Fs.remove(root .. "/d/c"))
+  assert(repo:add({ "d/b", "d/c", "d/new" }))
+  assert(staged() == "modified d/b, deleted d/c, added d/new", staged())
+  -- With `d` known and the top not, what is further below `d` is as in HEAD too.
+  put(root, ".git/index", plain)
+  extend_index(root, ext("TREE", "\0" .. "-1 1\n" .. "d\0" .. "3 0\n" .. raw("d")))
+  assert(Fs.remove(object("d")))
+  assert(Fs.write(object("g"), kept["g"]!))
+  assert(staged() == "", staged())
+  -- A tree that is not HEAD's, as `git reset --soft` leaves one, hides no change.
+  put(root, ".git/index", plain)
+  put(root, "g/h", "changed\n")
+  assert(repo:add({ "g/h" }))
+  extend_index(root, ext("TREE", "\0" .. "-1 2\n" .. "d\0" .. "3 0\n" .. raw("d") .. "g\0" .. "1 0\n" ..
+      string.rep("9", 20)))
+  assert(staged() == "modified g/h", staged())
 end
 
 --- The umask alone cuts the modes of what a commit and a new worktree

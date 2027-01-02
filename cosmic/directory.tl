@@ -29,6 +29,8 @@
 ---   that ends before that has written nothing, and so has one whose directory closes first.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
 --- - A task that is cancelled still writes what it wrote so far, as its `<close>` runs.
+--- - A cancel, or Ctrl-C in a shell, ends the wait for a `write` or `append` of a file that another program serves. That
+---   program goes on with it, so look whether it was done.
 --- - `open` is called once for each time that a program opens the file, in place of `read`, `write` and `append`, and returns what
 ---   that program then reads and writes ([`Directory.Open`]). A read there can wait: so a file can tell of each event as
 ---   it comes, or hold a question and then its answer.
@@ -84,6 +86,7 @@ local programs = require("internal.cosmic.programs")
 local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
+local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
 local type WebSocket = require("cosmic.http.websocket")
 
@@ -268,9 +271,15 @@ local record Directory
   --- A file as one program has it open. Its functions run in tasks: while one waits, the program can use this file and
   --- others. A wait in `read` fails once the program closes the file, gives up the read or ends.
   record Open
-    --- Returns at most `count` bytes for a read at `at`, "" at the end. A file of events ignores `at`, and waits until it
-    --- has one.
+    --- Returns at most `count` bytes for a read at `at`, "" at the end.
     read?: function(at: integer, count: integer): (string) | (nil, Failure)
+    --- In place of `read`, for a file whose bytes come one after another, such as events or the output of a command. Returns the
+    --- next ones, and waits until there are some, or returns "" at the end. What is more than the program reads, about `most` bytes, is
+    --- kept for its next read. If the answer to a read does not reach the program, as where that was interrupted, the
+    --- program asks again and has the same bytes again. `next` is called once at a time.
+    next?: function(most: integer): (string) | (nil, Failure)
+    --- Whether a write begins the file again, so that what is kept for the next read goes.
+    restarts?: boolean
     --- Takes the bytes of one write.
     write?: function(data: string): (true) | (nil, Failure)
     --- Called once, after the program closed the file or ended, and after each `read` that waited then. `whole` is false
@@ -350,21 +359,33 @@ local class OpenByProgram is FileTree.Open
   mut closed: boolean
   --- Whether a write was refused, so that not all is there.
   mut lacks: boolean
+  --- What `next` gave and no read had yet, what the last read had, and at which offset.
+  mut left: string
+  mut gave: string
+  mut gave_at: integer
+  --- Held by the read that is next, until its call of `next` has ended too: so what a read that was given up would have had is
+  --- in `left` before the one after it looks there.
+  turn: Poll.Lock
 
-  function look(self): (FileTree.Look) | (nil, string, integer)
-    return look_of(self.file)
+  --- Has the last bytes given again if a read at `at` comes, where they were given: the offset of who did not get them stayed
+  --- there. A read that came before they were given is another one, which waits for what is next.
+  function asked(self, at: integer)
+    if at == self.gave_at then self.left = self.gave .. self.left end
+    self.gave, self.gave_at = "", -1
   end
 
-  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
-    local read = self.its.read
-    if read == nil then return nil, refused(sys.EACCES) end
-    if self.closed then return nil, refused(sys.EBADF) end
+  --- Returns what `does` returns, which can wait for as long as it likes: a cancel of the calling task or the close of the file ends
+  --- the wait, and then `does` by a cancel. `after` is called once `does` has ended.
+  function apart(self, does: function(): (string) | (nil, Failure), after?: function(string?)): (string) | (nil, string, integer)
     local got, why, errno: string?, string?, integer? = nil, nil, nil
-    local function reads()
-      got, why, errno = guarded(function(): (string) | (nil, Failure) return read(at, count) end)
+    local function runs()
+      local _ <close> = Defer.new(function()
+        if after ~= nil then after(got) end
+      end)
+      got, why, errno = guarded(does)
     end
     if ninep_client.parks() then
-      local task = Poll.spawn(reads)
+      local task = Poll.spawn(runs)
       self.reads[task] = true
       local _ <close> = Defer.new(function()
         self.reads[task] = nil
@@ -372,14 +393,61 @@ local class OpenByProgram is FileTree.Open
       end)
       local _, _ = task:join()
     else
-      reads()
+      runs()
     end
     local data = got
-    if data == nil then
-      if self.closed then return nil, refused(sys.EBADF) end
-      if why == nil then return nil, refused(sys.EINTR) end
-      return nil, why!, errno!
+    if data ~= nil then return data end
+    if self.closed then return nil, refused(sys.EBADF) end
+    if why == nil then return nil, refused(sys.EINTR) end
+    return nil, why!, errno!
+  end
+
+  --- Returns the next bytes for a read at `at`.
+  function following(self, at: integer, count: integer, more: function(most: integer): (string) | (nil, Failure)): (string) | (nil, string, integer)
+    -- A caller that is no task cannot wait for its turn.
+    local held = ninep_client.parks()
+    if held and self.turn:acquire() == nil then return nil, refused(sys.EINTR) end
+    local reads, calls = true, false
+    local function let_go()
+      if held and not reads and not calls then self.turn:release() end
     end
+    local _ <close> = Defer.new(function()
+      reads = false
+      let_go()
+    end)
+    if self.closed then return nil, refused(sys.EBADF) end
+    if self.left == "" then
+      calls = true
+      local got, why, errno = self:apart(function(): (string) | (nil, Failure)
+        return more(count)
+      end, function(came: string?)
+        self.left = came or ""
+        calls = false
+        let_go()
+      end)
+      if got == nil then return nil, why, errno end
+      -- Who was given up as the bytes came does not take them.
+      local cancelled = Waits.cancelled
+      if cancelled ~= nil and cancelled() then return nil, refused(sys.EINTR) end
+    end
+    self.gave, self.gave_at = self.left:sub(1, count), at
+    self.left = self.left:sub(count + 1)
+    return self.gave
+  end
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    return look_of(self.file)
+  end
+
+  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local read, more = self.its.read, self.its.next
+    if read == nil and more == nil then return nil, refused(sys.EACCES) end
+    if self.closed then return nil, refused(sys.EBADF) end
+    if more ~= nil then return self:following(at, count, more) end
+    local data, why, errno = self:apart(function(): (string) | (nil, Failure)
+      return read!(at, count)
+    end)
+    if data == nil then return nil, why, errno end
     if #data > count then
       return nil, ("the program that serves the file gave %d bytes to a read of %d"):format(#data, count), 0
     end
@@ -389,6 +457,7 @@ local class OpenByProgram is FileTree.Open
   function write(self, _: integer, data: string): (true) | (false, string, integer)
     local write = self.its.write
     if write == nil then return false, refused(sys.EACCES) end
+    if self.its.restarts == true then self.left, self.gave, self.gave_at = "", "", -1 end
     local done, why, errno = guarded(function(): (true) | (nil, Failure) return write(data) end)
     if done == nil then
       self.lacks = true
@@ -603,8 +672,8 @@ local class Functions is FileTree.Tree
         return open(asked)
       end)
       if its == nil then return nil, open_why, open_errno end
-      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false, set = nil, where = nil, locks = nil }
-      if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
+      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false, left = "", gave = "", gave_at = -1, turn = Poll.lock("a file is read outside a task"), set = nil, where = nil, locks = nil }
+      if (how.reads and its.read == nil and its.next == nil) or (how.writes and its.write == nil) then
         local _, _ = opened:close(false)
         return nil, refused(sys.EACCES)
       end
@@ -626,7 +695,7 @@ local class Functions is FileTree.Tree
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil, set = nil, where = nil, locks = nil,
+      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil, set = nil, asked = nil, where = nil, locks = nil,
     }
     return whole
   end

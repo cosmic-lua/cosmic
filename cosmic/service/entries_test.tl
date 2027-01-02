@@ -58,12 +58,12 @@ local function service(fault: Fault): Service.At
   if fault ~= "no event" then
     files["event"] = Service.file({ mode = 0x124, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
       local its = changes:event().open!(how)
-      local read = assert(its).read!
+      local more = assert(its).next!
       if fault ~= "nothing again" then return its end
       local given = 0
       return { read = function(_: integer, count: integer): (string) | (nil, Failure)
         given = given + 1
-        return read(given, count)
+        return more(count)
       end }
     end })
   end

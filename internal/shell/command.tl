@@ -434,7 +434,8 @@ local class Command
       if one.users > 0 then one:drop() end
       local lost = one.lost
       if lost ~= nil then
-        self:say(lost.message)
+        -- Nothing is said of what Ctrl-C ended.
+        if lost.errno ~= sys.EINTR then self:say(lost.message) end
         kept = false
       end
     end
@@ -467,6 +468,18 @@ local class Command
       return nil
     end
     return names
+  end
+
+  --- The names in the directory `name` with the kind of each, or nil, having said why. It says nothing of one that is no
+  --- directory where that is only `supposed`.
+  function kinds(self, name: string, supposed?: boolean): {string: sys.Kind}?
+    local kinds, why, errno = sys.readdir(self:path(name))
+    if kinds == nil then
+      if supposed == true and errno == sys.ENOTDIR then return nil end
+      self:fail(name .. ": " .. why)
+      return nil
+    end
+    return kinds
   end
 
   --- Waits, unless the command is stopped.

@@ -39,6 +39,9 @@ local NO_ORCLOSE <const> = "a file is not removed by its close here"
 --- more write costs more than the copy.
 local LONG <const> = 1 << 16
 
+--- While more bytes of replies than this wait for the client to read them, its next requests wait too.
+local MOST_UNSENT <const> = 4 << 20
+
 --- A request with no reply yet.
 local record Request
   message: Message
@@ -87,6 +90,10 @@ local record Lane
   mut version: integer
   --- Whether no read of the open file waits, so that the lane can answer it.
   mut prompt: boolean
+  --- The bytes that the reads which go on ask for, and held by the next one until these are few enough: all can have their bytes at
+  --- once, and then hold that much memory.
+  mut coming: integer
+  mut turn?: Poll.Lock
   --- The count of changes that its last Rnews told of.
   mut seen: integer
   --- The entries of an open directory, made at its first Treaddir.
@@ -202,6 +209,11 @@ local class Session
   --- The replies that the writer is to send, and where it waits for them.
   mut out: mut {string}
   news: Poll.Notifier
+  --- The bytes of the replies that are not sent yet, and where requests wait until there are few enough.
+  mut unsent: integer
+  room: Poll.Notifier
+  --- Whether no reply can be sent any more. What the client sent before is still done.
+  mut deaf: boolean
   --- The lanes with requests that no task answers yet, and the tasks that wait for one. A task is kept for the next lane:
   --- to make one costs more than a small request.
   ready: mut {Lane}
@@ -216,8 +228,43 @@ local class Session
   end
 
   function say(self, frame: string)
+    if self.deaf then return end
     self.out[#self.out + 1] = frame
+    self.unsent = self.unsent + #frame
     self.news:notify_one()
+  end
+
+  --- Counts `bytes` of the replies as sent.
+  function sent(self, bytes: integer)
+    self.unsent = self.unsent - bytes
+    if self.unsent <= MOST_UNSENT then self.room:notify_all() end
+  end
+
+  --- Waits while the client leaves too many replies unread. A client that reads none would otherwise fill the memory.
+  function wait_for_room(self)
+    while self.unsent > MOST_UNSENT and not self.ended and not self.deaf do
+      if self.room:wait() == nil then return end
+    end
+  end
+
+  --- Calls `read` for a read of `count` bytes on `lane`, once those before it leave room for it.
+  function in_turn(self, lane: Lane, count: integer, read: function())
+    local turn = lane.turn or Poll.lock("a file is read outside a task")
+    lane.turn = turn
+    if turn:acquire() == nil then return end
+    do
+      local _ <close> = Defer.new(function() turn:release() end)
+      while lane.coming > 0 and lane.coming + count > MOST_UNSENT do
+        if self.room:wait() == nil then return end
+      end
+      lane.coming = lane.coming + count
+    end
+    local _ <close> = Defer.new(function()
+      lane.coming = lane.coming - count
+      self.room:notify_all()
+    end)
+    self:wait_for_room()
+    read()
   end
 
   function reply(self, kind: integer, tag: integer, values: {ninep.Value})
@@ -255,7 +302,7 @@ local class Session
     local open, whole = lane.open, keeps and not lane.lacks
     lane.open, lane.path, lane.entries, lane.lacks = nil, nil, nil, false
     lane.stats, lane.stats_read, lane.stats_bytes = {}, 0, 0
-    lane.reads_it, lane.writes_it = false, false
+    lane.reads_it, lane.writes_it, lane.turn = false, false, nil
     if open == nil then return true end
     return open:close(whole)
   end
@@ -274,7 +321,8 @@ local class Session
     local closed: mut {integer: boolean} = {}
     for number, lane in pairs(lanes) do
       local first, now = lane.queue[1], lane.request
-      if first ~= nil and first.message.type == ninep.Tclunk and (now == nil or now.message.type ~= ninep.Twrite) then
+      local kind = if now ~= nil then now.message.type else 0 end
+      if kind == ninep.Tclunk or (first ~= nil and first.message.type == ninep.Tclunk and kind ~= ninep.Twrite) then
         closed[number] = true
       end
       lane.queue = {}
@@ -1095,13 +1143,15 @@ local class Session
     elseif open ~= nil and kind == ninep.Tread and self.plain and open.is_dir then
       self:read_stats(lane, tree, path, message)
     elseif open ~= nil and kind == ninep.Tread then
+      if open.asked ~= nil then open:asked(message:int(2)) end
       if lane.prompt then
         self:read_now(open, message, message:int(2))
         return true
       end
+      local count = math.min(message:int(3), self.msize)
       request.reading = Poll.spawn(function()
         local _ <close> = Defer.new(function() self:finish(request) end)
-        self:read_now(open, message, message:int(2))
+        self:in_turn(lane, count, function() self:read_now(open, message, message:int(2)) end)
       end)
       return false
     elseif open ~= nil and kind == ninep.Twrite then
@@ -1156,6 +1206,11 @@ local class Session
       local request = table.remove(lane.queue, 1)
       if request == nil then break end
       lane.request = request
+      local kind = request.message.type
+      -- Their replies are short, and what was written is not to be lost if the connection ends meanwhile.
+      if kind ~= ninep.Twrite and kind ~= ninep.Tclunk and kind ~= ninep.Tfsync then
+        self:wait_for_room()
+      end
       if self:answer(request) then self:finish(request) end
       lane.request = nil
       if #request.flushes > 0 then
@@ -1264,7 +1319,7 @@ local class Session
         self:refuse(message.tag, EBADF)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, is_link = false, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, seen = -1, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, is_link = false, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, coming = 0, turn = nil, seen = -1, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }
@@ -1291,12 +1346,18 @@ local function sends(session: Session, conn: Stream.Writer)
       local from = 1
       for i, part in ipairs(out) do
         if #part >= LONG then
-          if from < i and conn:write(table.concat(out, "", from, i - 1)) == nil then return end
+          local before = if from < i then table.concat(out, "", from, i - 1) else "" end
+          if before ~= "" and conn:write(before) == nil then return end
           if conn:write(part) == nil then return end
+          session:sent(#before + #part)
           from = i + 1
         end
       end
-      if from <= #out and conn:write(table.concat(out, "", from)) == nil then return end
+      if from <= #out then
+        local rest = table.concat(out, "", from)
+        if conn:write(rest) == nil then return end
+        session:sent(#rest)
+      end
     end
   end
 end
@@ -1341,21 +1402,29 @@ local function converse(all_of: TreeOf, conn: Both, folder?: string)
   if tree_of == nil then return end
   local session: Session = {
     tree_of = tree_of, folder = folder or "/", trees = {}, msize = ninep.LEAST, agreed = false, worded = false, plain = false, lanes = {}, pending = {}, out = {},
-    news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
+    news = Poll.notifier(), unsent = 0, room = Poll.notifier(), deaf = false, ready = {}, idle = Poll.notifier(), ended = false,
   }
   local _ <close> = Defer.new(function()
     session.ended = true
     session.news:notify_all()
     session.idle:notify_all()
+    session.room:notify_all()
     local _ = session:release()
   end)
-  local _ = Poll.spawn(function() sends(session, conn) end)
+  local _ = Poll.spawn(function()
+    sends(session, conn)
+    -- Nothing more can be sent, so nobody is to wait for room.
+    session.deaf = true
+    session.out = {}
+    session.room:notify_all()
+  end)
   local frames = ninep.frames()
   if begun ~= "" then frames:feed(begun) end
   while true do
     local message = frames:next(session.msize, session.plain)
     if message == nil then return end
     if message ~= false then
+      session:wait_for_room()
       session:take(message)
     else
       local data = conn:read()

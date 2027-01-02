@@ -81,7 +81,7 @@ local function served(tmp: string, does: function(Net.Address, Held))
           open = function(_: Directory.How): Directory.Open
             held.open = held.open + 1
             return {
-              read = function(_: integer, _: integer): (string) | (nil, Failure)
+              next = function(_: integer): (string) | (nil, Failure)
                 local event, why = held.events:receive()
                 if event == nil then return nil, why end
                 return if event == false then "" else event end
@@ -1329,5 +1329,222 @@ local function test_a_read_can_close_its_directory(tmp: string)
     end))
     local _, _ = Fs.read(tmp .. "/w/quit")
     assert(directory!.closed and Fs.stat(tmp .. "/w") == nil)
+  end)
+end
+
+--- A client that reads no replies has its requests wait, and does not fill the memory with what nobody reads.
+local function test_requests_wait_while_their_replies_are_not_read()
+  Poll.run(function()
+    local made, closed = 0, 0
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _served <close> = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At?
+      return function(path: string): Directory.File?
+        if path == "" then return { names = function(): {string} return { "much" } end } end
+        return { open = function(_: Directory.How): Directory.Open
+          return {
+            read = function(_: integer, count: integer): string
+              made = made + 1
+              return ("x"):rep(count)
+            end,
+            close = function(_: boolean): true
+              closed = closed + 1
+              return true
+            end,
+          }
+        end }
+      end
+    end)
+    local reads <const> = 8000
+    local asks: mut {string} = {}
+    for i = 1, reads do
+      local ask = ninep.encode(ninep.Tread, 2 + i, { 1, 0, 8000 })
+      asks[#asks + 1] = ask
+    end
+    local function settled(): integer
+      local before = -1
+      while made == 0 or made ~= before do
+        before = made
+        assert(Clock.sleep(Clock.ms(100)))
+      end
+      return made
+    end
+
+    local conn = assert(Net.connect(listener.address, { timeout_ns = LONG }))
+    open_by(conn, "much", 0)
+    local writes = Poll.spawn(function() assert(conn:write(table.concat(asks))) end)
+    -- 4 MiB wait in the server, and the system holds some more.
+    local first = settled()
+    assert(first < reads // 2 + 1500, tostring(first))
+    local frames, got = ninep.frames(), 0
+    while got < reads do
+      local message = frames:next(ninep.MSIZE)
+      assert(message ~= nil)
+      if message == false then
+        local data, why = conn:read()
+        assert(data ~= nil and data ~= false, tostring(why))
+        frames:feed(data)
+      else
+        assert(message.type == ninep.Rread)
+        got = got + 1
+      end
+    end
+    assert(writes:join())
+    assert(made == reads)
+    assert(conn:close())
+
+    -- One that goes away without reading them is let go of.
+    made = 0
+    local gone = assert(Net.connect(listener.address, { timeout_ns = LONG }))
+    open_by(gone, "much", 0)
+    local cut = Poll.spawn(function() local _, _ = gone:write(table.concat(asks)) end)
+    settled()
+    cut:cancel()
+    assert(gone:close())
+    while closed < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+
+  end)
+end
+
+--- A program whose read was given up as the answer came asks again at the same offset, and has the same bytes, also where it asks
+--- for fewer.
+local function test_bytes_that_did_not_reach_a_reader_come_again(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local conn <close> = assert(Net.connect(address, { timeout_ns = LONG }))
+    open_by(conn, "event", 0)
+    local frames = ninep.frames()
+    local function ask(at: integer, count: integer)
+      assert(conn:write(ninep.encode(ninep.Tread, 1, { 1, at, count })))
+    end
+    local function answer(): string
+      while true do
+        local message = frames:next(ninep.MSIZE)
+        assert(message ~= nil)
+        if message ~= false then return message:str(1) end
+        local data, why = conn:read()
+        assert(data ~= nil and data ~= false, tostring(why))
+        frames:feed(data)
+      end
+    end
+    local function read(at: integer, count: integer): string
+      ask(at, count)
+      return answer()
+    end
+    for _, event in ipairs({ "one two", "three", "four" }) do
+      assert(held.events:send(event))
+    end
+    assert(read(0, 100) == "one two")
+    assert(read(0, 3) == "one")
+    assert(read(3, 2) == " t")
+    assert(read(5, 100) == "wo")
+    assert(read(7, 100) == "three")
+    assert(read(7, 100) == "three")
+    -- Offsets can also count what the program wrote, or only the reads.
+    assert(read(50, 100) == "four")
+    -- Two that wait at one offset are two reads, and each has other bytes.
+    ask(54, 3)
+    ask(54, 3)
+    assert(Clock.sleep(Clock.ms(2)))
+    assert(held.events:send("fivesix"))
+    assert(answer() == "fiv")
+    assert(answer() == "esi")
+  end)
+end
+
+--- A read that waits holds up no other read of the same open file, and what a client wrote whole is kept if it goes away with
+--- replies that it did not read.
+local function test_a_file_beside_replies_that_are_not_read()
+  Poll.run(function()
+    local said: string? = nil
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _served <close> = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At?
+      return function(path: string): Directory.File?
+        if path == "" then return { names = function(): {string} return { "much", "text" } end } end
+        if path == "text" then
+          return { write = function(data: string): true
+            said = data
+            return true
+          end }
+        end
+        return { open = function(_: Directory.How): Directory.Open
+          return { read = function(at: integer, count: integer): (string) | (nil, Failure)
+            if at == 0 then
+              local _, why = Clock.sleep(LONG)
+              if why ~= nil then return nil, why end
+            end
+            return ("x"):rep(count)
+          end }
+        end }
+      end
+    end)
+    local conn = assert(Net.connect(listener.address, { timeout_ns = LONG }))
+    open_by(conn, "much", 0)
+    assert(conn:write(ninep.encode(ninep.Tread, 3, { 1, 0, 10 }) .. ninep.encode(ninep.Tread, 4, { 1, 50, 5 })))
+    local frames = ninep.frames()
+    local message = frames:next(ninep.MSIZE)
+    while message == false do
+      local data, why = conn:read()
+      assert(data ~= nil and data ~= false, tostring(why))
+      frames:feed(data)
+      message = frames:next(ninep.MSIZE)
+    end
+    assert(message ~= nil and message.tag == 4 and message:str(1) == "xxxxx")
+
+    local asks: mut {string} = {}
+    for i = 1, 2000 do
+      local ask = ninep.encode(ninep.Tread, 10 + i, { 1, 50, 8000 })
+      asks[#asks + 1] = ask
+    end
+    assert(conn:write(ninep.walk(5, 0, 2, { "text" }) .. ninep.encode(ninep.Tlopen, 6, { 2, ninep.O_WRONLY | ninep.O_TRUNC }) .. table.concat(asks) ..
+        ninep.encode(ninep.Twrite, 7, { 2, 0, "whole" }) .. ninep.encode(ninep.Tclunk, 8, { 2 })))
+    assert(Clock.sleep(Clock.ms(100)))
+    assert(conn:close())
+    for _ = 1, 400 do
+      if said ~= nil then break end
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(said == "whole", tostring(said))
+  end)
+end
+
+--- No event is lost, and none comes twice, where reads are given up as the events come and the next read is sent at once.
+local function test_reads_that_are_given_up_lose_nothing(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local conn <close> = assert(Net.connect(address, { timeout_ns = LONG }))
+    open_by(conn, "event", 0)
+    local events <const> = 400
+    local sends = Poll.spawn(function()
+      for i = 1, events do
+        assert(held.events:send(("%04d"):format(i)))
+        if i % 3 == 0 then assert(Clock.sleep(1000 * (i % 7))) end
+      end
+    end)
+    local frames = ninep.frames()
+    local got, tag = "", 10
+    while #got < 4 * events do
+      tag = tag + 2
+      assert(conn:write(ninep.encode(ninep.Tread, tag, { 1, #got, 4 })))
+      -- Each second one is given up, with its reply perhaps on its way, and the next goes at once.
+      local gives_up = tag % 4 == 0
+      if gives_up then assert(conn:write(ninep.encode(ninep.Tflush, tag + 1, { tag }))) end
+      while not gives_up do
+        local message = frames:next(ninep.MSIZE)
+        assert(message ~= nil)
+        if message == false then
+          local data, why = conn:read()
+          assert(data ~= nil and data ~= false, tostring(why))
+          frames:feed(data)
+        elseif message.tag == tag then
+          assert(message.type == ninep.Rread)
+          got = got .. message:str(1)
+          break
+        end
+      end
+    end
+    assert(sends:join())
+    for i = 1, events do
+      assert(got:sub(4 * i - 3, 4 * i) == ("%04d"):format(i), ("%d: %s"):format(i, got:sub(4 * i - 3, 4 * i)))
+    end
   end)
 end
