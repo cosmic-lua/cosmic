@@ -344,6 +344,12 @@ connection to it, with a question that the server answers
 once its volume has changed. The program then asks for the marks of the
 files that it watches, as it does with a volume of its own.
 
+[`Machine.open`] is the kernel of a machine: it mounts the disk, opens
+the keys, joins the tailnet and gives all of it to the programs as the
+services in `/dev/machine`
+([`internal/cosmic/machine_services.tl`]). `cosmic machine` reads its
+options and calls it, and any program can call it to be its own machine.
+
 On a computer, a person's API keys are a service,
 [`cosmic.factotum.srv`], with the database
 `~/.config/cosmic/keys.db`. `cosmic machine` runs it. The machine's
@@ -382,7 +388,7 @@ a passkey, and the page gives it to the program.
 
 A page can also keep a person's API keys outside of its host
 ([`core/wasm/keys.mjs`]). A program sends `key:HOST` in an authorization
-header. `Keys` asks `cosmic machine --keys`, in a host of its own, for
+header. `Keys` asks `cosmic keys serve`, in a host of its own, for
 the key of each such request before the browser makes it
 ([`cosmic.factotum.page`]). That program runs the same service as on a
 computer, and the page leads its programs to the service's files. So the
@@ -2749,6 +2755,7 @@ with the status `proposed`.
 [`internal/cosmic/cache_tree.tl`]: ../internal/cosmic/cache_tree.tl
 [`internal/cosmic/disk_files.tl`]: ../internal/cosmic/disk_files.tl
 [`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
+[`internal/cosmic/machine_services.tl`]: ../internal/cosmic/machine_services.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/name_watch.tl`]: ../internal/cosmic/name_watch.tl
 [`internal/cosmic/ninep_client.tl`]: ../internal/cosmic/ninep_client.tl
@@ -2767,6 +2774,7 @@ with the status `proposed`.
 [`lang.lexer`]: ../lang/lexer.tl
 [`lang/markers.tl`]: ../lang/markers.tl
 [`lang/positions.tl`]: ../lang/positions.tl
+[`Machine.open`]: ../cosmic/machine.tl
 [`Net.listen`]: ../cosmic/net.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.id`]: ../cosmic/rand.tl

@@ -1,6 +1,5 @@
 --- `cosmic serve NAME` serves something of this computer as files, for other programs, until a signal comes:
 ---
----     cosmic serve claude
 ---     cosmic serve agent --commands
 ---     cosmic serve unix --port 5642
 ---
@@ -9,19 +8,18 @@
 --- `cosmic machine` serves them. `cosmic machine --page 8100 --service NAME` gives them to a page. `README` there says what
 --- each file is.
 ---
---- `cosmic machine --name lab serve claude` runs one in the machine `lab`. Other programs of this computer have it with
---- `mount ~/.local/state/cosmic/machines/lab/srv/claude /n/claude`.
+--- `cosmic machine --name lab serve agent` runs one in the machine `lab`. Other programs of this computer have it with
+--- `mount ~/.local/state/cosmic/machines/lab/srv/agent /n/agent`.
 ---
---- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]). If
----   `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is in the environment, it uses that in place of the sign-in. In a `cosmic machine`
----   with a disk too, it has the home folder of the computer, and its own tools do not find the files on the disk.
---- - `agent` is conversations with `cosmic agent` ([`cosmic.agent.srv`]), with your keys. They are sessions of sessions.db, so
+--- - `agent` is conversations with agents ([`cosmic.agent.srv`]): `cosmic agent` with your keys, and Claude Code. They are sessions of sessions.db, so
 ---   `cosmic agent show` and `cosmic agent chat --session` have them too. Those that `cosmic agent ask` and `chat` start
----   are not there. A model such as `opus` answers, or `claude/opus`, which is the Claude Code of this computer. It does
+---   are not there. A model such as `opus` answers, or `claude/opus`, which is the Claude Code of this computer, with its own
+---   sign-in. If `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is in the environment, it uses that in place of the sign-in. It does
 ---   not get a key that `cosmic keys` keeps, so with the key there `opus` uses it, and `claude/opus` uses its own sign-in.
 ---   The sandbox options hold the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of
 ---   `claude/opus`. MCP servers and GitHub are not there. In a `cosmic machine` with a disk, the tools work in a folder of the
----   disk only with `--sandbox off`, because a program in a sandbox does not have the disk.
+---   disk only with `--sandbox off`, because a program in a sandbox does not have the disk. Claude Code has the home folder of the computer
+---   there too, and its own tools do not find the files on the disk.
 --- - `cmd` is the commands of this computer ([`cosmic.child.srv`]): who connects can run any program with your rights.
 ---   For other machines of the tailnet, `cosmic tailscale machine` serves the same files.
 --- - `unix` is the Unix sockets of this computer ([`cosmic.net.unix.srv`]): who connects can connect to each socket that you
@@ -29,7 +27,7 @@
 ---
 --- `--port 5640` also offers the service at that port to the other machines of the tailnet of this computer, for as long as the
 --- command runs. In `cosmic sh` there, `mount tcp://HOST:5640 /n/NAME` has the files. Everyone who can connect, by the policy of
---- the tailnet, can then do all that the files allow. With `claude` and `agent`, they use your account or your keys, and can have
+--- the tailnet, can then do all that the files allow. With `agent`, they use your keys and your Claude account, and can have
 --- programs run here. The sandbox options of `agent` hold its tools, but not those of `claude/opus`. `cmd` has no `--port`.
 ---
 --- `--hostname agent` offers the service as a machine of its own, named `agent`, in the tailnet, whichever computer runs it. That
@@ -64,14 +62,13 @@ end
 local command: Flags.Command = {
   about = "serve an agent, commands or sockets as files",
   examples = {
-    { line = "claude", about = "give the Claude Code of this computer to other programs here" },
-    { line = "claude --port 5640", about = "offer it to your other machines too" },
-    { line = "agent --port 5641", about = "offer conversations with the agent of this computer to them" },
+    { line = "agent", about = "give conversations with agents, such as Claude Code, to other programs here" },
+    { line = "agent --port 5641", about = "offer them to your other machines too" },
     { line = "agent --hostname agent", about = "the same, as a machine named agent: each machine mounts tcp://agent:564 at /mnt/agent" },
   },
   subcommands = {
-    agent = { about = "serve conversations with `cosmic agent`, with your keys", usage = "[options]", spec = held },
-    claude = { about = "serve the Claude Code of this computer, with the key or the sign-in that it has", usage = "[options]", spec = only_port },
+    agent = { about = "serve conversations with `cosmic agent` and the Claude Code of this computer", usage = "[options]", spec = held },
+    claude = { moved = "`cosmic serve agent` has the Claude Code of this computer too: write `model claude/opus` to the `ctl` of a conversation" },
     cmd = { about = "serve the commands of this computer: who connects can run any program as you" },
     unix = { about = "serve the Unix sockets of this computer: who connects can use each one that you can", usage = "[options]", spec = only_port },
   },
