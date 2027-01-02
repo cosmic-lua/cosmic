@@ -247,7 +247,7 @@ end
 
 --- Returns the variables with which Claude Code uses the token for a Claude subscription in the database `path` or [`Keys.FILES`], and what
 --- to call once it has ended. Claude Code is not told the token: it sends a name to a proxy of this process, where the names of the other kept keys work too. Runs in a task of [`Poll.run`]. There are no
---- variables if there is no token, or if `env` has a credential for Claude Code or another address of the API. Returns nil
+--- variables if there is no token, or if `env` has a credential for Claude Code or another address of the API. If `env` has the name of a token that is gone, the variable is empty. Returns nil
 --- and a Failure if the keys cannot be read, or if the proxy cannot start.
 function Keys.claude(path: string, env: function(string): string?): ({string: string}, function()) | (nil, Failure)
   local function nothing() end
