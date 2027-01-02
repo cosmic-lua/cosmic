@@ -3,6 +3,7 @@
 --- ([`Server.ServeSpec.compress`]) leaves a reply that is already coded as
 --- it is.
 
+local Map = require("cosmic.map")
 local Assets = require("cosmic.web.assets")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
@@ -37,10 +38,7 @@ end
 local function test_the_coding_on_the_wire_follows_accept_encoding()
   Web.with_server(app_of(), function(client: Web.LoopbackClient)
     local function fetch(accept: string?, extra?: {string:string}): Web.TestResponse
-      local headers: mut {string:string} = {}
-      for name, value in pairs(extra or {}) do
-        headers[name] = value
-      end
+      local headers = Map.copy(extra or {})
       if accept ~= nil then headers["Accept-Encoding"] = accept end
       local res = assert(client:get("/static/css/app.css", { headers = headers }))
       return res

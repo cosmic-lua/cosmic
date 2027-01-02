@@ -30,6 +30,7 @@
 --- not follow into (`node_modules`, build output) are listed in `ignore`.
 --- @public
 
+local Array = require("cosmic.array")
 local Assets = require("cosmic.web.assets")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -554,10 +555,7 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): (true) | (nil, Failure)
   if given_ignore ~= nil then
     ignore = given_ignore
   else
-    local built: mut {string} = {}
-    for _, glob in ipairs(DEFAULT_IGNORE) do
-      built[#built + 1] = glob
-    end
+    local built = Array.copy(DEFAULT_IGNORE)
     built[#built + 1] = "/" .. (given.static or "static")
     if given.static == nil then built[#built + 1] = "/cmd/*/static" end
     ignore = built

@@ -54,9 +54,11 @@
 -- unchanged (Go's time-jump check: the wall clock ran ahead of the
 -- monotonic one); waits on a node that runs on a machine that sleeps.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Cipher = require("cosmic.cipher")
+local Map = require("cosmic.map")
 local Derp = require("cosmic.tailnet.derp")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Disco = require("cosmic.tailnet.disco")
@@ -479,16 +481,6 @@ local function better(a: string, a_ns: integer, b?: string, b_ns?: integer): boo
   return a_points > b_points
 end
 
---- The names that key `map`, sorted, so iteration does not depend on the hash.
-local function sorted_names<V>(map: {string: V}): {string}
-  local names: mut {string} = {}
-  for name in pairs(map) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
-end
-
 --- The ids that key `map`, sorted.
 local function sorted_ids<V>(map: {integer: V}): {integer}
   local ids: mut {integer} = {}
@@ -757,7 +749,7 @@ local class Socket
     if peer.disco == "" then return end
     peer.last_full_ping = now
     local sent = false
-    for _, key in ipairs(sorted_names(peer.paths)) do
+    for _, key in ipairs(Map.sorted_keys(peer.paths)) do
       local path = peer.paths[key]!
       if self:stale(path, now) then
         self:drop_path(peer, key)
@@ -950,7 +942,7 @@ local class Socket
         end
       end
     end
-    for _, k in ipairs(sorted_names(peer.called)) do
+    for _, k in ipairs(Map.sorted_keys(peer.called)) do
       if peer.called[k] == false then
         peer.called[k] = nil
         self:drop_path(peer, k)
@@ -1268,7 +1260,7 @@ local class Socket
       if on ~= nil then on(self:endpoints()) end
     end
     local now = self.clock()
-    for _, public in ipairs(sorted_names(self.call_waiting)) do
+    for _, public in ipairs(Map.sorted_keys(self.call_waiting)) do
       self.call_waiting[public] = nil
       local peer = self.peers[public]
       if peer ~= nil then self:call_me_maybe(peer, now) end
@@ -1380,10 +1372,7 @@ local class Socket
 
   --- Internal: prepends `items` from a failed write back onto `c`'s queue, keeping the newest [`DERP_QUEUE`] items.
   function requeue(self, c: Conn, items: {{string}})
-    local queue: mut {{string}} = {}
-    for _, item in ipairs(items) do
-      queue[#queue + 1] = item
-    end
+    local queue = Array.copy(items)
     for _, item in ipairs(c.queue) do
       queue[#queue + 1] = item
     end
@@ -1654,14 +1643,14 @@ local class Socket
           end
         end
       end
-      for _, key in ipairs(sorted_names(state.paths)) do
+      for _, key in ipairs(Map.sorted_keys(state.paths)) do
         if self:stale(state.paths[key]!, now) then self:drop_path(state, key) end
       end
       next_peers[p.public] = state
     end
     self.peers = next_peers
     self.by_disco = {}
-    for _, public in ipairs(sorted_names(next_peers)) do
+    for _, public in ipairs(Map.sorted_keys(next_peers)) do
       local state = next_peers[public]!
       if state.disco ~= "" then
         local list = self.by_disco[state.disco] or {}
@@ -1721,11 +1710,7 @@ local class Socket
   --- server's rate limit ([`cosmic.tailnet.derp.Client.drops`]). Magicsock does not fail over from a region because
   --- of these drops. A growing count indicates a server that throttles this node.
   function derp_drops(self): {integer: integer}
-    local copy: mut {integer: integer} = {}
-    for region, n in pairs(self.derp_dropped) do
-      copy[region] = n
-    end
-    return copy
+    return Map.copy(self.derp_dropped)
   end
 
   --- Pings the peer with node key `public` by disco, as `tailscale ping` does. Sends over DERP (the peer's home
@@ -1751,7 +1736,7 @@ local class Socket
     -- Only probe paths listed by the netmap, given by a call-me-maybe, or confirmed by a pong. Skip paths created by
     -- a ping alone, which anyone may have replayed from an address of their choice.
     local targets: mut {string} = {}
-    for _, key in ipairs(sorted_names(peer.paths)) do
+    for _, key in ipairs(Map.sorted_keys(peer.paths)) do
       local path = peer.paths[key]!
       if not self:stale(path, now) and (path.listed or path.call_me_maybe_at ~= nil or path.latency ~= nil) then
         targets[#targets + 1] = key
@@ -1822,10 +1807,7 @@ local class Socket
 
   --- Internal: returns whether `u` is still one of the socket's UDP sockets.
   function holds(self, u: UdpPair.Udp): boolean
-    for _, held in ipairs(self.udp) do
-      if held == u then return true end
-    end
-    return false
+    return Array.contains(self.udp, u)
   end
 
   --- Internal: starts a task reading each UDP socket.
@@ -1968,9 +1950,9 @@ local class Socket
         if region == self.home then self:conn(region).preferred = true end
       end
     end
-    for _, public in ipairs(sorted_names(self.peers)) do
+    for _, public in ipairs(Map.sorted_keys(self.peers)) do
       local peer = self.peers[public]!
-      for _, tx in ipairs(sorted_names(peer.sent)) do
+      for _, tx in ipairs(Map.sorted_keys(peer.sent)) do
         local sp = peer.sent[tx]!
         if now - sp.at >= PING_TIMEOUT_NS then
           peer.sent[tx] = nil
@@ -1981,7 +1963,7 @@ local class Socket
         end
       end
       if peer.count >= MAX_PATHS then
-        for _, key in ipairs(sorted_names(peer.paths)) do
+        for _, key in ipairs(Map.sorted_keys(peer.paths)) do
           if self:stale(peer.paths[key]!, now) then self:drop_path(peer, key) end
         end
       end

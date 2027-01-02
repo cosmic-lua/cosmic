@@ -11,6 +11,7 @@
 
 local Fuzz = require("cosmic.fuzz")
 local Message = require("cosmic.http.message")
+local Map = require("cosmic.map")
 
 local LIMITS <const>: Message.Options = { head_bytes = 512, line_bytes = 128, max_headers = 6, body_bytes = 256 }
 
@@ -75,11 +76,7 @@ end
 
 --- A header map as text, names in order.
 local function listed(headers: {string:string}, values: {string:{string}}): string
-  local names: mut {string} = {}
-  for name in pairs(headers) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(headers)
   local out: mut {string} = {}
   for _, name in ipairs(names) do
     out[#out + 1] = name .. "=" .. (headers[name] or "") .. "=" .. table.concat(values[name] or {}, "\0")

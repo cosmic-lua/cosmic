@@ -1,6 +1,7 @@
 --- cosmic.http.wire's reading of a request, case by case: what it
 --- takes and what it refuses, with the status the server sends.
 
+local Array = require("cosmic.array")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local wire = require("cosmic.http.wire")
@@ -495,10 +496,7 @@ local function test_a_reader_breaking_its_contract_cuts_the_reply_short()
   local cases: {Case} = { { pieces = { "ab", "", "HTTP/1.1 200 OK\r\n\r\n" } },
     { length = 2, pieces = { "abHTTP/1.1 200 OK\r\n\r\n" } } }
   for _, case in ipairs(cases) do
-    local pieces: mut {string} = {}
-    for i, piece in ipairs(case.pieces) do
-      pieces[i] = piece
-    end
+    local pieces = Array.copy(case.pieces)
     local body: Giving = { pieces = pieces, skip = nil }
     local sink = Stream.collect()
     local sent = wire.send(sink, { status = 200, body = body, length = case.length, method = "GET",

@@ -2,8 +2,10 @@
 --- prefers the most specific route whatever the order they were declared
 --- in, canonical paths, and reverse routing.
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
+local Map = require("cosmic.map")
 local Middleware = require("cosmic.web.middleware")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
@@ -287,10 +289,7 @@ local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Nod
   end
   local full_segments = joined(ctx.prefix, segments)
   local full_pattern = pattern_text(full_segments, slash)
-  local stack: mut {Types.Middleware} = {}
-  for _, mw in ipairs(ctx.chain) do
-    stack[#stack + 1] = mw
-  end
+  local stack = Array.copy(ctx.chain)
   for _, mw in ipairs(route.middleware) do
     stack[#stack + 1] = mw
   end
@@ -388,11 +387,7 @@ local class Built is Types.Router
       if (entry.slash == true or open_rest) and #parts > 0 then path = path .. "/" end
     end
     if query ~= nil and next(query) ~= nil then
-      local names: mut {string} = {}
-      for key in pairs(query) do
-        names[#names + 1] = key
-      end
-      table.sort(names)
+      local names = Map.sorted_keys(query)
       local entries: mut {Url.Pair} = {}
       for _, key in ipairs(names) do
         local value = query[key]
@@ -426,10 +421,7 @@ function Compile.mount(route: Types.Route, ctx: Router.Context, root: Types.Node
   end
   local full_segments = joined(ctx.prefix, segments)
   local full_prefix = pattern_text(full_segments, false)
-  local own: mut {Types.Middleware} = {}
-  for _, mw in ipairs(ctx.chain) do
-    own[#own + 1] = mw
-  end
+  local own = Array.copy(ctx.chain)
   for _, mw in ipairs(route.middleware) do
     own[#own + 1] = mw
   end
@@ -443,10 +435,7 @@ function Compile.mount(route: Types.Route, ctx: Router.Context, root: Types.Node
     mount.info = { name = if route.name ~= "" then ctx.name_prefix .. route.name else "" end,
       pattern = if full_prefix == "/" then "/*" else full_prefix .. "/*" end, methods = {} }
   else
-    local inner_prefix: mut {string} = {}
-    for i, text in ipairs(ctx.prefix) do
-      inner_prefix[i] = text
-    end
+    local inner_prefix = Array.copy(ctx.prefix)
     for _, part in ipairs(segments) do
       inner_prefix[#inner_prefix + 1] = part.text
     end

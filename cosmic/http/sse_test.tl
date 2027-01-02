@@ -1,6 +1,7 @@
 --- Reading an event stream as it comes: [`Sse.read`] cuts events at blank lines however the stream is chunked,
 --- drops or keeps an event cut short, and stops where `act` or its limit says.
 
+local Array = require("cosmic.array")
 local Bench = require("cosmic.bench")
 local Failure = require("cosmic.failure")
 local Sse = require("cosmic.http.sse")
@@ -10,10 +11,7 @@ local Test = require("cosmic.test")
 --- event `fail`, and stops the read once `stop_after` events were handed on.
 local function read_events(chunks: {string}, fail?: string, stop_after?: integer, opts?: Sse.ReadOptions):
     {string}, true?, Failure?
-  local left: mut {string} = {}
-  for _, c in ipairs(chunks) do
-    left[#left + 1] = c
-  end
+  local left = Array.copy(chunks)
   local seen: mut {string} = {}
   local ok, why = Sse.read(function(): (string | false) | (nil, Failure)
     local piece = table.remove(left, 1)

@@ -22,7 +22,9 @@
 --- user on the tailnet, so listen only on loopback.
 --- @public
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local HostName = require("cosmic.net.host_name")
 local Html = require("cosmic.html")
 local Ip = require("cosmic.net.ip")
@@ -78,12 +80,7 @@ function Proxy.names(node: Tailnet.Node): {string}
     local name = if r ~= nil then r["Name"] else nil end
     if name is string then add(name) end
   end
-  local out: mut {string} = {}
-  for name in pairs(seen) do
-    out[#out + 1] = name
-  end
-  table.sort(out)
-  return out
+  return Map.sorted_keys(seen)
 end
 
 --- Returns the PAC file line that sends names under `domain` to `proxy`.
@@ -198,10 +195,7 @@ function Proxy.report(node: Tailnet.Node, stats?: NetProxy.Stats): string
     lines[#lines + 1] = ("proxy: tunnels open %d, made %d, refused or failed %d; up %s, down %s"):format(stats.open,
       stats.served, stats.refused, bytes(stats.up), bytes(stats.down))
   end
-  local peers: mut {TsNode.Peer} = {}
-  for _, p in ipairs(status.peers) do
-    peers[#peers + 1] = p
-  end
+  local peers = Array.copy(status.peers)
   table.sort(peers, function(a: TsNode.Peer, b: TsNode.Peer): boolean
     if a.active ~= b.active then return a.active end
     return a.dns_name < b.dns_name

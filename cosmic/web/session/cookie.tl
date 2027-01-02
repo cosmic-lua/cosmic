@@ -21,6 +21,7 @@ local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Secret = require("cosmic.web.secret")
 local String = require("cosmic.string")
 local Session = require("cosmic.web.session")
@@ -89,10 +90,7 @@ function SessionCookie.store(opts: SessionCookie.Options): Session.Store
       end
       local held, _ = Json.to_object(body["d"])
       if held == nil then return false end
-      local values: mut {string: Json.Value} = {}
-      for key, entry in pairs(held) do
-        values[key] = entry
-      end
+      local values = Map.copy(held)
       if expires <= now then return false end
       return { values = values, created = created, expires = expires, stale = verified > 1 }
     end,

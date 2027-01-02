@@ -5,6 +5,7 @@
 --- carries its content hash. Because of this, every deploy queries Cloudflare for the live state. A version deployed
 --- externally or rolled back has a different hash, no hash, or different bindings.
 
+local Map = require("cosmic.map")
 local type Cloudflare = require("cosmic.cloudflare.definition")
 
 local record plan
@@ -121,16 +122,6 @@ function plan.tags(app: string, others: {string}): {string}
   return out
 end
 
---- Returns the keys of `map` in sorted order.
-local function sorted(map: {string:string}): {string}
-  local names: mut {string} = {}
-  for name in pairs(map) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
-end
-
 --- Returns the `kind` stores configured on `worker`, keyed by variable name.
 function plan.stores_of(worker: Cloudflare.Worker, kind: plan.Kind): {string:string}
   return (if kind == "d1" then worker.d1 else worker.kv end) or {}
@@ -210,13 +201,13 @@ local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There
     if bound.type ~= "secret_text" then has[bound.name] = gives(bound, stores) end
   end
   local wants = wanted(worker)
-  for _, name in ipairs(sorted(wants)) do
+  for _, name in ipairs(Map.sorted_keys(wants)) do
     if has[name] ~= wants[name] then
       changes[#changes + 1] = if name == plan.COPIES then "copies = " .. (worker.copies or "one") elseif secret[name] == true then
         name .. " in place of the secret" else name end
     end
   end
-  for _, name in ipairs(sorted(has)) do
+  for _, name in ipairs(Map.sorted_keys(has)) do
     if wants[name] == nil then changes[#changes + 1] = "no more " .. name end
   end
   for _, name in ipairs(worker.secrets or {}) do
@@ -265,7 +256,7 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
     end
     for _, worker in ipairs(app.workers) do
       local of = plan.stores_of(worker, kind)
-      for _, variable in ipairs(sorted(of)) do
+      for _, variable in ipairs(Map.sorted_keys(of)) do
         local name = of[variable]!
         used[kind .. "/" .. name] = true
         if there[name] ~= true then
@@ -276,11 +267,7 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
     end
   end
 
-  local workers: mut {string} = {}
-  for name in pairs(actual.workers) do
-    workers[#workers + 1] = name
-  end
-  table.sort(workers)
+  local workers = Map.sorted_keys(actual.workers)
   local function leave(what: string)
     if used[what] == true then return end
     used[what] = true
