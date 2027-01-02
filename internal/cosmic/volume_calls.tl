@@ -48,6 +48,16 @@ local record Mount
   creates: boolean
 end
 
+--- The names of the directories of a list of mounts, so that a path does not ask each mount.
+local record Index
+  --- The list that it is of.
+  of: {Mount}
+  --- The place in the list of the first mount at each directory.
+  first: mut {string: integer}
+  --- The directories above a mount.
+  above: mut {string: boolean}
+end
+
 --- What a program, or a part of a shell, finds by its paths.
 local record Space
   --- The mounts, the longest directory first, and those of one directory by their turn.
@@ -58,6 +68,8 @@ local record Space
   mut bound: boolean
   --- What [`whole_of`] asked the unions for the path that is opened next.
   mut asked?: {path: string, known: mut {string: Mount}}
+  --- What [`Index.now`] made. Who changes the list `mounts` in place takes it away.
+  mut index?: Index
 end
 
 --- The longest time between two tries to get a lock that another program has.
@@ -299,16 +311,50 @@ local function one_of(space: Space, from: integer, path: string, known: mut {str
   return found
 end
 
---- The mount that the clean absolute path `path` is in. `known` has what one walk knows of the unions on its way.
-local function mount_of(space: Space, path: string, known?: mut {string: Mount}): Mount?
-  for i, mount in ipairs(space.mounts) do
-    if is_in(path, mount.directory) then
-      local other = space.mounts[i + 1]
-      if other == nil or other.directory ~= mount.directory then return mount end
-      return one_of(space, i, path, known or {})
+local function parent(path: string): string
+  return path:match("^(.+)/[^/]*$") or "/"
+end
+
+--- Returns the names of the mounts of `space` as they are now.
+function Index.now(space: Space): Index
+  local mounts = space.mounts
+  local made = space.index
+  if made ~= nil and made.of == mounts then return made end
+  local index: Index = { of = mounts, first = {}, above = {} }
+  for i, mount in ipairs(mounts) do
+    if index.first[mount.directory] == nil then index.first[mount.directory] = i end
+    local outer = mount.directory
+    while outer ~= "/" do
+      outer = parent(outer)
+      if index.above[outer] == true then break end
+      index.above[outer] = true
     end
   end
-  return nil
+  space.index = index
+  return index
+end
+
+--- Whether several mounts are at the directory `path`.
+function Index.is_union(space: Space, path: string): boolean
+  local at = Index.now(space).first[path]
+  if at == nil then return false end
+  local other = space.mounts[at + 1]
+  return other ~= nil and other.directory == path
+end
+
+--- The mount that the clean absolute path `path` is in. `known` has what one walk knows of the unions on its way.
+local function mount_of(space: Space, path: string, known?: mut {string: Mount}): Mount?
+  if #space.mounts == 0 then return nil end
+  local index = Index.now(space)
+  local directory = path
+  while true do
+    local at = index.first[directory]
+    if at ~= nil then
+      return if Index.is_union(space, directory) then one_of(space, at, path, known or {}) else space.mounts[at] end
+    end
+    if directory == "/" then return nil end
+    directory = parent(directory)
+  end
 end
 
 --- The clean path `path` of a file in a volume, with no link on the way to the volume either.
@@ -316,10 +362,6 @@ local function resolved(space: Space, path: string): string
   local mount = mount_of(space, path)
   if mount == nil or mount.directory == mount.resolved then return path end
   return joined(mount.resolved, rest_of(mount.directory, path))
-end
-
-local function parent(path: string): string
-  return path:match("^(.+)/[^/]*$") or "/"
 end
 
 --- The parts of `path` between its slashes, less the empty ones.
@@ -351,11 +393,8 @@ local function is_tidy(path: string): boolean
 end
 
 --- Whether a volume is mounted beneath the clean path `path`, so that no part of it is a link that matters.
-local function is_above_mount(space: Space, path: string): boolean
-  for _, mount in ipairs(space.mounts) do
-    if path == "/" or mount.directory:sub(1, #path + 1) == path .. "/" then return true end
-  end
-  return false
+function Index.is_above(space: Space, path: string): boolean
+  return (path == "/" and #space.mounts > 0) or Index.now(space).above[path] == true
 end
 
 --- Follows the absolute `path` a part at a time, in volumes and in what the system has. Where `straight`, a link is refused. `known` is that of [`one_of`].
@@ -378,11 +417,7 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
     end
     local last = at == #parts
     -- One of the directories of a union has the next name, and no link is at its place.
-    local several = 0
-    for _, one in ipairs(space.mounts) do
-      if not last and one.directory == whole then several = several + 1 end
-    end
-    if several > 1 then
+    if not last and Index.is_union(space, whole) then
       passed = true
       at = at + 1
       continue
@@ -401,11 +436,11 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
       elseif errno ~= sys.ENOENT or not last then
         return nil, why, errno
       end
-    elseif space.bound or not is_above_mount(space, whole) then
+    elseif space.bound or not Index.is_above(space, whole) then
       local named = if mount ~= nil then within(mount, whole) else whole end
       local st, why, errno = real.lstat(named)
       -- A directory leads to a mount beneath it, whatever the system has there, but for a link: the mount has that name too.
-      local leads = space.bound and is_above_mount(space, whole) and (st == nil or st.kind ~= "link")
+      local leads = space.bound and Index.is_above(space, whole) and (st == nil or st.kind ~= "link")
       if st ~= nil and not leads then
         kind = st.kind
       elseif not last and not leads then
@@ -2566,6 +2601,7 @@ local function put(space: Space, mount: Mount)
     if a.directory ~= b.directory then return a.directory < b.directory end
     return a.turn < b.turn
   end)
+  space.index = nil
 end
 
 --- Returns what [`cosmic.sys.readdir`] does for the absolute `path`, and a directory for each name there that leads to a mount, so that
@@ -2573,7 +2609,7 @@ end
 function VolumeCalls.list(path: string): ({string: sys.Kind}) | (nil, string, integer)
   local listed, why, errno = calls_readdir(path)
   local at, _, _ = place(path, "follow")
-  if at == nil or (listed == nil and (errno ~= sys.ENOENT or not is_above_mount(at.space, at.whole))) then
+  if at == nil or (listed == nil and (errno ~= sys.ENOENT or not Index.is_above(at.space, at.whole))) then
     if listed == nil then return nil, why, errno end
     return listed
   end
@@ -2602,7 +2638,7 @@ function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, str
   end
   local st, stat_why, stat_errno: sys.Stat?, string?, integer? = nil, sys.errno_message(sys.ENOENT), sys.ENOENT
   if files == nil then st, stat_why, stat_errno = real.lstat(at.path) end
-  if st == nil and stat_errno == sys.ENOENT and is_above_mount(at.space, at.whole) then
+  if st == nil and stat_errno == sys.ENOENT and Index.is_above(at.space, at.whole) then
     -- A mount needs no directory above it. Who walks to it a name at a time finds one.
     local way = VolumeCalls.way or volume_files.placeholder()
     VolumeCalls.way = way
@@ -2680,7 +2716,7 @@ local function begin()
       if files == nil or files.store == nil then return false, "", 0 end
       local mount = mount_of(space, whole)
       -- What a bind gave a name is not replaced, and within a union a new file can hide the one that has its name.
-      if mount == nil or is_above_mount(space, whole) then return false, "", 0 end
+      if mount == nil or Index.is_above(space, whole) then return false, "", 0 end
       for _, other in ipairs(space.mounts) do
         if other.directory == whole or (other ~= mount and other.directory == mount.directory) then
           return false, "", 0
@@ -3011,6 +3047,7 @@ local function replace(space: Space, those: {Part}, clean: string, whole: string
   elseif whole == "/" and last ~= nil and last.directory == "/" then
     -- This is what [`take`] left of it.
     space.mounts[#space.mounts] = nil
+    space.index = nil
   end
   space.bound = true
   for _, one in ipairs(those) do
