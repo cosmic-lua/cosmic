@@ -277,6 +277,28 @@ local function test_no_command_outlives_its_page(tmp: string)
   end)
 end
 
+--- A command of a page starts a machine, which has commands, a disk and services of its own.
+local function test_a_command_starts_a_machine(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  with(tmp, { services = { "/cmd" } }, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local says, _ = attached(page, "cmd", headers)
+      assert(says(ninep.walk(1, 1, 2, { "clone" })).type == ninep.Rwalk)
+      assert(says(ninep.encode(ninep.Tlopen, 1, { 2, 2 })).type == ninep.Rlopen)
+      local words = assert(Json.encode(Json.array({ "cosmic", "machine", "in.db", "sh", "-c",
+        "{ echo $(ls /dev/machine); ls -d /dev/machine/host/etc; } > /dev/machine/host" .. tmp .. "/part; mv /dev/machine/host" .. tmp .. "/part /dev/machine/host" .. tmp .. "/told" })))
+      assert(says(ninep.encode(ninep.Twrite, 1, { 2, 0, "exec " .. words })).type == ninep.Rwrite)
+      for _ = 1, 400 do
+        if Fs.stat(tmp .. "/told") ~= nil then break end
+        assert(Clock.sleep(Clock.ms(50)))
+      end
+      local told = assert(Fs.read(tmp .. "/told"))
+      assert(told == "cmd disk dump host keys prog srv tailnet unix\n/dev/machine/host/etc\n", told)
+    end)
+  end)
+end
+
 --- A page that is signed in has the services that the host was started with, and no other. Each learns the session of its
 --- caller, whatever name the page gives. One that starts later is there then.
 local function test_gives_the_named_services(tmp: string)

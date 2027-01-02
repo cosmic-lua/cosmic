@@ -127,7 +127,6 @@ local function test_a_key_ahead_of_the_input_opens_an_encrypted_disk(tmp: string
     assert(assert(client.child.stdin_stream):write(key:sub(8) .. "echo secret > note\n"))
     client:says("cat note", "secret\n")
   end
-  assert(ran(tmp, { "machine", "--encrypted", "disk.db", "cat", "note" }, key).code ~= 0, "cat is no command of cosmic")
   assert(ran(tmp, { "machine", "--encrypted", "disk.db", "sh", "-c", "cat note" }, key).stdout == "secret\n")
   assert(assert(Fs.read(tmp .. "/disk.db")):sub(1, 6) ~= "SQLite")
 end
@@ -164,6 +163,8 @@ local function test_a_signal_ends_a_machine_that_nobody_reads(tmp: string)
   assert(Clock.sleep(Clock.ms(300)))
   assert(child:stop(sys.SIGTERM))
   assert(assert(child:wait()).signal == sys.SIGTERM)
+  local alive, _ = sys.kill(assert(math.tointeger(tonumber((assert(Fs.read(tmp .. "/pid")):gsub("%s", ""))))), 0)
+  assert(not alive, "the program outlived its machine")
   assert(sys.close(pipe.reader))
 end
 

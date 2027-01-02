@@ -748,7 +748,7 @@ verb.spec = {
   bare = true,
   exits = "`machine` exits with the status of its first program, by the signal that ended that program if it came to the machine too and there is no `--screen`, 0 when its input ends with `--keys` and no disk or when a signal arrives with `--page`, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it runs until its first program ends, and its output is that of the program",
-  guide = "none: a user interface starts it, not a person",
+  guide = "none: described by `cosmic help machine`; the quickstart does not cover it",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },
 }
 

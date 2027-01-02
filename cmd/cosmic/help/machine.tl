@@ -76,8 +76,9 @@
 --- can also link a socket of this computer into the folder:
 --- `ln -s ~/.local/state/cosmic/srv/claude.sock ~/.local/state/cosmic/machines/lab/srv/claude`. Delete the directory to delete the machine.
 ---
---- The name is no boundary: the programs have your rights. They also have your variables, but for `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. In
---- a machine with a disk, no other one can start. A program that is left in the background goes on
+--- The name is no boundary: the programs have your rights. They also have your variables, but for `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. A
+--- machine that a command of `--page` starts sends its requests through that one's proxy, which puts its keys in too. In a machine with a
+--- disk, no other one with a disk can start, so none with a name. A program that is left in the background goes on
 --- after the machine ends, and keeps the name of its service.
 ---
 --- On a computer, the programs of a machine with no `--name` can use your own keys, and add one for a host that has none

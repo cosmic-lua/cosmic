@@ -23,7 +23,7 @@ Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { p
 
 local KEY <const> = "sk-of-the-person-0123456789"
 
---- Sends a request to the URL of its first word, with a header and its value, and prints what came. A fourth word is a form to post.
+--- Sends a request to the URL of its first word, with a header and its value, and prints what came.
 local PROGRAM <const> = [==[
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
@@ -34,7 +34,7 @@ return function(args: {string}): integer
     print(if fd == nil and errno == sys.EACCES then "closed to me" else "open" end)
     return 0
   end
-  local got, why = Http.request(if args[4] ~= nil then "POST" else "GET" end, args[1]!, { headers = { [args[2]!] = args[3]! }, body = args[4], timeout_ns = Clock.seconds(20) })
+  local got, why = Http.get(args[1]!, { headers = { [args[2]!] = args[3]! }, timeout_ns = Clock.seconds(20) })
   print(if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(why) end)
   return 0
 end
