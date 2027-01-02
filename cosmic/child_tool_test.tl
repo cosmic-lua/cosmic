@@ -430,7 +430,7 @@ local function test_a_start_under_no_policy_loads_no_sandbox_module(tmp: string)
   assert(r.ok and r.stdout == "true\n", tostring(r.stdout) .. tostring(r.stderr))
   local loaded = tool_fixture.loaded(tmp .. "/prof")
   assert(loaded["cosmic.child"] == true, "the profile names no load of cosmic.child")
-  for _, name in ipairs({ "cosmic.sandbox", "cosmic.sandbox.policy", "cosmic.sandbox.seatbelt", "cosmic.sandbox.tailnet",
+  for _, name in ipairs({ "cosmic.sandbox", "cosmic.sandbox.caps", "cosmic.sandbox.policy", "cosmic.sandbox.seatbelt", "cosmic.sandbox.tailnet",
       "internal.cosmic.relay_config", "internal.cosmic.relay_start" }) do
     assert(loaded[name] ~= true, "a start under no policy loaded " .. name)
   end

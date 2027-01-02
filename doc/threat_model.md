@@ -136,7 +136,7 @@ runs a script unsandboxed: the sandbox is opt-in.
   second name for a capped file when it finds one, or when a directory
   it cannot read could hold one. It cannot inspect behind some overlay,
   FUSE, and network mounts (the `TODO:`s in
-  [`cosmic/sandbox/policy.tl`]).
+  [`cosmic/sandbox/mount_table.tl`]).
 - **`jit` is not a boundary.** Without `jit`, a program can still run
   bytes it wrote by mapping a memfd twice. Doing so grants it no extra
   path, system call, or host.
@@ -393,7 +393,7 @@ stand ([`doc/landing.md`]).
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.service`]: ../cosmic/service.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
-[`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
+[`cosmic/sandbox/mount_table.tl`]: ../cosmic/sandbox/mount_table.tl
 [`Directory.At`]: ../cosmic/directory.tl
 [`doc/crypto.md`]: crypto.md
 [`doc/design.md`]: design.md

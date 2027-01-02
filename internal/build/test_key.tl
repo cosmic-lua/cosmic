@@ -332,7 +332,8 @@ local harness_own <const>: {string} = { "internal.build.test_sandbox", "internal
 --- that weakened it would pass a test that reads what it does not declare, and keep and share the pass. Its requires
 --- (cosmic.time, cosmic.stream and the rest) apply no sandbox and stay out.
 ---
---- The exceptions are cosmic.sandbox and cosmic.sandbox.policy, which are also held alone. Together they decide what
+--- The exceptions are cosmic.sandbox, cosmic.sandbox.policy and the four modules of its caps check
+--- (cosmic.sandbox.caps and what it requires), which are also held alone. Together they decide what
 --- a worker started under a policy may reach: the policy layer's `merge` (including the profiles it joins, such as
 --- "system"'s paths) and `check`, which cosmic.sandbox exports under its own name, plus cosmic.sandbox's `loaders`,
 --- `reach` and `user_id`. The runner merges a worker's policy through them (`police`, for [`test_policy.held_merged`]
@@ -344,7 +345,7 @@ local harness_own <const>: {string} = { "internal.build.test_sandbox", "internal
 --- translation there would be a second copy of the code that holds a child, which would have to be kept as strict as
 --- the first.
 local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.handle", "cosmic.child.hold",
-  "cosmic.child.options", "cosmic.child.plan", "cosmic.child.wiring", "cosmic.sandbox", "cosmic.sandbox.policy" }
+  "cosmic.child.options", "cosmic.child.plan", "cosmic.child.wiring", "cosmic.sandbox", "cosmic.sandbox.cap_aliases", "cosmic.sandbox.cap_links", "cosmic.sandbox.caps", "cosmic.sandbox.mount_table", "cosmic.sandbox.policy" }
 
 --- The code that makes a key and looks up a verdict under it. internal.build.test_key and internal.build.stamp (which
 --- provides the harness's digests and the sealed program's rows from the tool's stamps) are each held alone. Also

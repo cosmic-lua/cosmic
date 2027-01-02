@@ -22,8 +22,8 @@
 ---
 --- * what every worker loads ([`worker.loads`], enforced on each worker by [`worker.judge`]);
 --- * the sandbox builder (`harness_own`);
---- * internal.build.test_key itself, cosmic.child (which applies a worker's sandbox), and cosmic.sandbox and
----   cosmic.sandbox.policy (which decide a policy worker's grants), listed in `harness_alone` and each held alone;
+--- * internal.build.test_key itself, cosmic.child (which applies a worker's sandbox), and cosmic.sandbox,
+---   cosmic.sandbox.policy and the modules of its caps check (which decide a policy worker's grants), listed in `harness_alone` and each held alone;
 --- * the transitive closure of the key roots (`key_roots`) over value `require` calls recorded in bytecode (all
 ---   except [`test_key.type_only_imports`]). A `local type` require is not followed, because Teal erases it and any
 ---   runtime behavior of the imported type is compiled into the importer's bytecode, which the digests already cover.
@@ -42,6 +42,11 @@ local record harness_epoch
 end
 
 harness_epoch.epoch = "2026-12-23-33545359" -- to bump it, or on a conflict: set it to "" and run internal/build/harness_epoch_test.tl, which prints a fresh value
+
+--- The reason of each module of the caps check.
+local CAPS <const> = "a part of cosmic.sandbox's check that the kernel can hold a policy's caps, which decides " ..
+  "whether a worker may start under it; held alone, what it requires is not walked"
+
 harness_epoch.library = {
   ["cosmic.child"] = "its `start` turns a worker's plan into the unveils, binds and " ..
     "offline spawn holds it to; held alone, what it requires is not walked",
@@ -101,6 +106,10 @@ harness_epoch.library = {
   ["cosmic.sandbox.policy"] = "the policy layer cosmic.sandbox exposes under its own " ..
     "name: its `merge` and the profiles it joins decide the grants a worker is held to " ..
     "(`internal.build.test_key`'s `police`); held alone, what it requires is not walked",
+  ["cosmic.sandbox.caps"] = CAPS,
+  ["cosmic.sandbox.cap_aliases"] = CAPS,
+  ["cosmic.sandbox.cap_links"] = CAPS,
+  ["cosmic.sandbox.mount_table"] = CAPS,
   -- Kept even though editing it changes every key. The harness uses its typed row accessors (`text`, `blob`) and
   -- checked value bindings in about 90 places across internal.build.test_key, internal.build.shared_verdicts,
   -- internal.build.shared_sqlite, internal.build.declared_key, and internal.build.bind. Reimplementing those over the
