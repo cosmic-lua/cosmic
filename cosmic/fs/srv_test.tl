@@ -76,7 +76,7 @@ local function test_a_folder_alone(tmp: string)
   end)
 end
 
---- A write that would end past the last place that a file has is refused, and the server goes on.
+--- A write that would end past the last place that a file has is refused, a file can be as long as that, and the server goes on.
 local function test_a_write_past_the_last_place(tmp: string)
   assert(Fs.write(tmp .. "/a", "one\n"))
   Poll.run(function()
@@ -98,6 +98,10 @@ local function test_a_write_past_the_last_place(tmp: string)
       assert(refused.type == ninep.Rlerror and refused:int(1) == 27, tostring(refused.type))
     end
     assert(asks(ninep.Tread, { 2, 0, 100 }):str(1) == "one\n")
+    -- A disk can take the longest size there is, and the server tells it.
+    local sized = asks(ninep.Tsetattr, { 2, ninep.SET_SIZE, 0, 0, 0, math.maxinteger, 0, 0, 0, 0 })
+    local look = asks(ninep.Tgetattr, { 2, 0x7ff })
+    assert(look:int(10) == (if sized.type == ninep.Rsetattr then math.maxinteger else 4 end))
     server:close()
   end)
 end
