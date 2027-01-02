@@ -10,7 +10,7 @@
 --- loopback, and nobody signs in.
 ---
 --- The image is pinned by its digest. 9front.org has the newest releases alone, so a 404 means that this file needs a newer
---- one. [`.github/workflows/ninefront.yml`] runs it by hand. A fault that it finds also gets a case in
+--- one. [`.github/workflows/ninefront.yml`] runs it weekly and by hand. A fault that it finds also gets a case in
 --- internal/cosmic/ninep_plain_test.tl or volume_server_test.tl, which run for each pull request.
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")

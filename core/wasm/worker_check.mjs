@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {request} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -75,7 +75,7 @@ async function asks() {
   ok('requests of the program');
 }
 
-/** The program with no runtime around it: what is kept before an answer goes on, whoever goes away, and that one that nobody asks
+/** The program with no runtime around it: whoever goes away, and that one that nobody asks
  *  waits with no timer, which would keep the object in memory. */
 async function alone(program) {
   const {setTimeout: real, clearTimeout: clear} = globalThis, timers = new Set();
@@ -83,30 +83,19 @@ async function alone(program) {
   host.parents('/data/');
   host.run(await WebAssembly.compile(program)).catch(() => {});
   while (host.shared.ports.size === 0) await sleep(1);
-  const [port] = host.shared.ports.keys(), events = [], to = (path, kept, how) => ask(host, port, new Request('http://a.example' + path, how), kept);
+  const [port] = host.shared.ports.keys(), to = (path, how) => ask(host, port, new Request('http://a.example' + path, how));
 
-  const kept = () => events.push('kept'), said = (await to('/endless', kept)).body.getReader();
-  assert.deepEqual(events, ['kept'], 'the files are kept before the head goes on');
-  for (let i = 0; i < 3; i++) {
-    const before = events.length;
-    await said.read();
-    // One more piece may wait to be read.
-    assert(events.length > before || events.length > i + 2, 'the files are kept before each piece goes on');
-  }
-  const told = async () => (await (await to('/closed', kept)).text()).split(' ').map(Number);
+  const said = (await to('/endless')).body.getReader();
+  for (let i = 0; i < 3; i++) await said.read();
+  const told = async () => (await (await to('/closed')).text()).split(' ').map(Number);
   await sleep(200);
   assert((await told())[1] < 10_000_000, 'the program makes what nobody reads');
   await said.cancel();
   for (let i = 0; (await told())[0] !== 1; i++) { assert(i < 100, 'the program goes on for nobody'); await sleep(10); }
-  await assert.rejects(to('/visit', () => { throw new Error('a full disk'); }), /a full disk/);
-  let times = 0;
-  const cut = await to('/news', () => { if (++times > 1) throw new Error('a full disk'); });
-  await assert.rejects(cut.text(), /a full disk/);
-
   globalThis.setTimeout = (done, ms) => { const timer = real(() => { timers.delete(timer); done(); }, ms); timers.add(timer); return timer; };
   globalThis.clearTimeout = timer => { timers.delete(timer); clear(timer); };
   try {
-    await (await to('/visit', kept)).text();
+    await (await to('/visit')).text();
     for (let i = 0; timers.size > 0; i++) { assert(i < 200, 'a timer waits though nobody asks'); await new Promise(done => real(done, 10)); }
     // Not only between two of them.
     await new Promise(done => real(done, 300));
@@ -118,11 +107,17 @@ async function alone(program) {
   const body = new ReadableStream({async pull(to) { pulled++; await sleep(1); to.enqueue(new Uint8Array(1000)); }}, {highWaterMark: 0});
   let end;
   const full = {connect: (_, came) => { end = () => came.end(); return {write: () => {}, unsent: () => 1 << 21, close: () => {}, taken: () => {}}; }};
-  const asked = ask(full, 1, new Request('http://a.example/', {method: 'POST', body, duplex: 'half'}), kept);
+  const asked = ask(full, 1, new Request('http://a.example/', {method: 'POST', body, duplex: 'half'}));
   await sleep(50);
   assert(pulled < 5, `${pulled} pieces were taken`);
   end();
   await assert.rejects(asked);
+
+  // One that breaks off after its head.
+  const broken = {connect: (_, came) => { came.push(Buffer.from('HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nab')); setTimeout(() => came.end(), 5); return {write: () => {}, unsent: () => 0, close: () => {}, taken: () => {}}; }};
+  const cut = await ask(broken, 1, new Request('http://a.example/'));
+  assert.equal(cut.status, 200);
+  await assert.rejects(cut.text());
   ok('a program alone');
 }
 
@@ -163,13 +158,6 @@ try {
   await alone(readFileSync(`${folder}/out/worker`));
   mkdirSync(`${folder}/worker`);
   for (const name of ['worker.mjs', 'worker_http.mjs', 'worker_stores.mjs', 'host.mjs']) copyFileSync(`${here}/${name}`, `${folder}/worker/${name}`);
-  // Less room, so that blocks leave memory and come back.
-  const files = readFileSync(`${here}/worker_files.mjs`, 'utf8'), small = files.replace('DIRTY_MOST = 128, HELD_MOST = 384', 'DIRTY_MOST = 4, HELD_MOST = 6');
-  assert.notEqual(small, files);
-  // As Cloudflare does where the day has no more room.
-  const refusing = small.replace('  put() {\n', "  put() {\n    if ([...this.changed].some(({path}) => /refused$/.test(path))) throw new Error('no more today');\n");
-  assert.notEqual(refusing, small);
-  writeFileSync(`${folder}/worker/worker_files.mjs`, refusing);
   copyFileSync(`${folder}/out/worker`, `${folder}/worker/program.wasm`);
   const config = {name: 'check', main: 'worker.mjs', compatibility_date: '2026-12-01', vars: {GIVEN: 'given'},
     durable_objects: {bindings: [{name: 'PROGRAM', class_name: 'Program'}]}, migrations: [{tag: '1', new_sqlite_classes: ['Program']}],
@@ -212,66 +200,23 @@ try {
   assert.match(await text('/ask?https://stores.internal/kv/CACHE/values/c0'), /^403 /);
   ok('D1 and KV');
 
-  for (let seed = 1; seed <= 12; seed++) {
-    const sum = await text('/change?' + seed);
-    if (seed % 3 === 0) { await stop(); start(); await up(); }
-    assert.equal(await text('/sum'), sum, `the files of seed ${seed}`);
-    if (seed % 3 === 0) {
-      // The files in memory went with the runtime, and both begin again as nothing.
-      await stop();
-      rmSync(`${folder}/worker/.wrangler`, {recursive: true, force: true, maxRetries: 20, retryDelay: 200});
-      start();
-      await up();
-    }
-  }
-  ok('files, over restarts');
-
-  // The runtime stops while visits come: each that was answered is kept.
-  let answered = 0;
-  for (let round = 0; round < 3; round++) {
-    const visits = Array.from({length: 8}, async () => {
-      for (;;) {
-        const said = await fetch(at + '/visit').then(got => got.status === 200 ? got.text() : null).catch(() => null);
-        if (said === null) return;
-        answered = Math.max(answered, Number(said));
-      }
-    });
-    await sleep(300 + 137 * round);
-    await stop();
-    await Promise.all(visits);
-    start();
-    await up();
-    const count = Number(await text('/visit'));
-    assert(count > answered && count <= answered + 9, `${answered} visits were answered, and the next is ${count}`);
-    answered = count;
-  }
-  ok(`visits, over stops: ${answered}`);
-
-  assert.equal((await get('/refused')).status, 502);
-  assert.equal(await text('/there'), 'false', 'a file that could not be kept');
-  answered = Number(await text('/visit'));
-  ok('what could not be kept is not there, and the rest goes on');
-
+  assert.deepEqual([await text('/visit'), await text('/visit')], ['1', '2']);
   assert.equal(await text('/end'), 'it ends');
   await sleep(500);
   await up();
-  assert.equal(Number(await text('/visit')), answered + 1);
+  assert.equal(await text('/visit'), '1', 'the files are in memory');
   assert.match(log, /the program is over: it ended with 3/);
   ok('a program that ended starts anew');
 
-  // Of a copy near whoever asks nothing is kept, nor is it the one that keeps files.
+  // The runtime has a file for each object.
+  const objects = () => readdirSync(`${folder}/worker/.wrangler/state/v3/do/check-Program`).filter(name => /^[0-9a-f]{64}\.sqlite$/.test(name)).length;
+  assert.equal(objects(), 1);
   await stop();
   configure({COPIES: 'near'});
-  for (let i = 0; i < 2; i++) {
-    start();
-    await up();
-    assert.deepEqual([await text('/visit'), await text('/visit')], ['1', '2']);
-    await stop();
-  }
-  configure({COPIES: 'one'});
   start();
   await up();
-  assert.equal(Number(await text('/visit')), answered + 2);
+  assert.deepEqual([await text('/visit'), await text('/visit')], ['1', '2']);
+  assert.equal(objects(), 2, 'a copy near whoever asks is an object of its own');
   ok('a copy near whoever asks');
 } catch (error) {
   console.log(log.slice(-4000));

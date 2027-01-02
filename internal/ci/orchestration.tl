@@ -51,6 +51,7 @@ local record Orchestration
   darwin_modules: function(text: string): {string}
   darwin_words: function(words: {string}, modules: {string}): {string}?
   native_ran_every: function(text: string, code: integer): boolean
+  modules_outside: function(modules: {string}, directories: {string}): {string}
   ended_line: function(phase: string, outcome: Runner.Outcome): string
 end
 
@@ -1351,10 +1352,20 @@ local function tree_written(root: string, name: string, before: {string: string}
   return 1
 end
 
+--- The directories whose tests are this leg's native suite (COSMIC_CI_SUITE_DIRECTORIES, with spaces between): none for
+--- every test. macos.yml leaves out the tests of the build, CI and eval, none of which had failed there.
+local function suite_directories(): {string}
+  local out: mut {string} = {}
+  for directory in (named("COSMIC_CI_SUITE_DIRECTORIES") or ""):gmatch("%S+") do
+    out[#out + 1] = directory
+  end
+  return out
+end
+
 --- One suite of `c`'s candidate, run by `executable`, `env` added to
 --- its environment.
 local function suite(c: Context, name: string, executable: string,
-                     diagnostics: string, env?: {string:string}): integer
+                     diagnostics: string, env?: {string:string}, directories?: {string}): integer
   mkdir(diagnostics)
   local out = diagnostics .. "/" .. name .. "-test.out"
   local err = diagnostics .. "/" .. name .. "-test.err"
@@ -1365,6 +1376,9 @@ local function suite(c: Context, name: string, executable: string,
   local argv: mut {string} = { executable }
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
+  end
+  for _, directory in ipairs(directories or {}) do
+    argv[#argv + 1] = directory
   end
   -- What the tree holds before the suite, to tell what a test wrote into it ([`internal.ci.tree_writes`]).
   local before, before_trouble = tree_now(c.root)
@@ -1561,10 +1575,23 @@ function Orchestration.native_ran_every(text: string, code: integer): boolean
     not (figures.sandbox or ""):find("shard", 1, true)
 end
 
+--- Those of `modules` that are in none of `directories`: what a suite of those directories did not run.
+function Orchestration.modules_outside(modules: {string}, directories: {string}): {string}
+  local out: mut {string} = {}
+  for _, module in ipairs(modules) do
+    local inside = false
+    for _, directory in ipairs(directories) do
+      inside = inside or String.starts_with(module, directory .. "/")
+    end
+    if not inside then out[#out + 1] = module end
+  end
+  return out
+end
+
 --- The darwin suite ([`darwin_words`]), on the macOS leg alone, on the
 --- tree `boot` built, in the native suite's environment -- or nothing,
 --- said on stderr, where the native suite ran every test already
---- ([`native_ran_every`]). A phase of its
+--- ([`native_ran_every`]), or the listed modules apart from the directories it was given ([`suite_directories`]). A phase of its
 --- own, after the native suite's.
 local function phase_darwin_suite(p: PlatformContext): integer
   if p.target ~= "aarch64-macos" then return 0 end
@@ -1576,16 +1603,22 @@ local function phase_darwin_suite(p: PlatformContext): integer
     return 1
   end
   local darwin_run = Orchestration.suite_run(Orchestration.suite_env("local", p.work, Env.all()))
-  local words = Orchestration.darwin_words(darwin_run.words, Orchestration.darwin_modules(listed))
+  local modules = Orchestration.darwin_modules(listed)
+  local words = Orchestration.darwin_words(darwin_run.words, modules)
   if words == nil then return 0 end
   local native = p.local_diagnostics .. "/local-test"
   if assert(Fs.status(native .. ".out")).exists and
       assert(Fs.status(native .. ".status")).exists then
     local code = math.tointeger(tonumber((read(native .. ".status"):gsub("%s+$", ""))))
     if code ~= nil and Orchestration.native_ran_every(read(native .. ".out"), code) then
-      local _, _ = Descriptor.put(Descriptor.stderr, "darwin suite: the native suite ran every test here, none " ..
-          "standing, so the listed modules ran on this leg already\n")
-      return 0
+      local directories = suite_directories()
+      words = if #directories == 0 then nil else
+        Orchestration.darwin_words(darwin_run.words, Orchestration.modules_outside(modules, directories)) end
+      if words == nil then
+        local _, _ = Descriptor.put(Descriptor.stderr, "darwin suite: the native suite ran every test here, none " ..
+            "standing, so the listed modules ran on this leg already\n")
+        return 0
+      end
     end
   end
   local values = darwin_run.env
@@ -1682,10 +1715,11 @@ local function phase_checked_narrowing(p: PlatformContext): integer
 end
 
 --- The native suite, on the tree `boot` built: the `build` phase
---- without its boot, which ci.yml's legs run as steps of their own.
+--- without its boot, which ci.yml's legs run as steps of their own. Of the tests in [`suite_directories`] alone, where
+--- it names some.
 local function phase_local_suite(p: PlatformContext): integer
   return suite(p.operation, "local", BuildPaths.directory(p.root) .. "/bin/cosmic", p.local_diagnostics,
-    Orchestration.suite_env("local", p.work, Env.all()))
+    Orchestration.suite_env("local", p.work, Env.all()), suite_directories())
 end
 
 --- The `cosmic test` words that run the test modules `text` names, with spaces between, each test again whatever
@@ -2079,7 +2113,7 @@ local function phase_portable(p: PlatformContext): integer
   -- tool does (`ProductSetup`);
   -- each leg's launcher, runtime and identity fixtures still run the
   -- portable product's launcher (phase_fixtures). ci.yml runs it on
-  -- every Linux leg of a full run, and skips it on macOS
+  -- every Linux leg of a full run, and skips it on macOS but on Sundays
   -- (COSMIC_CI_PORTABLE_SUITE), whose job runs the rest of this phase.
   --
   -- Where the other suites stand on verdicts (`stands`), it stands on
