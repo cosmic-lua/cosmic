@@ -373,13 +373,6 @@ local function refuse(code: Codegen.Code, token: integer, msg: string, fix: stri
   table.insert(G.errors, { code = code, msg = msg, fix = fix, y = Lexer.y(G.tokens, token), x = Lexer.x(G.tokens, token) })
 end
 
---- Words reserved by Lua 5.5. The grammar allows all of them as a field, key or record function name, so generated
---- Lua indexes them with a string (`t["end"]`).
-local RESERVED_FIELDS <const>: mut {string: boolean} = {}
-for _, word in ipairs(Lexer.lua_words) do
-  RESERVED_FIELDS[word] = true
-end
-
 -- Types -------------------------------------------------------------------------------------------------------------
 
 --- One test of a value: `type(v)` is `word`, or for `integer`, `true`, `false` and `nil`, the value is one. If
@@ -546,7 +539,7 @@ local function item(it: Ast.Item): Output
   local y = line_of(it.first)
   local out = new(y)
   if (it.kind == "Named") then
-    add_child(out, text(y, if RESERVED_FIELDS[it.name] == true then "[\"" .. it.name .. "\"]" else it.name end))
+    add_child(out, text(y, if Lexer.reserved[it.name] == true then "[\"" .. it.name .. "\"]" else it.name end))
     put(out, " = ")
     add_child(out, Make.exp(it.value))
   elseif (it.kind == "Keyed") then
@@ -565,17 +558,10 @@ local function item(it: Ast.Item): Output
   return out
 end
 
-local LUA_WORDS <const>: {string: boolean} = {
-  ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true, ["end"] = true, ["false"] = true,
-  ["for"] = true, ["function"] = true, ["goto"] = true, ["global"] = true, ["if"] = true, ["in"] = true, ["local"] = true,
-  ["nil"] = true, ["not"] = true, ["or"] = true, ["repeat"] = true, ["return"] = true, ["then"] = true, ["true"] = true,
-  ["until"] = true, ["while"] = true,
-}
-
 --- Returns the Lua spelling of a field name for a table constructor (`key`) and for indexing `s` (`.key` or
 --- `["key"]`).
 local function field_spelling(name: string): string, string
-  if name:match("^[%a_][%w_]*$") ~= nil and LUA_WORDS[name] ~= true then
+  if name:match("^[%a_][%w_]*$") ~= nil and Lexer.reserved[name] ~= true then
     return name, "." .. name
   end
   local quoted = string.format("%q", name)
@@ -866,7 +852,7 @@ local function type_test(node: Ast.Type, shape: Shape, value: Output, y: integer
           members[#members + 1] = Lexer.lua_string(member)
         end
       end
-      local read = if RESERVED_FIELDS[field] == true then "[\"" .. field .. "\"]" else "." .. field end
+      local read = if Lexer.reserved[field] == true then "[\"" .. field .. "\"]" else "." .. field end
       put(out, " and ")
       if #members == 0 then
         -- A field that only this record has, which no other record holds.
@@ -978,7 +964,7 @@ local function combine(e: Ast.Exp, left: Output): Output
   elseif (e.kind == "Field") then
     local out = new(line_of(e.object.last + 1))
     add_child(out, left, "", G.indent)
-    if RESERVED_FIELDS[e.name] == true then
+    if Lexer.reserved[e.name] == true then
       add_child(out, text(line_of(e.last), "[\"" .. e.name .. "\"]"), "", G.indent)
     else
       put(out, ".")
@@ -1012,7 +998,7 @@ local function combine(e: Ast.Exp, left: Output): Output
     local table_of = G.receivers[e.id]
     if table_of ~= nil then
       -- A record's function is not on the value. Call it on the record's table with the value first.
-      local read = if RESERVED_FIELDS[e.name] == true then "[\"" .. e.name .. "\"]" else "." .. e.name end
+      local read = if Lexer.reserved[e.name] == true then "[\"" .. e.name .. "\"]" else "." .. e.name end
       local out = new(line_of(e.object.first))
       put(out, table_of .. read .. "(")
       local object = e.object
@@ -1343,7 +1329,7 @@ local function ends_in_expression(s: Ast.Stat): boolean
     return #s.values > 0
   elseif (s.kind == "Function") then
     -- `R.goto = function() end` ends in an expression.
-    return RESERVED_FIELDS[assert(s.path[#s.path]).text] == true
+    return Lexer.reserved[assert(s.path[#s.path]).text] == true
   elseif s.kind == "Repeat" then
     -- `until <cond>`: the condition is the last thing written.
     return true
@@ -1895,7 +1881,7 @@ function Make.stat(s: Ast.Stat): Output
     local out = new(y)
     local name = assert(s.path[#s.path])
     local head = assert(s.path[1])
-    if RESERVED_FIELDS[name.text] == true then
+    if Lexer.reserved[name.text] == true then
       -- `function R.goto()` is not valid Lua 5.5.
       add_child(out, text(line_of(head.first), head.text))
       add_child(out, text(line_of(name.first), "[\"" .. name.text .. "\"]"))

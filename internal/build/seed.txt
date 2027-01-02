@@ -12,6 +12,7 @@ internal/cosmic/library_names.tl
 internal/cosmic/measured.tl
 internal/cosmic/mounts.tl
 internal/cosmic/page_policy.tl
+internal/cosmic/reserved_words.tl
 internal/cosmic/waits.tl
 lang/analysis_schema.tl
 lang/ast.tl

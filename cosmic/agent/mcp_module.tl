@@ -17,6 +17,7 @@
 --- treated as an object.
 
 local Json = require("cosmic.json")
+local reserved_words = require("internal.cosmic.reserved_words")
 
 local record McpModule
   --- The module that [`McpModule.made`] builds from a server's tools.
@@ -50,21 +51,12 @@ local record McpModule
   end
 end
 
---- Words reserved by Teal that cannot name a member or function: Lua's reserved words ([`lang.lexer`]'s `reserved`).
---- Declaration keywords (`type`, `record`) remain valid names.
-local RESERVED <const>: {string: boolean} = {
-  ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true, ["end"] = true,
-  ["false"] = true, ["for"] = true, ["function"] = true, ["global"] = true, ["goto"] = true, ["if"] = true,
-  ["in"] = true, ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true, ["repeat"] = true,
-  ["return"] = true, ["then"] = true, ["true"] = true, ["until"] = true, ["while"] = true,
-}
-
 --- Maximum schema nesting depth. Values deeper than this become [`Json.Value`].
 local DEPTH <const> = 8
 
 --- Returns true if `name` is a valid Teal member or function name.
 local function teal_name(name: string): boolean
-  return name:match("^[%a_][%w_]*$") ~= nil and RESERVED[name] == nil
+  return name:match("^[%a_][%w_]*$") ~= nil and reserved_words[name] == nil
 end
 
 --- Collapses runs of whitespace in `text` to single spaces and trims both ends.
@@ -199,7 +191,7 @@ end
 local function function_name(name: string): string
   local out = name:gsub("[^%w_]", "_")
   if out:match("^%d") ~= nil or out == "" then out = "_" .. out end
-  if RESERVED[out] == true then out = out .. "_" end
+  if reserved_words[out] == true then out = out .. "_" end
   return out
 end
 
