@@ -1,0 +1,8 @@
+file: src/ldump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). Nothing else dumped a size.
+--- find
+static void dumpSize (DumpState *D, size_t sz) {
+  dumpVarint(D, cast(lua_Unsigned, sz));
+}
+--- replace
+--- end

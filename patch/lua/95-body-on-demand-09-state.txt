@@ -1,0 +1,51 @@
+file: src/lundump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). What a chunk holds after its header, in order.
+--- find
+#include "ltable.h"
+#include "lundump.h"
+#include "lzio.h"
+
+
+#if !defined(luai_verifycode)
+#define luai_verifycode(L,f)  /* empty */
+#endif
+
+
+typedef struct {
+  lua_State *L;
+  ZIO *Z;
+  const char *name;
+  Table *h;  /* list for string reuse */
+  size_t offset;  /* current position relative to beginning of dump */
+  lua_Unsigned nstr;  /* number of strings in the list */
+  lu_byte fixed;  /* dump is fixed in memory */
+--- replace
+#include "lundump.h"
+#include "lzio.h"
+
+
+#if !defined(luai_verifycode)
+#define luai_verifycode(L,f)  /* empty */
+#endif
+
+
+/*
+** A chunk is its header, the number of upvalues of its main function and
+** the size of the rest, which is kept whole as a string (the 'held' of
+** each function with a body still unread):
+**   the number of strings, and for each where its bytes begin in the text
+**   and, last, where the text ends (four bytes each);
+**   the text, each string with its ending '\0';
+**   the source, and the main function.
+** A function is what a closure of it is made with, then the size of its
+** body and the body, which 'luaU_loadbody' reads when it is first needed:
+** at its first call, mostly.
+*/
+typedef struct {
+  lua_State *L;
+  ZIO *Z;
+  const char *name;
+  TString *held;  /* the chunk, after its header */
+  size_t offset;  /* current position in 'held' */
+  unsigned int nstr;  /* number of strings in the chunk */
+--- end

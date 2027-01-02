@@ -1,0 +1,9 @@
+file: src/lfunc.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). A new function holds no chunk.
+--- find
+  f->source = NULL;
+--- replace
+  f->source = NULL;
+  f->held = NULL;
+  f->heldat = 0;
+--- end

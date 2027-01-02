@@ -106,8 +106,8 @@ end
 local function test_a_dumped_chunk_runs_after_it_is_loaded_and_names_the_format_of_the_machine_that_wrote_it()
   local chunk = assert(Compiled.load("local C = {}; C.__index = C; C.m = function() return 1 end; return ({} @ C):m()", "=dump", {}))
   local bytes = dump(chunk)
-  -- the signature, the version, then the format byte: 1 where this machine's instructions follow Lua's
-  assert(bytes:byte(5) == 0x55 and bytes:byte(6) == 1, "format " .. tostring(bytes:byte(6)))
+  -- the signature, the version, then the format byte: 2 is this machine's instructions and order of a chunk
+  assert(bytes:byte(5) == 0x55 and bytes:byte(6) == 2, "format " .. tostring(bytes:byte(6)))
   local again = assert(Compiled.load_binary(bytes, "=dump", {}))
   assert(again() == 1)
   local official = bytes:sub(1, 5) .. string.char(0) .. bytes:sub(7)

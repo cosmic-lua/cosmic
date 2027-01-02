@@ -1,0 +1,39 @@
+file: src/ldump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The size in the header is of all that follows it.
+--- find
+  D.h = luaH_new(L);  /* aux. table to keep strings already dumped */
+  sethvalue2s(L, L->top.p, D.h);  /* anchor it */
+  L->top.p++;
+  D.L = L;
+  D.writer = w;
+  D.offset = 0;
+  D.data = data;
+  D.strip = strip;
+  D.status = 0;
+  D.nstr = 0;
+  dumpHeader(&D);
+  dumpByte(&D, f->sizeupvalues);
+  dumpFunction(&D, f);
+--- replace
+  size_t size;  /* of what follows the header */
+  D.h = luaH_new(L);  /* aux. table to keep strings already dumped */
+  sethvalue2s(L, L->top.p, D.h);  /* anchor it */
+  L->top.p++;
+  D.L = L;
+  D.writer = w;
+  D.offset = 0;
+  D.data = data;
+  D.strip = strip;
+  D.status = 0;
+  D.nstr = 0;
+  D.textsize = 0;
+  D.measuring = 1;
+  dumpMain(&D, f);
+  size = (cast_sizet(D.nstr) + 2) * sizeof(unsigned int) + D.textsize + D.offset;
+  D.measuring = 0;
+  dumpHeader(&D);
+  dumpByte(&D, f->sizeupvalues);
+  dumpUnsigned(&D, size);
+  dumpStrings(&D);
+  dumpMain(&D, f);
+--- end

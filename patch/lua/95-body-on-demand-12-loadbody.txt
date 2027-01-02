@@ -1,0 +1,289 @@
+file: src/lundump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). A body that raised part way (no memory) is read again from its beginning. The source is one for all functions of a chunk, and they share the string, by whose address core/coverage.c knows a module. A constant string is stored at once: `source` is set before the constants are read.
+--- find
+        lua_assert(f->source == NULL);
+        loadString(S, f, &f->source);  /* use 'source' to anchor string */
+        if (f->source == NULL)
+          error(S, "bad format for constant string");
+        setsvalue2n(S->L, o, f->source);  /* save it in the right place */
+        f->source = NULL;
+        break;
+      }
+      default: error(S, "invalid constant");
+    }
+  }
+}
+
+
+static void loadProtos (LoadState *S, Proto *f) {
+  int i;
+  int n = loadInt(S);
+  f->p = luaM_newvectorchecked(S->L, n, Proto *);
+  f->sizep = n;
+  for (i = 0; i < n; i++)
+    f->p[i] = NULL;
+  for (i = 0; i < n; i++) {
+    f->p[i] = luaF_newproto(S->L);
+    luaC_objbarrier(S->L, f, f->p[i]);
+    loadFunction(S, f->p[i]);
+  }
+}
+
+
+/*
+** Load the upvalues for a function. The names must be filled first,
+** because the filling of the other fields can raise read errors and
+** the creation of the error message can call an emergency collection;
+** in that case all prototypes must be consistent for the GC.
+*/
+static void loadUpvalues (LoadState *S, Proto *f) {
+  int i;
+  int n = loadInt(S);
+  f->upvalues = luaM_newvectorchecked(S->L, n, Upvaldesc);
+  f->sizeupvalues = n;
+  for (i = 0; i < n; i++)  /* make array valid for GC */
+    f->upvalues[i].name = NULL;
+  for (i = 0; i < n; i++) {  /* following calls can raise errors */
+    f->upvalues[i].instack = loadByte(S);
+    f->upvalues[i].idx = loadByte(S);
+    f->upvalues[i].kind = loadByte(S);
+  }
+}
+
+
+static void loadDebug (LoadState *S, Proto *f) {
+  int i;
+  int n = loadInt(S);
+  if (S->fixed) {
+    f->lineinfo = getaddr(S, n, ls_byte);
+    f->sizelineinfo = n;
+  }
+  else {
+    f->lineinfo = luaM_newvectorchecked(S->L, n, ls_byte);
+    f->sizelineinfo = n;
+    loadVector(S, f->lineinfo, n);
+  }
+  n = loadInt(S);
+  if (n > 0) {
+    loadAlign(S, sizeof(int));
+    if (S->fixed) {
+      f->abslineinfo = getaddr(S, n, AbsLineInfo);
+      f->sizeabslineinfo = n;
+    }
+    else {
+      f->abslineinfo = luaM_newvectorchecked(S->L, n, AbsLineInfo);
+      f->sizeabslineinfo = n;
+      loadVector(S, f->abslineinfo, n);
+    }
+  }
+  n = loadInt(S);
+  f->locvars = luaM_newvectorchecked(S->L, n, LocVar);
+  f->sizelocvars = n;
+  for (i = 0; i < n; i++)
+    f->locvars[i].varname = NULL;
+  for (i = 0; i < n; i++) {
+    loadString(S, f, &f->locvars[i].varname);
+    f->locvars[i].startpc = loadInt(S);
+    f->locvars[i].endpc = loadInt(S);
+  }
+  n = loadInt(S);
+  if (n != 0)  /* does it have debug information? */
+    n = f->sizeupvalues;  /* must be this many */
+  for (i = 0; i < n; i++)
+    loadString(S, f, &f->upvalues[i].name);
+}
+
+
+static void loadFunction (LoadState *S, Proto *f) {
+  f->linedefined = loadInt(S);
+  f->lastlinedefined = loadInt(S);
+  f->numparams = loadByte(S);
+  /* get only the meaningful flags */
+  f->flag = cast_byte(loadByte(S) & ~PF_FIXED);
+  if (S->fixed)
+    f->flag |= PF_FIXED;  /* signal that code is fixed */
+  f->maxstacksize = loadByte(S);
+  loadCode(S, f);
+  loadConstants(S, f);
+  loadUpvalues(S, f);
+  loadProtos(S, f);
+  loadString(S, f, &f->source);
+  loadDebug(S, f);
+--- replace
+        TString *ts = loadString(S);
+        if (ts == NULL)
+          error(S, "bad format for constant string");
+        setsvalue2n(S->L, o, ts);
+        luaC_objbarrier(S->L, f, ts);
+        break;
+      }
+      default: error(S, "invalid constant");
+    }
+  }
+}
+
+
+static void loadFunction (LoadState *S, Proto *f, TString *source);
+
+
+static void loadProtos (LoadState *S, Proto *f) {
+  int i;
+  int n = loadInt(S);
+  checkleft(S, n, char);
+  f->p = luaM_newvectorchecked(S->L, n, Proto *);
+  f->sizep = n;
+  for (i = 0; i < n; i++)
+    f->p[i] = NULL;
+  for (i = 0; i < n; i++) {
+    f->p[i] = luaF_newproto(S->L);
+    luaC_objbarrier(S->L, f, f->p[i]);
+    loadFunction(S, f->p[i], f->source);
+  }
+}
+
+
+/*
+** Load the upvalues for a function. Their names are of its body.
+*/
+static void loadUpvalues (LoadState *S, Proto *f) {
+  int i;
+  int n = loadInt(S);
+  checkleft(S, n, char);
+  f->upvalues = luaM_newvectorchecked(S->L, n, Upvaldesc);
+  f->sizeupvalues = n;
+  for (i = 0; i < n; i++)  /* make array valid for GC */
+    f->upvalues[i].name = NULL;
+  for (i = 0; i < n; i++) {  /* following calls can raise errors */
+    f->upvalues[i].instack = loadByte(S);
+    f->upvalues[i].idx = loadByte(S);
+    f->upvalues[i].kind = loadByte(S);
+  }
+}
+
+
+static void loadDebug (LoadState *S, Proto *f) {
+  lua_State *L = S->L;
+  int i;
+  int n = loadInt(S);
+  checkleft(S, n, ls_byte);
+  f->lineinfo = luaM_newvectorchecked(L, n, ls_byte);
+  f->sizelineinfo = n;
+  loadVector(S, f->lineinfo, n);
+  n = loadInt(S);
+  checkleft(S, n, AbsLineInfo);
+  f->abslineinfo = luaM_newvectorchecked(L, n, AbsLineInfo);
+  f->sizeabslineinfo = n;
+  loadVector(S, f->abslineinfo, n);
+  n = loadInt(S);
+  checkleft(S, n, char);
+  f->locvars = luaM_newvectorchecked(L, n, LocVar);
+  f->sizelocvars = n;
+  for (i = 0; i < n; i++)
+    f->locvars[i].varname = NULL;
+  for (i = 0; i < n; i++) {
+    TString *ts = loadString(S);
+    f->locvars[i].varname = ts;
+    if (ts != NULL)
+      luaC_objbarrier(L, f, ts);
+    f->locvars[i].startpc = loadInt(S);
+    f->locvars[i].endpc = loadInt(S);
+  }
+  n = loadInt(S);
+  if (n != 0)  /* does it have debug information? */
+    n = f->sizeupvalues;  /* must be this many */
+  for (i = 0; i < n; i++) {
+    TString *ts = loadString(S);
+    f->upvalues[i].name = ts;
+    if (ts != NULL)
+      luaC_objbarrier(L, f, ts);
+  }
+}
+
+
+/* Reads what a closure of the function is made with, and passes by its
+** body. */
+static void loadFunction (LoadState *S, Proto *f, TString *source) {
+  unsigned int size;
+  f->source = source;
+  if (source != NULL)
+    luaC_objbarrier(S->L, f, source);
+  f->linedefined = loadInt(S);
+  f->lastlinedefined = loadInt(S);
+  f->numparams = loadByte(S);
+  /* get only the meaningful flags */
+  f->flag = cast_byte(loadByte(S) & ~PF_FIXED);
+  f->maxstacksize = loadByte(S);
+  loadUpvalues(S, f);
+  loadVar(S, size);
+  checkleft(S, size, char);
+  f->held = S->held;
+  f->heldat = S->offset;
+  luaC_objbarrier(S->L, f, S->held);
+  S->Z->p += size;
+  S->Z->n -= size;
+  S->offset += size;
+}
+
+
+static const char *nomore (lua_State *L, void *ud, size_t *size) {
+  UNUSED(L); UNUSED(ud);
+  *size = 0;
+  return NULL;
+}
+
+
+/* Has 'S' read 'held' from 'at' on */
+static void openheld (LoadState *S, ZIO *z, TString *held, size_t at) {
+  luaZ_init(S->L, z, nomore, NULL);
+  z->p = getlngstr(held) + at;
+  z->n = held->u.lnglen - at;
+  S->Z = z;
+  S->held = held;
+  S->offset = at;
+  S->nstr = opening(S, 0);
+}
+
+
+/*
+** Read the body of a function. One that failed part way, for want of
+** memory, is read again from its beginning, in place of what it left.
+*/
+void luaU_loadbody (lua_State *L, Proto *f) {
+  LoadState S;
+  ZIO z;
+  S.L = L;
+  S.name = (f->source != NULL) ? getstr(f->source) : "?";
+  if (*S.name == '@' || *S.name == '=')
+    S.name++;
+  luaM_freearray(L, f->k, cast_sizet(f->sizek));
+  f->k = NULL; f->sizek = 0;
+  luaM_freearray(L, f->p, cast_sizet(f->sizep));
+  f->p = NULL; f->sizep = 0;
+  luaM_freearray(L, f->lineinfo, cast_sizet(f->sizelineinfo));
+  f->lineinfo = NULL; f->sizelineinfo = 0;
+  luaM_freearray(L, f->abslineinfo, cast_sizet(f->sizeabslineinfo));
+  f->abslineinfo = NULL; f->sizeabslineinfo = 0;
+  luaM_freearray(L, f->locvars, cast_sizet(f->sizelocvars));
+  f->locvars = NULL; f->sizelocvars = 0;
+  openheld(&S, &z, f->held, f->heldat);
+  loadConstants(&S, f);
+  loadProtos(&S, f);
+  loadDebug(&S, f);
+  loadCode(&S, f);
+  f->held = NULL;
+}
+
+
+/*
+** Read the body of a metamethod that may be called where memory is out.
+** Its closure is on the stack meanwhile: a weak metatable does not hold
+** it from an emergency collection.
+*/
+void luaU_loadmethod (lua_State *L, const TValue *tm) {
+  if (ttisLclosure(tm) && clLvalue(tm)->p->code == NULL) {
+    setobj2s(L, L->top.p, tm);
+    L->top.p++;  /* assume EXTRA_STACK */
+    luaU_loadbody(L, clLvalue(tm)->p);
+    L->top.p--;
+  }
+--- end
