@@ -1,6 +1,7 @@
 --- The `machine` verb: reads the command line, and opens the machine ([`Machine.open`]) for a first program or for a page.
 
 local Child = require("cosmic.child")
+local ClientStreams = require("cmd.cosmic.client_streams")
 local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Draw = require("cosmic.draw.srv")
@@ -12,9 +13,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local Signal = require("cosmic.signal")
-local Stream = require("cosmic.stream")
 local Verb = require("cmd.cosmic.help.machine")
-local Wasm = require("internal.cosmic.wasm")
 local Unix = require("cosmic.net.unix.srv")
 local bare = require("internal.build.bare")
 local ninep_address = require("internal.cosmic.ninep_address")
@@ -28,55 +27,9 @@ local record verb
   spec: verb_spec.Spec
 end
 
---- Standard input, read only when a read does not wait. The machine's programs keep running meanwhile, and the
---- descriptor, which others may share, keeps its mode.
-local class Requests is Stream.Reader
-  input: Stream.Reader
-
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    local ready, why = Poll.readable(0)
-    if ready == nil then return nil, why end
-    return self.input:read(max_bytes)
-  end
-
-  function close(self): (true) | (nil, Failure) return self.input:close() end
-end
-
---- The most bytes that a write takes with no wait once there is room: what a pipe does on every system (PIPE_BUF), or any
---- size where descriptors never block, as in a page, which gets its long texts much sooner then.
-local PIECE <const> = if Wasm.here then 64 << 10 else 512 end
-
---- Standard output, written only when a write does not wait, so a slow client stops no request.
-local class Events is Stream.Writer
-  output: Stream.Writer
-  --- Whether the machine ends, after which no one needs to read.
-  mut over: boolean
-
-  function write(self, bytes: string): (true) | (nil, Failure)
-    for at = 1, #bytes, PIECE do
-      -- Checked before and after the wait, because a signal wakes only a wait that has already begun.
-      if not self.over then
-        local ready, why = Poll.writable(1)
-        if ready == nil then return nil, why end
-      end
-      if self.over then return nil, Failure.new("the machine ends") end
-      local put, trouble = self.output:write(bytes:sub(at, at + PIECE - 1))
-      if put == nil then return nil, trouble end
-    end
-    return true
-  end
-
-  function close(self): (true) | (nil, Failure) return self.output:close() end
-
-  function abort(self): (true) | (nil, Failure) return self.output:abort() end
-end
-
 --- What `--service` calls the commands and the Unix sockets of this computer.
 local COMMANDS <const> = "/cmd"
 local UNIX <const> = "/net/unix"
-
---- How many bytes the key of an encrypted file has.
-local KEY <const> = 32
 
 --- Returns the address that `word` is, a URL or `unix:PATH`, or false for the path of a file. Returns nil and the reason if no disk can be there.
 local function address_of(word: string): (Net.Address | string | false) | (nil, string)
@@ -140,28 +93,6 @@ local function shared(given: {string}): ({string: machine_page.Given}) | (nil, F
   return services
 end
 
---- Serves the keys in the database file `path` to a page, until standard input ends. `key` decrypts the file.
-local function serve_keys(path: string, key: string?, requests: Requests): (true) | (nil, Failure)
-  local events: Events = { output = Stream.to_fd(1), over = false }
-  local troubles: mut {Failure} = {}
-  Poll.run(function()
-    local keys, unopened = require("cosmic.factotum.srv").open(path, { key = key })
-    if keys == nil then
-      troubles[1] = unopened
-      return
-    end
-    local Page = require("cosmic.factotum.page")
-    -- Each user of a computer reaches its loopback. That of a page is for this program alone.
-    local served, why = Page.serve(requests, events, keys, if Wasm.here then Net.tcp("127.0.0.1", Page.PORT) else nil end)
-    if served == nil then troubles[#troubles + 1] = why end
-    local closed, unclosed = keys:close()
-    if closed == nil then troubles[#troubles + 1] = unclosed end
-  end)
-  local trouble = troubles[1]
-  if trouble ~= nil then return nil, trouble end
-  return true
-end
-
 local function run(read: verb_spec.Read): integer
   local file, given, program = read.line.words[1], read.line.words[2], read.line.rest or {}
   local name = read.line.values["--name"]
@@ -188,8 +119,11 @@ local function run(read: verb_spec.Read): integer
   if (#program > 0 or drawn_by_client) and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it none, and no --screen")
   end
-  if encrypted and file == nil and keys_file == nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
+  if keys_file ~= nil and file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys needs the file of the disk and a program after it. To serve keys to a web page alone: cosmic keys serve " .. (if encrypted then "--encrypted " else "" end) .. bare.shown(keys_file))
+  end
+  if encrypted and file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk")
   end
   local function undone(why: Failure): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
@@ -206,29 +140,8 @@ local function run(read: verb_spec.Read): integer
     end
     far_at = address
   end
-  local requests: Requests = { input = Stream.from_fd(0), skip = nil }
-  --- Reads the next key from standard input. It is not in a variable or an argument, which the programs of the machine can read.
-  local function given_key(of: string): (string) | (nil, Failure)
-    -- On Linux another program of the same user could open the input by /proc, and take the key, as in [`Machine.host`].
-    local _, _ = sys.dumpable(0)
-    local bytes, unread = Stream.read_exact(requests, KEY)
-    if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
-    return bytes
-  end
+  local requests = ClientStreams.requests()
   local serve = read.line.values["--serve"]
-  if serve ~= nil and keys_file ~= nil and file == nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys without a disk runs no machine: give it no --serve")
-  end
-  if keys_file ~= nil and file == nil then
-    local key: string? = nil
-    if encrypted then
-      local given_one, unread = given_key("the keys")
-      if given_one == nil then return undone(unread) end
-      key = given_one
-    end
-    local served, unserved = serve_keys(keys_file, key, requests)
-    return if served ~= nil then bare.ok else undone(unserved) end
-  end
   local port = read.line.integers["--page"]
   local wanted_services = read.line.all["--service"] or {}
   if port == nil and #wanted_services > 0 then
@@ -247,12 +160,12 @@ local function run(read: verb_spec.Read): integer
   end
   local disk_key, keys_key: string?, string?
   if encrypted then
-    local key, unread = given_key("the disk")
+    local key, unread = ClientStreams.key(requests, "the disk")
     if key == nil then return undone(unread) end
     disk_key = key
   end
   if keys_file ~= nil then
-    local key, unread = given_key("the keys")
+    local key, unread = ClientStreams.key(requests, "the keys")
     if key == nil then return undone(unread) end
     keys_key = key
   end
@@ -303,7 +216,7 @@ local function run(read: verb_spec.Read): integer
     })
     return if served ~= nil then bare.ok else undone(unserved) end
   end
-  local events: Events = { output = Stream.to_fd(1), over = false }
+  local events = ClientStreams.events()
   -- A signal ends the programs first, and then this one.
   -- If the first program has the standard streams, this passes each one on, and serves the programs as before until the first has ended.
   local guard <close> = assert(Signal.guard({ ends_waits = drawn_by_client }))
@@ -369,7 +282,7 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` exits with the status of its first program, by the signal that ended that program if it came to the machine too and there is no `--screen`, 0 when its input ends with `--keys` and no disk or when a signal arrives with `--page`, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` exits with the status of its first program, by the signal that ended that program if it came to the machine too and there is no `--screen`, 0 when a signal arrives with `--page`, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it runs until its first program ends, and its output is that of the program",
   guide = "none: described by `cosmic help machine`; the quickstart does not cover it",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },

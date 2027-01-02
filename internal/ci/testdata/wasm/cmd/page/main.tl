@@ -1425,12 +1425,13 @@ local function copies_a_disk(): integer
   return 0
 end
 
---- Serves the keys of a page, as `cosmic machine --keys FILE --encrypted` does for core/wasm/keys.mjs.
+--- Serves the keys of a page, as `cosmic keys serve --encrypted FILE` does for core/wasm/keys.mjs.
 local function serves_keys(words: {string}): integer
   local requests: Requests = { skip = nil }
-  local key = if words[4] == "--encrypted" then assert(Stream.read_exact(requests, 32)) else nil end
+  local encrypted = words[2] == "--encrypted"
+  local key = if encrypted then assert(Stream.read_exact(requests, 32)) else nil end
   Poll.run(function()
-    local keys = assert(Factotum.open(words[3]!, { key = key }))
+    local keys = assert(Factotum.open(words[if encrypted then 3 else 2 end]!, { key = key }))
     assert(KeysPage.serve(requests, Stream.to_fd(1), keys, Net.tcp("127.0.0.1", KeysPage.PORT)))
     assert(keys:close())
   end)
@@ -1526,7 +1527,7 @@ local function main(words: {string}): integer
     return 0
   end
   if word == "saved" then return saved() end
-  if word == "machine" then return serves_keys(words) end
+  if word == "serves-keys" then return serves_keys(words) end
   if word == "keys" then return uses_keys(words[2]!) end
   if word == "echoes" then
     local count = 0

@@ -147,7 +147,7 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
   local stars = "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n"
   with_hosts(tmp, function(env: {string: string}, seen: {string})
     local function start(words: {string}, input: string): Child.Handle
-      local started = Test.cosmic({ "machine", table.unpack(words) },
+      local started = Test.cosmic(words,
         { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
       local child = assert(Child.start(started.argv, started.options))
       assert(assert(child.stdin_stream):write(input))
@@ -162,7 +162,7 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     local keys = assert(Factotum.open(own))
     assert(keys:add("own.a.test", KEY))
     assert(keys:close())
-    local adds = start({ "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
+    local adds = start({ "machine", "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
       ([[mount /dev/machine/keys /mnt/factotum; echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
         get_it .. "cat /mnt/factotum/ctl; ls /n 2>/dev/null" }, DISK .. KEYS)
     local told_keys = Stream.lines(assert(adds.stdout_stream))
@@ -173,11 +173,11 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     assert(assert(Fs.read(tmp .. "/keys.db")):sub(1, 6) ~= "SQLite")
 
     -- A disk that is not encrypted changes nothing for the keys.
-    local machine = start({ "--screen", "--keys", "keys.db", "plain.db", "sh", "-c",
+    local machine = start({ "machine", "--screen", "--keys", "keys.db", "plain.db", "sh", "-c",
       get_it .. "mount /dev/machine/draw /dev/draw; { read id; echo '{}' > /dev/draw/$id/data; head -n 1 /dev/draw/$id/data; } < /dev/draw/clone; " .. get_it }, KEYS)
     local drawn = Stream.lines(assert(machine.stdout_stream)):next()
     assert(drawn is string, "it drew nothing")
-    local deletes = start({ "--encrypted", "--keys", "keys.db" }, KEYS .. '{"id":"1","delete":"api.a.test"}\n')
+    local deletes = start({ "keys", "serve", "--encrypted", "keys.db" }, KEYS .. '{"id":"1","delete":"api.a.test"}\n')
     local told = Stream.lines(assert(deletes.stdout_stream))
     while true do
       local line = told:next()
@@ -196,12 +196,17 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     for _, case in ipairs({
         { "keys.db", ("x"):rep(32), "the keys: " }, { "keys.db", "short", "no key of the keys" }, { own, KEYS, "not an encrypted database" },
     }) do
-      local child = start({ "--keys", case[1]!, "plain.db", "sh", "-c", "echo ran" }, case[2]!)
+      local child = start({ "machine", "--keys", case[1]!, "plain.db", "sh", "-c", "echo ran" }, case[2]!)
       assert(assert(child.stdin_stream):close())
       local refused = ends(child)
       assert(refused.code == 5 and refused.stderr!:find(case[3]!, 1, true) ~= nil and refused.stderr!:find("ran\n", 1, true) == nil, refused.stderr)
     end
-    assert(ends(start({ "--page", "8100", "--keys", "keys.db" }, "")).code == 2)
+    assert(ends(start({ "machine", "--page", "8100", "--keys", "keys.db" }, "")).code == 2)
+    local moved = ends(start({ "machine", "--encrypted", "--keys", "keys.db" }, ""))
+    assert(moved.code == 2 and moved.stderr!:find("cosmic keys serve --encrypted keys.db", 1, true) ~= nil, moved.stderr)
+    local short = start({ "keys", "serve", "--encrypted", "keys.db" }, "short")
+    assert(assert(short.stdin_stream):close())
+    assert(ends(short).code == 5)
   end)
 end
 

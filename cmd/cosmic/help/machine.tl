@@ -118,8 +118,8 @@
 --- writes to standard input, after the key of the disk if the disk is encrypted. The machine does not start if the key does not open
 --- the file.
 ---
---- No file of that service deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
---- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
+--- No file of that service deletes a key. To delete one, the app starts `cosmic keys serve --encrypted keys.db` while the machine
+--- runs ([`cmd.cosmic.help.keys`]).
 ---
 --- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
 --- files of this computer, by the paths that its programs have ([`cosmic.fs.srv`]). A service in `/dev/machine` or `/srv` is a folder with its files there, and not a
@@ -136,10 +136,6 @@
 --- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, as `unix`: it can then connect to each one that you
 --- can connect to. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
 --- cannot choose another.
----
---- `--keys <file>` without a disk runs no programs. It gives a web page the keys in the database `file` by messages ([`cosmic.factotum.page`]).
---- `keys.mjs` starts it, in a part of the page that no program of the page can read. With `--encrypted`, the key of the file is the first
---- 32 bytes of standard input.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -179,9 +175,9 @@ local command: Flags.Command = {
   },
   rest = own_words,
   spec = {
-    ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
+    ["--encrypted"] = { about = "the disk is encrypted: its key is the first 32 bytes of standard input" },
     ["--screen"] = { about = "the client shows what programs draw: standard output and input are its screen, and not those of the first program" },
-    ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
+    ["--keys"] = { value = "file", about = "the encrypted database of your keys" },
     ["--name"] = { value = "name", about = "the machine with this name, with a disk, keys and services of its own; takes no file" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },

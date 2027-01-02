@@ -69,7 +69,7 @@
 --- - `disk.mjs`: `Disk` is a store in the browser for one database of one program, for its `Host`.
 --- - `keys.mjs`: `Keys` keeps a person's API keys in the browser. The program sends `key:HOST` in an authorization
 ---   header, and `Keys` replaces it with the key for HOST. The program cannot read the key, but it can add one or sign the
----   person in by the files of [`cosmic.factotum.srv`]. It needs a page of cosmic itself, because it runs `cosmic machine --keys`.
+---   person in by the files of [`cosmic.factotum.srv`]. It needs a page of cosmic itself, because it runs `cosmic keys serve`.
 --- - `passkey.mjs`: `createPasskey(title)` makes a passkey, and `askPasskey()` asks for one. Each returns `{id, key}` to a
 ---   page: 32 bytes that only that passkey produces, as the key of an encrypted [`cosmic.volume`]. A new passkey comes
 ---   without `key` in some browsers. Then ask for it once the password manager has stored it.
