@@ -35,6 +35,12 @@ local record Call
   mut trouble?: Failure
 end
 
+--- What became of a page whose process crashed.
+local enum Crash
+  "crashed"
+  "loading"
+end
+
 --- The pipe to Chromium. One task writes its commands, so that a cancel or a kill of the task that asks cuts none in two,
 --- and one hears its replies and events.
 local class Link
@@ -51,8 +57,19 @@ local class Link
   mut last: integer
   --- Why there is no more to hear, once there is not.
   mut ended: Failure?
+  --- The sessions whose process crashed, and "loading" for one that loads its page again. Chromium answers other
+  --- commands there only once it has.
+  crashed: mut {string: Crash}
   --- Takes an event: the session it is of, its name and what it says. It may not wait.
   mut heard: function(session: string, event: string, says: Object)
+
+  --- Why `session` gets no more replies, or nil while it does.
+  function lost(self, session: string): Failure?
+    if self.ended == nil and self.crashed[session] == "crashed" then
+      return Failure.new("browser: the page crashed")
+    end
+    return self.ended
+  end
 
   --- Sends a command, and gives what its reply will come to.
   function post(self, session: string, command: string, with: Object): (Call) | (nil, Failure)
@@ -62,8 +79,8 @@ local class Link
     if session ~= "" then message["sessionId"] = session end
     local line, unfit = Json.encode(message)
     if line == nil then return nil, unfit end
-    local ended = self.ended
-    if ended ~= nil then return nil, ended end
+    local lost = self:lost(session)
+    if lost ~= nil then return nil, lost end
     local call: Call = {}
     self.calls[id] = call
     self.going[#self.going + 1] = line .. "\0"
@@ -84,13 +101,13 @@ local class Link
     end
   end
 
-  --- Waits until `ready` gives something, or says that `what` did not come before `deadline`.
-  function await<T is Some>(self, deadline: integer, what: string, ready: function(): T?): (T) | (nil, Failure)
+  --- Waits until `ready` gives something, or says that `what` did not come before `deadline`, or that `session` is lost.
+  function await<T is Some>(self, session: string, deadline: integer, what: string, ready: function(): T?): (T) | (nil, Failure)
     while true do
       local it = ready()
       if it ~= nil then return it end
-      local ended = self.ended
-      if ended ~= nil then return nil, ended end
+      local lost = self:lost(session)
+      if lost ~= nil then return nil, lost end
       local left = deadline - Clock.monotonic_ns()
       if left <= 0 then return nil, Failure.timeout("browser: " .. what .. " took too long") end
       local told, why = self.news:wait(left)
@@ -102,7 +119,7 @@ local class Link
   function ask(self, session: string, command: string, with: Object, deadline: integer): (Object) | (nil, Failure)
     local call, why = self:post(session, command, with)
     if call == nil then return nil, why end
-    local done, late = self:await(deadline, command, function(): Call?
+    local done, late = self:await(session, deadline, command, function(): Call?
       return if call.result ~= nil or call.trouble ~= nil then call else nil end
     end)
     if done == nil then return nil, late end
@@ -112,12 +129,31 @@ local class Link
     return result
   end
 
+  --- Asks as [`ask`] does, for a command that loads the page of `session`, which Chromium takes after a crash too. The
+  --- page is back once Chromium has begun to load it, also where that load then fails.
+  function load(self, session: string, command: string, with: Object, deadline: integer): (Object) | (nil, Failure)
+    if self.crashed[session] ~= nil then self.crashed[session] = "loading" end
+    local result, why = self:ask(session, command, with, deadline)
+    local waiting = self.crashed[session] == "loading"
+    if result == nil then
+      if waiting then self.crashed[session] = "crashed" end
+      return nil, why
+    end
+    if waiting then self.crashed[session] = nil end
+    return result
+  end
+
   --- Takes one message of Chromium.
   function take(self, line: string)
     local message = Json.decode_object(line, { null_value = Json.null, lone_surrogates = true })
     if message == nil then return end
     local id = Json.integer_of(message["id"])
     if id == nil then
+      if message["method"] == "Inspector.targetCrashed" then
+        self.crashed[text(message, "sessionId")] = "crashed"
+      elseif message["method"] == "Inspector.targetReloadedAfterCrash" then
+        self.crashed[text(message, "sessionId")] = nil
+      end
       self.heard(text(message, "sessionId"), text(message, "method"),
         part(message, "params"))
     else
@@ -211,7 +247,7 @@ function devtools.start(program: string, args: {string}): (Link) | (nil, Failure
     return nil, why
   end
   local link: Link = {
-    child = child, going = {}, more = Poll.notifier(), news = Poll.notifier(), folder = folder, writing = nil, calls = {}, last = 0, ended = nil,
+    child = child, going = {}, more = Poll.notifier(), news = Poll.notifier(), folder = folder, writing = nil, calls = {}, last = 0, ended = nil, crashed = {},
     heard = function(_: string, _: string, _: Object) end,
   }
   local input, output = assert(child.stdin_stream), assert(child.stdout_stream)

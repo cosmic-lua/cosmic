@@ -306,6 +306,50 @@ local function test_an_element_out_of_sight_is_scrolled_to()
     end)
 end
 
+--- Crashes `page` and waits until this program has heard so, which can be after the command's own reply.
+local function crash(page: Browser.Page)
+  local _, _ = page:send("Page.crash")
+  local _, why = page:run("1")
+  assert(why ~= nil and why.message == "browser: the page crashed", why)
+end
+
+--- A call that waits when the page's process crashes fails then, and so does each later one until the page loads again.
+--- Another page goes on.
+local function test_a_page_that_crashes_fails_each_call_at_once()
+  driving({ ["/"] = "<!doctype html>" }, function(browser: Browser, url: string)
+    local page, other = assert(browser:page({ timeout_ns = Clock.seconds(40) })), assert(browser:page())
+    assert(page:go(url))
+    assert(other:go(url))
+    local began = Clock.monotonic_ns()
+    local waiting = Poll.spawn(function()
+      local _, why = page:wait("() => false")
+      assert(why ~= nil and why.message == "browser: the page crashed", why)
+    end)
+    local _, _ = page:send("Page.crash")
+    assert(waiting:join())
+    local _, unrun = page:run("1")
+    assert(unrun ~= nil and unrun.message == "browser: the page crashed", unrun)
+    local _, unfound = page:find("p")
+    assert(unfound ~= nil and unfound.message == "browser: the page crashed", unfound)
+    assert(Clock.monotonic_ns() - began < Clock.seconds(10))
+    assert(other:run("1 + 1")! == 2)
+    -- An address that starts no load leaves the page crashed. A load brings it back, also one that fails.
+    assert(page:go("http://") == nil)
+    local _, still = page:run("1")
+    assert(still ~= nil and still.message == "browser: the page crashed", still)
+    assert(page:go("http://127.0.0.1:1/") == nil)
+    assert(page:run("1 + 1")! == 2)
+    crash(page)
+    assert(page:go(url))
+    crash(page)
+    assert(page:reload())
+    assert(page:run("1 + 1")! == 2)
+    crash(page)
+    assert(page:go(url .. "?again"))
+    assert(page:run("location.search")! == "?again")
+  end)
+end
+
 --- A task that is killed takes the browser and its files with it, and one that is cancelled as it asks leaves both whole.
 local function test_a_browser_ends_with_its_task()
   driving({ ["/"] = "<!doctype html>" }, function(browser: Browser, url: string)
