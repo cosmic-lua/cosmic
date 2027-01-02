@@ -415,19 +415,6 @@ local function objects_at(object: {string: Json.Value}, name: string): {{string:
   return out
 end
 
---- The member `name` of `object` as an array of strings; an item that
---- is no string is left out.
-local function strings(object: {string: Json.Value}, name: string): {string}
-  local out: mut {string} = {}
-  local value = object[name]
-  if value == nil then return out end
-  local items, _ = Json.to_array(value)
-  for _, item in ipairs(items or {}) do
-    if item is string then out[#out + 1] = item end
-  end
-  return out
-end
-
 --- Formats a protocol word sent by the server: returns `text` as is if it is a short word, or quoted otherwise.
 local function word(text: string): string
   return if #text <= 40 and text:find("^%w+$") ~= nil then text else quoted.line(text) end
@@ -497,7 +484,7 @@ local function read_order(url: string, object: {string: Json.Value}): Acme.Order
     url = url,
     status = field(object, "status"),
     names = names,
-    authorizations = strings(object, "authorizations"),
+    authorizations = Json.strings_of(object["authorizations"]),
     finalize = field(object, "finalize"),
     certificate = if certificate == "" then nil else certificate end,
   }

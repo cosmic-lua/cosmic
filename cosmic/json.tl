@@ -1067,6 +1067,23 @@ function Json.string_of(v?: Json.Value): string?
   return nil
 end
 
+--- Returns the strings in the array `v`, in order, without its other items and the gaps that a decoded `null` leaves.
+--- Returns an empty list if `v` is not an array.
+---
+---     local transports = Json.strings_of(response["transports"])
+function Json.strings_of(v?: Json.Value): {string}
+  local out: mut {string} = {}
+  local items = Json.array_of(v)
+  if items == nil then return out end
+  -- Only an array with a gap lists its keys.
+  local at = Json.members(items, GAPS).keys
+  for i = 1, if #at > 0 then #at else #items end do
+    local item = items[Json.integer_of(at[i]) or i]
+    if item is string then out[#out + 1] = item end
+  end
+  return out
+end
+
 --- Returns the number `v` holds (an integer, a float, or a [`Json.Number`] as its nearest double). Returns nil for
 --- any other kind, including the string `"1"`.
 function Json.number_of(v?: Json.Value): number?

@@ -76,6 +76,15 @@ local function same(a: any, b: any): boolean
   return true
 end
 
+local function test_strings_of_keeps_only_the_strings_of_an_array()
+  assert(table.concat(Json.strings_of({ "a", 1, "b", false }), ",") == "a,b")
+  local text = '{"names":["a",null,"b"]}'
+  local gap, null = Json.decode_object(text)!, Json.decode_object(text, { null_value = Json.null })!
+  assert(table.concat(Json.strings_of(gap["names"]), ",") == "a,b")
+  assert(table.concat(Json.strings_of(null["names"]), ",") == "a,b")
+  assert(#Json.strings_of({ name = "a" }) == 0 and #Json.strings_of("a") == 0 and #Json.strings_of(nil) == 0)
+end
+
 local function test_encode_writes_a_literal_value_as_encode_any_does()
   local text = assert(Json.encode({ first = "x", second = "y" }))
   assert(text == assert(Json.encode_any({ first = "x", second = "y" })), text)
