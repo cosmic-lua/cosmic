@@ -67,7 +67,7 @@
 --- - The time of the last access is that of the last change.
 ---
 --- While a volume is open, the locks of the SQLite databases in it are in a folder beside it, such as `home.db-locks`. A program
---- that was killed leaves it, and the next one cleans it. Files such as `home.db-lock-7` are of an older cosmic, and can be removed. The database has two
+--- that was killed leaves it, and the next one cleans it. Files such as `home.db-lock-7` are of an older cosmic, and can be removed once no program of it has the volume open. The database has two
 --- tables: `file` holds one row per file with its `path`, and `piece` holds the file bytes in 16 KiB rows.
 
 local Clock = require("cosmic.clock")
