@@ -112,7 +112,6 @@ const directory = files => ({
     if (!files.has(name)) files.set(name, {bytes: new Uint8Array(), kept: new Uint8Array(), waiting: [], held: false});
     return fileHandle(files.get(name));
   },
-  async *entries() { for (const [name, file] of [...files]) yield [name, fileHandle(file)]; },
 });
 const root = {getDirectoryHandle: async name => {
   if (!pools.has(name)) pools.set(name, new Map());
@@ -142,6 +141,15 @@ function afterStop(power) {
 function mounts() {
   const host = new Host();
   assert.throws(() => host.mount('/', {list: () => []}), /directory of its own/);
+}
+
+/** A path leads where its links do, and a link that leads to itself nowhere. */
+function links() {
+  const host = new Host({files: {'/at/file': new Uint8Array()}});
+  for (const [path, target] of [['/at/link', 'file'], ['/at/loop', '/at/loop']]) host.make(path, 'link').bytes.write(Buffer.from(target), 0);
+  assert.equal(host.resolve('/at', 'link'), '/at/file');
+  assert.equal(host.resolve('/at', 'link', false), '/at/link');
+  assert.throws(() => host.resolve('/', 'at/loop'), {errno: 32});
 }
 
 /** What ends at a mark is read as an end once, and what comes after it is there. */
@@ -817,6 +825,7 @@ function sleeps() {
 sleeps();
 await asks();
 mounts();
+links();
 marks();
 hides();
 await drains();

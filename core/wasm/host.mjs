@@ -45,7 +45,7 @@ class Become extends Error {
 export const refuse = errno => { throw new Refusal(errno); };
 /** Notes that what `node` holds changed now. */
 const touched = node => { node.time = node.changed = Date.now(); node.names?.tell(node); };
-/** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
+/** A place in a file or a size, which a call gives as 64 bits. */
 const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
 
 /** The files by their paths, and what each directory holds by name, so that to list one does not go through all the files. It has each
@@ -836,10 +836,7 @@ export class Host {
     this.parents(path + '/');
     this.mounts.push({path, store});
     this.mounts.sort((a, b) => b.path.length - a.path.length);
-    const list = store.list();
-    for (const {path: within, kind, bytes} of list) this.nodes.set(path + within, this.node(kind, bytes, store));
-    // A rename of a directory that was cut off leaves files whose directory has no name yet.
-    for (const {path: within} of list) this.parents(path + within);
+    for (const {path: within, kind, bytes} of store.list()) this.nodes.set(path + within, this.node(kind, bytes, store));
   }
   /** The store of the files under `path`, and their path in it. */
   store(path) {
