@@ -53,12 +53,6 @@ function OpenAI.sign(env: function(string): string?): (Auth.Sign) | (nil, Failur
   return Auth.keyed(env, "OPENAI_API_KEY", "cosmic.agent.openai")
 end
 
---- Returns `content` as an array of blocks, wrapping a string as a text block.
-local function blocks_of(content?: Json.Value): {Json.Value}
-  if content is string then return { { type = "text", text = content } } end
-  return Json.array_of(content) or {}
-end
-
 --- Converts a user or tool-result content block to a Responses API item part, or returns nil if the API does not
 --- accept it.
 local function part_of(block: {string: Json.Value}): Json.Value?
@@ -78,7 +72,7 @@ local function output_of(block: {string: Json.Value}): Json.Value
   local words: mut {string} = {}
   local parts: mut {Json.Value} = {}
   local only_words = true
-  for _, item in ipairs(blocks_of(block["content"])) do
+  for _, item in ipairs(Stream.blocks(block["content"])) do
     local given = Json.object_of(item) or NO_INPUT
     local part, text = part_of(given), given["text"]
     if part ~= nil then parts[#parts + 1] = part end
@@ -122,7 +116,7 @@ local function items_of(messages: {Json.Value}, model: string, drops_thinking: b
   local out: mut {Json.Value} = {}
   for _, each in ipairs(messages) do
     local message = Json.object_of(each) or NO_INPUT
-    local blocks = blocks_of(message["content"])
+    local blocks = Stream.blocks(message["content"])
     if message["role"] == "assistant" then
       -- Messages from `model` go back in their original order, including their reasoning ([`message`]).
       local details = if message["reasoning_model"] == model then Json.array_of(message["reasoning_details"]) else nil end
@@ -162,12 +156,9 @@ end
 --- Returns `tools` as API function definitions.
 local function functions(tools: Json.Value): {Json.Value}
   local out: mut {Json.Value} = {}
-  for _, item in ipairs(Json.array_of(tools) or {}) do
-    local tool = Json.object_of(item) or NO_INPUT
-    local name, about, schema = tool["name"], tool["description"], tool["input_schema"]
+  for _, tool in ipairs(Stream.tools(tools)) do
     -- Strict mode is the API default and rejects schemas with optional fields.
-    out[#out + 1] = { type = "function", name = if name is string then name else "" end, strict = false,
-      description = if about is string then about else "" end, parameters = if schema == nil then NO_INPUT else schema end }
+    out[#out + 1] = { type = "function", name = tool.name, strict = false, description = tool.description, parameters = tool.schema }
   end
   return out
 end
