@@ -4,8 +4,9 @@ local type Complete = require("internal.shell.complete")
 local Flow = require("internal.shell.flow")
 local Session = require("internal.shell.session")
 local type Shells = require("internal.shell.shell")
-local type Failure = require("cosmic.failure")
+local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
+local type Failure = require("cosmic.failure")
 
 --- What a prompt prints for the lines of `text`, and the status it ends with.
 local function typed(text: string): string, integer
@@ -37,26 +38,28 @@ local function test_a_command_goes_on_over_lines()
   assert(out:find("% + + x\n", 1, true) ~= nil, out)
 end
 
---- A signal that comes before the shell waits for anything ends it, and no command runs.
-local function test_a_signal_as_the_shell_starts_ends_it()
-  local printed <const> = Flow.output(function(more: string): (true) | (nil, Failure)
-    error("it ran: " .. more)
-  end)
-  local status = Session.run({
-    name = "sh", args = {}, interactive = false, options = {}, text = "echo ran",
-    apart = { cwd = "/", vars = { PATH = "" }, fds = { [1] = Flow.writer(printed), [2] = Flow.writer(printed) } },
-    -- The shell calls this once it catches signals.
-    language = function(_: Shells.Shell): Session.Language
-      assert(sys.kill(sys.getpid(), sys.SIGINT))
-      return {
-        begin = function() end,
-        prompt = function(_: boolean): string return "" end,
-        read = function(_: string): Session.Entry return { more = false } end,
-        words = function(_: string): Complete.Answer return { kept = 0, words = {} } end,
-      }
-    end,
-  })
-  assert(status == 130, tostring(status))
+--- A signal that comes as the shell starts ends it before its first command, as one that comes later does.
+local function test_a_signal_as_the_shell_starts()
+  for _, signal in ipairs({ sys.SIGINT, sys.SIGTERM, sys.SIGHUP }) do
+    -- The shell passes on to this guard the signal that ends it.
+    local guard <close> = assert(Signal.guard())
+    local status = Session.run({
+      text = "sleep 600", name = "sh", args = {}, interactive = false, options = {},
+      apart = { cwd = "/", vars = { HOME = "/", PATH = "" }, fds = {} },
+      language = function(): Session.Language
+        assert(sys.kill(sys.getpid(), signal))
+        return {
+          begin = function() end, prompt = function(): string return "" end, read = function(): Session.Entry
+            return { more = false }
+          end,
+          words = function(): Complete.Answer return { kept = 0, words = {} } end,
+        }
+      end,
+    })
+    assert(status == 130, tostring(status))
+    assert(guard:take() == signal)
+    assert(guard:release())
+  end
 end
 
 --- The status of a shell that reads two lines, the first of which sends the shell SIGINT, and how many of them ran.

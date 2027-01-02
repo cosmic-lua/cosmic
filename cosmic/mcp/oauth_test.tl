@@ -3,6 +3,7 @@
 --- the 403 that names the scopes a tool needs.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local HttpServer = require("cosmic.http.server")
@@ -72,6 +73,7 @@ local function call(url: string, tool: string, bearer?: string, progress?: boole
 end
 
 local function test_a_resource_server_points_at_its_metadata_and_takes_only_its_tokens()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,

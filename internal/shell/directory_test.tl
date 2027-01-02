@@ -1,6 +1,7 @@
 --- Holds that the shell uses the files that a program serves ([`cosmic.directory`]), and tells what is refused.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
@@ -272,6 +273,7 @@ end
 
 --- A short file of a served disk is read with one question, and a longer one is opened.
 local function test_the_files_of_a_served_disk_are_read(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local function prints(line: string, wanted: string)
     local got = sh(tmp, line)
     assert(got == wanted, ("%s\n  must print: %q\n  prints:     %q"):format(line, wanted, got))

@@ -214,6 +214,7 @@ end
 
 --- A signal caught during the wait ends it between slices.
 local function test_a_download_interrupted_during_the_wait_stops_waiting(tmp: string)
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local began = Clock.monotonic_ns()
   local got = interrupt_fixture.after(Clock.ms(300), function(): Failure?
     local _, failed = Http.download(url, tmp .. "/got", { timeout_ns = Clock.seconds(60),

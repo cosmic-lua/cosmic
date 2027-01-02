@@ -2,6 +2,7 @@
 --- loopback. [`cosmic.wireguard`]'s interop test meets another WireGuard.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Dns = require("cosmic.dns")
 local Key = require("cosmic.key")
@@ -104,6 +105,7 @@ end
 
 --- C may send from 10.0.0.0/24 by its own list, but 10.0.0.2 goes to A.
 local function test_a_peer_cannot_speak_as_another_whose_prefix_is_longer()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local a, b, c = Key.generate("x25519"), Key.generate("x25519"), Key.generate("x25519")
   Poll.run(function()
     local server <close> = start(config_of(b, "10.0.0.1", peer(a, "10.0.0.2") .. peer(c, "10.0.0.0/24")))
@@ -125,6 +127,7 @@ local function test_a_peer_cannot_speak_as_another_whose_prefix_is_longer()
 end
 
 local function test_a_dial_that_cannot_work_says_why()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local a, b, wrong = Key.generate("x25519"), Key.generate("x25519"), Key.generate("x25519")
   Poll.run(function()
     local server <close> = start(config_of(b, "10.0.0.1", peer(wrong, "10.0.0.2")))
