@@ -169,13 +169,37 @@ local function test_a_signal_ends_a_machine_that_nobody_reads(tmp: string)
   assert(sys.close(pipe.reader))
 end
 
---- The programs of a machine have the tailnet of this computer as files, also where it has none.
+--- The programs of a machine have its tailnet as files, also where the computer has none.
 local function test_the_tailnet_as_files(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local told = ran(tmp, { "machine", "disk.db", "sh", "-c", "ls /dev/draw /net/tailnet 2>/dev/null; mount /dev/machine/tailnet /t; ls /t; echo reboot > /t/ctl" })
   assert(told.code ~= 0)
   assert(told.stdout == "README\nctl\nevent\nlogin\npeers\nservices\nstatus\n", told.stdout)
   assert(told.stderr!:find("no such command. Use down, exit, logout, serve or up", 1, true) ~= nil, told.stderr)
+end
+
+--- Two machines with the same keys are one node of a tailnet, so the second one tells that the first has it. The next machine goes on with the choices.
+local function test_one_machine_at_a_time_is_the_node(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Env.all()
+  env["HOME"], env["XDG_CONFIG_HOME"], env["XDG_STATE_HOME"] = tmp .. "/home", nil, nil
+  assert(Fs.mkdirs(tmp .. "/home"))
+  local function told(client: Client, script: string): string
+    return client:runs({ "sh", "-c", "exec 2>&1; mount /dev/machine/tailnet /t; " .. script })
+  end
+  -- Nothing answers there, so the node tries again and again.
+  local up = "echo 'up name=desk server=http://127.0.0.1:9 serverkey=mkey:" .. ("9"):rep(64) .. "' > /t/ctl; "
+  do
+    local first <close> = machine(tmp, { "first.db" }, env)
+    local failed = told(first, up)
+    assert(failed:find("the last try to join failed", 1, true) ~= nil, failed)
+    local second <close> = machine(tmp, { "second.db" }, env)
+    local refused = told(second, up)
+    assert(refused:find("another program with the same keys is on the tailnet now", 1, true) ~= nil, refused)
+  end
+  local next_one <close> = machine(tmp, { "second.db" }, env)
+  local now = told(next_one, "cat /t/status; echo logout > /t/ctl; cat /t/status")
+  assert(now:find('"desk".*"Starting".*"cosmic".*"Stopped"') ~= nil, now)
 end
 
 --- The programs of a machine see each other, start commands, serve files for the others, and mount the services of this computer.
@@ -244,7 +268,7 @@ end))
       local _ <close> = assert(Directory.mount(far, Net.unix(socket), { disk = true }))
       assert(Fs.read(far .. "/machine/a") == "mine\n")
       assert(Fs.write(far .. "/machine/b", "yours\n"))
-      client:says("cat b; ls /n /mnt/factotum 2>/dev/null; ls /dev/machine", "yours\ncmd\ndisk\ndump\nhost\nkeys\nprog\nsrv\ntailnet\nunix\n")
+      client:says("cat b; ls /n /mnt/factotum 2>/dev/null; ls /dev/machine", "yours\ncmd\ndisk\ndump\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
       for _, name in ipairs({ "cmd/clone", "prog/self/status", "unix/clone", "dump/new", "host/etc" }) do
         assert(Fs.stat(far .. "/dev/machine/" .. name) ~= nil, name)
       end
@@ -266,7 +290,7 @@ local function test_a_machine_has_a_disk_by_an_address(tmp: string)
     local port = server.address.port!
     local client <close> = machine(tmp, { ("tcp://127.0.0.1:%d"):format(port) })
     client:says("pwd; echo $HOME; cosmic bin/hello.tl; echo mine > a; cat /dev/machine/host/etc/passwd >/dev/null && mount /dev/machine/prog /prog; cat /prog/self/status >/dev/null && ls; ls /dev/machine",
-      "/machine\n/machine\nhello\na\nbin\ncmd\nhost\nkeys\nprog\nsrv\ntailnet\nunix\n")
+      "/machine\n/machine\nhello\na\nbin\ncmd\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
     assert(Fs.read(tmp .. "/there/a") == "mine\n")
     assert(Fs.write(tmp .. "/there/a", "theirs\n"))
     client:says("until grep -q theirs a; do sleep 0.01; done", "")
@@ -301,10 +325,10 @@ assert(db:run("CREATE TABLE IF NOT EXISTS t (n INTEGER)"))
 for _ = 1, 20 do assert(db:run("INSERT INTO t SELECT count(*) FROM t")) end
 ]]))
   local owner <close> = machine(tmp, { "--serve", "./all.sock", "--name", "lab" }, env)
-  owner:says("echo plan > plan; ls /dev/machine", "cmd\ndisk\ndump\nhost\nkeys\nprog\nsrv\ntailnet\nunix\n")
+  owner:says("echo plan > plan; ls /dev/machine", "cmd\ndisk\ndump\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
   for _, address in ipairs({ "unix:home/.local/state/cosmic/machines/lab/dev/disk", "unix:all.sock" }) do
     local guest <close> = machine(tmp, { address }, env)
-    guest:says("pwd; cat plan; ls /dev/machine", "/machine\nplan\ncmd\nhost\nkeys\nprog\nsrv\ntailnet\nunix\n")
+    guest:says("pwd; cat plan; ls /dev/machine", "/machine\nplan\ncmd\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\n")
     -- Both at the same time.
     owner:starts({ tmp .. "/add.tl" }, " && echo added > own &")
     guest:says("cosmic " .. tmp .. "/add.tl", "")
@@ -345,7 +369,7 @@ return main
       client:starts({ tmp .. "/serve.tl", name }, " >/dev/null &")
       client:says("until [ -e /srv/notes ]; do sleep 0.05; done; pwd; ls /dev/machine; ls /srv | grep -x notes; ls /n /mnt/factotum 2>/dev/null; " ..
           "mount /srv/notes /n/notes; cat /n/notes/who; echo " .. name .. " > file",
-        "/machine\ncmd\ndisk\ndump\nhost\nkeys\nprog\nsrv\ntailnet\nunix\nnotes\n" .. name .. "\n")
+        "/machine\ncmd\ndisk\ndump\nhost\nkeys\nnet\nprog\nsrv\ntailnet\nunix\nnotes\n" .. name .. "\n")
       assert(Fs.symlink(state .. "/srv/host.sock", state .. "/machines/" .. name .. "/srv/linked"))
       client:says("mount /srv/linked /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
         "the computer\n" .. name .. "\n" .. name .. "\n")

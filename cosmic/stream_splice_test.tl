@@ -1,6 +1,7 @@
 --- [`Stream.splice`]: what ends each direction, what it returns, and that no connection or task of it is left.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -143,6 +144,7 @@ end
 
 --- The splice ends by the idle time only when both directions are quiet.
 local function test_idle_time_counts_both_directions()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   with_pairs(function(near: Net.Conn, a: Net.Conn, b: Net.Conn, far: Net.Conn)
     Poll.run(function()
       Poll.spawn(function()
@@ -233,6 +235,7 @@ end
 
 --- A write that ends late is movement too, and the idle time runs from the last byte, not from the start of a read.
 local function test_idle_time_runs_from_the_last_byte()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   with_pairs(function(near: Net.Conn, a: Net.Conn, b: Net.Conn, far: Net.Conn)
     Poll.run(function()
       local last = 0
@@ -252,6 +255,7 @@ end
 
 --- The write of the request ends after 200 ms and its answer comes 400 ms later, within the idle time of 500 ms.
 local function test_a_slow_write_counts_as_movement()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local a, b = stream({ "request" }, "waits"), stream({ "answer" }, "waits")
   b.slow_ns = Clock.ms(200)
   b.answers_at = Clock.monotonic_ns() + Clock.ms(600)

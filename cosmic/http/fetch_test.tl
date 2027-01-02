@@ -5,6 +5,7 @@
 --- to its own origin alone, held to a model of the rule.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
@@ -124,6 +125,7 @@ end
 --- A connection of `dial`'s is closed as its request fails: in TLS, by
 --- its time, for an answer that is none, and for a redirect refused.
 local function test_a_failed_request_closes_its_dialed_connection()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local cases: {{url: string, said: string, why: string}} = {
     { url = "https://node.a.test/", said = "", why = "node.a.test port 443 failed" },
     { url = "http://peer.test/", said = "", why = "longer than opts.timeout_ns" },
@@ -144,6 +146,7 @@ end
 --- A dial that answers after its request ended, deaf to the cancel, has
 --- its connection closed.
 local function test_a_connection_dialed_too_late_is_closed()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   with_server(function(_: string): string return "" end, function(served: Served)
     local late: Net.Conn? = nil
     local got, why = Http.get("http://peer.test/", { timeout_ns = Clock.ms(300), dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)

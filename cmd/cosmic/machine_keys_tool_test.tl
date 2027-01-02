@@ -124,7 +124,7 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
     assert(seen[#seen] == "Bearer " .. KEY)
     -- A program without the variables of the machine has them in a file.
     local other = says(tmp, env, "env -i PATH=\"$PATH\" XDG_CACHE_HOME=\"$XDG_CACHE_HOME\" cosmic sh -c 'set -a; . /mnt/factotum/env; cosmic " .. tmp .. "/get.tl https://api.a.test/ Authorization \"" .. name .. "\"'; echo \"[$no_proxy]\"")
-    assert(other == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n[]\n", other)
+    assert(other == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n[localhost,127.0.0.1,::1]\n", other)
     -- No reply can hide a short key.
     local short = says(tmp, env, add("b.a.test", "short") .. get(tmp, "b.a.test", "Authorization", "Bearer key:b.a.test") .. get(tmp, "b.a.test", "Authorization", "mine"))
     assert(short:find('^502 {"message":"the key for b.a.test is not 16 to') ~= nil and short:find("\n200 b.a.test mine\n", 1, true) ~= nil, short)

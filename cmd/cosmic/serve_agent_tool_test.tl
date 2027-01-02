@@ -46,6 +46,12 @@ local function wait_for(socket: string, child: Child.Handle)
   end
 end
 
+--- Writes a stand-in for Claude Code to `folder`. Its answer says which key it has.
+local function stand_in(folder: string)
+  assert(Fs.write(folder .. "/claude", '#!/bin/sh\nread -r line\necho \'{"type":"result","is_error":false,"result":"Claude Code with the key \'"${ANTHROPIC_API_KEY-none}"\'."}\'\n'))
+  assert(Fs.chmod(folder .. "/claude", 0x1ed))
+end
+
 --- A conversation is a session of the computer. Its tools are held to the folder that it names, and it waits for no other
 --- run that has the session.
 local function test_a_conversation(tmp: string)
@@ -59,6 +65,8 @@ local function test_a_conversation(tmp: string)
   local env = Test.environment()
   env["HOME"], env["XDG_STATE_HOME"], env["ANTHROPIC_API_KEY"] = home, state, "k"
   env["XDG_CACHE_HOME"], env["XDG_DATA_HOME"] = nil, nil
+  stand_in(base)
+  env["PATH"] = base .. ":" .. (env["PATH"] or "/usr/bin:/bin")
   assert(Fs.mkdirs(base .. "/given"))
   assert(Fs.write(base .. "/given/note", "granted"))
   local code = 'local Fs = require("cosmic.fs") print(Fs.write("here", "x")) print((Fs.write("' .. base .. '/there", "x"))) print(Fs.read("' ..
@@ -123,12 +131,15 @@ local function test_a_conversation(tmp: string)
         assert(Fs.remove_tree(talk))
         assert(Fs.stat(talk) == nil)
       end
-      -- No agent service `claude` runs here.
       local other = base .. "/agent/" .. assert(Fs.read(base .. "/agent/clone")):match("^(%w+)")!
-      assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
+      assert(Fs.write(other .. "/ctl", "model echo\n"))
       local sent, _ = Fs.write(other .. "/cons", "hi")
-      assert(sent == nil)
-      assert(assert(Fs.read(other .. "/status")):find("cosmic serve claude", 1, true) ~= nil)
+      assert(sent == nil and assert(Fs.read(other .. "/status")):find("serves no agent echo", 1, true) ~= nil)
+      -- Claude Code needs no service of its own.
+      assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
+      assert(Fs.write(other .. "/cons", "hi"))
+      local answer, unanswered = Fs.read(other .. "/cons")
+      assert(answer == "Claude Code with the key k.", tostring(unanswered))
     end
     assert(sys.kill(child.pid, sys.SIGTERM))
     local ended = assert(child:wait())
@@ -136,6 +147,50 @@ local function test_a_conversation(tmp: string)
   end))
   assert(#troubles == 0, tostring(troubles[1]))
   if unheld ~= "" then Test.skip(unheld, ChildPolicy.need(unheld)) end
+end
+
+local KEPT <const> = "sk-ant-" .. ("k"):rep(40)
+
+--- A key that `cosmic keys` keeps is for the models that cosmic calls. Claude Code then uses its own sign-in.
+local function test_claude_code_has_no_kept_key(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  assert(Fs.mkdirs(tmp .. "/work"))
+  local env = Test.environment()
+  env["HOME"], env["XDG_STATE_HOME"], env["PATH"] = tmp, nil, tmp .. ":" .. (env["PATH"] or "/usr/bin:/bin")
+  env["XDG_CACHE_HOME"], env["XDG_DATA_HOME"], env["XDG_CONFIG_HOME"] = nil, nil, nil
+  env["ANTHROPIC_API_KEY"], env["ANTHROPIC_AUTH_TOKEN"] = nil, nil
+  stand_in(tmp)
+  local keep = Test.cosmic({ "keys", "add", "anthropic" }, { timeout_ns = Clock.seconds(20), env = env, input = KEPT .. "\n", stderr = "capture" })
+  local kept = assert(Child.run(keep.argv, keep.options))
+  assert(kept.code == 0, kept.stderr)
+  local key = ""
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    assert(Stream.read_all(req.body))
+    key = req.headers["x-api-key"] or ""
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(agent_fixture.text_reply("Done.")))) }
+  end }, function(address: Net.Address)
+    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
+    local program = Test.cosmic({ "serve", "agent" }, { timeout_ns = Clock.seconds(60), cwd = tmp .. "/work", env = env, stdout = "capture", stderr = "capture" })
+    local child <close> = assert(Child.start(program.argv, program.options))
+    local socket = tmp .. "/.local/state/cosmic/srv/agent.sock"
+    wait_for(socket, child)
+    do
+      local mounted <close> = assert(Directory.mount(tmp .. "/agent", Net.unix(socket)))
+      assert(not mounted.closed)
+      for model, expected in pairs({ ["opus"] = "Done.", ["claude/opus"] = "Claude Code with the key none." }) do
+        local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^(%w+)")!
+        assert(Fs.write(talk .. "/ctl", "model " .. model .. "\n"))
+        assert(Fs.write(talk .. "/cons", "hi"))
+        local answer, unanswered = Fs.read(talk .. "/cons")
+        assert(answer == expected, tostring(answer) .. tostring(unanswered))
+      end
+    end
+    assert(sys.kill(child.pid, sys.SIGTERM))
+    assert(assert(child:wait()).code == 0)
+  end))
+  assert(#troubles == 0, tostring(troubles[1]))
+  assert(key == KEPT, key)
 end
 
 --- A `cosmic machine` with a disk runs the service. A conversation is on the disk, and its tools work there.

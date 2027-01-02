@@ -68,7 +68,8 @@
 --- the conversation (talk), how much of its log is in `messages` (read, in bytes, and settled, the same in `logs`), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
---- The service is "" if the API of a model answers, and then talk, read and settled say nothing.
+--- A talk of "" is for a module of this program ([`cosmic.agent.runner`]): the service is then the name of the module, and memory is
+--- what the module keeps. The service is "" for the API of a model, and then read and settled say nothing.
 --- Its log is in `logs`, in pieces with the offset of each (at), and its images are in `files`.
 ---
 --- A database of another version is refused: move it away or delete it, and the next run makes a new one.
@@ -160,9 +161,9 @@ local record Sessions
   record Served
     --- The session's id.
     id: string
-    --- The service, or "" if the API of a model answers here.
+    --- The service, or the module of this program that answers: "" for the API of a model.
     service: string
-    --- What the service calls the conversation.
+    --- What the service calls the conversation, or "" if a module of this program answers.
     talk: string
     --- How many bytes of the service's log the session has.
     read: integer
@@ -182,6 +183,8 @@ local record Sessions
     settings: {string: string}
     --- Whether an answer that is still to come can have the tools of this machine. `settings` counts for the next one.
     machine: boolean
+    --- What the module keeps of the conversation ([`Runner.Turn.remember`]).
+    memory: string
   end
 
   --- One tool call's output, as [`Sessions.output`] keeps it.
@@ -280,9 +283,9 @@ local record Sessions
 end
 
 --- The version of the schema. Raise it with each change of [`SCHEMA`].
-local VERSION <const> = 16
+local VERSION <const> = 17
 
---- The schema of a new database. There are no steps from an older one ([`outdated`]).
+--- The schema of a new database. The only step from an older one is that from the version before ([`MEMORY`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, cwd TEXT NOT NULL, started INTEGER NOT NULL,
   model TEXT NOT NULL, restarts INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 1);
@@ -318,10 +321,13 @@ CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES s
   given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
   read INTEGER NOT NULL, settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
-  settings TEXT NOT NULL, machine INTEGER NOT NULL);
+  settings TEXT NOT NULL, machine INTEGER NOT NULL, memory TEXT NOT NULL DEFAULT '');
 CREATE TABLE files (session TEXT NOT NULL REFERENCES sessions (id), name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, name));
 CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
 ]]
+
+--- The step from version 16 to version 17.
+local MEMORY <const> = "ALTER TABLE served ADD COLUMN memory TEXT NOT NULL DEFAULT ''"
 
 --- Refuses a database of an older version, in place of each step of [`Sqlite.Handle.migrate`].
 local function outdated(_: Sqlite.Handle): (true) | (nil, Failure)
@@ -375,9 +381,10 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   -- Runs in one IMMEDIATE transaction, so another run that opened the database at the same time waits for the lock
   -- and finds the schema ready.
   local steps: mut {Sqlite.Migration} = {}
-  for version = 1, VERSION do
+  for version = 1, VERSION - 1 do
     steps[version] = outdated
   end
+  steps[#steps + 1] = MEMORY
   local migrated, migrate_why = db:migrate(steps, { fresh = SCHEMA })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) run alongside a writer once the file is known to be ours. A database
@@ -533,18 +540,18 @@ end
 --- Keeps what `served` says, in place of what was kept for its session.
 function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
   local ending = served.ending
-  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT (session) DO UPDATE SET
-    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11, machine = ?12]],
+  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine, memory)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) ON CONFLICT (session) DO UPDATE SET
+    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11, machine = ?12, memory = ?13]],
     { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
       { text = assert(Json.encode(Json.array(served.asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
       if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) },
-      { integer = if served.archived then 1 else 0 end }, { integer = served.settled }, { integer = if served.machine then 1 else 0 end } })
+      { integer = if served.archived then 1 else 0 end }, { integer = served.settled }, { integer = if served.machine then 1 else 0 end }, { text = served.memory } })
 end
 
 --- Returns the sessions that an agent service answers, the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine FROM served ORDER BY rowid")
+  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine, memory FROM served ORDER BY rowid")
   if rows == nil then return nil, why end
   local out: mut {Sessions.Served} = {}
   for _, row in ipairs(rows) do
@@ -563,7 +570,7 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
     end
     out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), settled = row:integer(11), open = row:integer(5) == 1,
       asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings,
-      machine = row:integer(12) == 1 }
+      machine = row:integer(12) == 1, memory = row:text(13) }
   end
   return out
 end
