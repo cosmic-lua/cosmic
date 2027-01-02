@@ -84,10 +84,9 @@ end
 local skip_if_unsandboxed = SandboxedFixture.skip_if_unsandboxed
 
 --- The environment a sandboxed run of the suite is started with, its
---- shared cache at `cache` and `harness_salt` where given.
-local function environment(cache: string, harness_salt?: string): mut {string:string}
+--- shared cache at `cache`.
+local function environment(cache: string): mut {string:string}
   local env = Test.environment()
-  if harness_salt ~= nil then env["COSMIC_TEST_HARNESS_SALT"] = harness_salt end
   env["COSMIC_VERDICT_CACHE"] = cache
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_TEST_NO_SHARED"] = nil
@@ -115,10 +114,9 @@ local type Said = function(string, arg2?: {string}): string
 --- A checkout of the suite in `tmp`, run once, sandboxed: the
 --- environment its runs take, and a check of a run after the last one
 --- -- what it says, with `words` after `test` -- and the root it runs
---- in, the test skipped where no worker could be sandboxed. Each case below seeds
---- its own, so none starts more nested runs than a test's bound (10 s
---- in CI) holds under load.
-local function seeded(tmp: string): mut {string:string}, Said, string
+--- in, the test skipped where no worker could be sandboxed. `more` is how
+--- many tests the caller put in `tmp`/root beside the checkout's three.
+local function seeded(tmp: string, more?: integer): mut {string:string}, Said, string
   local root = tmp .. "/root"
   checkout(root)
   local env = environment(tmp .. "/cache/verdicts.db")
@@ -131,40 +129,101 @@ local function seeded(tmp: string): mut {string:string}, Said, string
   end
   local first = run(root, tmp .. "/first.out", env)
   skip_if_unsandboxed(first)
-  assert(first:find("3 ran, 0 stood", 1, true) and first:find("; sandboxed", 1, true), first)
+  local ran = tostring(3 + (more or 0)) .. " ran, 0 stood"
+  assert(first:find(ran, 1, true) and first:find("; sandboxed", 1, true), first)
   return env, said, root
 end
 
---- Nothing changed, or only a file no test declares: every test stands,
---- and none is assumed or runs every time. A file beneath a declared
---- directory that changes runs the test that declares it. That each other
---- input moves a key (a module of the closure, a variable's value, the
---- declaration) is internal/build/declared_key_test.tl's, and a run that an edited
---- module or another variable moves is below
+--- The modules of `root` whose tests its last run ran.
+local function ran_last(root: string): string
+  local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db"))
+  local rows = assert(db:rows("SELECT group_concat(path, ' ') FROM (SELECT path FROM runs " ..
+      "WHERE run_at_ns = (SELECT max(run_at_ns) FROM runs) ORDER BY path)"))
+  assert(db:close())
+  return Array.at(rows, 1):text(1)
+end
+
+--- Each verdict stands until something its key holds moves, and then only
+--- the tests whose keys hold it run. One checkout is run again and again,
+--- with one thing moved each time: a nested run costs about half a second,
+--- and a checkout of its own for each step another. That each other input
+--- moves a key (a module of the closure, a variable's value, the
+--- declaration) is internal/build/declared_key_test.tl's, and a run that an
+--- edited module or another variable moves is below
 --- ([`test_a_store_is_keyed_by_its_address`]) and in
---- internal/build/shared_verdicts_tool_test.tl.
-local function test_a_sandboxed_verdict_stands_until_what_it_declares_changes(tmp: string)
-  local _, said, root = seeded(tmp)
-  local again = said("0 ran, 3 stood")
+--- internal/build/shared_verdicts_tool_test.tl. That the timeout a worker
+--- runs under is in its key too is internal/build/test_timeout_tool_test.tl's.
+local function test_a_sandboxed_verdict_stands_until_what_its_key_holds_moves(tmp: string)
+  local root = tmp .. "/root"
+  assert(Fs.mkdirs(root .. "/suite"))
+  -- A test that declares `cpu_features`, and one whose closure reads the
+  -- compiler's identity (internal/build/key_parts.tl's `meta_readers`, which
+  -- this [`internal.build.fresh_tool`] stands in for by its name).
+  assert(Fs.write(root .. "/suite/processor_test.tl", [[
+local lib = require("suite.lib")
+local Test = require("cosmic.test")
+
+Test.policy { cpu_features = true }
+
+local function test_processor()
+  assert(lib.value == 1)
+end
+]]))
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/fresh_tool.tl",
+    "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
+  assert(Fs.write(root .. "/suite/compiler_test.tl", [[
+local tool = require("internal.build.fresh_tool")
+
+local function test_compiler()
+  assert(tool.value == 1)
+end
+]]))
+  local env, said = seeded(tmp, 2)
+  -- Nothing changed: none is assumed or runs every time.
+  local again = said("0 ran, 5 stood")
   assert(not again:find("assumed", 1, true) and not again:find("every time", 1, true), again)
   -- A file no test declares.
   assert(Fs.write(root .. "/suite/unrelated.txt", "changed\n"))
-  said("0 ran, 3 stood")
+  said("0 ran, 5 stood")
+  -- A file beneath a directory one test declares.
   assert(Fs.write(root .. "/suite/data/f", "two\n"))
-  said("1 ran, 2 stood")
-end
-
---- A run reaches the same keys from the stamps the tool carries
---- ([`internal.build.stamp`]) as from the identities it works out without them
---- (COSMIC_STAMPS=0): every verdict the first reached stands for the
---- second, which compiles nothing again. A stamp that is not what the
---- tool works out would move a key: the harness's and the sealed
---- program's every verdict's, the checker's code every compile's.
-local function test_a_run_reaches_the_same_keys_from_the_tools_stamps_as_without_them(tmp: string)
-  local env, said, _ = seeded(tmp)
+  said("1 ran, 4 stood")
+  -- The identities worked out without the stamps the tool carries
+  -- ([`internal.build.stamp`]): a stamp that is not what the tool works out
+  -- would move a key, the harness's and the sealed program's every
+  -- verdict's, the checker's code every compile's.
   env["COSMIC_STAMPS"] = "0"
-  local without = said("0 ran, 3 stood")
+  local without = said("0 ran, 5 stood")
   assert(without:find("(0 compiled, ", 1, true) ~= nil and without:find(" parsed", 1, true) == nil, without)
+  env["COSMIC_STAMPS"] = nil
+  -- A processor of other features: a verdict earned on the first stands, here
+  -- as it does across CI's runners of one image, but for the module that
+  -- declares it reads them.
+  env["COSMIC_TEST_CPU_SALT"] = "another processor"
+  said("1 ran, 4 stood")
+  assert(ran_last(root) == "suite.processor_test", "ran on another processor: " .. ran_last(root))
+  env["COSMIC_TEST_CPU_SALT"] = nil
+  -- A compiler of another identity that makes the same bytecode, by which the
+  -- tree is compiled again: the store's bytes hold what the compiler made,
+  -- and a key the compiler itself only where the closure reads it.
+  env["COSMIC_TEST_COMPILER_SALT"] = "another compiler"
+  said("1 ran, 4 stood")
+  assert(ran_last(root) == "suite.compiler_test", "ran under another compiler: " .. ran_last(root))
+  env["COSMIC_TEST_COMPILER_SALT"] = nil
+  -- The harness's epoch and its digest, wired through [`test_key.begin`]: a
+  -- bump, as a binary with another internal/build/harness_epoch.tl would
+  -- bring, and other harness bytecode, whose own verdicts then stand.
+  env["COSMIC_TEST_HARNESS_EPOCH"] = harness_epoch.epoch .. "0"
+  said("5 ran, 0 stood")
+  env["COSMIC_TEST_HARNESS_EPOCH"] = nil
+  env["COSMIC_TEST_HARNESS_SALT"] = "another harness"
+  said("5 ran, 0 stood")
+  said("0 ran, 5 stood")
+  -- Forced, every test runs.
+  said("5 ran, 0 stood", { "--all" })
+  env["COSMIC_TEST_ALL"] = "1"
+  said("5 ran, 0 stood")
 end
 
 --- A run of a tree in which nothing a build reads has moved since the last one takes the build that one left, and
@@ -226,14 +285,6 @@ local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: strin
   assert(Fs.write(stray, ""))
   said("0 ran, 5 stood")
   assert(table.concat(listed(), " ") == table.concat(after, " "), "a whole run left " .. table.concat(listed(), " "))
-end
-
---- Forced, by `--all` or COSMIC_TEST_ALL, every test runs.
-local function test_a_forced_run_runs_every_sandboxed_test(tmp: string)
-  local env, said, _ = seeded(tmp)
-  said("3 ran, 0 stood", { "--all" })
-  env["COSMIC_TEST_ALL"] = "1"
-  said("3 ran, 0 stood")
 end
 
 --- A test reaches loopback alone: a module that declares another host
@@ -359,22 +410,28 @@ local function test_a_sandboxed_test_runs_the_tool_only_declared(tmp: string)
   assert(rebuilt:find("1 ran, 1 stood", 1, true), rebuilt)
 end
 
---- This program, rebuilt at `path` with `statements` run on the
---- database it carries ([`artifact.split`]), as a rebuild of the tool
---- moves it: a host program of this program's core
---- ([`artifact.host_program`]), which the kernel runs itself, with no
---- launcher and no shell of the system's to find.
-local function rebuilt(tmp: string, path: string, statements: string)
-  local executable = assert(Proc.executable())
-  local parts = assert(artifact.split((assert(Fs.read(executable)))))
-  local db_path = tmp .. "/carried.db"
-  local _, _ = Fs.remove(db_path)
-  assert(Fs.write(db_path, parts.database))
-  local db = assert(Sqlite.open(db_path, { writable = true }))
+--- The database this program carries ([`artifact.split`]).
+local function carried_database(): string
+  return assert(artifact.split((assert(Fs.read(assert(Proc.executable())))))).database
+end
+
+--- `database` with `statements` run on it, by way of a file in `tmp`.
+local function altered(tmp: string, database: string, statements: string): string
+  local path = tmp .. "/altered.db"
+  local _, _ = Fs.remove(path)
+  assert(Fs.write(path, database))
+  local db = assert(Sqlite.open(path, { writable = true }))
   assert(db:exec(statements))
   assert(db:close())
-  local program = assert(artifact.host_program(assert(artifact.trusted_core()),
-    (assert(Fs.read(db_path)))))
+  return assert(Fs.read(path))
+end
+
+--- This program, rebuilt at `path` to carry `database`, as a rebuild
+--- of the tool moves it: a host program of this program's core
+--- ([`artifact.host_program`]), which the kernel runs itself, with no
+--- launcher and no shell of the system's to find.
+local function rebuilt(path: string, database: string)
+  local program = assert(artifact.host_program(assert(artifact.trusted_core()), database))
   local _, _ = Fs.remove(path)
   assert(Fs.write(path, program))
   assert(sys.chmod(path, 493)) -- 0o755
@@ -404,8 +461,12 @@ local function tool_project(tmp: string): function(string), function(string): st
   -- the project's own tool of a tree it was not built from, which no command goes on with ([`internal.build.tree`]).
   assert(Fs.mkdirs(tmp .. "/runner"))
   local tool = tmp .. "/runner/cosmic"
+  -- Without the documentation, which no run here reads: each rebuild is digested for the key of the test that declares
+  -- it, and takes as long as it is large.
+  local base = altered(tmp, carried_database(), "DELETE FROM docs; DELETE FROM docs_fts; DELETE FROM uses; " ..
+      "DELETE FROM places; DELETE FROM members; DELETE FROM examples; VACUUM")
   local function rebuild(statements: string)
-    rebuilt(tmp, tool, statements)
+    rebuilt(tool, altered(tmp, base, statements))
   end
   rebuild("UPDATE meta SET value = 'one' WHERE key IN ('boot_hash', 'projected')")
   local env = environment(tmp .. "/cache/verdicts.db")
@@ -445,7 +506,7 @@ local function test_a_host_program_drops_its_own_file_at_boot(tmp: string)
   end
   local program = tmp .. "/host/cosmic"
   assert(Fs.mkdirs(tmp .. "/host"))
-  rebuilt(tmp, program, "SELECT 1")
+  rebuilt(program, carried_database())
   local said = tmp .. "/layers.out"
   local fd = assert(Fs.open_write(said)):release()
   local result, trouble = Child.run({ program, "-e", [[
@@ -479,50 +540,43 @@ end
   assert(kept:find(given, 1, true), "a policy that runs the program again lost it at boot: " .. reruns)
 end
 
---- A test that declares `tool` stands across a rebuild of the tool that
---- moved only `boot_hash` and `projected` -- what an edit to nothing a
---- binary carries moves, as a boot after a comment in a test does; so
---- does one that does not declare it.
-local function test_a_tool_test_stands_across_a_rebuild_that_moved_nothing_it_carries(tmp: string)
+--- A test that declares `tool` runs again when what the tool runs as
+--- moves, and one that does not declare it only when the library does. The
+--- tool is rebuilt again and again in one project, each time from this
+--- program's own rows, so a run follows what differs from the rebuild before.
+local function test_a_tool_test_runs_again_only_when_what_the_tool_runs_as_moves(tmp: string)
   local rebuild, ran = tool_project(tmp)
-  -- Rebuilt for an edit no binary carries: every byte of the program
-  -- after its image moved, and nothing it runs.
+  -- An edit to nothing a binary carries, as a boot after a comment in a test
+  -- leaves: every byte of the program after its image moved, and nothing it
+  -- runs.
   rebuild("UPDATE meta SET value = 'two' WHERE key IN ('boot_hash', 'projected')")
   ran("0 ran, 2 stood")
-end
-
---- A test that declares `tool` stands across a rebuild of the tool at another path: each
---- checkout is at a path of its own, and the tool records it (`built_from`). A sandboxed worker sees it only through /proc mount info, which no test reads.
-local function test_a_tool_test_stands_across_a_rebuild_at_another_path(tmp: string)
-  local rebuild, ran = tool_project(tmp)
+  -- Another path: each checkout is at a path of its own, and the tool records
+  -- it. A sandboxed worker sees it only through /proc mount info, which no
+  -- test reads.
   rebuild("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_from', '/internal/ci/one/checkout')")
   ran("0 ran, 2 stood")
-  -- "/tree" is where a worker's own root is: a tool built there behaves differently in a sandbox.
-  rebuild("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_from', '/tree')")
-  ran("1 ran, 1 stood")
-end
-
---- A test that declares `tool` runs again when any byte of a module the
---- tool carries moves; one that does not declare it stands while the
---- module's source hash and bytecode, which its key holds, do not.
-local function test_a_tool_test_runs_again_when_a_module_the_tool_carries_moves(tmp: string)
-  local rebuild, ran = tool_project(tmp)
+  -- Any byte of a module the tool carries. The test that does not declare it
+  -- stands while the module's source hash and bytecode, which its key holds,
+  -- do not move.
   rebuild("UPDATE modules SET source = deflate(CAST(inflate(source) AS TEXT) || " ..
       "char(10) || '-- edited' || char(10)) WHERE path = 'cosmic.json'")
   ran("1 ran, 1 stood")
-end
-
---- Every test of a project runs again when a standard-library module or a declaration that its program carries moves,
---- whether it declares `tool` or not: its worker loads those from the program, and its closure, which is of the tree
---- alone, holds none of them. The program here is a host program, whose workers run on no sealed database: a key of one
---- that does holds no declaration.
-local function test_every_test_runs_again_when_the_library_the_tool_carries_moves(tmp: string)
-  local rebuild, ran = tool_project(tmp)
-  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'")
+  -- A standard-library module or a declaration that the program carries: each
+  -- worker loads those from the program, and its closure, which is of the
+  -- tree alone, holds none of them. The program here is a host program, whose
+  -- workers run on no sealed database: a key of one that does holds no
+  -- declaration.
+  local library = "UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'; "
+  rebuild(library)
   ran("2 ran, 0 stood")
-  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'; " ..
-      "UPDATE decls SET source = source || char(10) WHERE path = (SELECT min(path) FROM decls)")
+  local declared = library .. "UPDATE decls SET source = source || char(10) WHERE path = (SELECT min(path) FROM decls); "
+  rebuild(declared)
   ran("2 ran, 0 stood")
+  -- "/tree" is where a worker's own root is: a tool built there behaves
+  -- differently in a sandbox.
+  rebuild(declared .. "INSERT OR REPLACE INTO meta (key, value) VALUES ('built_from', '/tree')")
+  ran("1 ran, 1 stood")
 end
 
 --- Writes `data` over the file at `path` in place, as a sandbox that
@@ -726,77 +780,6 @@ end
   assert(back_ok and watched, back)
 end
 
---- The harness's epoch and its digest are in every sandboxed key, wired
---- through [`test_key.begin`]: a bump -- stood in for by
---- COSMIC_TEST_HARNESS_EPOCH, as a binary with another
---- internal/build/harness_epoch.tl would bring -- runs a test that shares nothing
---- else with it again, and so does an edit to the harness's code -- stood
---- in for by COSMIC_TEST_HARNESS_SALT, as a binary with other harness
---- bytecode would bring -- under which the same salt stands on the
---- verdicts it reached. That the timeout a worker runs under is in its key
---- too is internal/build/test_timeout_tool_test.tl's.
-local function test_a_bump_of_the_epoch_or_an_edit_to_the_harness_runs_every_test_again(tmp: string)
-  local root = tmp .. "/root"
-  checkout(root)
-  local env = environment(tmp .. "/cache/verdicts.db")
-  local first = run(root, tmp .. "/first.out", env)
-  skip_if_unsandboxed(first)
-  assert(first:find("3 ran, 0 stood", 1, true), first)
-  env["COSMIC_TEST_HARNESS_EPOCH"] = harness_epoch.epoch .. "0"
-  local bumped = run(root, tmp .. "/bumped.out", env)
-  assert(bumped:find("3 ran, 0 stood", 1, true), bumped)
-  local salted = environment(tmp .. "/cache/verdicts.db", "another harness")
-  local moved = run(root, tmp .. "/moved.out", salted)
-  assert(moved:find("3 ran, 0 stood", 1, true), moved)
-  local same = run(root, tmp .. "/same.out", salted)
-  assert(same:find("0 ran, 3 stood", 1, true), same)
-end
-
---- A compiler of another identity that makes the same bytecode --
---- stood in for by COSMIC_TEST_COMPILER_SALT, under which the tree is
---- compiled again -- moves no key but that of a test whose closure
---- reads the compiler's identity (internal/build/key_parts.tl's
---- `meta_readers`, which the fixture's [`internal.build.fresh_tool`]
---- stands in for by its name): the module's key the key holds is the
---- compiler's graph key, the store's bytes hold what the compiler made,
---- and the compiler itself only where it is read.
-local function test_a_compiler_that_makes_the_same_bytecode_runs_only_its_readers(tmp: string)
-  local root = tmp .. "/root"
-  assert(Fs.mkdirs(root .. "/suite"))
-  assert(Fs.mkdirs(root .. "/internal/build"))
-  assert(Fs.write(root .. "/suite/lib.tl", "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
-  assert(Fs.write(root .. "/suite/plain_test.tl", [[
-local lib = require("suite.lib")
-
-local function test_plain()
-  assert(lib.value == 1)
-end
-]]))
-  assert(Fs.write(root .. "/internal/build/fresh_tool.tl",
-    "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
-  assert(Fs.write(root .. "/suite/reads_test.tl", [[
-local tool = require("internal.build.fresh_tool")
-
-local function test_reads()
-  assert(tool.value == 1)
-end
-]]))
-  local env = environment(tmp .. "/cache/verdicts.db")
-  local first = run(root, tmp .. "/first.out", env)
-  skip_if_unsandboxed(first)
-  assert(first:find("2 ran, 0 stood", 1, true), first)
-  env["COSMIC_TEST_COMPILER_SALT"] = "another compiler"
-  local moved = run(root, tmp .. "/moved.out", env)
-  assert(moved:find("1 ran, 1 stood", 1, true), moved)
-  local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db"))
-  local rows = assert(db:rows(
-    "SELECT group_concat(path, ' ') FROM (SELECT path FROM runs " ..
-      "WHERE run_at_ns = (SELECT max(run_at_ns) FROM runs) ORDER BY path)"))
-  assert(db:close())
-  local row = Array.at(rows, 1)
-  assert(row:text(1) == "suite.reads_test", "ran under another compiler: " .. row:text(1))
-end
-
 --- A worker is given the digest of the core's inputs and the compiler's seed
 --- files (`image_hash`) only where its closure holds a reader of it
 --- (internal/build/key_parts.tl's `meta_readers`, which the fixture's
@@ -873,50 +856,6 @@ end
   local bare = run(root, tmp .. "/bare.out", env, { "--all" }, true)
   assert(bare:find("4 ran", 1, true) ~= nil and not bare:find("FAIL", 1, true), bare)
   assert(not bare:find("; sandboxed", 1, true), "the run was sandboxed, so it checked nothing unsealed: " .. bare)
-end
-
---- A processor of other features (stood in for by COSMIC_TEST_CPU_SALT) runs only the modules that
---- declare `cpu_features`: a verdict earned on the first stands, here as it does across CI's runners
---- of one image, for every test whose key holds no processor, and not for the one whose key does.
-local function test_a_processor_of_other_features_runs_only_the_modules_that_declare_them(tmp: string)
-  local root = tmp .. "/root"
-  assert(Fs.mkdirs(root .. "/suite"))
-  assert(Fs.write(root .. "/suite/lib.tl", "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
-  assert(Fs.write(root .. "/suite/plain_test.tl", [[
-local lib = require("suite.lib")
-
-local function test_plain()
-  assert(lib.value == 1)
-end
-]]))
-  assert(Fs.write(root .. "/suite/declared_test.tl", [[
-local lib = require("suite.lib")
-local Test = require("cosmic.test")
-
-Test.policy { cpu_features = true }
-
-local function test_declared()
-  assert(lib.value == 1)
-end
-]]))
-  local env = environment(tmp .. "/cache/verdicts.db")
-  local first = run(root, tmp .. "/first.out", env)
-  skip_if_unsandboxed(first)
-  assert(first:find("2 ran, 0 stood", 1, true), first)
-  local other: mut {string:string} = {}
-  for name, value in pairs(env) do
-    other[name] = value
-  end
-  other["COSMIC_TEST_CPU_SALT"] = "another processor"
-  local elsewhere = run(root, tmp .. "/elsewhere.out", other)
-  assert(elsewhere:find("1 ran, 1 stood", 1, true), "the processor moved the wrong keys: " .. elsewhere)
-  local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db"))
-  local rows = assert(db:rows(
-    "SELECT group_concat(path, ' ') FROM (SELECT path FROM runs " ..
-      "WHERE run_at_ns = (SELECT max(run_at_ns) FROM runs) ORDER BY path)"))
-  assert(db:close())
-  local ran = assert(rows[1]):text(1)
-  assert(ran == "suite.declared_test", "ran on another processor: " .. ran)
 end
 
 --- A run of the project in `tmp` whose test modules are `modules` (path to source), held to the
@@ -1031,83 +970,39 @@ end
 --- run's, and the reverse, even for a test whose closure compiles to the same bytes in both modes
 --- and reads no compiler (the key holds the mode by name, `checks`): the hooks of a checked worker
 --- can change an outcome without changing a byte of the closure (the fuzz budget). A checked run
---- stands on its own earlier run.
+--- stands on its own earlier run. A module that declares `store` is given the whole projection at
+--- o/cosmic.db, and a checked run gives it the one the run was compiled into, `cosmic.checked.db`: its
+--- checked verdict is keyed by that file and not the tree's.
 local function test_a_checked_runs_verdicts_never_stand_for_an_unchecked_run(tmp: string)
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(root .. "/core"))
-  assert(Fs.write(root .. "/suite/lib.tl", "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
-  assert(Fs.write(root .. "/suite/plain_test.tl", [[
-local lib = require("suite.lib")
-
-local function test_plain()
-  assert(lib.value == 1)
-end
-]]))
-  assert(Fs.write(root .. "/core/allocation_test.tl", [[
-local lib = require("suite.lib")
-
-local function test_reads()
-  assert(lib.value == 1)
-end
-]]))
+  local lib = "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"
+  assert(Fs.write(root .. "/suite/lib.tl", lib))
+  for path, policy in pairs({ ["suite/plain"] = "", ["core/allocation"] = "",
+      ["suite/store"] = "Test.policy{ grants = { { path = \"o/cosmic.db\", letters = \"r\" } } }\n\n" }) do
+    assert(Fs.write(root .. "/" .. path .. "_test.tl", (if policy == "" then "" else "local Test = require(\"cosmic.test\")\n" end) ..
+        "local lib = require(\"suite.lib\")\n\n" .. policy .. "local function test_reads()\n  assert(lib.value == 1)\nend\n"))
+  end
   local env = environment(tmp .. "/cache/verdicts.db")
   local checked = run(root, tmp .. "/checked.out", env, { "--check-types" })
   skip_if_unsandboxed(checked)
-  assert(checked:find("2 ran, 0 stood", 1, true), checked)
-  local function ran_last(): string
-    local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db"))
-    local rows = assert(db:rows(
-      "SELECT group_concat(path, ' ') FROM (SELECT path FROM runs " ..
-        "WHERE run_at_ns = (SELECT max(run_at_ns) FROM runs) ORDER BY path)"))
-    assert(db:close())
-    return Array.at(rows, 1):text(1)
-  end
+  assert(checked:find("3 ran, 0 stood", 1, true), checked)
   local plain = run(root, tmp .. "/plain.out", env)
-  assert(plain:find("2 ran, 0 stood", 1, true), "a checked pass stood for an unchecked run: " .. plain)
-  assert(ran_last() == "core.allocation_test suite.plain_test",
-    "ran: " .. ran_last())
+  assert(plain:find("3 ran, 0 stood", 1, true), "a checked pass stood for an unchecked run: " .. plain)
+  -- The tree's own projection is as the unchecked run left it.
   local again = run(root, tmp .. "/checked-again.out", env, { "--check-types" })
-  assert(again:find("0 ran, 2 stood", 1, true), "a checked run did not stand on its own pass: " .. again)
-end
-
---- A module that declares `store` is given the whole projection at o/cosmic.db, and a checked run gives it the one the
---- run was compiled into, `cosmic.checked.db`. Its checked verdict is keyed by that file and not the tree's: a
---- second checked run stands on it, an unchecked run does not, and an edit to the module runs it again.
-local function test_a_store_module_stands_on_its_checked_projection(tmp: string)
-  local root = tmp .. "/root"
-  assert(Fs.mkdirs(root .. "/suite"))
-  local lib = "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"
-  assert(Fs.write(root .. "/suite/lib.tl", lib))
-  local text = [[
-local Test = require("cosmic.test")
-local lib = require("suite.lib")
-
-Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
-
-local function test_store()
-  assert(lib.value == 1)
-end
-]]
-  assert(Fs.write(root .. "/suite/store_test.tl", text))
-  local env = environment(tmp .. "/cache/verdicts.db")
-  local first = run(root, tmp .. "/first.out", env, { "--check-types" })
-  skip_if_unsandboxed(first)
-  assert(first:find("1 ran, 0 stood", 1, true), first)
-  local plain = run(root, tmp .. "/plain.out", env)
-  assert(plain:find("1 ran, 0 stood", 1, true), "a checked verdict stood for an unchecked run: " .. plain)
-  -- The tree's own projection is as the unchecked run left it; a module outside the closure, which moves the
-  -- graph key of nothing, rewrites only the checked projection the next checked run is given. The store module's
-  -- worker reads that file, so its key must follow it and not the tree's.
-  local stood = run(root, tmp .. "/stood.out", env, { "--check-types" })
-  assert(stood:find("0 ran, 1 stood", 1, true), "an unchecked run in between moved a checked key: " .. stood)
+  assert(again:find("0 ran, 3 stood", 1, true), "a checked run did not stand on its own pass: " .. again)
+  -- A module outside every closure, which moves the graph key of nothing, rewrites only the checked projection the
+  -- next checked run is given. The store module's worker reads that file, so its key must follow it and not the tree's.
   assert(Fs.write(root .. "/suite/elsewhere.tl", "local record Elsewhere\n  value: integer\nend\nlocal e: Elsewhere = { value = 2 }\nreturn e\n"))
   local moved = run(root, tmp .. "/moved.out", env, { "--check-types" })
-  assert(moved:find("1 ran, 0 stood", 1, true),
-    "only the checked projection moved, and the store module's checked verdict stood: " .. moved)
+  assert(moved:find("1 ran, 2 stood", 1, true) ~= nil and ran_last(root) == "suite.store_test",
+    "only the checked projection moved: " .. moved)
   assert(Fs.write(root .. "/suite/lib.tl", lib .. "-- edited\n"))
   local edited = run(root, tmp .. "/edited.out", env, { "--check-types" })
-  assert(edited:find("1 ran, 0 stood", 1, true), "an edit to the closure left the checked verdict standing: " .. edited)
+  assert(edited:find("1 ran, 2 stood", 1, true) ~= nil and ran_last(root) == "suite.store_test",
+    "a comment in the closure moves the projection alone: " .. edited)
 end
 
 --- A test whose module does not declare `store` is given the store of
@@ -1222,7 +1117,10 @@ end
 --- keys a test by what its worker can observe of its closure: a comment
 --- or a blank line in an imported module runs only the test that declares
 --- `store_text`, which is given the text, and an edit to what the module
---- does runs every test that imports it.
+--- does runs every test that imports it. A test whose closure holds a
+--- module that declares it reads any text (requires
+--- [`internal.build.reads.all`]) is given the text too, as one that
+--- declares `store_text` is: a comment in that module runs it.
 local function test_a_pure_store_run_stands_on_a_comment_in_an_import(tmp: string)
   local root = tmp .. "/root"
   checkout(root)
@@ -1236,18 +1134,32 @@ local function test_text()
   assert(lib.value > 0)
 end
 ]]))
+  assert(Fs.mkdirs(root .. "/internal/build/reads"))
+  assert(Fs.write(root .. "/internal/build/reads/all.tl", "--- @public\nlocal record all\nend\nlocal declared: all = {}\nreturn declared\n"))
+  assert(Fs.write(root .. "/suite/reader.tl", 'local _ = require("internal.build.reads.all")\nlocal record Reader\nend\nreturn Reader\n'))
+  assert(Fs.write(root .. "/suite/reader_test.tl", [[
+local Reader = require("suite.reader")
+
+local function test_reader()
+  assert(type(Reader) == "table")
+end
+]]))
   local env = environment(tmp .. "/cache/verdicts.db")
   local first = run(root, tmp .. "/first.out", env)
   skip_if_unsandboxed(first)
-  assert(first:find("4 ran, 0 stood", 1, true), first)
+  assert(first:find("5 ran, 0 stood", 1, true), first)
   assert(Fs.write(root .. "/suite/lib.tl",
     "-- a note\n\nlocal record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
   local noted = run(root, tmp .. "/noted.out", env)
-  assert(noted:find("1 ran, 3 stood", 1, true), noted)
+  assert(noted:find("1 ran, 4 stood", 1, true), noted)
   assert(Fs.write(root .. "/suite/lib.tl",
     "-- a note\n\nlocal record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 2 }\nreturn lib\n"))
   local changed = run(root, tmp .. "/changed.out", env)
-  assert(changed:find("2 ran, 2 stood", 1, true), changed)
+  assert(changed:find("2 ran, 3 stood", 1, true), changed)
+  assert(Fs.write(root .. "/suite/reader.tl",
+    '-- a note\nlocal _ = require("internal.build.reads.all")\nlocal record Reader\nend\nreturn Reader\n'))
+  local read = run(root, tmp .. "/read.out", env)
+  assert(read:find("1 ran, 4 stood", 1, true) ~= nil and ran_last(root) == "suite.reader_test", read)
 end
 
 --- A sandboxed test given the pure store credits the lines of the module it imports: the store's chunk of it numbers
@@ -1287,36 +1199,6 @@ local function test_a_pure_store_run_credits_an_imports_lines_where_a_comment_mo
   assert(table.concat(moved, ",") == table.concat(shifted, ","),
     "the lines credited are not those of the text with the comment: " .. table.concat(first, ",") .. " then " ..
       table.concat(moved, ","))
-end
-
---- A test whose closure holds a module that declares it reads any text (requires [`internal.build.reads.all`]) is given the store
---- of its closure with its text, as one that declares `store_text` is: a comment in that module
---- runs it, where a comment in a module it imports only for what it does runs nothing.
-local function test_a_test_importing_a_reader_of_all_text_is_not_given_the_pure_store(tmp: string)
-  local root = tmp .. "/root"
-  checkout(root)
-  assert(Fs.mkdirs(root .. "/internal/build/reads"))
-  assert(Fs.write(root .. "/internal/build/reads/all.tl", "--- @public\nlocal record all\nend\nlocal declared: all = {}\nreturn declared\n"))
-  assert(Fs.write(root .. "/suite/reader.tl", 'local _ = require("internal.build.reads.all")\nlocal record Reader\nend\nreturn Reader\n'))
-  assert(Fs.write(root .. "/suite/reader_test.tl", [[
-local Reader = require("suite.reader")
-
-local function test_reader()
-  assert(type(Reader) == "table")
-end
-]]))
-  local env = environment(tmp .. "/cache/verdicts.db")
-  local first = run(root, tmp .. "/first.out", env)
-  skip_if_unsandboxed(first)
-  assert(first:find("4 ran, 0 stood", 1, true), first)
-  assert(Fs.write(root .. "/suite/lib.tl",
-    "-- a note\n\nlocal record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
-  local imported = run(root, tmp .. "/imported.out", env)
-  assert(imported:find("0 ran, 4 stood", 1, true), imported)
-  assert(Fs.write(root .. "/suite/reader.tl",
-    '-- a note\nlocal _ = require("internal.build.reads.all")\nlocal record Reader\nend\nreturn Reader\n'))
-  local noted = run(root, tmp .. "/noted.out", env)
-  assert(noted:find("1 ran, 3 stood", 1, true), noted)
 end
 
 --- The pure store is held for a sandboxed worker alone: an unsandboxed worker reads the
