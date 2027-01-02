@@ -836,3 +836,35 @@ local function test_archive_as_the_first_command(tmp: string)
     assert(table.concat(assert(Fs.list(m.at .. "/archive"))) == id)
   end)
 end
+
+--- A conversation whose module is not here, such as one that a service of an older cosmic answered, is there to read. The log has the
+--- end of its answer and the texts that waited.
+local function test_a_conversation_whose_agent_is_gone(tmp: string)
+  local db = assert(Sessions.open(tmp .. "/agents.db"))
+  assert(Sessions.start(db, "/", "m", 1, "gone1"))
+  local lines: mut {string} = {}
+  for i, one in ipairs({ { "ask", "hi" }, { "reply", "half an answer" } }) do
+    lines[i] = ('{"line":%d,"turn":1,"at":"2027-01-01T00:00:00.000Z","kind":"%s","text":"%s"}\n'):format(i, one[1]!, one[2]!)
+  end
+  assert(Sessions.add(db, "gone1", { role = "user", content = "hi" }, "m"))
+  assert(Sessions.log(db, "gone1", 0, table.concat(lines)))
+  assert(Sessions.serve(db, { id = "gone1", module = "echo of an older cosmic", settled = #lines[1]!, open = true, asked = { { text = "second", by = "" } },
+    ending = nil, archived = false, settings = { model = "echo" }, memory = "", used = 7, by = "" }))
+  assert(db:close())
+  machine(tmp, function(_: Runner.Turn): (true) | (nil, Failure) return true end, function(m: Machine)
+    local talk = m.at .. "/gone1"
+    local ENDED <const> = '"kind":"end","why":"the machine stopped before the end of the answer"}\n'
+    for _ = 1, 2 do
+      says(talk, "> hi\n\nhalf an answer\n\n> second\n")
+      local log = assert(Fs.read(talk .. "/log"))
+      local _, ends = log:gsub(ENDED:gsub("%p", "%%%0"), "")
+      assert(ends == 2 and log:find('{"line":4,"turn":2,[^\n]*"text":"second"}\n') ~= nil, log)
+      m.again(function() end)
+    end
+    for path, text in pairs({ cons = "more", ctl = "tools own\n" }) do
+      local done, why = Fs.write(talk .. "/" .. path, text)
+      assert(done == nil and tostring(why):find("the agent of this conversation is not here: echo of an older cosmic", 1, true) ~= nil, tostring(why))
+    end
+    assert(Fs.remove_tree(talk))
+  end)
+end

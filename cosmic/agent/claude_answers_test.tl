@@ -107,19 +107,19 @@ local type Calls = mut {string}
 
 --- Runs `body` with a conversation at the path that it is given, and the processes that it starts.
 local function served(tmp: string, body: function(string, {Fake}), calls?: Calls)
+  local fakes: mut {Fake} = {}
+  local claude = ClaudeAnswers.runner(function(words: {string}): (Program.Running) | (nil, Failure)
+    local fake: Fake = { words = words, wrote = {}, out = "", closed = false, writing = false, skip = nil }
+    fakes[#fakes + 1] = fake
+    return fake
+  end)
+  local run: Tools.Tool = { name = "run", snippet = "", guidelines = {}, description = "", schema = { type = "object" },
+    run = function(input: Tools.Object, _: Tools.Context): Tools.Result
+      local got = assert(Json.encode(input))
+      if calls ~= nil then calls[#calls + 1] = got end
+      return { text = "ran", is_error = false }
+    end }
   Poll.run(function()
-    local fakes: mut {Fake} = {}
-    local claude = ClaudeAnswers.runner(function(words: {string}): (Program.Running) | (nil, Failure)
-      local fake: Fake = { words = words, wrote = {}, out = "", closed = false, writing = false, skip = nil }
-      fakes[#fakes + 1] = fake
-      return fake
-    end)
-    local run: Tools.Tool = { name = "run", snippet = "", guidelines = {}, description = "", schema = { type = "object" },
-      run = function(input: Tools.Object, _: Tools.Context): Tools.Result
-        local got = assert(Json.encode(input))
-        if calls ~= nil then calls[#calls + 1] = got end
-        return { text = "ran", is_error = false }
-      end }
     local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { run }, runners = { claude = claude } }))
     local files <close> = assert(Directory.serve(tmp .. "/n", agents.at))
     local id = assert(Fs.read(tmp .. "/n/clone")):match("^(%w+)")!

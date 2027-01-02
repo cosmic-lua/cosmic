@@ -83,6 +83,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
 local Sqlite = require("cosmic.sqlite")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local type Time = require("cosmic.time")
 
@@ -341,18 +342,21 @@ UPDATE served SET used = coalesce((SELECT max(at) * 1000000 FROM messages WHERE 
   asked = (SELECT json_group_array(json_object('text', value, 'by', '')) FROM json_each(served.asked));
 ]]
 
---- The step from version 18 to version 19. A conversation that an agent service answered (talk) keeps its log and its messages. No module has
---- it, because that service had what the agent knew.
+--- The step from version 18 to version 19. A conversation that an agent service answered (talk) keeps what it has, with the texts that wait.
+--- No module has it, because that service had what the agent knew.
 local MODULES <const> = [[
 CREATE TABLE renewed (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), module TEXT,
   settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
   settings TEXT NOT NULL, memory TEXT NOT NULL, used INTEGER NOT NULL, by TEXT NOT NULL);
 INSERT INTO renewed SELECT session, iif(talk = '', service, service || ' of an older cosmic'),
-  iif(talk = '', settled, coalesce((SELECT max(at + length(bytes)) FROM logs WHERE session = served.session), 0)), iif(talk = '', open, 0), iif(talk = '', asked, '[]'),
-  iif(talk <> '' AND (open OR asked <> '[]'), 'an older cosmic did not get the end of the answer', ending), archived, settings, memory, used, by FROM served ORDER BY rowid;
+  settled, open, asked, ending, archived, settings, memory, used, by FROM served ORDER BY rowid;
 DROP TABLE served;
 ALTER TABLE renewed RENAME TO served;
 ]]
+
+--- The conversations that nobody used ([`Sessions.sweep`]).
+local UNUSED <const> = [[SELECT session FROM served WHERE module IS NULL AND settings = '{}' AND archived = 0
+  AND NOT EXISTS (SELECT 1 FROM files WHERE session = served.session) AND NOT EXISTS (SELECT 1 FROM messages WHERE session = served.session)]]
 
 --- Refuses a database of an older version, in place of each step of [`Sqlite.Handle.migrate`].
 local function outdated(_: Sqlite.Handle): (true) | (nil, Failure)
@@ -586,13 +590,21 @@ function Sessions.place(db: Sqlite.Handle, id: string, cwd: string, model: strin
 end
 
 --- Deletes the conversations of [`cosmic.agent.srv`] that nobody used: they have no setting, text or file, and are not in the archive.
-function Sessions.sweep(db: Sqlite.Handle): (true) | (nil, Failure)
-  local ids, why = db:map([[SELECT session FROM served WHERE module IS NULL AND settings = '{}' AND archived = 0
-    AND NOT EXISTS (SELECT 1 FROM files WHERE session = served.session) AND NOT EXISTS (SELECT 1 FROM messages WHERE session = served.session)]], {},
-    function(row: Sqlite.Row): string return row:text(1) end)
+--- `hold` takes a session and returns what gives it back, or fails if another program has it. That one stays.
+function Sessions.sweep(db: Sqlite.Handle, hold: function(id: string): (function()) | (nil, Failure)): (true) | (nil, Failure)
+  local ids, why = db:map(UNUSED, {}, function(row: Sqlite.Row): string return row:text(1) end)
   if ids == nil then return nil, why end
   for _, id in ipairs(ids) do
-    local deleted, undeleted = Sessions.delete(db, id)
+    local free, _ = hold(id)
+    if free == nil then continue end
+    local _frees <close> = Defer.new(free)
+    local deleted, undeleted = db:transact(function(): (true) | (nil, Failure)
+      -- Another program can have used it before this one took it.
+      local still, unread = db:rows(UNUSED .. " AND session = ?1", { { text = id } })
+      if still == nil then return nil, unread end
+      if #still == 0 then return true end
+      return Sessions.delete(db, id)
+    end)
     if deleted == nil then return nil, undeleted end
   end
   return true

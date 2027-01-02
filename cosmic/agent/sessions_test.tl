@@ -2,6 +2,7 @@
 --- it is another version or another program's, and what a request keeps.
 
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
@@ -41,7 +42,6 @@ local function test_the_versions_before_become_the_new_one(tmp: string)
   for _, id in ipairs({ "here1", "away1", "away2" }) do
     assert(Sessions.start(db, "/", "m", 9, id))
   end
-  assert(Sessions.log(db, "away1", 0, "one\n") and Sessions.log(db, "away1", 4, "two\n"))
   assert(db:close())
   local before = assert(Sqlite.open(path, { writable = true }))
   assert(before:exec(BEFORE))
@@ -52,8 +52,8 @@ local function test_the_versions_before_become_the_new_one(tmp: string)
   assert(here!.memory == "" and here!.by == "" and here!.used == Clock.seconds(9) and here!.settings["model"] == "claude/opus")
   assert(#here!.asked == 2 and here!.asked[1]!.text == 'a "b"' and here!.asked[2]!.text == "c" and here!.asked[2]!.by == "")
   -- A service of its own answered these, and no module of this program can go on with them.
-  assert(away!.module == "claude of an older cosmic" and away!.settled == 8 and not away!.open and #away!.asked == 0)
-  assert(away!.ending == "an older cosmic did not get the end of the answer" and whole!.ending == "why")
+  assert(away!.module == "claude of an older cosmic" and away!.settled == 5 and away!.open and #away!.asked == 1)
+  assert(away!.ending == nil and whole!.module == away!.module and whole!.ending == "why")
   assert(Sessions.serve(again, { ...here!, memory = "kept" }))
   assert(assert(Sessions.served(again))[1]!.memory == "kept")
 end
@@ -246,4 +246,25 @@ local function test_a_session_is_deleted_with_all_it_has(tmp: string)
   -- The index of the outputs has the other one alone.
   assert(assert(db:one("SELECT count(*) FROM outputs_fts WHERE outputs_fts MATCH 'needle'")):integer(1) == 1)
   assert(db:exec("INSERT INTO outputs_fts (outputs_fts) VALUES ('integrity-check')"))
+end
+
+--- Another program can have the session of a conversation that has no text yet.
+local function test_what_another_program_has_is_not_swept(tmp: string)
+  local db <close> = assert(Sessions.open(tmp .. "/a.db"))
+  for _, id in ipairs({ "held1", "used1", "free1" }) do
+    assert(Sessions.start(db, "/", "", 1, id))
+    assert(Sessions.serve(db, { id = id, module = nil, settled = 0, open = false, asked = {}, ending = nil, archived = false, settings = {}, memory = "", used = 7, by = "" }))
+  end
+  local given: mut {string} = {}
+  assert(Sessions.sweep(db, function(id: string): (function()) | (nil, Failure)
+    if id == "held1" then return nil, Failure.new("another program has it") end
+    -- The other program adds its text, and gives the session back.
+    if id == "used1" then
+      assert(Sessions.add(db, id, { role = "user", content = "hello" }, "m"))
+    end
+    return function() given[#given + 1] = id end
+  end))
+  assert(table.concat(given, " ") == "used1 free1", table.concat(given, " "))
+  assert(Sessions.began(db, "held1") == 1 and Sessions.began(db, "used1") == 1 and Sessions.began(db, "free1") == false)
+  assert(#assert(Sessions.served(db)) == 2)
 end

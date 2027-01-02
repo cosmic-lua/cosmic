@@ -59,7 +59,6 @@
 ---
 --- `cosmic serve` runs those of `agent`, `cmd` and `unix` from a terminal. Any other program that serves calls
 --- [`Service.run`].
----
 
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")

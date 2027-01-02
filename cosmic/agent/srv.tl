@@ -123,6 +123,11 @@ local function parts_of(model: string): string, string
   return agent or "", rest or ""
 end
 
+--- Returns why a conversation of the module `module` has no answers here.
+local function not_here(module: string): Failure
+  return Failure.new("the agent of this conversation is not here: " .. module .. ". Begin a new conversation")
+end
+
 --- Returns when `line` of the log was written, or nil if it does not say so.
 local function time_of(line: {string: Json.Value}): integer?
   local at, _ = Time.parse_rfc3339(Json.string_of(line["at"]) or "")
@@ -552,7 +557,7 @@ local class Talk
       local begun, why = self:begin()
       if begun == nil then return nil, why end
     elseif self.runners[module] == nil then
-      return nil, Failure.new("the agent of this conversation is not here: " .. module .. ". Begin a new conversation")
+      return nil, not_here(module)
     end
     self.asked[#self.asked + 1] = asked
     self:put_away(false)
@@ -1380,6 +1385,7 @@ local class Talk
     if self.deleted then return nil, Failure.new(DELETED) end
     local module = self.kept.module
     if module ~= nil then
+      if self.runners[module] == nil then return nil, not_here(module) end
       local fits, unfit = self:fits(module, name, value)
       if fits == nil then return nil, unfit end
     end
@@ -1608,7 +1614,9 @@ end
 --- Returns the conversations of `options.db`, in a task of [`Poll.run`], and reads on where an agent still works.
 function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   local db = options.db
-  local swept, unswept = Sessions.sweep(db)
+  local swept, unswept = Sessions.sweep(db, options.hold or function(_: string): function()
+    return function() end
+  end)
   if swept == nil then return nil, unswept end
   local served, why = Sessions.served(db)
   if served == nil then return nil, why end
