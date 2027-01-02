@@ -14,8 +14,6 @@
 // A program is held to a policy where its parent, or the page by `policies`, gives
 // one ([`Policy`]): it is refused what no grant of it gives.
 
-/** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
-const UNREAD_MS = 1000;
 const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, DEADLK: 16, EXIST: 20, INTR: 27, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
@@ -27,7 +25,7 @@ const STAMP_UNIT = 64;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
 const POLL_IN = 1, POLL_OUT = 2;
 // What WASI calls O_NONBLOCK; and the bit of a mode that says a named pipe (core/wasm/compat.h).
-const NONBLOCK = 4, PIPE = 0o10000;
+const NONBLOCK = 4;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20, PIPE_MOST = 1 << 16;
 const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 
@@ -151,7 +149,6 @@ class Stream {
     return bytes.length;
   }
   /** Takes `bytes` back, which were read of it and not used. */
-  back(bytes) { this.chunks.unshift(bytes); this.unread += bytes.length; this.host.shared.changed(); }
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
 }
 
@@ -164,12 +161,9 @@ class Watcher {
     node.watchers ??= new Map();
     let one = node.watchers.get(this);
     if (!one) {
-      // Without it nobody would tell of what another worker writes.
-      if (node.bytes instanceof SharedBytes && !Atomics.waitAsync) refuse(E.NOSYS);
       node.watchers.set(this, one = {id: ++this.last, whole});
       this.nodes.set(one.id, node);
       this.shared.nodes.watched++;
-      if (node.bytes instanceof SharedBytes) heed(node);
     }
     one.whole ||= whole;
     return one.id;
@@ -196,18 +190,6 @@ class Watcher {
   }
   write() { refuse(E.BADF); }
   close() { for (const id of [...this.nodes.keys()]) this.unwatch(id); }
-}
-/** Tells of what programs of other hosts write in the file `node`, which they share, for as long as somebody watches it. */
-async function heed(node) {
-  if (node.heeded) return;
-  node.heeded = true;
-  const {bytes} = node;
-  for (let seen = bytes.changes; node.watchers.size > 0;) {
-    await Atomics.waitAsync(bytes.words, SHARED.changes, seen).value;
-    seen = bytes.changes;
-    node.names.tell(node);
-  }
-  node.heeded = false;
 }
 
 /** A port that a program listens at: its connections wait here until the program takes them. `policies` hold that program. */
@@ -280,7 +262,6 @@ class PipeEnd {
     this.shared.changed();
     return bytes.length;
   }
-  back(bytes) { this.pipe.chunks.unshift(bytes); this.pipe.unread += bytes.length; this.shared.changed(); }
   close() { this.pipe.closed[this.side] = true; this.shared.changed(); }
 }
 
@@ -1052,7 +1033,7 @@ class PooledBytes {
     this.dirty.set(number, bytes);
     this.pool.dirty.add(this);
     this.size = Math.max(this.size, number * BLOCK + bytes.length);
-    if (++this.pool.waiting > DIRTY_MOST && !this.pool.gathers) this.pool.commit();
+    if (++this.pool.waiting > DIRTY_MOST) this.pool.commit();
   }
   read(into, at) {
     let done = 0;
@@ -1140,7 +1121,7 @@ export class PrivateFiles {
    *  `measure({kind: 'commit', at, ms, bytes})` hears of each commit: when it began, how long it took, and how much it wrote. */
   static async open(name, {key, module, spare = 32, wait = 0, measure}) {
     const files = new PrivateFiles();
-    Object.assign(files, {title: name, measure, imaged: false, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], held: new Map(), logged: [], turn: 0, waiting: 0, ready: false, gathers: false, closed: false,
+    Object.assign(files, {title: name, measure, imaged: false, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], held: new Map(), logged: [], turn: 0, waiting: 0, ready: false, closed: false,
       cipher: await Cipher.open(key, module), dirty: new Set()});
     files.sealer = await crypto.subtle.importKey('raw', key, 'HKDF', false, ['deriveKey']);
     const root = await navigator.storage.getDirectory();
@@ -1436,7 +1417,7 @@ export class PrivateFiles {
 
 /** `list`, locks of a file, with one more for `owner` on the bytes from `start` to `end`: `w` alone, `r` shared, `u` none, and
  *  `q` only asks for one alone. A process has a number above 0 as an owner, and an open file, for flock(2), one below. */
-export function locked(list, owner, kind, start, end) {
+function locked(list, owner, kind, start, end) {
   const apart = lock => lock.end <= start || lock.start >= end;
   if (kind !== 'u' && list.some(lock => lock.owner !== owner && lock.owner > 0 === owner > 0 && !apart(lock) && (kind !== 'r' || lock.alone))) refuse(E.AGAIN);
   if (kind === 'q') return list;
@@ -1445,252 +1426,20 @@ export function locked(list, owner, kind, start, end) {
   if (kind !== 'u') next.push({owner, alone: kind === 'w', start, end});
   return next;
 }
-// The bytes of a file in shared memory: the header, then the bytes. Its first words are the size, the count of changes, who has the
-// tables and which of the two is in force; behind them lie the tables of locks, and a bit for each block that is here, and for each
-// that the storage does not have yet.
-const SHARED = {size: 0, changes: 2, turn: 3, table: 4}, LOCKS = 64, HOLDER = 2 ** 30, PENDING = 0x40000000, LOCK_WORDS = 1 + 4 * LOCKS, SHARED_BLOCK = 16384;
-/** The bytes of a file that programs in several workers read and write at a time, with their locks, in memory that all of them
- *  have. The worker that keeps the file makes them with `hold`, out of the bytes that it has; another takes `message` of them and has
- *  the same by `from`. A block comes from the storage when one first reads it, which the holder does: another worker has it do so
- *  by `ask`, a function that gives the holder's `answer` its words, waits, and returns what that did. */
-export class SharedBytes {
-  static hold(bytes, {most = 2 ** 32} = {}) {
-    const blocks = Math.ceil(most / SHARED_BLOCK), bits = Math.ceil(blocks / 32), tables = 32 + 16 * LOCK_WORDS;
-    const start = Math.ceil((tables + 8 * bits) / SHARED_BLOCK) * SHARED_BLOCK;
-    const memory = new SharedArrayBuffer(start + bytes.size, {maxByteLength: start + most});
-    const shared = new SharedBytes({memory, start, bits, stored: bytes.size});
-    Object.assign(shared, {bytes, gone: new Set()});
-    Atomics.store(shared.longs, 0, BigInt(bytes.size));
-    return shared;
-  }
-  static from(message, ask) { return Object.assign(new SharedBytes(message), {ask}); }
-  constructor(message) {
-    const {memory, start, bits} = message, tables = 32 + 16 * LOCK_WORDS;
-    Object.assign(this, {message, memory, words: new Int32Array(memory, 0, 8), longs: new BigInt64Array(memory, 0, tables / 8), here: new Int32Array(memory, tables, bits),
-      dirty: new Int32Array(memory, tables + 4 * bits, bits), data: new Uint8Array(memory, start)});
-  }
-  get size() { return Number(Atomics.load(this.longs, 0)); }
-  get changes() { return Atomics.load(this.words, SHARED.changes); }
-  changed() { Atomics.add(this.words, SHARED.changes, 1); Atomics.notify(this.words, SHARED.changes); }
-  /** Has the stored blocks of the bytes from `from` to `to` here. */
-  need(from, to) {
-    const last = Math.min(to, this.message.stored);
-    for (let block = Math.floor(from / SHARED_BLOCK); block * SHARED_BLOCK < last; block++) {
-      if (Atomics.load(this.here, block >> 5) & (1 << (block & 31))) continue;
-      if (this.bytes) this.load(block); else this.ask({load: block});
-    }
-  }
-  /** What the holder does for another worker: it brings a block and some that follow, or keeps what was written, for the process
-   *  `flush`. It returns whether that is done: a program that writes a database now holds up the second, until it is through. */
-  answer({load, flush}) {
-    if (load !== undefined) this.need(load * SHARED_BLOCK, (load + 16) * SHARED_BLOCK);
-    return flush === undefined || (this.keep?.(flush) ?? true);
-  }
-  load(block) {
-    const at = block * SHARED_BLOCK, bytes = new Uint8Array(Math.min(SHARED_BLOCK, this.message.stored - at));
-    this.bytes.read(bytes, at);
-    this.data.set(bytes, at);
-    Atomics.or(this.here, block >> 5, 1 << (block & 31));
-  }
-  mark(from, to) { for (let block = Math.floor(from / SHARED_BLOCK); block * SHARED_BLOCK < to; block++) Atomics.or(this.dirty, block >> 5, 1 << (block & 31)); }
-  read(into, at) {
-    const end = Math.min(at + into.length, this.size);
-    if (end <= at) return 0;
-    this.need(at, end);
-    into.set(this.data.subarray(at, end));
-    return end - at;
-  }
-  write(from, at) {
-    const end = at + from.length;
-    this.room(end);
-    this.need(at, end);
-    // Marked on both sides, as the holder may take the marks, or this worker may be ended, in between.
-    this.mark(at, end);
-    this.data.set(from, at);
-    for (let size = this.size; size < end; size = this.size) Atomics.compareExchange(this.longs, 0, BigInt(size), BigInt(end));
-    this.mark(at, end);
-    this.changed();
-    return from.length;
-  }
-  room(size) {
-    const wanted = this.message.start + size;
-    while (this.memory.byteLength < wanted) {
-      try { this.memory.grow(Math.min(this.memory.maxByteLength, Math.max(wanted, this.memory.byteLength + (1 << 20)))); } catch {
-        // Another worker may have made it longer meanwhile.
-        if (wanted > this.memory.maxByteLength || this.memory.byteLength < wanted) refuse(E.NOSPC);
-      }
-    }
-  }
-  resize(size) {
-    const before = this.size;
-    this.room(size);
-    if (size < before) {
-      this.need(size, before);
-      this.data.fill(0, size, before);
-    }
-    Atomics.store(this.longs, 0, BigInt(size));
-    this.mark(Math.min(size, before), Math.max(size, before));
-    this.changed();
-  }
-  /** Has the storage take what the process `pid` wrote. The holder cannot wait for a program of another worker that writes. */
-  flush(pid = 0) {
-    if (!this.ask) { if (!this.answer({flush: pid})) refuse(E.BUSY); } else while (!this.ask({flush: pid})) Atomics.wait(this.words, SHARED.changes, this.changes, 1);
-  }
-  /** Hands what changed to the bytes this holds. */
-  save() {
-    if (this.size < this.bytes.size) this.bytes.resize(this.size);
-    for (let word = 0; word * 32 * SHARED_BLOCK < this.size; word++) {
-      if (!Atomics.load(this.dirty, word)) continue;
-      // The size is read after the marks are taken: a block past it is one that a program is adding, and stays marked.
-      const bits = Atomics.exchange(this.dirty, word, 0), size = this.size;
-      let left = bits;
-      try {
-        for (let bit = 0; bit < 32; bit++) {
-          const at = (32 * word + bit) * SHARED_BLOCK;
-          if (!(bits & (1 << bit)) || at >= size) continue;
-          this.bytes.write(this.data.slice(at, Math.min(at + SHARED_BLOCK, size)), at);
-          left &= ~(1 << bit);
-        }
-      } finally { if (left) Atomics.or(this.dirty, word, left); }
-    }
-    const size = this.size;
-    if (size > this.bytes.size) this.bytes.resize(size);
-  }
-  /** Runs `work` on the locks, a list, while no other worker has them, and puts what it returns in their place.
-   *  A worker that is ended in between leaves the ones before, and its turn ends with [`ended`], which the holder calls. So the
-   *  holder does not wait for long: it is refused, as by a lock. */
-  locks(pid, work) {
-    for (let who, waits = 0; (who = Atomics.compareExchange(this.words, SHARED.turn, 0, pid)) !== 0; waits++) {
-      if (this.bytes && waits === 20) refuse(E.AGAIN);
-      Atomics.wait(this.words, SHARED.turn, who, 1);
-    }
-    try {
-      const table = Atomics.load(this.words, SHARED.table), at = 4 + table * LOCK_WORDS, list = [];
-      for (let i = 0; i < Number(this.longs[at]); i++) {
-        const [owner, alone, start, end] = this.longs.subarray(at + 1 + 4 * i, at + 5 + 4 * i);
-        list.push({owner: Number(owner), alone: alone === 1n, start: Number(start), end: Number(end)});
-      }
-      const next = work(this.gone?.size ? list.filter(lock => !this.gone.has(lock.owner)) : list);
-      if (next.length > LOCKS) refuse(E.NOSPC);
-      const to = 4 + (1 - table) * LOCK_WORDS;
-      next.forEach(({owner, alone, start, end}, i) => this.longs.set([owner, alone ? 1 : 0, start, Math.min(end, Number.MAX_SAFE_INTEGER)].map(BigInt), to + 1 + 4 * i));
-      this.longs[to] = BigInt(next.length);
-      Atomics.store(this.words, SHARED.table, 1 - table);
-      this.gone?.clear();
-    } finally {
-      Atomics.store(this.words, SHARED.turn, 0);
-      Atomics.notify(this.words, SHARED.turn);
-    }
-  }
-  /** Ends the turn of the process `pid`, whose worker was ended, and lets go of its locks. Those of flock(2) are an open file's,
-   *  whose number the holder gives, and go as it closes that. */
-  ended(pid) {
-    Atomics.compareExchange(this.words, SHARED.turn, pid, 0);
-    this.gone.add(pid);
-    // Where another worker was ended in its turn, the locks go with the next change of them here.
-    try { this.locks(HOLDER, list => list); } catch (error) { if (error.errno !== E.AGAIN) throw error; }
-  }
-}
-
-/** A store ([`PrivateFiles`]) some of whose files are databases that programs in several workers have open at a time: those at
- *  `databases`, the journal beside each and the files that `cosmic.volume` has beside it for the locks of its files are
- *  [`SharedBytes`]. What was written to one goes to the storage as the store commits, unless a program is writing in it then: a
- *  later commit takes it. */
-export class SharedFiles {
-  constructor(store, {databases, most}) { Object.assign(this, {store, databases, most, named: new Map()}); }
-  get low() { return this.store.low; }
-  refill() { return this.store.refill(); }
-  guards(path) { return this.databases.some(name => path.startsWith(name + '-lock-')); }
-  shares(path) { return this.guards(path) || this.databases.some(name => path === name || path === name + '-journal'); }
-  share(path, bytes) {
-    if (!this.shares(path)) return bytes;
-    const shared = SharedBytes.hold(bytes, {most: this.guards(path) ? 2 ** 20 : this.most});
-    shared.keep = pid => !this.commit(pid).includes(shared);
-    this.named.set(path, shared);
-    return shared;
-  }
-  list() { return this.store.list().map(file => file.kind === 'file' ? {...file, bytes: this.share(file.path, file.bytes)} : file); }
-  create(path, kind, mode) {
-    const bytes = this.store.create(path, kind, mode);
-    return kind === 'file' ? this.share(path, bytes) : bytes;
-  }
-  held(bytes) { return bytes instanceof SharedBytes ? bytes.bytes : bytes; }
-  chmod(bytes, mode) { this.store.chmod(this.held(bytes), mode); }
-  /** Has the storage take the database whose journal at `path` goes away, which is what ends a change: whoever has it go has the
-   *  database for itself. */
-  settle(path) {
-    const db = path?.endsWith('-journal') ? this.named.get(path.slice(0, -8)) : undefined;
-    if (db) this.gather(() => this.saves([db, this.named.get(path)].filter(one => one)));
-  }
-  /** Hands what changed in `list` to the store: all of it, or, where the storage has no place for it, nothing. */
-  saves(list) {
-    for (const one of list) one.bytes.takes(one.size);
-    for (const one of list) one.save();
-  }
-  /** Runs `save`, and commits what it wrote as one. */
-  gather(save) {
-    this.store.gathers = true;
-    try { save(); } finally { this.store.gathers = false; }
-    this.store.commit();
-  }
-  move(bytes, from, to) {
-    this.commit();
-    this.settle(from);
-    this.store.move(this.held(bytes), from, to);
-    if (this.named.get(from) === bytes) this.named.delete(from);
-    if (bytes instanceof SharedBytes) this.named.set(to, bytes);
-  }
-  remove(bytes, path) {
-    this.settle(path);
-    this.store.remove(this.held(bytes), path);
-    for (const [name, one] of this.named) if (one === bytes) this.named.delete(name);
-  }
-  release(bytes) { this.store.release(this.held(bytes)); }
-  /** The files that did not go to the storage, as a program other than the process `pid`, which waits, is writing in them. */
-  commit(pid = 0) {
-    const left = [];
-    this.gather(() => {
-      for (const [path, db] of this.named) {
-        if (path.endsWith('-journal') && this.named.has(path.slice(0, -8))) continue;
-        if (this.guards(path)) { this.saves([db]); continue; }
-        const both = [db, this.named.get(path + '-journal')].filter(one => one);
-        // As a reader of the database does (SQLite's "Database File Locking"): while it reads, no program writes in the file, and
-        // the journal at most begins the change to come.
-        try {
-          db.locks(HOLDER, list => {
-            const others = locked(list.filter(lock => lock.owner !== pid), HOLDER, 'r', PENDING, PENDING + 1);
-            return [...locked(others, HOLDER, 'r', PENDING + 2, PENDING + 512), ...list.filter(lock => lock.owner === pid)];
-          });
-        } catch (error) {
-          if (error.errno !== E.AGAIN) throw error;
-          left.push(...both);
-          continue;
-        }
-        try {
-          this.saves(both);
-        } finally { db.ended(HOLDER); }
-      }
-    });
-    return left;
-  }
-  close() { this.commit(); this.store.close(); }
-}
-
 export class Host {
   /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory or in parts ([`PartedBytes`]), `out(fd, bytes)` for what the
    *  program prints, `schemes` (name to `(url, stream, held, named) => handler`) and the [`Policy`] that holds the program, if
    *  one does. A program that is held reaches a host only by a scheme whose function has `direct` set: it leads to the host and port
    *  that `url` names and, with `held` true, to no other, as by a redirect. Where `named` is false then, only a `*` grants the host, which gives no machine
-   *  of a private network: a function that reaches one refuses it. `policies` are those of one that holds it. `away` may have the page run
-   *  what this program starts somewhere else, such as in a worker of its own ([`Host.leave`]). With `workers`, true or what makes a worker of the text of its
+   *  of a private network: a function that reaches one refuses it. `policies` are those of one that holds it. With `workers`, true or what makes a worker of the text of its
    *  script, each program runs in one: all go on at once, and one that computes ends by a signal. That needs `SharedArrayBuffer`, which a page has where
    *  its headers keep it apart (`crossOriginIsolated`).
    *
    *  `measure(what)` hears how long programs take: `{kind: 'load', at, ms, args, env}` at the first call of one, `ms` after it was started, which only one
    *  with a worker tells; and `{kind: 'program', at, ms, idle, calls, args, env, code, signal}` at its end. `at` is when it was started, `idle` how
    *  long it waited of `ms`, and `calls` how many calls it made: both are 0 without a worker. One that became another (`exec`) has no `code`. */
-  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null, workers = false, measure} = {}) {
-    Object.assign(this, {args, env, out, away, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
+  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], workers = false, measure} = {}) {
+    Object.assign(this, {args, env, out, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
     this.shared.measure = measure;
     if (workers) {
       this.shared.worker = typeof workers === 'function' ? workers : worker;
@@ -1736,21 +1485,18 @@ export class Host {
     open.node.users--;
     this.unused(open.node);
   }
-  /** Changes the locks of `node`, a list, to what `work` makes of it. */
-  locks(node, work) { if (node.bytes instanceof SharedBytes) node.bytes.locks(this.pid, work); else node.locks = work(node.locks ?? []); }
   lock(node, owner, kind, start, end) {
     if (kind === 'w' && node.locks?.some(lock => node.leases?.has(lock.owner) && lock.start < end && lock.end > start)) recall(node);
-    this.locks(node, list => locked(list, owner, kind, start, end));
+    node.locks = locked(node.locks ?? [], owner, kind, start, end);
     this.lapse(node);
   }
   unlock(node, gone) {
-    if (node.locks?.length || node.bytes instanceof SharedBytes) this.locks(node, list => list.filter(lock => !gone(lock)));
+    if (node.locks?.length) node.locks = node.locks.filter(lock => !gone(lock));
     this.lapse(node);
   }
   /** Lets this program keep its shared lock of the database `fd` while it does not read ([`LEASE`]), and says where. */
   lease(fd) {
     const {node} = this.file(fd), words = this.leases ?? refuse(E.NOSYS);
-    if (node.bytes instanceof SharedBytes) refuse(E.NOSYS);
     if (!node.locks?.some(lock => lock.owner === this.pid && !lock.alone)) refuse(E.INVAL);
     const place = node.leases?.get(this.pid)?.[1] ?? words.indexOf(LEASE.free);
     if (place < 0) refuse(E.AGAIN);
@@ -1872,15 +1618,15 @@ export class Host {
   async image_of(note, mark) {
     const {shared} = this, parts = [null, mark], part = bytes => parts.push(bytes) - 1;
     const policies = new Numbered(one => ({text: one.text, connect: one.connect, program: one.program, given: shared.began.policies.indexOf(one)})), pipes = new Numbered(({chunks, unread, closed}) => ({chunks: chunks.map(part), unread, closed}));
-    const nodes = new Numbered(({kind, mode, inode, time, changed, accessed, exact, locks, leases, dropped, name, url, endless, unlisted, numbers, store, bytes}) => ({
+    const nodes = new Numbered(({kind, mode, inode, time, changed, accessed, exact, locks, leases, dropped, name, url, store, bytes}) => ({
       kind, mode, inode, time, changed, accessed: String(accessed), exact: exact === undefined ? exact : String(exact),
       // A lock that is only kept between two reads is not there in the next page: its program takes it again.
-      locks: locks?.filter(({owner}) => { const [words, i] = leases?.get(owner) ?? []; return !words || Atomics.load(words, i) !== LEASE.idle; }), dropped, name, url, endless, unlisted, numbers,
+      locks: locks?.filter(({owner}) => { const [words, i] = leases?.get(owner) ?? []; return !words || Atomics.load(words, i) !== LEASE.idle; }), dropped, name, url,
       // A file of the storage, or the program's own, is there in the next page.
       bytes: bytes && (dropped || (store === memoryFiles && !(bytes instanceof PartedBytes) && bytes !== shared.own)) ? part(whole(bytes)) : undefined}));
     const opens = new Numbered(open => {
-      const {kind, path, flags, at, rights, owner, number, by, node, url, offered, endless} = open;
-      const told = {kind, path, flags, at, owner, number, url, offered, endless, by: by?.pid, rights: rights === undefined ? rights : Number(rights), node: node && nodes.of(node)};
+      const {kind, path, flags, at, rights, owner, number, by, node, url, offered} = open;
+      const told = {kind, path, flags, at, owner, number, url, offered, by: by?.pid, rights: rights === undefined ? rights : Number(rights), node: node && nodes.of(node)};
       if (kind !== 'stream') return told;
       if (open.exits) return {...told, exits: open.exits.pid};
       if (open instanceof PipeEnd) return {...told, side: open.side, pipe: pipes.of(open.pipe)};
@@ -1929,10 +1675,10 @@ export class Host {
     // First each by itself, then what leads from one to another.
     const processes = new Map(table.map(one => [one.pid, {...one, host: one.host && (one.pid === this.pid ? this : Object.create(Host.prototype))}])), hosts = pid => processes.get(pid)?.host;
     const open = opens.map(one => {
-      const {kind, path, flags, at, owner, number, url, offered, endless, rights} = one;
+      const {kind, path, flags, at, owner, number, url, offered, rights} = one;
       if (kind !== 'stream') return Object.fromEntries(Object.entries({kind, path, flags, at, owner, number, by: hosts(one.by), rights: rights === undefined ? rights : BigInt(rights), node: node[one.node]}).filter(([, value]) => value !== undefined));
       const made = one.exits !== undefined ? this.exit(processes.get(one.exits) ?? {status: {}}) : one.side ? new PipeEnd(shared, pipe[one.pipe], one.side) : one.waiting ? new Listener(shared, one.port, one.most, one.held.map(n => held[n])) : one.watched ? new Watcher(shared)
-        : Object.assign(one.stdin ? this.stdin : new Stream(this), listed({chunks: one.chunks, unread: one.unread, marks: one.marks, open: one.open, ended: one.ended || one.failed > 0, failed: one.failed}), {offered, endless});
+        : Object.assign(one.stdin ? this.stdin : new Stream(this), listed({chunks: one.chunks, unread: one.unread, marks: one.marks, open: one.open, ended: one.ended || one.failed > 0, failed: one.failed}), {offered});
       return Object.assign(made, {flags, holders: 0}, url === undefined ? {} : {url});
     });
     opens.forEach(({far, waiting, watched, came, last}, n) => {
@@ -1983,49 +1729,6 @@ export class Host {
     }
     this.over(end);
     return end;
-  }
-  /** Has the page run this program by `far({said, over})`, which gives `{input, end, kill}`: `said(fd, bytes)` is what the program prints, and
-   *  `over(code, read)` its end, with how much it read. This feeds it what stands behind its descriptor 0, and gives back what it did not read. */
-  async leave(far) {
-    const {descriptors} = this, input = descriptors.get(0), fed = [], said = [], into = new Uint8Array(65536);
-    let end = null, whole = false, unread;
-    const wake = () => this.changed();
-    const program = far({said: (fd, bytes) => { said.push([fd, bytes]); wake(); }, over: (code, read) => { end = {code, read}; wake(); }});
-    const feed = () => {
-      while (!whole && (input.kind !== 'stream' || input.side === 'writer' || input.readable())) {
-        const got = input.side === 'writer' ? 0 : input.kind === 'stream' ? input.read(into) : input.node?.bytes ? input.node.bytes.read(into, input.at) : 0;
-        if (input.node?.bytes) input.at += got;
-        if (got > 0) { fed.push(into.slice(0, got)); program.input(fed.at(-1)); } else { whole = true; program.end(); }
-      }
-    };
-    /** Whether what the program printed was taken. One whose reader has gone has a moment to end by
-     *  itself, and so to say how much it read, and is then ended by SIGPIPE. */
-    const print = ([fd, bytes]) => {
-      const open = descriptors.get(fd);
-      if (open.kind === 'device') { if (open.number) this.out(open.number, bytes); return true; }
-      if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; if (error.errno !== E.PIPE) throw error; unread ??= setTimeout(() => this.stop(13), UNREAD_MS); } return true; }
-      if (open.flags & 1) open.at = open.node.bytes.size;
-      open.at += open.node.bytes.write(bytes, open.at); touched(open.node);
-      return true;
-    };
-    try {
-      while (!this.stopped) {
-        while (said.length && print(said[0])) said.shift();
-        if (this.stopped || (end && !said.length)) break;
-        if (!end) feed();
-        await new Promise(done => { this.wake = done; });
-      }
-      if (this.stopped) program.kill();
-      else if (end.read !== undefined) {
-        const left = joined(fed).subarray(end.read);
-        if (input.node?.bytes) input.at -= left.length; else if (input.kind === 'stream' && left.length) input.back(left);
-      }
-    } catch (error) {
-      program.kill();
-      this.over({code: -1, signal: 6});
-      throw error;
-    } finally { clearTimeout(unread); }
-    this.over(this.stopped ? {code: -1, signal: this.stopped.signal} : {code: end.code, signal: -1});
   }
   over({code, signal}) {
     let first;
@@ -2096,8 +1799,8 @@ export class Host {
     if (this.shared.worker) return this.seated(module);
     // One that a page starts by itself, with `calls()`, is paused in no call.
     this.pauses = Host.PAUSES;
-    // Those that may wait for what the page answers of an offered file, and a sleep.
-    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory', 'poll_oneoff'].includes(name);
+    // Those that may wait for what the page answers of a socket that is open as a file, and a sleep.
+    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'poll_oneoff'].includes(name);
     const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     if (this.stopped) throw this.stopped;
@@ -2143,11 +1846,8 @@ export class Host {
     if (node.kind !== 'file' || (program !== this.program && !(node.mode & 0o111))) refuse(E.ACCES);
     node.bytes.read(head, 0);
     env.PWD = at;
-    const made = {env, program, fds: fds.split(',').filter(Boolean).map(pair => pair.split('=').map(Number))};
-    if (decoder.decode(head) === 'SQLite format 3\0' && this.program) return {...made, args: [words[0], '--database', program, ...words.slice(1)], module: this.shared.module};
-    // One that the page alone can run, elsewhere.
-    if (this.away) return {...made, args: words, module: null};
-    refuse(E.NOEXEC);
+    if (decoder.decode(head) !== 'SQLite format 3\0' || !this.program) refuse(E.NOEXEC);
+    return {env, program, args: [words[0], '--database', program, ...words.slice(1)], module: this.shared.module, fds: fds.split(',').filter(Boolean).map(pair => pair.split('=').map(Number))};
   }
   /** The path that `path`, from the directory `from`, names once the links on the way are followed; one at its end is
    *  followed too with `follow`, or where a slash comes after it. */
@@ -2165,9 +1865,7 @@ export class Host {
       rest.push(...target.split('/').reverse());
       if (target.startsWith('/')) parts.length = 0; else parts.pop();
     }
-    const whole = '/' + parts.join('/'), numbers = this.nodes.get('/' + parts.slice(0, -1).join('/'))?.numbers, last = parts.at(-1);
-    if (numbers && /^[1-9]\d{0,4}$/.test(last) && Number(last) < 65536 && !this.nodes.has(whole)) { this.offer(whole, `${numbers}/${last}`, true); this.nodes.get(whole).unlisted = true; }
-    return whole;
+    return '/' + parts.join('/');
   }
   target(node) {
     const bytes = new Uint8Array(node.bytes.size);
@@ -2175,7 +1873,6 @@ export class Host {
     return decoder.decode(bytes);
   }
   become({module, program, args, env}) {
-    if (!module) refuse(E.NOEXEC);
     const {confined} = this;
     if (confined) confined.program = program;
     Object.assign(this, {program, args, env, confined: null}, confined ? {policies: [...this.policies, confined]} : {});
@@ -2184,11 +1881,6 @@ export class Host {
     this.root = Math.max(2, ...this.passed) + 1;
     this.hold(this.root, {kind: 'dir', path: '/'});
     return module;
-  }
-  /** What `away` runs a program by, where the page runs it elsewhere. `given` has the descriptor of this process for each of the program's, where they differ. */
-  elsewhere({module, program, args, env}, policies, given) {
-    const terminal = [0, 1, 2].map(fd => { const open = this.descriptors.get(given ? given.get(fd) : fd); return open === this.stdin || !!open?.number; });
-    return this.away?.({program, args: module ? [args[0], ...args.slice(3)] : args, env, policies: policies.map(one => one.text), terminal});
   }
   /** Starts what `request` says as a child, held to `policy` too where one is given, and returns its number. */
   spawn({module, program, args, env, fds}, grouped, bound, policy) {
@@ -2199,13 +1891,11 @@ export class Host {
       policies: policy ? [...this.policies, policy] : this.policies});
     const given = new Map([[0, 0], [1, 1], [2, 2], ...fds]);
     for (const [fd, ours] of given) if (!this.descriptors.has(ours)) refuse(E.BADF);
-    const far = this.elsewhere({module, program, args, env}, host.policies, given);
-    if (!far && !module) refuse(E.NOEXEC);
     for (const [fd, ours] of given) host.hold(fd, this.descriptors.get(ours));
     host.root = Math.max(2, ...given.keys()) + 1;
     host.hold(host.root, {kind: 'dir', path: '/'});
     this.shared.table.set(pid, {pid, group, parent: this.pid, bound, host, status: null});
-    host.goes(far ? host.leave(far) : host.live());
+    host.goes(host.live());
     return pid;
   }
   /** Notes `life`, of a program that goes on beside the one that started it. */
@@ -2270,8 +1960,7 @@ export class Host {
       case 'confine': return takes(bytes => { this.confined = bytes.length > 0 ? policy_in(bytes) : null; return ''; });
       case 'exec': return takes(bytes => {
         const request = this.request(bytes);
-        // The program that asks goes on. It may start one that runs elsewhere as a child, and act on a signal that its guard holds.
-        if (!request.module || this.elsewhere(request, this.policies)) refuse(E.NOEXEC);
+        // The program that asks goes on, and may act on a signal that its guard holds.
         if (this.signals?.unread) refuse(E.INTR);
         throw new Become(request);
       });
@@ -2434,35 +2123,13 @@ export class Host {
   /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then, and those
    *  that it makes before it waits in `Poll` again, where it hears it: with `how` 'once' that call alone. */
   breaks(how = true) { if (!this.pausing) return; this.broken = how; this.wake?.(); }
-  /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
-   *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
-   *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
-   *  to be a named pipe: who opens it with O_NONBLOCK, as the shell does with those, waits in `Poll` while its tasks go on. One that is
-   *  `endless` never blocks, however it is opened, as whoever reads it may have other tasks. */
-  offer(path, url, lingers = false, endless = false) {
-    this.parents(path);
-    this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url, endless}));
-  }
-  /** Puts a directory at `path` that has a file for each number from 1 to 65535, as `offer` puts one, of the stream `url/NUMBER`. It does not list
-   *  them, as each opening of one may do something. */
-  offer_numbers(path, url) { this.parents(path + '/'); this.nodes.get(path).numbers = url; }
-  /** Puts a Unix socket at `path`: each connection to it, and each opening of it as a file, opens the stream `url`, a file's with a query as `offer`
-   *  has it. A link to it is as good. */
+  /** Puts a Unix socket at `path`: each connection to it, and each opening of it as a file, opens the stream `url`. That of a file has
+   *  `?r`, `?w` or `?rw` for what it is opened for: a read waits for bytes, and a write until `unsent()` of the handler is 0, of which the page
+   *  tells by `shared.changed()`. That takes a browser that can pause a program, or `workers`. A link to it is as good. */
   offer_socket(path, url) { this.parents(path); this.nodes.set(path, this.socket(url)); }
   socket(url) { return Object.assign(this.node('stream', null, memoryFiles, 0o666), {url}); }
-  /** Lets a program remove the directory `path` of offered files, once it is empty: the page is asked by the stream `url?x`, and
-   *  answers when what it stands for is gone. */
-  offer_removal(path, url) { this.nodes.get(path).url = url; }
-  async removed(path, node) {
-    const stream = Object.assign(this.openUrl(`${node.url}?x`), {url: path, offered: true, flags: 0});
-    try {
-      await this.paused(() => stream.open || stream.ended);
-      if (stream.failed) refuse(E.ACCES);
-    } finally { stream.close(); }
-    if (this.nodes.get(path) === node) this.drop(path, node);
-  }
   async answered(path, url, flags, at) {
-    const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags, endless: this.nodes.get(path)?.endless});
+    const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags});
     try {
       await this.paused(() => stream.open || stream.ended);
       if (stream.failed) refuse(E.ACCES);
@@ -2498,7 +2165,7 @@ export class Host {
     const parent = this.nodes.get(path.slice(0, path.lastIndexOf('/')) || '/') ?? refuse(E.NOENT);
     if (parent.kind !== 'dir') refuse(E.NOTDIR);
   }
-  children(path) { return [...this.nodes.within(path)].filter(([, node]) => !node.unlisted); }
+  children(path) { return [...this.nodes.within(path)]; }
   make(path, kind) {
     this.place(path);
     const {store, within} = this.store(path);
@@ -2687,7 +2354,7 @@ export class Host {
         if (open.rights !== undefined) u64(at + 8, open.rights & 0x1fffffffn);
       },
       fd_fdstat_set_flags: (fd, flags) => { (this.descriptors.get(fd) ?? refuse(E.BADF)).flags = flags; },
-      fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(this.pid); }, fd_datasync: fd => table.fd_sync(fd),
+      fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(); }, fd_datasync: fd => table.fd_sync(fd),
       fd_advise: (fd, at, length, advice) => { if (advice === LEASE.give) this.leased = this.lease(fd); }, fd_allocate: (fd, at, length) => {
         const {node} = this.file(fd, ALLOCATES), size = place(at) + place(length);
         if (size > node.bytes.size) { node.bytes.resize(size); touched(node); }
@@ -2710,7 +2377,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, open.node?.name === 'zero' ? this.parts(list, count, part => part.fill(0).length) : 0);
         const read = () => u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
-        if (open.offered && !open.endless && !(open.flags & NONBLOCK) && !open.readable()) return this.paused(() => open.readable()).then(read);
+        if (open.offered && !(open.flags & NONBLOCK) && !open.readable()) return this.paused(() => open.readable()).then(read);
         if (open.kind === 'stream') return read();
         const {node} = this.file(fd, READS), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
@@ -2807,7 +2474,6 @@ export class Host {
         if (path === '/' || this.mounts.some(mount => mount.path === path)) refuse(E.INVAL);
         this.changes(path);
         if (this.children(path).length > 0) refuse(E.NOTEMPTY);
-        if (node.url) return this.removed(path, node);
         this.drop(path, node);
       },
       path_unlink_file: (fd, name, length) => {

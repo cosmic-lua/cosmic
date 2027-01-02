@@ -277,10 +277,10 @@ local function main(words: {string}): integer
             assert(assert(full:accept()):close())
           end
         end },
-      { name = "watches", beside = function(run: Running)
+      { name = "watches" }, { name = "watches others", beside = function(run: Running)
         assert(Fs.mkdirs(run.root .. "/shared"))
         assert(Fs.write(run.root .. "/shared/shared.db", ""))
-        until_said(run, "the page writes")
+        until_said(run, "another writes")
         -- Until it is told of one: it prints that before it waits.
         while true do
           assert(Fs.append(run.root .. "/shared/shared.db", "x"))

@@ -231,8 +231,6 @@ file too. [`core/wasm/services.mjs`] does that in `/srv` with the
 services of `cosmic machine --page`.
 
 `PrivateFiles` stores files in the browser's private storage.
-`SharedFiles` puts databases from those files in shared memory, along
-with their locks, so programs in separate workers can share them.
 [`cosmic.volume`] stores a tree of files in one database, both there and
 on other systems. A mounted volume replaces the file functions of
 `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so
@@ -416,15 +414,13 @@ a part is asked for with it, so the service worker never mixes parts of
 two versions. Over a slow network this is also
 the fastest reload, because no kept file is asked about.
 
-A page can also offer a virtual file whose bytes it generates on demand
-(`Host.offer`). Opening it opens a stream. An open, read, or write
-pauses the program inside that call until the page responds, in any
-coroutine and under C, using JSPI (`WebAssembly.Suspending`). The whole
-program pauses, including its tasks, and a shell receives no Ctrl-C, so
-the page must respond quickly. In a browser without JSPI, `Host.PAUSES`
-is false and the page cannot offer such files. `Host.offer_numbers`
-provides a directory with one such file per port. It does not list those
-files, because each open starts a connection.
+A socket that the page puts at a path also opens as a file. An open,
+read, or write then pauses the program inside that call until the page
+responds, in any coroutine and under C, using JSPI
+(`WebAssembly.Suspending`). The whole program pauses, including its
+tasks, and a shell receives no Ctrl-C, so the page must respond quickly.
+In a browser without JSPI, `Host.PAUSES` is false and no socket opens as
+a file unless each process has its own worker.
 
 The host supports processes too. A program requests one through files
 under `/dev/process/` ([`core/wasm/process.c`]), so a host without
@@ -435,33 +431,28 @@ locks. Only one instance runs at a time: a child runs while the others
 wait, so nothing can preempt a busy process. With the `workers` option,
 in a page whose headers isolate it from others, each process gets its
 own worker instead. It calls the host over shared memory while its
-thread blocks. Processes then run in parallel, a page can offer files in
+thread blocks. Processes then run in parallel, sockets open as files in
 any browser, and a signal can stop a busy process. A call that the host
 answers at once takes about 3 µs, because the host and the program each
 look for the other's word for a moment before their thread sleeps.
 Reading the program's own database needs no host call. A process keeps
-its shared lock of up to 16 other SQLite databases between two reads,
-as a lease. A read then calls the host only for pages that it does not
-hold: to take the lock and look for a journal is about twenty calls. A
-database whose bytes several pages share has no lease. The host takes a lease back by
-itself when another process asks to write
-([`core/wasm/leases.c`]). When a process
-ends, its worker runs the next one. A signal stops a waiting process or
-wakes one that catches it ([`cosmic/signal.tl`]), except for a process
-running elsewhere, which it always stops.
+its shared lock of up to 16 other SQLite databases between two reads, as
+a lease. A read then calls the host only for pages that it does not
+hold: to take the lock and look for a journal is about twenty calls. The
+host takes a lease back by itself when another process asks to write
+([`core/wasm/leases.c`]). When a process ends, its worker runs the next
+one. A signal stops a waiting process or wakes one that catches it
+([`cosmic/signal.tl`]).
 
 A sleep in C, such as SQLite waiting for a lock, pauses the program with
 JSPI, so the process that holds the lock can run. Without JSPI, or in a
 program that a page starts by itself (js/core.js), the sleep blocks all
-other processes. Because a busy process blocks all others, the page can
-run a child elsewhere with the host's `away` option. The desktop gives
-each shell program and each agent-started program its own web worker and
-copy of the files, and can stop it while it runs. The host connects its
-standard streams, exit status, and policy to the start request. A pipe
-buffers up to 64 MB of unread data before refusing writes. A file keeps
-the mode it was given, as Linux does for root. Mode bits are enforced
-only when starting a program, which requires execute permission.
-Starting a process with different credentials or a terminal is refused.
+other processes. The host connects a child's standard streams, exit
+status, and policy to the start request. A pipe buffers up to 64 MB of
+unread data before refusing writes. A file keeps the mode it was given,
+as Linux does for root. Mode bits are enforced only when starting a
+program, which requires execute permission. Starting a process with
+different credentials or a terminal is refused.
 
 When a program starts with a policy, the host enforces it because every
 file, stream, process, and signal goes through the host
@@ -496,12 +487,11 @@ either the old state or the new. A write reserves its space in the
 browser's quota before it is accepted and is refused when the quota is
 full, so accepted bytes can be committed, and files can still be read,
 changed, and removed. The journal of a database reserves 1 MiB with its
-first write and keeps them, because SQLite needs a journal to remove what
-fills a disk. A volume deletes a large file in several transactions, each
-with a short journal. Reserved space that no commit used is zeros at the end of a
-file. A database in shared memory (`SharedFiles`) reserves only at the
-commit. Each block is sealed with XChaCha20-Poly1305 and bound to its
-pool, file, and offset. This does
+first write and keeps them, because SQLite needs a journal to remove
+what fills a disk. A volume deletes a large file in several
+transactions, each with a short journal. Reserved space that no commit
+used is zeros at the end of a file. Each block is sealed with
+XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
 not hide or detect file counts, file lengths, rollback to an older copy
 of a file or block, or file truncation. Other code in the same origin is
 trusted.
