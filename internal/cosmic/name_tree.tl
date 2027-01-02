@@ -126,7 +126,7 @@ local class Opened is FileTree.Lockable
 
   function write(self, at: integer, data: string): (true) | (false, string, integer)
     -- The sums below would raise past the last integer, and a raise here ends the server for all.
-    if at > math.maxinteger - #data then return false, refused(EFBIG) end
+    if self.seeks and not self.how.appends and at > math.maxinteger - #data then return false, refused(EFBIG) end
     local from = 1
     while from <= #data do
       if self.seeks and not self.how.appends then
