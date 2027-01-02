@@ -98,10 +98,10 @@ function TypeFacts.inferred_record(decl: Decl): boolean
   return decl.inferred == true
 end
 
-local LITERALS <const> = "@"
-TypeFacts.LITERALS = LITERALS
-local SHAPES <const> = "{}"
-TypeFacts.SHAPES = SHAPES
+--- The module that holds the single-value enums used for string literal types.
+TypeFacts.LITERALS = "@"
+--- The module that holds the records written in braces.
+TypeFacts.SHAPES = "{}"
 
 local HEX_DIGITS = "0123456789abcdef"
 
@@ -154,14 +154,14 @@ function TypeFacts.literal_of_name(name: string): string?
 end
 
 function TypeFacts.literal_value(t: Type): string?
-  if not ((t.tag == "named")) or t.value or t.decl.module ~= LITERALS or t.decl.kind ~= "enum" then
+  if not ((t.tag == "named")) or t.value or t.decl.module ~= TypeFacts.LITERALS or t.decl.kind ~= "enum" then
     return nil
   end
   return TypeFacts.literal_of_name(t.decl.name)
 end
 
 function TypeFacts.shape_record(decl: Decl): boolean
-  return decl.module == SHAPES
+  return decl.module == TypeFacts.SHAPES
 end
 
 function TypeFacts.declares_method(t: Type, name: string): boolean

@@ -34,7 +34,8 @@ end
 
 --- The maximum nesting depth of a type, in a store and in text being decoded, with the innermost type counting as
 --- one. Bounds every recursion over a type so that no type or text exhausts the stack.
-TypeIntern.MAX_DEPTH = 1000
+local MAX_DEPTH <const> = 1000
+TypeIntern.MAX_DEPTH = MAX_DEPTH
 
 --- The maximum value of a weight.
 local WEIGHT_CAP <const> = 1 << 40
@@ -96,9 +97,9 @@ function TypeIntern.intern(store: Store, candidate: Type): Type
     end
   end
   measure(candidate)
-  if candidate.height > TypeIntern.MAX_DEPTH then
+  if candidate.height > MAX_DEPTH then
     -- [`lang.declarations`] turns a type that would nest this deep into `invalid` before calling here.
-    error("types: a type nested deeper than " .. tostring(TypeIntern.MAX_DEPTH), 3)
+    error("types: a type nested deeper than " .. tostring(MAX_DEPTH), 3)
   end
   store.count = store.count + 1
   candidate.id = store.count

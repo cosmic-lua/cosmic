@@ -3,11 +3,11 @@
 --- (what an error prints), and the canonical text a type uses across processes.
 ---
 --- **Forms.** An [`Atom`] is `integer`, `number`, `string`, `boolean`, `true`, `false`, `nil`, `never`, `any` or
---- `invalid`. The other forms are a [`Named`] type (a declaration and its arguments), an [`Array`] `{T}` or
---- `mut {T}`, a [`Map`] `{K: V}` or `mut {K: V}`, a [`Union`] (which also holds `T?`), a function ([`Fn`]) and a type
+--- `invalid`. The other forms are a [`Named`] type (a declaration and its arguments), an [`Array`] `{T}` or `mut
+--- {T}`, a [`Map`] `{K: V}` or `mut {K: V}`, a [`Union`] (which also holds `T?`), a function ([`Fn`]) and a type
 --- variable ([`Var`]). A type is immutable to a reader. The fields absent at construction are `mut`, and only this
---- module and its parts write them: `digest`, which [`Types.digest`] fills once, and `id`, `owner` and the measures a store sets
---- when it interns the type. Each form is identified by its `tag`.
+--- module and its parts write them: `digest`, which [`Types.digest`] fills once, and `id`, `owner` and the measures a
+--- store sets when it interns the type. Each form is identified by its `tag`.
 ---
 --- **Parts.** The forms are declared in [`lang.type_forms`]. [`lang.type_facts`] answers what one type is,
 --- [`lang.type_show`] spells it, [`lang.type_text`] writes its canonical text and [`lang.type_reader`] reads that text,

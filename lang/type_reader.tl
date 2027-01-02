@@ -123,7 +123,7 @@ local function expect(r: Reader, word: string)
   end
 end
 
---- Enters one more level of nesting, failing if depth exceeds `MAX_DEPTH`.
+--- Enters one more level of nesting, failing if depth exceeds [`TypeIntern.MAX_DEPTH`].
 local function descend(r: Reader)
   local store = r.store
   store.depth = store.depth + 1
