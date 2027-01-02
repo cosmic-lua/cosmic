@@ -3,7 +3,7 @@
 --- kinds, so a program that dials or fetches runs there as it is:
 ---
 --- - `tcp:<host>:<port>`, a connection to a machine the page can reach;
---- - `tls:<host>:<port>`, one whose TLS is the page's, for [`cosmic.http`] alone: it takes HTTP/1.1 requests in the clear and
+--- - `tls:<host>:<port>`, one whose TLS is the page's, for the requests of [`cosmic.http`] alone: it takes HTTP/1.1 requests in the clear and
 ---   has the browser make them, so the browser's own checks of the certificate, its redirects and its rules for other
 ---   origins hold;
 --- - `listen:<host>:<port>:<backlog>`, a port of the page's own loopback to listen at, 0 for one the page picks: it is
@@ -137,6 +137,9 @@ local class PageStream is Connection.Carrier
   end
 end
 
+--- The connections whose TLS the browser does.
+local secured: mut {Connection.Conn: boolean} = setmetatable({}, { __mode = "k" })
+
 local record Pages
   type PageStream = PageStream
 
@@ -179,7 +182,14 @@ function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): 
     return nil, if why_not.kind == "timeout" then Failure.timeout(stream.url .. ": timed out") else why_not end
   end
   waiting = false
-  return Connection.over(stream, nil, timeout_ns, nil, stream.fd)
+  local conn = Connection.over(stream, nil, timeout_ns, nil, stream.fd)
+  if url:sub(1, 4) == "tls:" then secured[conn] = true end
+  return conn
+end
+
+--- Returns true if the browser does the TLS of `conn`, so that a program writes to it without.
+function Pages.secured(conn: Connection.Conn): boolean
+  return secured[conn] == true
 end
 
 --- Returns true if this program is in a web page, and false if it is no WebAssembly or in the native host, which says so.

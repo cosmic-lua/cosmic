@@ -13,6 +13,7 @@ local Ip = require("cosmic.net.ip")
 local Resolver = require("internal.cosmic.resolver")
 local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
+local sys = require("cosmic.sys")
 local wire = require("cosmic.http.wire")
 
 --- Default proxy ports when none is given, matching curl.
@@ -199,6 +200,7 @@ local function connected(conn: Connection.Conn, proxy: Proxy.Chosen, host: strin
       local status = parser:message()!.second
       if status:sub(1, 1) == "2" then return true end
       if status:sub(1, 1) ~= "1" then
+        if status == "403" then return nil, Failure.broken(sys.EACCES, "it answered 403") end
         return nil, Failure.new(("it answered %s"):format(status) ..
             (if status == "407" then ", which asks for a user and password in " .. proxy.variable else "" end))
       end
@@ -297,7 +299,8 @@ function Proxy.forwards(proxy: Proxy.Chosen): boolean
   return proxy.scheme == "http" or proxy.scheme == "https"
 end
 
---- Tunnels `conn`, a connection to `proxy`, to `host` and `port` by `deadline`.
+--- Tunnels `conn`, a connection to `proxy`, to `host` and `port` by `deadline`. The errno of the failure is EACCES if
+--- the proxy forbids the host (403).
 function Proxy.tunnel(conn: Connection.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   if Proxy.forwards(proxy) then return connected(conn, proxy, host, port, deadline) end
   return socks(conn, proxy, host, port, deadline)

@@ -13,6 +13,7 @@ local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
 local ProxyEnv = require("internal.build.proxy_env_fixture")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
@@ -240,6 +241,8 @@ local function test_a_refused_tunnel_fails_and_its_password_is_not_told()
         local got, why = get("https://node.a.test/")
         assert(got == nil and tostring(why):find(status:sub(1, 3), 1, true) ~= nil, tostring(why))
         assert(tostring(why):find("hunter2", 1, true) == nil, tostring(why))
+        -- No code: that would be the status of an answer of the server.
+        assert(why.code == nil and (why.errno == sys.EACCES) == (status == "403 Forbidden"), why.kind)
       end
       asked.refusal = nil
     end)

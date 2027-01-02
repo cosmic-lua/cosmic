@@ -212,7 +212,10 @@ blocks.
 program opens a stream by opening `/dev/url/` followed by a URL
 (WebSocket support is built in). [`cosmic.net`] and [`cosmic.http`] open
 `tcp:<host>:<port>` or `tls:<host>:<port>` where they would dial. The
-page decides where the stream leads and handles TLS. For `tls:`,
+page decides where the stream leads and handles TLS. Where a machine
+with keys runs in a page, a request asks the machine's proxy first. The
+proxy takes the hosts of the tailnet and those with a key, and answers
+403 for the others. An https request that is refused so goes to `tls:`. For `tls:`,
 `fetched` in [`core/wasm/worker_http.mjs`] uses `fetch` to make the
 request in a page and at Cloudflare. Because a browser hides a redirect
 target, `fetched` follows the redirect in a page to find the target, and
@@ -378,7 +381,7 @@ of its parent's volumes through a pipe, because others can read an
 environment. In a page, [`core/wasm/passkey.mjs`] makes such a key from
 a passkey, and the page gives it to the program.
 
-A page keeps a person's API keys outside of its host
+A page can also keep a person's API keys outside of its host
 ([`core/wasm/keys.mjs`]). A program sends `key:HOST` in an authorization
 header. `Keys` asks `cosmic machine --keys`, in a host of its own, for
 the key of each such request before the browser makes it

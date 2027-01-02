@@ -57,6 +57,11 @@ local function in_child(word: string): integer
   elseif word == "get" then
     local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
     print("child got " .. reply.body)
+  elseif word == "requests" then
+    for _, url in ipairs({ "https://api.example.com/v1", "https://other.example/v1", "http://mack/", "http://other.example/v1" }) do
+      local got, why = Http.get(url, { headers = { authorization = "Bearer key:api.example.com" }, timeout_ns = Clock.seconds(10) })
+      print(if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(why) end)
+    end
   elseif word:sub(1, 1) == "/" then
     assert(Fs.write(word, "by a child"))
   elseif word == "becomes safe" then
@@ -1493,6 +1498,32 @@ local function uses_keys(host: string): integer
   return 0
 end
 
+--- Makes requests as the programs of a machine with keys do: to a host with a key, to one of the machine's own network, and to others.
+local function asks_the_machine(): integer
+  Poll.run(function()
+    local server = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local keys = assert(Factotum.open("/tmp/keys.db"))
+    assert(keys:add("api.example.com", "sk-typed-0123456789"))
+    local env = assert(keys:proxy(function(host: string, _: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      if host ~= "mack" then return nil, NetProxy.outside(host) end
+      return Net.connect(server.address, { timeout_ns = timeout_ns })
+    end))
+    for name, value in pairs(env) do
+      assert(sys.setenv(name, value))
+    end
+    local serves = Poll.spawn(function()
+      local conn <close> = assert(server:accept())
+      local head = conn:read(4096)
+      assert(head ~= nil and head ~= false)
+      assert(conn:write("HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 13\r\n\r\nmack, by http"))
+    end)
+    assert(child("requests", { timeout_ns = Clock.seconds(20) }).ok)
+    assert(serves:join())
+    assert(keys:close())
+  end)
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "works" or word == "keeps" then
@@ -1520,6 +1551,7 @@ local function main(words: {string}): integer
   if word == "sockets" then return sockets() end
   if word == "linked" then return linked() end
   if word == "pipes" then return pipes() end
+  if word == "asks the machine" then return asks_the_machine() end
   if word == "tunnel" then return tunnel() end
   if word == "watches" then return watches() end
   if word == "watches others" then return watches_others() end
