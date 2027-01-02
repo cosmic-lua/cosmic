@@ -84,10 +84,11 @@ CALL(environ_get) (program *p, uint32_t at, uint32_t to) { return copies(p, p->e
 CALL(clock_time_get) (program *p, uint32_t clock, uint64_t precision, uint32_t at) {
   (void)precision;
   ENTER(p);
-  return clock > 1 ? W_INVAL : set64(p, at, (uint64_t)(host_now((int)clock) + (clock == 0 ? 0 : p->host->ahead))) ? 0 : W_FAULT;
+  return clock > 1 ? W_INVAL : set64(p, at, (uint64_t)host_now((int)clock)) ? 0 : W_FAULT;
 }
 
-void host_random (uint8_t *to, size_t size) {
+/* Fills `to` with random bytes of the system's. */
+static void fill_random (uint8_t *to, size_t size) {
 #if defined(__APPLE__)
   arc4random_buf(to, size);
 #else
@@ -99,7 +100,7 @@ void host_random (uint8_t *to, size_t size) {
 CALL(random_get) (program *p, uint32_t at, uint32_t size) {
   uint8_t *to = guest(p, at, size);
   if (to == NULL) return W_FAULT;
-  host_random(to, size);
+  fill_random(to, size);
   return 0;
 }
 
@@ -767,14 +768,14 @@ CALL(poll_oneoff) (program *p, uint32_t list, uint32_t to, uint32_t count, uint3
     memcpy(&given, one + 24, 8);
     memcpy(&absolute, one + 40, 2);
     /* All ends are held to the clock that nobody sets. */
-    int64_t now = host_now(1), left = absolute & 1 ? (int64_t)given - host_now(fd == 0 ? 0 : 1) - (fd == 0 ? 0 : p->host->ahead) : (int64_t)given;
+    int64_t now = host_now(1), left = absolute & 1 ? (int64_t)given - host_now(fd == 0 ? 0 : 1) : (int64_t)given;
     int64_t ends = left <= 0 ? 0 : left > INT64_MAX - now ? INT64_MAX : now + left;
     if (until < 0 || ends < until) {
       until = ends;
       clock_name = name;
     }
   }
-  if (host_waits(p, wants, found, until, found > 0 ? BREAKS_SIGNAL : 0, stamp) == WAITED_SIGNAL) return W_INTR;
+  if (host_waits(p, wants, found, until, found > 0, stamp) == WAITED_SIGNAL) return W_INTR;
   uint32_t told = 0;
   memset(events, 0, 32 * (size_t)count);
   for (size_t i = 0; i < found; i++) {
