@@ -1,24 +1,17 @@
 --- `cosmic fix` in a project that git ignores part of: an ignored path is no link's target, and an ignored directory's
---- Markdown is not checked. Only fix asks git, and only for the tree's own `.gitignore` files: the projection the build
---- writes is the same whatever git or the user's excludes say. It declares `tool` because it starts this program, and
---- "system" because the program asks git which paths are ignored.
+--- Markdown is not checked. Only fix asks which paths are ignored ([`cosmic.git`]), and only by the tree's own
+--- `.gitignore` files: the projection the build writes is the same whatever the user's excludes say.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
+local Git = require("cosmic.git")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
 
---- The program itself, the host's `git`, which `fix` asks what a
---- repository ignores, and its `sh`, which runs the stand-in for a git
---- that refuses.
-Test.policy{ profiles = { "cosmic" }, env = { "PATH", "HOME" },
-  grants = {
-    { path = "/bin/sh", letters = "r" }, { path = "/usr/bin/sh", letters = "r" },
-    { path = "/bin/git", letters = "r" }, { path = "/usr/bin/git", letters = "r" },
-    { path = "o/bin", letters = "rx" } } }
+--- The program itself, which it starts.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 --- Runs fix with `args` in `root`; `extra` is added to the program's environment.
 local function run(root: string, args: {string}, extra?: {string: string}): Child.Result
@@ -29,17 +22,6 @@ local function run(root: string, args: {string}, extra?: {string: string}): Chil
   local started = Test.cosmic(args, { cwd = root, env = env,
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(90) })
   return (assert(Child.run(started.argv, started.options)))
-end
-
-local function git(root: string, args: {string})
-  local found = assert(Proc.find("git"))
-  local argv: mut {string} = { found, "-C", root }
-  for _, word in ipairs(args) do
-    argv[#argv + 1] = word
-  end
-  local result = assert(Child.run(argv, { stdout = "capture", stderr = "stdout",
-    timeout_ns = Clock.seconds(30) }))
-  assert(result.ok, result.stdout)
 end
 
 --- A project with a README that names `out/gen.txt` and `src/kept.txt`, an ignored `out/` and an ignored
@@ -54,7 +36,7 @@ local function project(tmp: string, name: string, repository: boolean): string
   assert(Fs.write(root .. "/src/kept.txt", "kept\n"))
   assert(Fs.write(root .. "/node_modules/p/R.md", "See [`gone`].\n"))
   assert(Fs.write(root .. "/README.md", "Writes `out/gen.txt` from `src/kept.txt`.\n"))
-  if repository then git(root, { "init", "-q" }) end
+  if repository then assert(Git.init(root)) end
   return root
 end
 
@@ -101,7 +83,7 @@ end
 local function test_a_refused_repository_is_said(tmp: string)
   local said = "the ignored paths of"
   local root = project(tmp, "project", true)
-  git(root, { "config", "core.sharedRepository", "group" })
+  assert(Fs.append(root .. "/.git/config", "[core]\n\tsharedRepository = group\n"))
   local refused = assert(run(root, { "fix" }).stdout)
   assert(refused:find(said, 1, true) ~= nil and refused:find("core.sharedRepository", 1, true) ~= nil, refused)
   local plain = assert(run(project(tmp, "plain", false), { "fix" }).stdout)
@@ -131,7 +113,7 @@ local function test_a_project_below_a_repository_root_is_read_with_its_parents_i
   assert(Fs.write(root .. "/out/gen.txt", "generated\n"))
   assert(Fs.write(root .. "/src/kept.txt", "kept\n"))
   assert(Fs.write(root .. "/README.md", "Writes `out/gen.txt` from `src/kept.txt`.\n"))
-  git(top, { "init", "-q" })
+  assert(Git.init(top))
   local result = run(root, { "fix" })
   assert(result.ok, result.stdout)
   local text = assert(Fs.read(root .. "/README.md"))

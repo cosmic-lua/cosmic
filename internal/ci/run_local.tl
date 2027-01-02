@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -338,7 +339,7 @@ local function remove_abandoned(base: string, kept: string)
     return
   end
   for _, name in ipairs(names) do
-    local key = name:match("^(%d+)%.source$")
+    local key = name:match("^(%x+)%.source$")
     if key ~= nil and key ~= kept then
       local record = base .. "/" .. name
       local text, _ = Fs.read(record)
@@ -414,10 +415,7 @@ local function execute(argv: {string}, program: string): integer
   local zig_global = fallback_value(env, "COSMIC_ZIG_GLOBAL_CACHE", cache .. "/zig-global")
   local seed = fallback_value(env, "COSMIC_ZIG_CACHE", cache .. "/zig-project")
   local git = assert(current.proc_find("git"))
-  local cksum = assert(current.proc_find("cksum"))
-  local sum = assert(current.child_run({ cksum }, { timeout_ns = Child.FOREVER, input = root, stdout = "capture", stderr = "capture" }))
-  successful(sum, "cksum")
-  local key = assert((sum.stdout or ""):match("^(%d+) %d+\n$"), "cksum returned an invalid checksum")
+  local key = Hash.hex_sha256(root):sub(1, 16)
   local credentials: Child.Credentials? = nil
   local user = ""
   if uid == 0 then
