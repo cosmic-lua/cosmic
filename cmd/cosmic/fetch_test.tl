@@ -5,6 +5,7 @@
 --- cosmic/http_test.tl it declares only loopback (and reads the TLS
 --- fixtures), so it is keyed and runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
+local Array = require("cosmic.array")
 local bare_fixture = require("internal.build.bare_fixture")
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
@@ -301,10 +302,7 @@ end
 local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_one_to_https()
   local trust = { "--roots", "none", "--cacert", "testdata/tls/ca.pem" }
   local function fetched(words: {string}): bare_fixture.Ran
-    local all: mut {string} = {}
-    for _, word in ipairs(trust) do
-      all[#all + 1] = word
-    end
+    local all = Array.copy(trust)
     for _, word in ipairs(words) do
       all[#all + 1] = word
     end

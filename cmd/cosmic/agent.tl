@@ -66,6 +66,8 @@
 --- `cosmic: agent: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Agent = require("cosmic.agent")
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local type AgentServe = require("cmd.cosmic.agent_serve")
 local AgentGithub = require("cosmic.agent.github")
 local Ask = require("cmd.cosmic.agent_ask")
@@ -735,10 +737,7 @@ end
 --- provider implied by `model` when known. When openai is named with another API root, a model may have any name, so
 --- the provider stays unchanged.
 local function with_model(r: Run, got: Flags.Parsed, model: string): Flags.Parsed
-  local values: mut {string: string} = {}
-  for option, value in pairs(got.values) do
-    values[option] = value
-  end
+  local values = Map.copy(got.values)
   local of = Choice.provider(model)
   values["--model"] = nil
   local elsewhere = (got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER")) == "openai" and
@@ -749,10 +748,7 @@ end
 
 --- Returns `got` with --model set to `name` and the provider set to the one `name` implies, when known.
 local function naming_model(r: Run, got: Flags.Parsed, name: string): Flags.Parsed
-  local values: mut {string: string} = {}
-  for option, value in pairs(with_model(r, got, name).values) do
-    values[option] = value
-  end
+  local values = Map.copy(with_model(r, got, name).values)
   values["--model"] = name
   return { ...got, values = values }
 end
@@ -2178,10 +2174,7 @@ local function with_grants(got: Flags.Parsed, more: {string}): Flags.Parsed
       grants[#grants + 1] = each
     end
   end
-  local all: mut {string: mut {string}} = {}
-  for name, values in pairs(got.all) do
-    all[name] = values
-  end
+  local all = Map.copy(got.all)
   all["--grant"] = grants
   return { ...got, all = all }
 end
@@ -2221,10 +2214,7 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
     return "this run opened " .. tostring(MOST_GRANTED) .. " paths, and opens no more", false
   end
   -- Refuse grants that would fail on restart before asking anyone.
-  local more: mut {string} = {}
-  for _, each in ipairs(granted) do
-    more[#more + 1] = each
-  end
+  local more = Array.copy(granted)
   more[#more + 1] = grant
   local config, config_why = config_of(r, with_grants(got, more), here)
   if config == nil then return config_why, false end
@@ -2309,10 +2299,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local fds: mut {integer: integer} = {}
-  for number, fd in pairs(handed.fds) do
-    fds[number] = fd
-  end
+  local fds = Map.copy(handed.fds)
   local telling: Resume.Pipe? = nil
   if Resume.wanted(r.io.env, r.chats and r.from == nil) then
     local made, made_why = Resume.pipe()

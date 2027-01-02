@@ -4,6 +4,8 @@
 --- and that every field of a policy has a flag.
 --- cmd/cosmic/sandbox_tool_test.tl starts programs in a sandbox.
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local bare_fixture = require("internal.build.bare_fixture")
 local bare = require("internal.build.bare")
 local Child = require("cosmic.child")
@@ -230,10 +232,7 @@ local function test_a_number_is_a_whole_one_in_range()
       { "--timeout", "0" }, { "--timeout", "x" }, { "--timeout", "99999999999" },
       { "--timeout", "1", "--timeout", "2" },
   }) do
-    local words: mut {string} = {}
-    for _, word in ipairs(case) do
-      words[#words + 1] = word
-    end
+    local words = Array.copy(case)
     words[#words + 1] = "prog"
     local ran = refused(words)
     assert(ran.err:find(support.nth(case, 1), 1, true), ran.err)
@@ -574,10 +573,7 @@ local others <const>: {string:boolean} = {
 
 --- The policy the verb builds from `words` and a program.
 local function policy_after(words: {string}): {string:any}
-  local line: mut {string} = {}
-  for _, word in ipairs(words) do
-    line[#line + 1] = word
-  end
+  local line = Array.copy(words)
   line[#line + 1] = "prog"
   local ran = run(line)
   assert(ran.code == 0, support.nth(words, 1) .. ": " .. ran.err)
@@ -594,10 +590,7 @@ end
 --- the field `name` of its `setup`.
 --- Whether the policy the verb builds from `words` holds a `name` grant: profile, env or loopback.
 local function grant_holds(words: {string}, name: string): boolean
-  local line: mut {string} = {}
-  for _, word in ipairs(words) do
-    line[#line + 1] = word
-  end
+  local line = Array.copy(words)
   line[#line + 1] = "prog"
   local ran = run(line)
   assert(ran.code == 0, support.nth(words, 1) .. ": " .. ran.err)
@@ -609,10 +602,7 @@ local function grant_holds(words: {string}, name: string): boolean
 end
 
 local function setup_holds(words: {string}, name: string): boolean
-  local line: mut {string} = {}
-  for _, word in ipairs(words) do
-    line[#line + 1] = word
-  end
+  local line = Array.copy(words)
   line[#line + 1] = "prog"
   local ran = run(line)
   assert(ran.code == 0, support.nth(words, 1) .. ": " .. ran.err)
@@ -652,11 +642,7 @@ end
 
 local function test_every_policy_field_has_a_flag()
   local fields = assert(ShapeFixture.described(POLICY.spec).fields)
-  local names: mut {string} = {}
-  for name in pairs(fields) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(fields)
   assert(ShapeFixture.described(POLICY.spec).kind == "record" and #names > 0)
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(names) do

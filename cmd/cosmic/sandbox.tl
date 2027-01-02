@@ -61,6 +61,7 @@ local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
 local Flags = require("cosmic.flags")
+local Map = require("cosmic.map")
 local type Failure = require("cosmic.failure")
 local type TsNode = require("cosmic.tailscale.node")
 local type sandbox_node = require("cmd.cosmic.sandbox_node")
@@ -774,11 +775,7 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
     caps[#caps + 1] = cap.letters .. ":" .. cap.at_most
   end
   lines[#lines + 1] = "caps: " .. listing(caps)
-  local names: mut {string} = {}
-  for name in pairs(layers.rlimits) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(layers.rlimits)
   local held: mut {string} = {}
   for _, name in ipairs(names) do
     held[#held + 1] = name .. "=" .. tostring(layers.rlimits[name])
@@ -822,10 +819,7 @@ end
 
 --- Whether `policy` grants the files the host's programs load.
 local function takes_system(policy: Sandbox.Policy): boolean
-  for _, name in ipairs(Sandbox.profiles(policy)) do
-    if name == "system" then return true end
-  end
-  return false
+  return Array.contains(Sandbox.profiles(policy), "system")
 end
 
 --- The machine's own tailscaled, used to resolve a policy's tailnet `connect` targets (`--connect tag:db:5432`). It

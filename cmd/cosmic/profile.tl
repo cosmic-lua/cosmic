@@ -16,8 +16,10 @@
 --- Errors go to standard error as `cosmic: profile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.profile")
+local Array = require("cosmic.array")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local bare = require("internal.build.bare")
 local plural = require("lang.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
@@ -358,10 +360,7 @@ local function tree_order(order: {string}): {string}
     end
     keys[path] = k
   end
-  local sorted: mut {string} = {}
-  for _, path in ipairs(order) do
-    sorted[#sorted + 1] = path
-  end
+  local sorted = Array.copy(order)
   table.sort(sorted, function(a: string, b: string): boolean
     local x, y = keys[a] or {}, keys[b] or {}
     for n = 1, math.max(#x, #y) do
@@ -405,10 +404,7 @@ end
 local function span_lines(processes: {verb.Process}, requires: boolean, per_process?: boolean,
                           against?: {verb.Process}): {string}
   local listed, totals = span_totals(processes, requires)
-  local order: mut {string} = {}
-  for _, path in ipairs(listed) do
-    order[#order + 1] = path
-  end
+  local order = Array.copy(listed)
   local old_totals: {string: verb.Span} = {}
   if against ~= nil then
     local old_order: {string}
@@ -462,10 +458,7 @@ end
 
 --- Returns the lines of the processes list, sorted by highest CPU time first.
 local function process_lines(processes: {verb.Process}, top: integer): {string}
-  local sorted: mut {verb.Process} = {}
-  for _, p in ipairs(processes) do
-    sorted[#sorted + 1] = p
-  end
+  local sorted = Array.copy(processes)
   table.sort(sorted, function(a: verb.Process, b: verb.Process): boolean
     if a.cpu_ns ~= b.cpu_ns then return a.cpu_ns > b.cpu_ns end
     return a.pid < b.pid
@@ -547,11 +540,7 @@ function verb.report(processes: {verb.Process}, options: verb.Options, empty?: i
       dropped = dropped + p.dropped_us
       clocks[p.clock] = true
     end
-    local names: mut {string} = {}
-    for clock in pairs(clocks) do
-      names[#names + 1] = clock
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(clocks)
     local head = ("%s, %s cpu, %s sampled on the %s clock, the longest %s wall"):format(plural.count(#processes, "process", "processes"),
       ms_of_ns(cpu), ms_of_us(sampled),
       table.concat(names, " and "), ms_of_ns(wall)) .. (", the largest peak resident set %.1f MB"):format(rss / 1024)
