@@ -1,5 +1,6 @@
 --- Holds `mount`: the files that a program serves, at a path of one part of a shell.
 
+local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -124,6 +125,23 @@ local function test_a_tcp_address_with_a_name_is_mounted(tmp: string)
     local _ <close> = assert(Directory.listen(Net.tcp("127.0.0.1", address.port!), tree()))
     assert(Fs.read(tmp .. "/w/notes/car") == "first\n")
     assert(not mount.closed)
+  end)
+end
+
+--- With `-l`, what serves the files can start later. Until then a use fails, and not the mount.
+local function test_a_mount_before_the_server_runs(tmp: string)
+  Poll.run(function()
+    assert(Fs.mkdirs(tmp .. "/e"))
+    same(sh(tmp, "mount -l s e; echo $?; cat e/car 2> /dev/null"), "0\n1")
+    same(sh(tmp, "mount -l tcp://h n"), "mount: tcp://h: a tcp:// address ends with a port, as tcp://HOST:564 does\n1")
+    Poll.spawn(function()
+      while Fs.stat(tmp .. "/go") == nil do assert(Clock.sleep(Clock.ms(5))) end
+      local server <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
+      while Fs.stat(tmp .. "/go") ~= nil do assert(Clock.sleep(Clock.ms(5))) end
+      server:close()
+    end)
+    same(sh(tmp, "mount -l s e notes; cat e/car 2> /dev/null || echo not yet; echo > go; until cat e/car 2> /dev/null; do sleep 0.01; done; rm go"),
+      "not yet\nfirst\n0")
   end)
 end
 

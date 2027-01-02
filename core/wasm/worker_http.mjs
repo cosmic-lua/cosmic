@@ -189,7 +189,7 @@ export const fetching = reach => Object.assign((url, stream, held) => {
   (async () => {
     const head = await came.head(), [method, path] = head.first.split(' ');
     if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
-    const {headers} = head, to = `https://${url.slice(4)}${path}`, how = {method, signal: gone.signal, ...page && PAGE};
+    const {headers} = head, to = `https://${url.slice(4)}${path}`, how = {method, held, signal: gone.signal, ...page && PAGE};
     headers.delete('host');
     // Some browsers send it, and then first ask the site whether they may.
     if (page) headers.delete('user-agent');

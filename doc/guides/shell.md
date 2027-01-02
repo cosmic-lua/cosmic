@@ -95,6 +95,8 @@ cat /n/far/today
 `mount ADDRESS PATH PART` has only the directory `PART` of those files,
 such as `mount notes.sock /n/2027 years/2027`. The shell connects at
 once, so a wrong address fails at the `mount`, and nothing is mounted.
+With `-l` (later) it does not connect: each program connects at its first
+use of a file, so what serves the files can start after the `mount`.
 
 The directories above `NEW` and `PATH` need not be there. A bind or a
 mount takes the place of what was mounted at `NEW` or `PATH`. With a bind on `/`, a

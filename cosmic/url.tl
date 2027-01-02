@@ -498,6 +498,14 @@ function Url.loopback(host: string, opts?: Url.HostOptions): boolean
   return name == "localhost" or name:sub(-10) == ".localhost"
 end
 
+--- Returns true if a request to `host` reaches this machine: [`Url.loopback`] holds for it with `browser`, or it is an
+--- unspecified address ([`Ip.unspecified`]).
+---
+---     assert(Url.this_machine("app.localhost") and Url.this_machine("0.0.0.0"))
+function Url.this_machine(host: string): boolean
+  return Url.loopback(host, { browser = true }) or Ip.unspecified(host)
+end
+
 --- Parses an absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`, into its [`Parts`].
 --- Lowercases the scheme and host, removes brackets from an IPv6 host, and parses the port as a number from 0 to
 --- 65535. Leaves the user info, path, query and fragment as written, still escaped (use [`Url.segments`] for a path

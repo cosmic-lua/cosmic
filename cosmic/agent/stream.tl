@@ -5,8 +5,8 @@
 --- and `bad_calls` records the reason by call id so the agent can tell the model instead of failing the turn.
 ---
 --- The parts that any provider's stream needs are here too, for the readers of [`cosmic.agent.openai`],
---- [`cosmic.agent.gemini`] and
---- [`cosmic.agent.openrouter`]: its events ([`Stream.events`]), a call's input, a count of tokens and an error's words.
+--- [`cosmic.agent.gemini`] and [`cosmic.agent.openrouter`]: its events ([`Stream.events`]), a call's input, a count of
+--- tokens and an error's words. So are the parts that a request needs: the blocks of a message and the tools.
 ---
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
 
@@ -28,6 +28,16 @@ local record Stream
     kind: string
     --- The words of a "text_delta"; nil for any other piece.
     text?: string
+  end
+
+  --- A tool that the model can call.
+  record Tool
+    --- "" if its definition has no name.
+    name: string
+    --- "" if its definition has no description.
+    description: string
+    --- The JSON Schema of its input. An empty object if its definition has none.
+    schema: Json.Value
   end
 end
 
@@ -80,6 +90,29 @@ function Stream.said(e?: Json.Value): string
   local named = if code is string or code is number then tostring(code) .. ": "
     elseif kind is string and kind ~= "error" then kind .. ": " else "" end
   return named .. message
+end
+
+--- Returns the blocks of a message's `content`, or of a tool result's. A string is one text block. Returns an empty list
+--- if `content` is neither a string nor an array.
+function Stream.blocks(content?: Json.Value): {Json.Value}
+  if content is string then return { { type = "text", text = content } } end
+  return Json.array_of(content) or {}
+end
+
+--- Returns the tools in `definitions`, an array in the form of the Messages API, without the items that are not objects.
+--- Returns an empty list if `definitions` is not an array.
+function Stream.tools(definitions: Json.Value): {Stream.Tool}
+  local out: mut {Stream.Tool} = {}
+  local none: {string: Json.Value} = {}
+  for _, item in ipairs(Json.array_of(definitions) or {}) do
+    local tool = Json.object_of(item)
+    if tool ~= nil then
+      local schema = tool["input_schema"]
+      out[#out + 1] = { name = Json.string_of(tool["name"]) or "", description = Json.string_of(tool["description"]) or "",
+        schema = if schema == nil then none else schema end }
+    end
+  end
+  return out
 end
 
 --- Decodes a streamed tool call's `json` input, returning an empty table for blank text. Returns nil and a failure if

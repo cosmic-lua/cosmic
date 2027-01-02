@@ -133,6 +133,7 @@ export class Keys {
    * while a program reads `needkey`. Otherwise the answer is the status 401 with the reason as `message` of a JSON object, and nothing is sent. `fetching` of worker_http.mjs follows no redirect of a request with a key. The browser follows
    * that of a service, such as to a repository with a new name, and takes `authorization` away if the host changes. The browser
    * removes no other header. So if a request names a key in another header, `signed` does not let the browser follow its redirect.
+   * Nor does it for a program that is `held` to some hosts.
    */
   signed(reach) {
     return async (url, how) => {
@@ -150,7 +151,7 @@ export class Keys {
         }
         for (const name of has) if (given[name] === undefined) headers.delete(name); else headers.set(name, given[name]);
       }
-      return reach(url, {...how, headers, ...service && has.every(name => name === 'authorization') && {redirect: 'follow'}});
+      return reach(url, {...how, headers, ...service && !how.held && has.every(name => name === 'authorization') && {redirect: 'follow'}});
     };
   }
 }

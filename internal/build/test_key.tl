@@ -982,20 +982,6 @@ function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   return out, ""
 end
 
---- Returns the rows parsed from the binary's stamp `spelled` ([`internal.build.stamps`]): one row per line, with
---- tab-separated values.
-local function stamped_extras(spelled: string): {{string}}
-  local out: mut {{string}} = {}
-  for line in (spelled .. "\n"):gmatch("([^\n]*)\n") do
-    local values: mut {string} = {}
-    for value in (line .. "\t"):gmatch("([^\t]*)\t") do
-      values[#values + 1] = value
-    end
-    out[#out + 1] = values
-  end
-  return out
-end
-
 -- TODO: hold the program's own docs, catalog, examples, uses and links too. An unsealed worker in a project
 -- ([`test_key.seals`]) reads them from the program ([`cosmic.doc`]), and its key holds none of them unless it holds
 -- the whole program (as when it declares `tool` or is allowed the program). A release that edits only a guide leaves
@@ -1028,23 +1014,27 @@ local function library_digest(rec: Recording, sealed: boolean): string?, string
   if known == nil then
     local databases = Store.databases()
     local stamped = Stamp.read("stamp_extras")
-    local rows: {{string}}? = nil
+    -- The rows as the stamp spells them ([`internal.build.stamps`]): one to a line, its values separated by tabs.
+    local spelled = stamped
     local trouble = "the program carries no database"
-    if stamped ~= nil then
-      rows = stamped_extras(stamped)
-    else
+    if spelled == nil then
       local binary = databases[#databases]
       if binary ~= nil then
-        local held: {{string}}? = nil
         local _ = artifact.copied(function(): boolean
           local read, read_trouble = test_key.extras_rows(binary)
-          held, trouble = read, read_trouble
-          return read ~= nil
+          trouble = read_trouble
+          if read == nil then return false end
+          local lines: mut {string} = {}
+          for i, row in ipairs(read) do
+            lines[i] = table.concat(row, "\t")
+          end
+          spelled = table.concat(lines, "\n")
+          return true
         end)
-        rows = held
       end
     end
-    if rows == nil then return nil, "the modules the program carries: " .. trouble end
+    local listed = spelled
+    if listed == nil then return nil, "the modules the program carries: " .. trouble end
     local in_tree: mut {string:boolean} = {}
     for _, name in ipairs(rec.tree_names) do
       in_tree[name] = true
@@ -1054,12 +1044,12 @@ local function library_digest(rec: Recording, sealed: boolean): string?, string
     local declarations: mut {string} = {}
     -- Told to a test that started this run as a read of none: the rows only name in this run's keys what its workers
     -- are given, each of which tells the modules it reads itself ([`artifact.copied`]).
-    for _, row in ipairs(rows) do
-      local name = row[1] or ""
-      if row[2] == "declaration" then
-        if declared[name] == nil then declarations[#declarations + 1] = table.concat(row, "\0") end
+    -- Every run reads them, so a line is not split into all of its values.
+    for line, name, second in listed:gmatch("(([^\t\n]*)\t([^\t\n]*)[^\n]*)") do
+      if second == "declaration" then
+        if declared[name] == nil then declarations[#declarations + 1] = line end
       elseif in_tree[name] ~= true then
-        modules[#modules + 1] = table.concat(row, "\0")
+        modules[#modules + 1] = line
       end
     end
     known = { modules = hex_sha256(table.concat(modules, "\n")),
@@ -2141,6 +2131,26 @@ function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
   return out
 end
 
+--- Returns the [`walked_stamps`] values of `program`, a copy of the running program's database. Binding a database's
+--- stamps to its rows digests every module. This process has done so for its own database ([`Stamp.carried`]), so a copy
+--- that records the same digest of its rows is not digested again.
+local function copied_stamps(program: Sqlite.Handle): {string:string}
+  local own: string? = nil
+  -- Told as a read of none, as [`Stamp.carried`]'s is: what this finds changes only how the copy is checked.
+  local _ = artifact.read_as({}, function(): boolean
+    if Stamp.carried() then own = Stamp.written(Stamp.of) end
+    return true
+  end)
+  local rows, _ = program:rows("SELECT key, value FROM meta WHERE key IN ('stamp_of', 'stamp_coded', 'stamp_analyzer')")
+  local held: mut {string:string} = {}
+  for _, row in ipairs(rows or {}) do
+    local value = row:as_text(2)
+    if value ~= nil and value ~= "" then held[row:text(1)] = value end
+  end
+  if own == nil or held[Stamp.of] ~= own then return Stamp.read_all(walked_keys, program) end
+  return held
+end
+
 --- Cached [`walked_stamps`] values for each program database, indexed by database path and then by stamp key. Binding
 --- them to the database's rows digests every module, so they are read once per run instead of once per sealed
 --- database.
@@ -2324,7 +2334,7 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       end
       local stamped = program_stamps[sealing.program]
       if stamped == nil then
-        stamped = Stamp.read_all(walked_keys, program)
+        stamped = copied_stamps(program)
         program_stamps[sealing.program] = stamped
       end
       -- A walk that matches in the base still matches if the closure holds none of its modules: the closure's rows
