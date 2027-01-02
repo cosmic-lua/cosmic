@@ -278,7 +278,7 @@ end
 --- Checks and compiles `source` (the file `file`) from Teal to Lua. Uses the cache if this binary compiled these
 --- exact bytes cleanly before, and caches the result otherwise. Finds the cache through `variables` if given (as
 --- [`Fs.cache_dir`] does), or this process's environment otherwise. Returns nil and all checker errors if the file is
---- not clean.
+--- not clean. The third result is true if this call checked `source` and has kept the Lua.
 ---
 --- The first check of a file name in a process builds and drops its own program, so a run that checks one file holds
 --- no checker while the file runs. A later check of that name with the same `own` and `strict` flags keeps a checker
@@ -292,7 +292,7 @@ end
 --- unexpected failure returns ([`lang.syntax_contracts`]); `strict` (as `cosmic check` requests) refuses both, as a
 --- tree build does.
 function standalone.code(file: string, source: string, variables?: {string:string}, own?: boolean,
-                         outcome?: importer.Outcome, strict?: boolean): string?, string
+                         outcome?: importer.Outcome, strict?: boolean): (nil, string) | (string, string, boolean)
   -- A chunk that takes the tool's own modules is checked against more than a file is, so its Lua is kept apart. A strict
   -- check is kept apart from a run, which lets an unused name pass.
   local kind = (if own == true then "own" else "file" end) .. (if strict == true then "-strict" else "" end)
@@ -301,6 +301,7 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   local packed = packed_in(variables)
   local code = kept_at(place, packed)
   done_with(packed, code == nil)
+  local anew = false
   if code == nil then
     -- Only a cache miss loads the checker and the embedded declarations for the standard library (and the tool's
     -- modules when `own` is true). A cached run loads none of the checker's hundred modules
@@ -315,11 +316,11 @@ function standalone.code(file: string, source: string, variables?: {string:strin
     end
     code = made.code
     if cached ~= nil then
-      local _, _ = Fs.write(cached, code, 0x180)
+      anew = Fs.write(cached, code, 0x180) == true
       sweep((assert(cached:match("^(.*)/[^/]+$"))))
     end
   end
-  return code, ""
+  return code, "", anew
 end
 
 --- Returns whether the module name `name` is one of the tool's own, or of the language's libraries (`string`), which
@@ -471,10 +472,10 @@ end
 function standalone.compiled(reached: standalone.Reached, outcome?: importer.Outcome): standalone.Compiles?, string
   local file, name, modules = reached.file, reached.name, reached.modules
   if next(modules) == nil then
-    local code, trouble = standalone.code(file, reached.text, nil, nil, outcome)
+    local code, trouble, anew = standalone.code(file, reached.text, nil, nil, outcome)
     if code == nil then return nil, trouble end
     local place = place_of(reached.text, "file")
-    return { reached = reached, code = { [name] = code }, kept_anew = false,
+    return { reached = reached, code = { [name] = code }, kept_anew = anew == true,
       keys = if place ~= nil then { [name] = place.key } else {} end }, ""
   end
   local digests = reached.digests

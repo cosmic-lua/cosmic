@@ -117,7 +117,7 @@ local function start(file: string, argv: {string}, tree_root: RunRoot.Root, name
   source_run.root = tree_root.dir
   -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
   source_run.main = name
-  if require("internal.cosmic.wasm").here then require("internal.build.page_tool").started() end
+  require("internal.build.begin_again").started()
   standalone.measure()
   local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.run(name, words))
@@ -329,7 +329,7 @@ local function run(file: string, argv: {string}): integer
     log:complain("warning: " .. line)
   end
   -- Only a build whose run is kept is found again.
-  if made_key ~= nil then require("internal.build.page_tool").anew(argv) end
+  if made_key ~= nil then require("internal.build.begin_again").run(argv) end
   return run_projected(file, argv, tree_root, name, database)
 end
 
@@ -382,7 +382,7 @@ local function run_alone(file: string, argv: {string}): integer?
     local _, _ = Fs.stderr:write(require("cosmic.terminal_text").lines(with_tree_hint(shown, tree_root)) .. "\n")
     return if outcome.refused then exit_status.uncompiled else 5 end
   end
-  if compiles.kept_anew then require("internal.build.page_tool").anew(argv) end
+  if compiles.kept_anew then require("internal.build.begin_again").run(argv) end
   local unloaded = standalone.provide(compiles)
   if unloaded ~= nil then
     log:complain(unloaded)

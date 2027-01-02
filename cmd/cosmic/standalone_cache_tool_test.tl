@@ -92,6 +92,31 @@ local function test_what_a_program_requires_is_kept_for_its_texts(tmp: string)
   assert(run() == 9)
 end
 
+--- A run that compiled its program starts it in a new process image, so that it holds no more memory than the next run. The program keeps its words, its
+--- input and the descriptors it was given, and does not see how it was started.
+local function test_a_run_that_compiled_keeps_no_compiler(tmp: string)
+  assert(Fs.write(tmp .. "/one.tl", [[
+local sys = require("cosmic.sys")
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+assert(Env.get("COSMIC_RUN_BUILT") == nil)
+print(table.concat(arg, "|"), Fs.stdin:read(9), sys.read(7, 9), assert(sys.memory_census()).lua)
+]]))
+  assert(Fs.write(tmp .. "/given", "given"))
+  local function run(): integer
+    local given = assert(sys.open(tmp .. "/given", sys.O_RDONLY))
+    local started = Test.cosmic({ "one.tl", "a", "b c" }, { cwd = tmp, env = { XDG_CACHE_HOME = tmp .. "/cache" }, input = "in", fds = { [7] = given },
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(sys.close(given))
+    local lua = (result.stdout or ""):match("^a|b c\tin\tgiven\t(%d+)\n$")
+    assert(lua ~= nil, tostring(result.stdout) .. tostring(result.stderr))
+    return assert(math.tointeger(lua))
+  end
+  local first, second = run(), run()
+  assert(first < second + (1 << 20), ("the first run has %d bytes, the second %d"):format(first, second))
+end
+
 --- A kept compile no run has used in thirty days is removed by the sweep a fresh compile makes, at most once a day;
 --- one a run reads is dated again, so it stays, and a file of no kept compile's name is left.
 local function test_a_kept_compile_unused_for_thirty_days_is_removed(tmp: string)

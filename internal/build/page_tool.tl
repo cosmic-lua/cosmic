@@ -8,7 +8,6 @@
 --- time, so the tool is copied again when the page has a different core than the one it was copied on.
 
 local build_paths = require("internal.build.paths")
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local log = require("internal.build.logger").log
 local Proc = require("cosmic.proc")
@@ -97,32 +96,6 @@ function page_tool.enter(root: string, argv: {string}): integer?
   end
   log:complain(tostring(Proc.exec(arguments)))
   return 3
-end
-
---- The environment variable that identifies the process started anew by a file run after its build
---- ([`page_tool.anew`]).
-local ANEW = "COSMIC_RUN_BUILT"
-
---- In a page, replaces this process (a file run that has just built its program) with a new process using the same
---- command line `argv`, which finds that build and runs it. A WebAssembly program's memory only grows, so without
---- this the program keeps the memory the build used (about 30 MiB) for as long as it runs. Returns if not in a page,
---- if this process was already restarted this way, or if it cannot start; the caller then runs the program itself.
-function page_tool.anew(argv: {string})
-  if not Wasm.here or Env.get(ANEW) == tostring(Proc.pid()) then return end
-  local running, _ = Proc.executable()
-  if running == nil then return end
-  local arguments: mut {string} = { running }
-  for _, argument in ipairs(argv) do
-    arguments[#arguments + 1] = argument
-  end
-  local environment = Env.all()
-  environment[ANEW] = tostring(Proc.pid())
-  local _ = Proc.exec(arguments, { env = environment })
-end
-
---- Removes the environment variable set by [`page_tool.anew`] so the program about to run does not see it.
-function page_tool.started()
-  local _, _ = Env.set(ANEW)
 end
 
 return page_tool
