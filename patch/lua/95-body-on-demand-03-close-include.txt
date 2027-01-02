@@ -1,0 +1,8 @@
+file: src/lfunc.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). For luaU_loadbody.
+--- find
+#include "lstate.h"
+--- replace
+#include "lstate.h"
+#include "lundump.h"
+--- end

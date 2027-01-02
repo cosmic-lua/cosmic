@@ -59,13 +59,18 @@ local function test_user_releases_buffers_under_every_allocation_refusal()
     collectgarbage("collect")
     local bytes, blocks = testing.c_heap()
     local completed = false
+    -- Made before allocations are refused: the closure's own allocation
+    -- would fail outside the pcall.
+    local function look(): Proc.User?
+      local found, _ = Proc.user(case.name)
+      return found
+    end
+    -- Reads the functions, so each refusal below is of the lookup.
+    if case.point ~= "" then testing.fail_at(case.point) end
+    local _ = look()
+    local _ = testing.fail_at()
+    collectgarbage("collect")
     for after = 0, 10000 do
-      -- Made before allocations are refused: the closure's own allocation
-      -- would fail outside the pcall.
-      local function look(): Proc.User?
-        local found, _ = Proc.user(case.name)
-        return found
-      end
       if case.point ~= "" then testing.fail_at(case.point) end
       testing.fail_allocations(after)
       local ok, user = pcall(look)

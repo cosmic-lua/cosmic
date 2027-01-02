@@ -44,6 +44,8 @@ local function test_a_deep_recursion_counts_the_same_on_any_stack()
   end
   local function base() local _ = deep(200) end
   local function scaled() local _ = deep(800) end
+  -- The first call of each function also reads it from its module.
+  scaled()
   local _, first = Speed.within(base, scaled, 0)
   local _ = deep(20000)
   local _, second = Speed.within(base, scaled, 0)

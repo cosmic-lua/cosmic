@@ -1,0 +1,13 @@
+file: src/ldebug.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The name of a parameter of a function that does not run. Nothing in the tree asks for it, or for what 95-body-on-demand-26-lines.txt to 95-body-on-demand-29-upvalue-get.txt read; they keep Lua's C API whole.
+--- find
+    else  /* consider live variables at function start (parameters) */
+      name = luaF_getlocalname(clLvalue(s2v(L->top.p - 1))->p, n, 0);
+--- replace
+    else {  /* consider live variables at function start (parameters) */
+      Proto *p = clLvalue(s2v(L->top.p - 1))->p;
+      if (p->code == NULL)  /* body still unread? */
+        luaU_loadbody(L, p);
+      name = luaF_getlocalname(p, n, 0);
+    }
+--- end

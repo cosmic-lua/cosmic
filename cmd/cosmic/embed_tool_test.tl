@@ -285,10 +285,10 @@ local function test_each_library_module_named_by_a_string_is_known()
   for _, row in ipairs(assert(own:rows("SELECT path, chunk(bytecode) FROM modules WHERE kind = 'module' AND " ..
         LibraryNames.where("path") .. " ORDER BY path"))) do
     local by = row:text(1)
-    -- A string of a chunk is its length, its bytes and a zero, so a name inside a longer text is not one.
-    for length, name in row:blob(2):gmatch("(.)([%l%d_]+%.[%l%d_.]+)\0") do
+    -- The strings of a chunk stand one after the other with a zero after each, so a name inside a longer text is not one.
+    for name in row:blob(2):gmatch("%f[^\0]([%l%d_]+%.[%l%d_.]+)\0") do
       local edge = by .. " " .. name
-      if length:byte() == #name + 1 and library[name] == true and LibraryNames.has(name) and
+      if library[name] == true and LibraryNames.has(name) and
           name ~= by and requires[edge] == nil then
         if known[edge] == nil then
           found[#found + 1] = edge

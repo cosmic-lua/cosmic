@@ -1,0 +1,7 @@
+file: src/lapi.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The name of an upvalue is of the body.
+--- find
+static const char *aux_upvalue (TValue *fi, int n, TValue **val,
+--- replace
+static const char *aux_upvalue (lua_State *L, TValue *fi, int n, TValue **val,
+--- end
