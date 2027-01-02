@@ -2111,7 +2111,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           local paths = tool and tool.paths
           local touched: {Tools.Touch} = {}
           local reason: string? = nil
-          if paths ~= nil and (s.before ~= nil or s.after ~= nil) then
+          if paths ~= nil and (s.before ~= nil or s.auto ~= nil or s.after ~= nil) then
             local ran, found = pcall(paths, given, s.cwd)
             if ran then touched = found else reason = "the tool's paths failed: " .. told(found) end
           end
@@ -2135,7 +2135,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
                 local room, no_room = Attachment.fits_session(Agent.since_clear(s.messages), images)
                 return if room then nil else tostring(no_room) end
               end,
-              guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
+              guard = if s.before == nil and s.auto == nil then nil else function(host: string, args: Tools.Object): string?
                 local touches, touches_why = code_paths(s, host, args)
                 local by_code: Agent.Call = { name = host, input = args, caller = "code", cwd = s.cwd, id = s.id,
                   paths = touches or {}, stopped = asking }
