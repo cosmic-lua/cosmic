@@ -137,9 +137,9 @@ shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 - `>{cmd}` waits for the end of its block.
 - After `bind -b` or `bind -a` without `-c`, new files are made in the
   directory that was there. In Inferno they are refused.
-- `mount` takes no options, and takes the place of what was there. Its
-  address is the path of a socket, or a URL: `tcp://HOST:PORT` for
-  `tcp!HOST!PORT`, `ws://` or `wss://`.
+- `mount` takes one option, `-l`, which does not connect yet. It takes
+  the place of what was there. Its address is the path of a socket, or a
+  URL: `tcp://HOST:PORT` for `tcp!HOST!PORT`, `ws://` or `wss://`.
 - `unmount` takes all that is at a path. It does not take one directory
   out of several.
 - A part of a pipeline and a command with `&` have names of their own
