@@ -287,7 +287,7 @@ end
 --- open.
 local function opened_once(path: string, key: string?, alone: boolean): (Open) | (nil, Failure)
   -- A new database gets its tables in the log, as each later change. Before that switch they would take a journal and two
-  -- more rounds of syncs. Another database stays as it is until it is known to be a volume.
+  -- more rounds of syncs. A database that has something in it is not switched until it is known to be a volume.
   local found, _, _ = sys.stat(path)
   local logs = (found == nil or found.size == 0) and (alone or not Wasm.here)
   local function open(): (volume_files.Files) | (nil, Failure)
