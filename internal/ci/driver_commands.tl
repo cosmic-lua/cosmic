@@ -123,7 +123,7 @@ local commands: {string:Command} = {
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
   ["hand-over"] = { about = "merge main into this branch, check it, run its tests, and with --title and --body push it and open its pull request, ready for a train",
-    usage = "[--title TITLE --body FILE [--draft]]", spec = HandOver.spec(),
+    usage = "[--no-suite] [--title TITLE --body FILE [--draft]]", spec = HandOver.spec(),
     options = function(got: Flags.Parsed): integer return HandOver.command(got) end },
   failed = { about = "print what failed in a ci.yml run and which tests also failed in main's newest full run, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
