@@ -36,6 +36,9 @@ The files of AT as they were on earlier days.
     new           takes the whole path of a file, and a read then gives the path of its copy in the newest snapshot. This
                   makes a snapshot first if the newest one does not have the file as it is now. An empty line always
                   makes one, and a read then gives its folder
+    copy          takes the whole path of a new file, and writes a copy of the disk to it, with the snapshots. An encrypted
+                  disk has an encrypted copy, with the same key. A read then gives the path, once the copy is complete. AT
+                  waits until then
 
 A snapshot costs nothing when it is made. After that it keeps what is deleted or changed, also if that was a secret. The next
 snapshot compresses it, and keeps equal parts of files once. To free that space, remove the folder of the snapshot.
@@ -49,6 +52,7 @@ A link is what it leads to in the same snapshot. It is missing if that is not th
     cp 2026/1231AT/plan.md AT/plan.md        brings the old text back
     { echo AT/plan.md >&0; cat; } <> new     keeps the file as it is now
     rm -r 2026/1231                          deletes the snapshot
+    { echo /backup/disk.db >&0; cat; } <> copy    makes a backup
 ]]
 
 --- The most snapshots that stay open while no program reads them.
@@ -396,6 +400,17 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
     return taken.name .. path
   end
 
+  --- Writes a copy of the volume to the new file `text`, and returns its path.
+  local function copy(text: string): (string) | (nil, Failure)
+    if text:sub(1, 1) ~= "/" then
+      return nil, Failure.new("write the whole path of a new file, such as /backup/disk.db")
+    end
+    local copied, why = volume:copy(text)
+    -- In words, because an errno would seem to be about the file `copy`.
+    if copied == nil then return nil, Failure.new(tostring(why)) end
+    return text
+  end
+
   --- Deletes the snapshot `year`/`day`.
   local function remove(year: string, day: string): (true) | (nil, Failure)
     local found, why = dated()
@@ -437,16 +452,22 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
     }
   end
 
-  local top = Service.folder({
-    README = Service.readme((README:gsub("AT", (root:gsub("%%", "%%%%"))))),
-    new = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
-      local name, why = keep((text:gsub("\n$", "")))
-      if name == nil then return nil, why end
+  --- Returns a file that takes a path and gives the one that `makes` returns.
+  local function takes(makes: function(text: string): (string) | (nil, Failure)): Service.At
+    return Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
+      local path, why = makes((text:gsub("\n$", "")))
+      if path == nil then return nil, why end
       local log = Service.log()
-      log:append(name .. "\n")
+      log:append(path .. "\n")
       log:finish()
       return log
-    end, function(): Service.Log? return nil end),
+    end, function(): Service.Log? return nil end)
+  end
+
+  local top = Service.folder({
+    README = Service.readme((README:gsub("AT", (root:gsub("%%", "%%%%"))))),
+    new = takes(keep),
+    copy = takes(copy),
   }, {
     names = function(): ({string}) | (nil, Failure)
       local found, why = dated()

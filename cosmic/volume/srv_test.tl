@@ -26,14 +26,19 @@ local function served(tmp: string, body: function(home: string, dump: string, it
   end)
 end
 
---- Writes `text` to the file `new`, and returns the answer.
-local function keep(dump: string, text: string): string
-  local fd = assert(sys.open(dump .. "/new", sys.O_RDWR))
+--- Writes `text` to the file `file`, and returns the answer.
+local function ask(file: string, text: string): string
+  local fd = assert(sys.open(file, sys.O_RDWR))
   assert(sys.write(fd, text .. "\n"))
   local answer, why = sys.read(fd, 1000)
   assert(sys.close(fd))
   if answer == nil then error(why) end
   return (answer:gsub("\n$", ""))
+end
+
+--- Writes `text` to the file `new`, and returns the answer.
+local function keep(dump: string, text: string): string
+  return ask(dump .. "/new", text)
 end
 
 local function names(path: string): string
@@ -54,7 +59,7 @@ local function test_a_file_is_there_as_it_was(tmp: string)
     local plan = home .. "/notes/plan.md"
     assert(Fs.mkdirs(home .. "/notes"))
     assert(Fs.write(plan, "two cups\n"))
-    assert(names(dump) == "README new", names(dump))
+    assert(names(dump) == "README copy new", names(dump))
     local day = today()
     assert(keep(dump, plan) == day .. plan)
     -- The newest snapshot has it as it is, so there is no other one.
@@ -85,7 +90,7 @@ local function test_a_snapshot_refuses_changes_and_can_be_deleted(tmp: string)
     assert(#assert(sys.read(fd, 100)) == 100)
     assert(Fs.remove_tree(dump .. "/" .. day))
     assert(sys.close(fd))
-    assert(Fs.stat(copy) == nil and names(dump) == "README new", names(dump))
+    assert(Fs.stat(copy) == nil and names(dump) == "README copy new", names(dump))
   end)
 end
 
@@ -126,12 +131,32 @@ local function test_what_cannot_be_kept_is_said(tmp: string)
       local ok, why = Fs.append(dump .. "/new", text)
       assert(ok == nil and tostring(why):find(words, 1, true) ~= nil, tostring(why))
     end
-    assert(names(dump) == "README new")
+    assert(names(dump) == "README copy new")
     assert(Fs.write(home .. "/f ", "a space"))
     assert(keep(dump, home .. "/f "):sub(-3) == "/f ")
     local day = keep(dump, "")
     assert(names(dump .. "/" .. day .. home) == "f ", names(dump .. "/" .. day .. home))
   end, { "/private" })
+end
+
+local function test_the_owner_writes_a_copy_with_the_snapshots(tmp: string)
+  served(tmp, function(home: string, dump: string)
+    assert(Fs.write(home .. "/f", "then"))
+    local day = keep(dump, "")
+    assert(Fs.write(home .. "/f", "now"))
+    assert(ask(dump .. "/copy", tmp .. "/copy.db") == tmp .. "/copy.db")
+    -- No file is replaced, and a path that is not whole would lead to where the service runs.
+    for _, path in ipairs({ tmp .. "/copy.db", "copy.db" }) do
+      local written, why = Fs.append(dump .. "/copy", path)
+      assert(written == nil and tostring(why):find(if path == "copy.db" then "whole path" else tmp .. "/copy.db" end, 1, true) ~= nil, tostring(why))
+    end
+    local copy <close> = assert(Volume.open(tmp .. "/copy.db"))
+    assert(copy:mount(tmp .. "/c"))
+    assert(Fs.read(tmp .. "/c/f") == "now")
+    local was <close> = assert(copy:at(assert(copy:snapshots())[1]!.id))
+    assert(was:mount(tmp .. "/was"))
+    assert(Fs.read(tmp .. "/was/f") == "then" and assert(copy:snapshots())[1]!.name == day)
+  end)
 end
 
 --- More snapshots than stay open are read at the same time.
