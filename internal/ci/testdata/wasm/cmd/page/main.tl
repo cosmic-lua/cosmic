@@ -275,8 +275,7 @@ local function counts(): integer
   return 0
 end
 
---- A program keeps its lock of a database that it only reads, and still sees each change: those of others, and those
---- of another handle of its own.
+--- A program that reads a database again and again sees each change: those of others, and those of another handle of its own.
 local function reads_and_counts(): integer
   local db <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
   assert(db:exec("CREATE TABLE counted (n INTEGER NOT NULL); INSERT INTO counted VALUES (0)"))
@@ -339,8 +338,7 @@ local function sums(db: Sqlite.Handle, times: integer): string
   return table.concat(all, " ")
 end
 
---- A program that keeps its locks between two reads undoes what another left half done, says so where it may not
---- write, keeps no descriptor open by them, and has more databases than there are places for such locks.
+--- A program undoes what another left half done, says so where it may not write, and keeps no descriptor of a database open.
 local function reads_after_halves(): integer
   local db <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
   assert(db:exec("CREATE TABLE half (n INTEGER NOT NULL, x TEXT NOT NULL)"))
@@ -392,23 +390,6 @@ local function reads_after_halves(): integer
   assert(sys.dup2(other_file, onto))
   assert(sys.close(onto))
   assert(sys.close(other_file))
-  local many: mut {Sqlite.Handle} = {}
-  for i = 1, 20 do
-    local one = assert(Sqlite.open("/tmp/many" .. tostring(i), { writable = true }))
-    assert(one:exec("CREATE TABLE half (n INTEGER NOT NULL); INSERT INTO half VALUES (" .. tostring(i) .. ")"))
-    many[i] = one
-  end
-  for _ = 1, 3 do
-    for i, one in ipairs(many) do
-      assert(sums(one, 2) == tostring(i) .. " " .. tostring(i))
-    end
-  end
-  for i, one in ipairs(many) do
-    assert(one:run("UPDATE half SET n = n + 1"))
-    assert(sums(one, 1) == tostring(i + 1))
-    assert(one:close())
-  end
-  print("many")
   return 0
 end
 

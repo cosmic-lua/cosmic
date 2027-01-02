@@ -61,10 +61,6 @@ extern "C" {
   u32 w2c_wasi__snapshot__preview1_environ_sizes_get(struct w2c_wasi__snapshot__preview1*, u32, u32);
   void wasm_tailcall_w2c_wasi__snapshot__preview1_environ_sizes_get(void **instance_ptr, void *tail_call_stack, wasm_rt_tailcallee_t *next);
 
-  /* import: 'wasi_snapshot_preview1' 'fd_advise' */
-  u32 w2c_wasi__snapshot__preview1_fd_advise(struct w2c_wasi__snapshot__preview1*, u32, u64, u64, u32);
-  void wasm_tailcall_w2c_wasi__snapshot__preview1_fd_advise(void **instance_ptr, void *tail_call_stack, wasm_rt_tailcallee_t *next);
-
   /* import: 'wasi_snapshot_preview1' 'fd_close' */
   u32 w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__preview1*, u32);
   void wasm_tailcall_w2c_wasi__snapshot__preview1_fd_close(void **instance_ptr, void *tail_call_stack, wasm_rt_tailcallee_t *next);

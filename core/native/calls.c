@@ -174,16 +174,6 @@ CALL(fd_sync) (program *p, uint32_t fd) {
   return NUMBER(fsync(open->fd));
 }
 
-/* 64 and 65 ask for a lease of a lock (core/wasm/leases.c), which saves a
- * page's program a way that costs nothing here. */
-CALL(fd_advise) (program *p, uint32_t fd, uint64_t from, uint64_t length, uint32_t advice) {
-  (void)from;
-  (void)length;
-  NAMED(p, open, fd);
-  (void)open;
-  return advice > 63 ? W_NOSYS : 0;
-}
-
 static uint32_t tell_stat (program *p, uint32_t at, const struct stat *st) {
   uint8_t *to = guest(p, at, 64);
   if (to == NULL) return W_FAULT;
