@@ -1,5 +1,5 @@
 --- @public
---- The tools of this machine for the agent of a conversation of [`cosmic.agent.srv`], whichever model answers and wherever that runs.
+--- The tools of this machine for the agent of a conversation of [`cosmic.agent.srv`], whichever model answers.
 --- A window that shows a conversation can have them, so that the programs of the agent have the variables, the folders and the
 --- mounts of that window:
 ---
@@ -12,7 +12,6 @@
 --- The file has a JSON object on each line. The program reads:
 ---
 ---     {"mcp":LINE}            a message of MCP, of the agent for the tools
----     {"mcp_end":true}        that agent is gone
 ---
 --- It writes:
 ---
@@ -48,8 +47,8 @@ local record Loop
     worker?: function(): Worker.Set
     --- What the snippets can load code from ([`Worker.Options`] `modules`).
     modules?: {string}
-    --- Returns what the agent is told before its first text. For an agent of a service, these are the `instructions` of MCP
-    --- ([`ToolsServer.Options`]), which Claude Code cuts after 4,096 characters, with what the server says before them. For a
+    --- Returns what the agent is told before its first text. For Claude Code, these are the `instructions` of MCP
+    --- ([`ToolsServer.Options`]), which it cuts after 4,096 characters, with what the server says before them. For a
     --- model with an API, they are its system prompt.
     instructions?: function(): string
   end
@@ -65,62 +64,39 @@ end
 
 --- Gives the tools over `link` until its end, in a task of [`Poll.run`].
 function Loop.serve(link: Loop.Link, options: Loop.Options)
-  local mcp: Channel.Queue<string>? = nil
-  local tasks: mut {Poll.Task: boolean} = {}
+  local lines: Channel.Queue<string> = Channel.new()
+  local server: Poll.Task? = nil
   local _ended <close> = Defer.new(function()
-    local lines = mcp
-    if lines ~= nil then lines:close() end
+    lines:close()
+    local task = server
+    if task == nil then return end
     Poll.shielded(function()
-      local all: mut {Poll.Task} = {}
-      for task in pairs(tasks) do
-        all[#all + 1] = task
-      end
-      for _, task in ipairs(all) do
-        task:cancel()
-        local _, _ = task:join()
-      end
+      task:cancel()
+      local _, _ = task:join()
     end)
   end)
-
-  --- Serves one agent, which sends what `lines` gives.
-  local function serve(lines: Channel.Queue<string>)
-    local worker = options.worker
-    ToolsServer.serve({
-      receive = function(): string?
-        local one, _ = lines:receive()
-        return if one is string then one else nil end
-      end,
-      send = function(said: string, number: Json.Value)
-        link.send(assert(Json.encode({ mcp = said, id = number })))
-      end,
-    }, { tools = options.tools or Tools.all(), worker = if worker ~= nil then worker() else Worker.new() end, cwd = options.cwd, db = options.db, session = options.id,
-      modules = options.modules, instructions = options.instructions })
-  end
-
   while true do
     local text = link.receive()
     if text == nil then return end
     local message, garbled = Json.decode_object(text, { null_value = Json.null })
     if message == nil then error(tostring(garbled)) end
     local line = Json.string_of(message["mcp"])
-    if message["mcp_end"] == true then
-      if mcp ~= nil then mcp:close() end
-      mcp = nil
-    elseif line ~= nil then
-      if mcp == nil then
-        local lines: Channel.Queue<string> = Channel.new()
-        mcp = lines
-        local mine: Poll.Task? = nil
-        local task = Poll.spawn(function()
-          serve(lines)
-          local ended = mine
-          if ended ~= nil then tasks[ended] = nil end
-        end)
-        mine = task
-        tasks[task] = true
-      end
-      local _, _ = mcp!:send(line)
-    end
+    if line == nil then continue end
+    -- No worker before an agent needs it.
+    server = server or Poll.spawn(function()
+      local worker = options.worker
+      ToolsServer.serve({
+        receive = function(): string?
+          local one, _ = lines:receive()
+          return if one is string then one else nil end
+        end,
+        send = function(said: string, number: Json.Value)
+          link.send(assert(Json.encode({ mcp = said, id = number })))
+        end,
+      }, { tools = options.tools or Tools.all(), worker = if worker ~= nil then worker() else Worker.new() end, cwd = options.cwd, db = options.db, session = options.id,
+        modules = options.modules, instructions = options.instructions })
+    end)
+    local _, _ = lines:send(line)
   end
 end
 

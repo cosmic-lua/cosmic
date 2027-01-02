@@ -389,11 +389,12 @@ function Front.read(conn: Net.Conn, protocol: Front.Protocol, first: string, dea
 end
 
 --- Tells the program why it is refused, where it is owed a reply, and ends
---- what is sent to it ([`Front.close_refused`]). The caller closes `conn`.
-function Front.refuse(conn: Net.Conn, protocol: Front.Protocol, why: Front.Refusal, terms: Front.Terms)
+--- what is sent to it ([`Front.close_refused`]). The caller closes `conn`. With
+--- `told` the reply to an HTTP request has the reason as a text too.
+function Front.refuse(conn: Net.Conn, protocol: Front.Protocol, why: Front.Refusal, terms: Front.Terms, told?: boolean)
   if why.owed then
     local phrase = if why.http == 407 then "Proxy Authentication Required" else why.reason end
-    local reply = if protocol == "connect" then Wire.connect_refusal(why.http, phrase, terms.realm) else
+    local reply = if protocol == "connect" then Wire.connect_refusal(why.http, phrase, terms.realm, told) else
       Wire.socks_reply(why.socks) end
     local _ = Front.send(conn, reply, terms.head_ns)
   end

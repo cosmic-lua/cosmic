@@ -18,7 +18,6 @@
 #include <unistd.h>
 
 #include "lauxlib.h"
-#include "leases.h"
 #include "sqlite3.h"
 #include "process.h"
 #include "portable.h"
@@ -163,7 +162,6 @@ int main (int argc, char **argv) {
     argv += 2;
   }
   sqlite3_initialize();
-  cosmic_wasm_lease_locks();
   running.L = cosmic_surface_open(argc > 0 ? argv[0] : "cosmic");
   running.db = running.L == NULL ? NULL : path == NULL ? open_carried(&program) : open_file(path);
   if (running.db == NULL || sqlite3_exec(running.db, "SELECT 1 FROM meta LIMIT 1", NULL, NULL, NULL) != SQLITE_OK) {

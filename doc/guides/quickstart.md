@@ -321,8 +321,8 @@ its options.
   set.
 - `cosmic agent ask 'what does this repository do?'` asks Claude about
   this directory, with its tools held to a sandbox.
-- `cosmic serve claude` gives the Claude Code of this computer to other
-  programs as files, and `cosmic help serve` lists what else it serves. A
+- `cosmic serve agent` gives conversations with agents, such as the
+  Claude Code of this computer, to other programs as files, and `cosmic help serve` lists what else it serves. A
   program serves its own files with [`Service.run`].
 
 ## where to look next
