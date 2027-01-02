@@ -266,6 +266,9 @@ local record Options
   --- the line goes to `log`. The URL is an https URL of printable ASCII (or http if the control server's URL is
   --- http). A login with any other URL fails.
   on_login_url?: function(url: string)
+  --- Called when control registered the node, and an admin of the tailnet has to approve it ([`Node.status`] then has
+  --- `NeedsMachineAuth`). [`Node.up`] waits for that.
+  on_unapproved?: function()
   --- Where the node says what it does (a reconnect, a failure); to
   --- standard error where nil. Control characters in a line, which may
   --- quote what control sent, are written `\xHH`.
@@ -744,6 +747,8 @@ local class Node is WebTailnet.Node
   mut mapped: boolean
   --- Internal: the reason the node key expired, until the node logs in again, or "" otherwise.
   mut expired_why: string
+  --- Internal: whether an admin of the tailnet has to approve the node, which has no network until then.
+  mut unapproved: boolean
   --- Internal: open listeners created by [`listen`] and [`listen_service`].
   listeners: mut {Listener: boolean}
   --- Internal: services hosted by this node, mapping each service name to its open listener ports.
@@ -1018,6 +1023,8 @@ local class Node is WebTailnet.Node
           if url ~= told then
             told = url
             self.auth_url = url
+            -- The admin may have to approve the new key too.
+            self.unapproved = false
             wait = RETRY_FIRST_NS
             self:drop_peers()
             local tell = self.options.on_login_url
@@ -1761,8 +1768,20 @@ local class Node is WebTailnet.Node
     end
     if self.stack == nil then
       local addresses = map.self.ips
-      -- Control has not assigned addresses to the node yet (awaiting approval), so wait for a later map.
-      if #addresses == 0 then return end
+      -- An admin has not approved the node yet, so wait for a later map.
+      if #addresses == 0 or not map.self.machine_authorized then
+        if not self.unapproved then
+          self.unapproved = true
+          local tell = self.options.on_unapproved
+          if tell ~= nil then
+            tell()
+          else
+            self.log("an admin of the tailnet has to approve this node")
+          end
+        end
+        return
+      end
+      self.unapproved = false
       local ok, why = self:build(addresses)
       if ok == nil then
         self.failure = why
@@ -2200,7 +2219,7 @@ local class Node is WebTailnet.Node
 
   --- Returns the node's status in the same shape as tailscaled ([`cosmic.tailscale.Status`]), so a [`TsNode.Source`]
   --- reader accepts either. Includes the node's state (`NoState` before [`up`], `NeedsLogin` while waiting for a
-  --- person to visit `auth_url`, `Starting` until the first map, `Running`, or `Stopped` once closed), the node
+  --- person to visit `auth_url`, `NeedsMachineAuth` while an admin has to approve the node, `Starting` until the first map, `Running`, or `Stopped` once closed), the node
   --- itself, and each peer. For each peer, includes its home DERP region (`relay`), its direct datagram path when
   --- used (`direct`), whether WireGuard currently holds a session (`active`), its last handshake, and whether control
   --- reports it online. Here `active` means a session within 3 minutes of its handshake, whereas tailscaled's Active
@@ -2218,6 +2237,8 @@ local class Node is WebTailnet.Node
       state = "NeedsLogin"
     elseif map ~= nil and self.stack ~= nil then
       state = "Running"
+    elseif self.unapproved then
+      state = "NeedsMachineAuth"
     elseif self.started then
       state = "Starting"
     end
@@ -2895,7 +2916,7 @@ function Tailnet.new(opts: Options): Node
     device = nil, sock = nil, filter = filter, answers = NodeFilter.renew(filter, {}), exit_name = opts.exit_node or "", exit_id = "", carrier = "", peerless = false, configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, made_key = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
-    tags = {}, mapped = false, expired_why = "",
+    tags = {}, mapped = false, expired_why = "", unapproved = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     reconnect_wait_ns = RECONNECT_WAIT_NS,
     ready = Poll.waiters("tailnet: a wait on a node runs only in a task of Poll.run"), failure = nil, closed = false, started = false,

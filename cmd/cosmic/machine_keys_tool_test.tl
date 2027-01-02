@@ -155,7 +155,7 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
     assert(seen[#seen] == "Bearer " .. KEY)
     -- A program without the variables of the machine has them in a file.
     local other = ask(sh("env -i PATH=\"$PATH\" XDG_CACHE_HOME=\"$XDG_CACHE_HOME\" cosmic sh -c 'set -a; . /mnt/factotum/env; cosmic get.tl https://api.a.test/ Authorization \"" .. name .. "\"'; echo \"[$no_proxy]\""))
-    assert(other == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n[]\n", other)
+    assert(other == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n[localhost,127.0.0.1,::1]\n", other)
     -- A key of the client comes first.
     local own = "sk-of-the-client-0123456789"
     local first = ask({ id = "", key = { host = "api.a.test", value = own } }, get("api.a.test", "Authorization", name))
