@@ -22,7 +22,8 @@ function begin_again.run(file: string, argv: {string})
   local status, _ = Fs.stat(file)
   if status == nil or status.kind ~= "file" then return end
   local relaunch, _ = Proc.relaunch()
-  if relaunch == nil then return end
+  -- A core started on a database holds a descriptor of its own that it lets nobody hand on or ask about.
+  if relaunch == nil or relaunch.database ~= nil then return end
   local arguments: mut {string} = { table.unpack(relaunch.argv) }
   if Wasm.here then
     local running, _ = Proc.executable()
