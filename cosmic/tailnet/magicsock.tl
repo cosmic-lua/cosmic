@@ -98,6 +98,9 @@ local RESTUN_MIN_NS <const> = Clock.seconds(20)
 local RESTUN_MAX_NS <const> = Clock.seconds(26)
 --- How often [`Socket.run`] runs its timers.
 local TICK_NS <const> = Clock.ms(200)
+--- The gap between two ticks after which a socket without UDP takes its
+--- connections as dead: its program was suspended, as a phone suspends an app.
+local ASLEEP_NS <const> = Clock.seconds(10)
 --- How often the socket reads the machine's interfaces for a change:
 --- Go's polling link monitor reads them every 10 seconds where the system
 --- gives no change events.
@@ -577,6 +580,9 @@ local class Socket
   mut link: string
   --- Internal: when the interfaces are next read.
   mut next_link: integer
+  --- Internal: the date when [`tick`] last ran. The monotonic clock of a
+  --- page can stand still while the device sleeps.
+  mut ticked: integer
   --- Internal: how many times the socket rebound.
   mut rebound: integer
   --- Internal: the port the UDP sockets were last bound at.
@@ -1959,6 +1965,11 @@ local class Socket
   function tick(self)
     if self.closed then return end
     local now = self.clock()
+    local date = Clock.now_ns()
+    local gap = date - self.ticked
+    self.ticked = date
+    -- It may have woken on another network, and has no interfaces to read.
+    if gap >= ASLEEP_NS and relayed_only() then self:rebind("the program was suspended") end
     if now >= self.next_link then self:check_link(now) end
     for _, region in ipairs(sorted_ids(self.derps)) do
       local c = self.derps[region]!
@@ -2104,7 +2115,7 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
     opts = opts, node_public = opts.node.public.bytes, disco_public = opts.disco.public.bytes, clock = clock,
     draw = Rand.new(seed), udp = udp, home = 0, derps = {}, peers = {}, by_disco = {}, by_addr = {}, shared = {},
     derp_route = {}, derp_heard = {}, derp_dropped = {}, queue_dropped = 0, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
-    interfaces = interfaces, link = link_of(listed) or "", next_link = clock() + LINK_CHECK_NS, rebound = 0,
+    interfaces = interfaces, link = link_of(listed) or "", next_link = clock() + LINK_CHECK_NS, ticked = Clock.now_ns(), rebound = 0,
     port = if relayed then 0 else udp[1]!.port end,
     running = false, closed = false, tasks = {}, asked = {}, derp_map = nil, endpoints_at = nil, round = nil, wake = nil,
   }
