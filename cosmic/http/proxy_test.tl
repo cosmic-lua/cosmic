@@ -241,6 +241,7 @@ local function test_a_refused_tunnel_fails_and_its_password_is_not_told()
         local got, why = get("https://node.a.test/")
         assert(got == nil and tostring(why):find(status:sub(1, 3), 1, true) ~= nil, tostring(why))
         assert(tostring(why):find("hunter2", 1, true) == nil, tostring(why))
+        assert(status ~= "403 Forbidden" or tostring(why):find("it answered 403 Forbidden", 1, true) ~= nil, tostring(why))
         -- No code: that would be the status of an answer of the server.
         assert(why.code == nil and (why.errno == sys.EACCES) == (status == "403 Forbidden"), why.kind)
       end

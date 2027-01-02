@@ -717,15 +717,16 @@ end
 --- The reply to a CONNECT that was refused or failed: a status from 400
 --- through 599, and `why` as the reason phrase, which the program's error
 --- shows (`403 not granted: --connect api.github.com:443`). The phrase is
---- cut to visible ASCII, `?` for any other byte, and to 200 bytes. A 405
+--- cut to visible ASCII, `?` for any other byte, and to 200 bytes. It is the
+--- body too if `told`, for a plain request, whose client shows no phrase. A 405
 --- names the method allowed, and a 407 asks for Basic credentials of
 --- `realm` ("proxy" where nil), which holds no quote. Raises on a
 --- status outside 400 through 599.
-function relay_wire.connect_refusal(status: integer, why: string, realm?: string): string
+function relay_wire.connect_refusal(status: integer, why: string, realm?: string, told?: boolean): string
   if status < 400 or status > 599 then
     error("connect_refusal: status must be from 400 to 599", 2)
   end
-  local phrase = why:gsub("[^\32-\126]", "?"):sub(1, MAX_PHRASE):match("^ *(.-) *$")
+  local phrase = why:gsub("[^\32-\126]", "?"):sub(1, MAX_PHRASE):match("^ *(.-) *$") or ""
   if phrase == "" then
     phrase = "Refused"
   end
@@ -735,7 +736,9 @@ function relay_wire.connect_refusal(status: integer, why: string, realm?: string
   elseif status == 407 then
     extra = ("Proxy-Authenticate: Basic realm=\"%s\"\r\n"):format(realm or "proxy")
   end
-  return ("HTTP/1.1 %d %s\r\n%sConnection: close\r\nContent-Length: 0\r\n\r\n"):format(status, phrase, extra)
+  local text = if told == true then phrase .. "\n" else "" end
+  if text ~= "" then extra = extra .. "Content-Type: text/plain\r\n" end
+  return ("HTTP/1.1 %d %s\r\n%sConnection: close\r\nContent-Length: %d\r\n\r\n%s"):format(status, phrase, extra, #text, text)
 end
 
 --- The SOCKS5 greeting at the start of `buf`, whole.

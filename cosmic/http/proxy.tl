@@ -170,6 +170,9 @@ local function hold(conn: Connection.Conn, deadline: integer?)
   conn:set_timeout(if left ~= nil then math.max(1, left) else nil end)
 end
 
+--- How much of the reason of a proxy a failure tells.
+local PHRASE_MOST <const> = 200
+
 --- Tunnels `conn` through the http or https `proxy` to `host` and `port`.
 local function connected(conn: Connection.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   local target = Ip.authority(host, port)
@@ -200,9 +203,10 @@ local function connected(conn: Connection.Conn, proxy: Proxy.Chosen, host: strin
       local status = parser:message()!.second
       if status:sub(1, 1) == "2" then return true end
       if status:sub(1, 1) ~= "1" then
-        if status == "403" then return nil, Failure.broken(sys.EACCES, "it answered 403") end
-        return nil, Failure.new(("it answered %s"):format(status) ..
-            (if status == "407" then ", which asks for a user and password in " .. proxy.variable else "" end))
+        local phrase = parser:message()!.third:gsub("[^\32-\126]", "?"):sub(1, PHRASE_MOST)
+        local said = ("it answered %s"):format(status) .. (if phrase ~= "" then " " .. phrase else "" end)
+        if status == "403" then return nil, Failure.broken(sys.EACCES, said) end
+        return nil, Failure.new(said .. (if status == "407" then ", which asks for a user and password in " .. proxy.variable else "" end))
       end
       interim = interim + 1
       if interim > INTERIM_MOST then return nil, Failure.new("it sent too many 1xx answers") end

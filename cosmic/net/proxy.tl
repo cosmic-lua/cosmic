@@ -457,7 +457,7 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
   local far, why = dial(host, port, run.connect)
   if far == nil then
     run.log(("%s: %s"):format(target(host, port), tostring(why)))
-    Front.refuse(conn, protocol, failed(why), run.terms)
+    Front.refuse(conn, protocol, failed(why), run.terms, forward ~= nil)
     return
   end
   if forward ~= nil then
