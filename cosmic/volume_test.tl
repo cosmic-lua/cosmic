@@ -1,12 +1,14 @@
 --- [`cosmic.volume`]: the files, directories and links of a mounted volume, through cosmic.fs and cosmic.sys.
 --- ./volume_fuzz_test.tl holds the calls to those of a real directory.
 
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Socket = require("internal.cosmic.socket")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local testing = require("internal.cosmic.testing")
 local volume_files = require("internal.cosmic.volume_files")
 local Volume = require("cosmic.volume")
 
@@ -54,6 +56,73 @@ local function test_files_are_written_read_and_listed(tmp: string)
   assert(names(home) == "")
   assert(volume:unmount(home))
   assert(names(tmp) == "")
+end
+
+--- A whole write is one change of the volume and one sync, and leaves nothing beside the file. What one change cannot do, and what
+--- it refuses, is as on a disk.
+local function test_a_whole_file_is_written_in_one_change(tmp: string)
+  local home = tmp .. "/home"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  local db = volume.files.db
+  local function ids(): integer
+    return assert(db:one("SELECT seq FROM sqlite_sequence WHERE name = 'file'")):integer(1)
+  end
+  local syncs = 0
+  local before = sys.fsync
+  local _ = testing.swap_call("fsync", function(fd: integer): (true) | (false, string, integer)
+    syncs = syncs + 1
+    return before(fd)
+  end)
+  local _ <close> = Defer.new(function() local _ = testing.swap_call("fsync", before) end)
+  local first = ids()
+  assert(Fs.write(home .. "/a", "one", 0x180))
+  assert(ids() == first + 1 and syncs == 0 and (assert(Fs.stat(home .. "/a")).mode & 0xfff) == 0x180)
+  local held <close> = assert(Fs.open_read(home .. "/a"))
+  assert(Fs.save(home .. "/a", "two"))
+  assert(ids() == first + 2 and syncs == 1, tostring(syncs))
+  assert(held:read(10) == "one" and read(home .. "/a") == "two" and names(home) == "a")
+  assert(Fs.symlink("a", home .. "/link"))
+  assert(Fs.mkdirs(home .. "/d"))
+  assert(Fs.symlink("d", home .. "/e"))
+  assert(Fs.write(home .. "/e/b", "three"))
+  assert(read(home .. "/d/b") == "three" and read(home .. "/e/b") == "three" and read(home .. "/link") == "two")
+  for path, errno in pairs({ ["d"] = sys.EISDIR, ["no/b"] = sys.ENOENT, ["a/b"] = sys.ENOTDIR }) do
+    local done, why = Fs.write(home .. "/" .. path, "")
+    assert(done == nil and why.errno == errno, path)
+    local data, unread = Fs.read(home .. "/" .. path)
+    assert(data == nil and unread.errno == errno, path)
+  end
+  local snapshot = assert(volume:snapshot())
+  local past <close> = assert(volume:at(snapshot.id))
+  assert(past:mount(tmp .. "/past"))
+  assert(Fs.write(home .. "/a", "four"))
+  assert(read(tmp .. "/past/a") == "two" and read(home .. "/a") == "four")
+  local done, why = Fs.write(tmp .. "/past/a", "")
+  assert(done == nil and why.errno == 30)
+end
+
+--- A whole read gives the pieces of a long file, at most as many bytes as it was asked for, and zeros for what was never written.
+local function test_a_whole_file_is_read_at_once(tmp: string)
+  local home = tmp .. "/home"
+  local _volume <close> = mounted(home)
+  local long = {}
+  for i = 1, 9000 do
+    long[i] = ("%5d"):format(i)
+  end
+  local text = table.concat(long)
+  assert(Fs.write(home .. "/long", text))
+  assert(Fs.write(home .. "/empty", ""))
+  assert(read(home .. "/long") == text and read(home .. "/empty") == "")
+  for _, most in ipairs({ 0, 1, 16384, 16385, 40000, 45000, 99999 }) do
+    assert(Fs.read(home .. "/long", most) == text:sub(1, most), tostring(most))
+  end
+  local fd = assert(sys.open(home .. "/holes", sys.O_RDWR | sys.O_CREAT, 0x180))
+  assert(sys.ftruncate(fd, 40000))
+  assert(Fs.append(home .. "/holes", "x"))
+  assert(sys.ftruncate(fd, 70000))
+  assert(sys.close(fd))
+  assert(read(home .. "/holes") == ("\0"):rep(40000) .. "x" .. ("\0"):rep(29999))
 end
 
 --- A full disk refuses what does not fit, and then takes what does.

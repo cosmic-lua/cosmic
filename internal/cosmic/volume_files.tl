@@ -206,6 +206,37 @@ local function past(path: string): string
   return path .. "0"
 end
 
+--- Returns at most `count` bytes from `at` on of a file whose pieces are `rows`: each has the size of the file, the number of a
+--- piece and its bytes.
+local function joined_pieces(rows: {Sqlite.Row}, at: integer, count: integer): string
+  local most = math.min(count, rows[1]!:integer(1) - at)
+  if most <= 0 then return "" end
+  local parts: mut {string} = {}
+  local done = 0
+  -- Adds zeros up to the place `upto`, for the pieces that are missing or short.
+  local function zeros(upto: integer)
+    if done < upto then
+      parts[#parts + 1] = ("\0"):rep(upto - done)
+      done = upto
+    end
+  end
+  for _, row in ipairs(rows) do
+    if row:null(2) then break end
+    local start = row:integer(2) * PIECE - at
+    zeros(math.min(math.max(start, 0), most))
+    local bytes = row:blob(3)
+    local from = done - start
+    if from < #bytes and done < most then
+      local part = if from == 0 and #bytes <= most - done then bytes else bytes:sub(from + 1, from + most - done) end
+      parts[#parts + 1] = part
+      done = done + #part
+    end
+  end
+  zeros(most)
+  if #parts == 1 then return parts[1]! end
+  return table.concat(parts)
+end
+
 --- A refusal carried out of a transaction.
 local record Refusal
   why: string
@@ -475,6 +506,34 @@ local class VolumeFiles is MountedFiles.Files
       end
       return nil
     end)
+  end
+
+  --- As [`MountedFiles.Files.store`] has it, in one transaction. What single calls can do better or tell better is an ELOOP here
+  --- too: they find a link, and say what is wrong with the path.
+  function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
+    local done, why, errno = self:replace(path, mode, data)
+    if not done then
+      if errno == sys.ENOENT or errno == sys.ENOTDIR or errno == sys.EISDIR then
+        return false, refused(sys.ELOOP)
+      end
+      return false, why, errno
+    end
+    if kept then return self:keep() end
+    return true
+  end
+
+  --- Has the disk keep all that was written. The database's log holds it.
+  --- TODO: use full_fsync where the client asked for that, once a program on macOS uses a served volume: a Tfsync does not say
+  --- which.
+  function keep(self): (true) | (false, string, integer)
+    local log = self.log
+    if log == nil then return true end
+    local fd, why, errno = sys.open(Mounts.first(log), sys.O_RDONLY)
+    if fd == nil then return false, why, errno end
+    local done, sync_why, sync_errno = sys.fsync(fd)
+    local _, _ = sys.close(fd)
+    if not done then return false, sync_why, sync_errno end
+    return true
   end
 
   --- Takes the name off what is at `path`, and with `tree` off all under it. [`change`] then deletes what nobody can have open.
@@ -754,37 +813,24 @@ local class VolumeFiles is MountedFiles.Files
     local base = id << PIECE_BITS
     local final = math.min(first + (at % PIECE + count - 1) // PIECE, (1 << PIECE_BITS) - 1)
     local rows, why = self.db:rows(
-      self:reads("SELECT size, piece.id, bytes FROM @file file LEFT JOIN @piece piece ON piece.id BETWEEN ?2 AND ?3 WHERE file.id = ?1 AND changed <> -1 ORDER BY piece.id"),
-      { id, base + first, base + final })
+      self:reads("SELECT size, piece.id - ?2, bytes FROM @file file LEFT JOIN @piece piece ON piece.id BETWEEN ?3 AND ?4 WHERE file.id = ?1 AND changed <> -1 ORDER BY piece.id"),
+      { id, base, base + first, base + final })
     if rows == nil then return nil, broken(why) end
-    local head = rows[1]
-    if head == nil then return nil, refused(sys.ENOENT) end
-    local most = math.min(count, head:integer(1) - at)
-    if most <= 0 then return "" end
-    local parts: mut {string} = {}
-    local done = 0
-    -- Adds zeros up to the place `upto`, for the pieces that are missing or short.
-    local function zeros(upto: integer)
-      if done < upto then
-        parts[#parts + 1] = ("\0"):rep(upto - done)
-        done = upto
-      end
-    end
-    for _, row in ipairs(rows) do
-      if row:null(2) then break end
-      local start = (row:integer(2) - base) * PIECE - at
-      zeros(math.min(math.max(start, 0), most))
-      local bytes = row:blob(3)
-      local from = done - start
-      if from < #bytes and done < most then
-        local part = if from == 0 and #bytes <= most - done then bytes else bytes:sub(from + 1, from + most - done) end
-        parts[#parts + 1] = part
-        done = done + #part
-      end
-    end
-    zeros(most)
-    if #parts == 1 then return parts[1] end
-    return table.concat(parts)
+    if rows[1] == nil then return nil, refused(sys.ENOENT) end
+    return joined_pieces(rows, at, count)
+  end
+
+  --- As [`MountedFiles.Files.whole`] has it, in one statement. Whatever is no file is an ELOOP here too: single calls find a link,
+  --- and say what is wrong with the path.
+  function whole(self, path: string, most: integer): (string) | (nil, string, integer)
+    if self.locked or most <= 0 then return nil, refused(sys.ELOOP) end
+    local final = math.min((most - 1) // PIECE, (1 << PIECE_BITS) - 1)
+    local rows, why = self.db:rows(
+      self:reads("SELECT size, piece.id - (file.id << 24), bytes FROM @file file LEFT JOIN @piece piece ON piece.id BETWEEN file.id << 24 AND (file.id << 24) + ?2 WHERE path = ?1 AND kind = 'file' ORDER BY piece.id"),
+      { path, final })
+    if rows == nil then return nil, broken(why) end
+    if rows[1] == nil then return nil, refused(sys.ELOOP) end
+    return joined_pieces(rows, 0, most)
   end
 
   --- Writes all of the file `node` to the empty file `fd` of the system.
@@ -963,7 +1009,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string, views?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, store = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, log_locks = {}, beside = nil, opens = {}, claims = {}, steady = nil, open_path = nil, begin_in = nil, where = nil, given = nil, cut = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, log_locks = {}, beside = nil, opens = {}, claims = {}, steady = nil, open_path = nil, begin_in = nil, where = nil, given = nil, cut = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.
