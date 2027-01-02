@@ -22,7 +22,7 @@ local TestHits = require("internal.build.test_hits")
 local type State = require("internal.build.test_state")
 local logger = require("internal.build.logger")
 local log = logger.log
--- A checkout's id and the census's digests are hashed through internal.build.digest,
+-- The census's digests are hashed through internal.build.digest,
 -- as internal.build.declared_key's key material is.
 local hex_sha256 = hashing.hex_sha256
 local type Recording = State.Recording

@@ -5,6 +5,8 @@ local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local hashing = require("internal.build.digest")
 local bind = require("internal.build.bind")
+-- A checkout's id is hashed through internal.build.digest,
+-- as internal.build.declared_key's key material is.
 local hex_sha256 = hashing.hex_sha256
 local text = bind.text
 
