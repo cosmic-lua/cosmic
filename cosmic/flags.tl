@@ -1931,15 +1931,9 @@ function Flags.refuser(command: Flags.Command, name: string, err: function(line:
   end
 end
 
---- Returns the display name for input `path`: "standard input" for "-", and `path` itself otherwise. For an output
---- path, use [`Flags.output_name`].
+--- Returns the display name for input `path`: "standard input" for "-", and `path` itself otherwise.
 function Flags.input_name(path: string): string
   return if path == "-" then "standard input" else path end
-end
-
---- Returns the display name for output `path`: "standard output" for "-", and `path` itself otherwise.
-function Flags.output_name(path: string): string
-  return if path == "-" then "standard output" else path end
 end
 
 --- Returns a Reader for `path`, or for standard input when `path` is "-". If standard input is a terminal, it fails

@@ -1,4 +1,4 @@
-// The keys of a person that the programs of a page use and cannot read. `cosmic machine --keys` keeps them in a database in the browser's private
+// The keys of a person that the programs of a page use and cannot read. `cosmic keys serve` keeps them in a database in the browser's private
 // storage. It runs in a `Host` of its own, beside the host with the programs, so that they cannot reach its memory. A program writes `key:HOST`
 // in place of the key for HOST, and the key takes its place as the request leaves for HOST:
 //
@@ -38,7 +38,7 @@ export class Keys {
    * `services` names the hosts of a sign-in: `{host, drops, how}` has the headers that the host does not let a page send, and a sentence that tells
    * the person how to sign in. The browser follows its redirects, except as `signed` says. `reach` makes the requests of a sign-in, as `fetch` does. `fault` hears what goes wrong beside the requests.
    */
-  static async open(name, {module, cosmic, key, wait = 0, services = [], reach = (url, how) => fetch(url, how), fault = console.error, args = ['cosmic', '--database', '/cosmic.db', 'machine']}) {
+  static async open(name, {module, cosmic, key, wait = 0, services = [], reach = (url, how) => fetch(url, how), fault = console.error, args = ['cosmic', '--database', '/cosmic.db', 'keys', 'serve']}) {
     const keys = new Keys();
     Object.assign(keys, {module, cosmic, services, reach, fault, args, key: key ? await derived(key) : null, disk: null, list: [], running: null, host: null, ended: null, closed: false, last: 0, waits: new Map()});
     if (name !== null) keys.disk = await Disk.open(name, {wait});
@@ -52,7 +52,7 @@ export class Keys {
     if (this.running) return this.running;
     const {promise, resolve, reject} = Promise.withResolvers(), decoder = new TextDecoder(), said = [];
     let rest = '';
-    const host = new Host({args: [...this.args, '--keys', FILE, ...this.key ? ['--encrypted'] : []], workers: globalThis.crossOriginIsolated ?? false, env: {PATH: '/bin', TERM: 'dumb', HOME: '/'}, files: {'/cosmic.db': this.cosmic}, schemes: {tls: fetching(this.reach)}, out: (fd, bytes) => {
+    const host = new Host({args: [...this.args, ...this.key ? ['--encrypted'] : [], FILE], workers: globalThis.crossOriginIsolated ?? false, env: {PATH: '/bin', TERM: 'dumb', HOME: '/'}, files: {'/cosmic.db': this.cosmic}, schemes: {tls: fetching(this.reach)}, out: (fd, bytes) => {
       if (fd !== 1) return void said.push(bytes.slice());
       const lines = (rest + decoder.decode(bytes, {stream: true})).split('\n');
       rest = lines.pop();
@@ -133,6 +133,7 @@ export class Keys {
    * while a program reads `needkey`. Otherwise the answer is the status 401 with the reason as `message` of a JSON object, and nothing is sent. `fetching` of worker_http.mjs follows no redirect of a request with a key. The browser follows
    * that of a service, such as to a repository with a new name, and takes `authorization` away if the host changes. The browser
    * removes no other header. So if a request names a key in another header, `signed` does not let the browser follow its redirect.
+   * Nor does it for a program that is `held` to some hosts.
    */
   signed(reach) {
     return async (url, how) => {
@@ -150,7 +151,7 @@ export class Keys {
         }
         for (const name of has) if (given[name] === undefined) headers.delete(name); else headers.set(name, given[name]);
       }
-      return reach(url, {...how, headers, ...service && has.every(name => name === 'authorization') && {redirect: 'follow'}});
+      return reach(url, {...how, headers, ...service && !how.held && has.every(name => name === 'authorization') && {redirect: 'follow'}});
     };
   }
 }

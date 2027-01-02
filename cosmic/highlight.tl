@@ -16,6 +16,7 @@
 --- @public
 --- @computes
 
+local reserved_words = require("internal.cosmic.reserved_words")
 local scanner = require("internal.cosmic.lexer")
 
 local record Highlight
@@ -127,14 +128,6 @@ local BEFORE_TYPE <const>: {string: boolean} = { as = true, asserts = true, is =
 --- Token kinds that can start a type after [`BEFORE_TYPE`].
 local BEGINS_TYPE <const>: {string: boolean} = { ["identifier"] = true, ["{"] = true, ["("] = true, ["keyword"] = true }
 
---- The language's reserved words.
-local RESERVED <const>: {string: boolean} = {
-  ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true, ["end"] = true, ["false"] =
-    true, ["for"] = true, ["function"] = true, ["global"] = true, ["goto"] = true, ["if"] = true, ["in"] = true,
-  ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true, ["repeat"] = true, ["return"] = true, ["then"] =
-    true, ["true"] = true, ["until"] = true, ["while"] = true,
-}
-
 --- Token arrays filled by [`scanner.run`]. The scanner requires the last four fields as well, and `comments` holds
 --- comments preceding each token.
 local record Tokens
@@ -173,7 +166,7 @@ local function read_tokens(text: string, from: integer): Tokens
   local at = from
   while true do
     -- Line numbers are not used, so each run starts on the first line.
-    at = scanner.run(text, tokens, RESERVED, at, 1, 1)
+    at = scanner.run(text, tokens, reserved_words, at, 1, 1)
     if at > #text then return tokens end
     local kind, last = unread(text, at)
     local n = #tokens.kind + 1

@@ -1,4 +1,4 @@
---- `cosmic keys` lists, adds and deletes the keys of the person ([`cosmic.agent.keys`]). Like `cosmic json`, it prints no
+--- `cosmic keys` lists, adds and deletes the keys of the person ([`cosmic.agent.keys`]), and serves those of a web page ([`cosmic.factotum.page`]). Like `cosmic json`, it prints no
 --- summary, and errors go to standard error as `cosmic: keys: ...`. No message has a secret. Its `spec`
 --- (cmd/cosmic/verb_spec.tl) is `bare`.
 ---
@@ -7,22 +7,27 @@
 --- - 0: ok.
 --- - 2: refused command line.
 --- - 5: the key is not one, the host has a key already, or the keys cannot be read or changed.
+---
+--- `serve` writes events until its input ends, and exits with 0 then.
 
 local Auth = require("cosmic.agent.auth")
+local ClientStreams = require("cmd.cosmic.client_streams")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Keys = require("cosmic.agent.keys")
 local Factotum = require("cosmic.factotum.srv")
+local Net = require("cosmic.net")
 local Oauth = require("cosmic.oauth")
-local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
+local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local RelayStart = require("internal.cosmic.relay_start")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Terminal = require("cosmic.terminal")
 local Verb = require("cmd.cosmic.help.keys")
+local Wasm = require("internal.cosmic.wasm")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -125,6 +130,8 @@ local function asked(name: string, io: verb.Io): string?, string
     if typed == nil then return nil, "no key was given" end
     return String.trim(typed), ""
   end
+  -- A page runs `cosmic keys serve`, and loads each module over the network.
+  local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
   local pkce, why = Oauth.pkce()
   if pkce == nil then return nil, tostring(why) end
   local typed = Terminal.secret("To sign in, open this page and paste the code it gives. Or paste an API key.\n\n  " ..
@@ -158,7 +165,7 @@ local function add(path: string, name: string, host: string, app: string?, io: v
   if Keys.HOSTS[name] ~= nil then
     fault = Keys.fault(name, key)
   else
-    local unfit = RelayStart.secret_problem(key)
+    local unfit = require("internal.cosmic.relay_start").secret_problem(key)
     if unfit ~= "" then fault = "it is " .. unfit end
   end
   if fault ~= nil then
@@ -174,12 +181,51 @@ local function add(path: string, name: string, host: string, app: string?, io: v
       ". The agent's sandboxed tools cannot read it.\n"))
 end
 
---- Runs the command in `read` (from Flags.dispatch), reading and writing through `io`, as [`verb.run`] says.
+--- Serves the keys in the database file `path` to a page, until standard input ends. With `encrypted`, the input begins with the key of the file.
+local function serve(path: string, encrypted: boolean): (true) | (nil, Failure)
+  local requests = ClientStreams.requests()
+  local key: string? = nil
+  if encrypted then
+    local given, unread = ClientStreams.key(requests, "the keys")
+    if given == nil then return nil, unread end
+    key = given
+  end
+  local events = ClientStreams.events()
+  local troubles: mut {Failure} = {}
+  Poll.run(function()
+    local keys, unopened = Factotum.open(path, { key = key })
+    if keys == nil then
+      troubles[1] = unopened
+      return
+    end
+    local Page = require("cosmic.factotum.page")
+    -- Each user of a computer reaches its loopback. That of a page is for this program alone.
+    local served, why = Page.serve(requests, events, keys, if Wasm.here then Net.tcp("127.0.0.1", Page.PORT) else nil end)
+    if served == nil then troubles[#troubles + 1] = why end
+    local closed, unclosed = keys:close()
+    if closed == nil then troubles[#troubles + 1] = unclosed end
+  end)
+  local trouble = troubles[1]
+  if trouble ~= nil then return nil, trouble end
+  return true
+end
+
+--- Runs the command in `read` (from Flags.dispatch), reading and writing through `io` except for `serve`, which has the standard streams, as [`verb.run`] says.
 local function run_read(read: verb_spec.Read, io: verb.Io): integer
   local complain = bare.complainer("keys", io.err)
   local refuser = Flags.refuser(Verb, "cosmic keys", complain)
   local command = read.path[1] or "list"
   local words, app = read.line.words, read.line.values["--app"]
+  if command == "serve" then
+    local file = words[1]
+    if file == nil or #words > 1 then
+      return refuser("serve: expected the file of the keys alone", command)
+    end
+    local done, why = serve(file, read.line.set["--encrypted"] == true)
+    if done ~= nil then return bare.ok end
+    complain("serve: " .. why.message)
+    return bare.undone
+  end
   local path = Factotum.path(io.env)
   if path == nil then
     complain("HOME is not set")
@@ -240,10 +286,10 @@ verb.spec = {
     return run_read(read, standard)
   end,
   exits = "`keys` prints the list or what it did, and nothing after. It exits 0 on success, 2 when it refuses its command line, and 5 when " ..
-    "a key is not valid or is there already, or the keys cannot be read or changed.",
+    "a key is not valid or is there already, or the keys cannot be read or changed. `keys serve` prints events until its input ends, and exits 0 then.",
   passthrough = "it prints a list or one line, so its exit status is the verdict (cmd/cosmic/keys_test.tl)",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.keys_test" },
+  tests = { "cmd.cosmic.keys_test", "cmd.cosmic.machine_keys_tool_test" },
 }
 
 return verb

@@ -55,6 +55,9 @@ local no_dash_word <const>: {string:string} = {
   ["git add"] = "paths of the repository, staged",
   ["git diff"] = "paths of the repository, compared",
   ["archive create"] = "the archive's kind is read from its name, and its paths are packed as a tree",
+  ["keys"] = "a SQLite database, changed in place",
+  ["keys list"] = "a SQLite database, changed in place",
+  ["keys serve"] = "a SQLite database, changed in place",
   ["machine"] = "a SQLite database, changed in place, and standard input is that of its first program",
 }
 
@@ -144,9 +147,8 @@ local function test_two_dashes_are_refused()
   assert(three:find("^%-%-a, %-%-b and %-%-c all read") ~= nil, three)
 end
 
-local function test_names_say_which_stream()
+local function test_input_name_says_the_stream()
   assert(Flags.input_name("-") == "standard input")
-  assert(Flags.output_name("-") == "standard output")
   assert(Flags.input_name("a.txt") == "a.txt")
 end
 

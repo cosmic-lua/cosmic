@@ -9,12 +9,11 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local testing = require("internal.cosmic.testing")
 local logger = require("internal.build.logger")
-local mutate = require("internal.build.mutate")
+local type mutate = require("internal.build.mutate")
 local log = logger.log
 local seconds = require("internal.build.seconds")
 local test = require("internal.build.test")
 local TestSelection = require("internal.build.test_selection")
-local test_against = require("internal.build.test_against")
 local test_checked = require("internal.build.test_checked")
 local test_key = require("internal.build.test_key")
 local test_report = require("internal.build.test_report")
@@ -216,7 +215,8 @@ local function mutation_run(argv: {string}, root: string, asked: string, parsed:
   for _, word in ipairs(parsed.words) do
     selectors[#selectors + 1] = TestSelection.selector(word, root)
   end
-  return mutate.run({ argv = argv, root = root, file = relative, lines = lines, edit = edit, selectors = selectors,
+  -- Loaded here, since few runs mutate.
+  return require("internal.build.mutate").run({ argv = argv, root = root, file = relative, lines = lines, edit = edit, selectors = selectors,
     passed = limit_words(parsed), seconds = mutant_seconds })
 end
 
@@ -410,7 +410,8 @@ local function options_of(read: verb_spec.Read): Read
       return { code = 2 }
     end
     if old ~= nil then
-      return { code = test_against.run({ root = root, selectors = selectors, old = old,
+      -- Loaded here, since few runs compare.
+      return { code = require("internal.build.test_against").run({ root = root, selectors = selectors, old = old,
         rounds = parsed.integers["--rounds"], target_ms = target_ms,
         json = parsed.set["--json"] == true }) }
     end

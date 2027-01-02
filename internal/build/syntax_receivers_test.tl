@@ -203,22 +203,6 @@ local function test_a_value_reached_through_a_table_constructor_with_no_type_is_
   assert(found == "zipx open " .. tostring(line(2)) .. "\nzipx Writer.close " .. tostring(line(4)), found)
 end
 
---- The lines a use is not seen on are those where the value a field is read through is typed `invalid` (here a type that does
---- not exist); the places a known type speaks for are the names read through one that is not.
-local function test_the_lines_the_port_cannot_see_a_use_on_and_the_places_a_known_type_speaks_for_are_told()
-  local text = Fixture.PRELUDE .. "local Z = require('zipx')\nlocal w = Z.open()\nuse(w.name)\n" ..
-    "local function f(u: Nowhere)\n  use(u.size)\nend\nuse(f)\n"
-  local subject = Fixture.subject(text, MODULES)
-  local blind = Receivers.blind(subject)
-  assert(#blind == 1 and blind[1] == line(5), table.concat(blind, " "))
-  local wanted: mut {string: boolean} = {}
-  wanted[tostring(line(3)) .. " name"] = true
-  wanted[tostring(line(5)) .. " size"] = true
-  wanted[tostring(line(3)) .. " other"] = true
-  local known = Receivers.known(subject, wanted)
-  assert(#known == 1 and known[1] == tostring(line(3)) .. " name", table.concat(known, ", "))
-end
-
 --- A string method on an enum value is a method of strings, no use of a field of the enum.
 local function test_a_string_method_on_an_enum_value_is_no_use_of_the_enum()
   local module = table.concat({

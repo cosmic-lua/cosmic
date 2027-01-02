@@ -124,19 +124,9 @@ local function holds(set: Set, address: string): boolean
   return false
 end
 
---- Returns the strings from JSON array `v`, or an empty list if `v` is not an array.
-local function strings(v?: Json.Value): {string}
-  local out: mut {string} = {}
-  local list, _ = Json.to_array(v)
-  for _, each in ipairs(list or {}) do
-    if each is string then out[#out + 1] = each end
-  end
-  return out
-end
-
 local function set_of(v?: Json.Value): Set
   local set = new_set()
-  for _, text in ipairs(strings(v)) do
+  for _, text in ipairs(Json.strings_of(v)) do
     add(set, text)
   end
   return set
@@ -176,7 +166,7 @@ local function rule_of(v: Json.Value): Rule
       caps[name] = array or {}
     end
     -- An older server lists capabilities with no values.
-    for _, name in ipairs(strings(g["Caps"])) do
+    for _, name in ipairs(Json.strings_of(g["Caps"])) do
       if caps[name] == nil then caps[name] = {} end
     end
     grants[#grants + 1] = { destinations = set_of(g["Dsts"]), caps = caps }
