@@ -80,7 +80,7 @@ local class Locks
     return got
   end
 
-  --- Returns true if somebody has SQLite's level RESERVED or a higher one, or nil, the reason and its errno if the system does not say.
+  --- Returns true if somebody has SQLite's level RESERVED or a higher one, false if nobody has, or nil, the reason and its errno if the system does not say.
   function reserved(self): (boolean) | (nil, string, integer)
     if self.level >= RESERVED then return true end
     local free, why, errno = sys.lock_bytes(self.fd, "test", RESERVED_BYTE, 1)

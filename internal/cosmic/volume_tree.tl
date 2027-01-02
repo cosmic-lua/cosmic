@@ -61,7 +61,7 @@ local class Opened is FileTree.Lockable
   --- The prefix of the lock files of the programs here, if the server must take SQLite's locks there for the client; "" if there
   --- are no such files. Nil if the client takes them itself.
   beside?: string
-  --- The locks at that file, from the first call for one on.
+  --- The locks at the lock file, from the first call for one on.
   mut taken?: database_locks.Locks
   --- This file itself.
   mut locks?: FileTree.Lockable
@@ -145,7 +145,7 @@ local class Opened is FileTree.Lockable
   function reserved(self): (boolean) | (nil, string, integer)
     local taken, why, errno = self:locked_by()
     if taken == nil then return nil, why, errno end
-    -- After a program here was killed, the server can have its locks a little longer than the system.
+    -- After a program here was killed, the server can keep the locks of that program a little longer than the system does.
     local reserved, files_why, files_errno = self.files:reserved(self.id)
     if reserved == nil then return nil, files_why, files_errno end
     if taken == false or reserved then return reserved end

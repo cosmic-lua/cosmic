@@ -423,7 +423,7 @@ end
 ---
 --- `screen` is what the programs have as the service `draw`, if the client shows a person what they draw. It belongs to this client alone.
 ---
---- On Linux this process can no longer be dumped or traced by its user from then on ([`sys.dumpable`]).
+--- This process ignores SIGPIPE from then on. On Linux its user can no longer dump or trace it either ([`sys.dumpable`]).
 function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factotum.Keys, screen?: Draw.Screen): (true) | (nil, Failure)
   -- Before any program starts: on Linux one of the same user could otherwise open this process's memory or its input by
   -- /proc, and take a key that the client sends.
