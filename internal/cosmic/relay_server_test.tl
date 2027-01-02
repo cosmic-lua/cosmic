@@ -24,7 +24,7 @@ Test.policy{ loopback = { "127.0.0.1" } }
 --- private address with two public ones, which the `connect` below maps to
 --- a server of the test's.
 local HOSTS <const> = table.concat({
-  "127.0.0.1 svc.test other.test direct.test",
+  "127.0.0.1 svc.test other.test direct.test a.example.test",
   "10.1.2.3 multi.test",
   "93.184.216.34 multi.test",
   "93.184.216.35 multi.test",
@@ -395,7 +395,7 @@ local function test_a_wildcard_host_grants_names_but_never_addresses(tmp: string
     -- A pattern is no grant; the relay says so once, at its start.
     assert(#lines_with(rig, "\"*.example.test:" .. tostring(port) .. "\" opens nothing") == 1, table.concat(rig.log, "\n"))
     local pattern, refused = connect_to(rig, "a.example.test:" .. tostring(port))
-    assert(not status_line(refused):find("not granted"), refused)
+    assert(status_line(refused):find("is a loopback address", 1, true), refused)
     local _, _ = pattern:close()
     finish(rig, server)
   end)
