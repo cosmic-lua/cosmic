@@ -90,6 +90,8 @@ local record Session
   ends: mut {integer: integer}
   --- Whether a signal ends the shell.
   mut ended: boolean
+  --- Whether a signal or Ctrl-C has come to end what runs in the foreground, also where nothing did.
+  mut interrupted: boolean
   --- Readies this process to become a program, just before it does: its signals end it again. Nil if the process is more
   --- than the shell, so that no program may take its place.
   mut yields?: function()
