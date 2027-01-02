@@ -1,9 +1,7 @@
---- The tool `run` for the conversations of [`cosmic.agent.srv`], in a real worker: for an agent that answers outside of this
---- program ([`cosmic.agent.tools_server`]), and for the API of a model.
+--- The tool `run` for the conversations of [`cosmic.agent.srv`], in a real worker: for an agent that speaks MCP ([`cosmic.agent.tools_server`]), and for the API of a model.
 
 local type Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
-local AgentService = require("cosmic.agent.service")
 local AgentWorkerFixture = require("internal.build.agent_worker_fixture")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
@@ -12,6 +10,7 @@ local Fs = require("cosmic.fs")
 local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
+local type Runner = require("cosmic.agent.runner")
 local Sessions = require("cosmic.agent.sessions")
 local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
@@ -21,17 +20,16 @@ local type _ = require("cmd.cosmic.verb_list")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, timeout = 30 }
 
-local function test_an_agent_outside_runs_a_snippet(tmp: string)
+local function test_an_agent_with_mcp_runs_a_snippet(tmp: string)
   unix_socket.skip_if_refused(tmp)
   Poll.run(function()
-    local talks = assert(AgentService.new({ tools = { "machine" }, answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local echo: Runner = { tools = { "machine" }, answers = function(turn: Runner.Turn): (true) | (nil, Failure)
       local got, why = turn:mcp({ jsonrpc = "2.0", id = "c", method = "tools/call", params = { name = "run", arguments = { code = turn.text } } })
       if got == nil then return nil, why end
       return turn:reply(assert(Json.encode(got["result"]!)))
-    end }, tmp .. "/kept.db"))
-    local service <close> = assert(Directory.serve(tmp .. "/n", talks.at))
-    local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = tmp, worker = AgentWorkerFixture.set,
-      service = function(_: string): string return tmp .. "/n" end }))
+    end }
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = tmp, worker = AgentWorkerFixture.set,
+      runners = { echo = echo } }))
     local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
     local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^(%w+)")!
     assert(Fs.write(talk .. "/ctl", "model echo\ntools machine\n"))
@@ -45,9 +43,7 @@ local function test_an_agent_outside_runs_a_snippet(tmp: string)
     assert(Fs.write(talk .. "/cons", 'print(#Host.output("' .. output .. '"))'))
     said = assert(Fs.read(talk .. "/cons"))
     assert(said:find('"900[01]\\n"') ~= nil, said)
-    assert(not served.closed and not service.closed)
-    agents:close()
-    talks.close()
+    assert(not served.closed)
   end)
 end
 
@@ -60,8 +56,7 @@ local function test_the_api_of_a_model_runs_a_snippet(tmp: string)
     local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = tmp, worker = AgentWorkerFixture.set,
       api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
         return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = tmp, send = api.send }
-      end,
-      service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
+      end }))
     local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
     local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^(%w+)")!
     assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\n"))
@@ -85,8 +80,7 @@ local function test_a_text_that_comes_while_the_worker_ends(tmp: string)
           if #api.sent == 1 then assert(Fs.write(talk .. "/ctl", "tools none\n")) end
           return api.send(url, o)
         end }
-      end,
-      service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
+      end }))
     local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
     talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^(%w+)")!
     assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\n"))
