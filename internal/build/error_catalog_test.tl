@@ -10,7 +10,7 @@ local schema = require("internal.build.schema")
 Test.policy{
   grants = {
     { path = "lang/syntax_codes.tl", letters = "r" },
-    { path = "lang/declarations.tl", letters = "r" },
+    { path = "lang/declared.tl", letters = "r" },
     { path = "lang/check_codes.tl", letters = "r" },
     { path = "lang/build_codes.tl", letters = "r" },
   },
@@ -107,7 +107,7 @@ local function test_the_codes_each_module_lists_are_the_codes_of_its_enum_so_tha
     { path = "lang/syntax_codes.tl", named = "LexerCode", listed = joined(Lexer.codes) },
     { path = "lang/syntax_codes.tl", named = "ParserCode", listed = joined(Parser.codes) },
     { path = "lang/syntax_codes.tl", named = "ScopesCode", listed = joined(Scopes.codes) },
-    { path = "lang/declarations.tl", named = "Code", listed = joined(Declarations.codes) },
+    { path = "lang/declared.tl", named = "Code", listed = joined(Declarations.codes) },
     { path = "lang/check_codes.tl", named = "Code", listed = joined(Codes.codes) },
     { path = "lang/syntax_codes.tl", named = "GeneratorCode", listed = joined(Codegen.codes) },
     { path = "lang/build_codes.tl", named = "Code", listed = joined(BuildCodes.codes) },

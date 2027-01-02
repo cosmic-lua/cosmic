@@ -46,7 +46,12 @@ lang/check/writes.tl
 lang/check_codes.tl
 lang/codegen.tl
 lang/compile_grammar.tl
+lang/declaration_checks.tl
+lang/declaration_lower.tl
+lang/declaration_members.tl
+lang/declaration_state.tl
 lang/declarations.tl
+lang/declared.tl
 lang/driver.tl
 lang/fact_wraps.tl
 lang/flow.tl
