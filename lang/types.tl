@@ -3,8 +3,8 @@
 --- (what an error prints), and the canonical text a type uses across processes.
 ---
 --- **Forms.** An [`Atom`] is `integer`, `number`, `string`, `boolean`, `true`, `false`, `nil`, `never`, `any` or
---- `invalid`. The other forms are a [`Named`] type (a declaration and its arguments), an [`Array`] `{T}` or `mut
---- {T}`, a [`Map`] `{K: V}` or `mut {K: V}`, a [`Union`] (which also holds `T?`), a function ([`Fn`]) and a type
+--- `invalid`. The other forms are a [`Named`] type (a declaration and its arguments), an [`Array`] `{T}` or `mut {T}`,
+--- a [`Map`] `{K: V}` or `mut {K: V}`, a [`Union`] (which also holds `T?`), a function ([`Fn`]) and a type
 --- variable ([`Var`]). A type is immutable to a reader. The fields absent at construction are `mut`, and only this
 --- module and its parts write them: `digest`, which [`Types.digest`] fills once, and `id`, `owner` and the measures a
 --- store sets when it interns the type. Each form is identified by its `tag`.
