@@ -51,7 +51,9 @@ function Terminal.secret(question: string): (string) | (nil, Failure)
     local asked, broken = Fs.stderr:write((if marks then "\27[?2004h" else "" end) .. question)
     if asked == nil then return nil, broken end
   end
+  -- What a person types, and the bytes of any other input.
   local text = ""
+  local bytes: mut {string} = {}
   -- Where the paste that has not ended begins in `text`.
   local pasted: integer? = nil
   while true do
@@ -61,14 +63,17 @@ function Terminal.secret(question: string): (string) | (nil, Failure)
     if ends or (key == "\n" and pasted == nil) then
       -- The Enter was not shown either.
       if held.terminal then local _, _ = Fs.stderr:write("\n") end
+      text = text .. table.concat(bytes)
       if ends and text == "" then
         return nil, Failure.closed("the input ended before a line was typed")
       end
       return text
     end
-    if not edits or pasted ~= nil then
+    if not edits then
+      bytes[#bytes + 1] = tostring(key)
+    elseif pasted ~= nil then
       text = text .. tostring(key)
-      if pasted ~= nil and text:sub(-#PASTED) == PASTED then
+      if text:sub(-#PASTED) == PASTED then
         -- A line break comes from the copy, as where a narrow terminal split a long token.
         text = text:sub(1, pasted - 1) .. text:sub(pasted, -#PASTED - 1):gsub("[ \t]*[\r\n][ \t\r\n]*", "")
         pasted = nil
@@ -79,7 +84,8 @@ function Terminal.secret(question: string): (string) | (nil, Failure)
       text = text:gsub("[^ \t]*[ \t]*$", "", 1)
     elseif key == "\21" then
       text = ""
-    elseif key ~= "\4" then
+    elseif key ~= "\4" and key ~= "\22" then
+      -- Ctrl-V pastes in some terminals, and is no part of a secret.
       text = text .. tostring(key)
       if text:sub(-#PASTE) == PASTE then
         text = text:sub(1, -#PASTE - 1)
