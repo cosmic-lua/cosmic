@@ -175,6 +175,7 @@ local class Host
       if not self:repo():has(base) or not self:repo():has(tip!) then
         return said(404, "Not Found")
       end
+      if self:repo():merge_base(base, tip!) == false then return said(404, "No common ancestor") end
       local since = assert(self:repo():log({ from = tip!, without = { base } }))
       local some: mut {Json.Value} = {}
       -- The oldest come first.

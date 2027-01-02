@@ -149,9 +149,7 @@ local function remote_at(to: verb.Io, url: string): Remote
       headers = if to.token ~= "" then Github.push_headers(to.token) else nil end }
   end
   return { url = github.url, github = github, carrier = GithubCarrier.new(to.token, github, {
-    timeout_ns = TIMEOUT, request = to.request, progress = function(done: integer, of: integer, part: GithubCarrier.Part)
-      if done % math.max(1, of // 20) == 0 or done == of then to.progress(done, of, part) end
-    end,
+    timeout_ns = TIMEOUT, request = to.request, progress = to.progress,
   }) }
 end
 
@@ -730,6 +728,7 @@ local function standard(): verb.Io
     progress = function(done: integer, of: integer, part: GithubCarrier.Part)
       local line = ("%d of %d %ss"):format(done, of, part)
       if noisy then
+        if done % math.max(1, of // 20) ~= 0 and done ~= of then return end
         local _, _ = Fs.stderr:write("\r" .. line .. (if done == of then "\n" else "" end))
       elseif Clock.monotonic_ns() - told >= TOLD_EVERY then
         told = Clock.monotonic_ns()

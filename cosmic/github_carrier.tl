@@ -78,6 +78,8 @@ local RAW_AT_ONCE <const>, API_AT_ONCE <const> = 64, 16
 --- Limits for batched text requests: files per request, max bytes per file, max total bytes per request, and max
 --- concurrent requests.
 local TEXTS_MOST <const>, TEXT_MOST <const>, TEXTS_BYTES <const>, TEXTS_AT_ONCE <const> = 100, 256 * 1024, 1024 * 1024, 8
+--- Maximum commits of the store to compare with a wanted one before its history is taken for another.
+local HAVES_MOST <const> = 16
 --- Maximum pages of branches to read, at 100 per page.
 local REF_PAGES <const> = 50
 --- Where the files of public repositories are.
@@ -359,34 +361,39 @@ local class Carrier is Git.Carrier
     return oids
   end
 
-  --- Returns the commits that `wanted.wants` reach and the first of `wanted.haves` that GitHub holds does not, or
-  --- false if it holds none of them.
-  function since(self, wanted: Git.Wanted): ({string:boolean} | false) | (nil, Failure)
+  --- Returns which commits `wanted` may bring into a cut history: `new`, those that came since a commit that the store
+  --- holds, and `whole`, the wants that GitHub joins to no such commit, whose history is brought to its first commit.
+  function since(self, wanted: Git.Wanted): (mut {string:boolean}, mut {string:boolean}) | (nil, Failure)
     local new: mut {string:boolean} = {}
+    local whole: mut {string:boolean} = {}
+    local lacks = 0
     local base: string? = nil
     for _, want in ipairs(wanted.wants) do
-      for _, have in ipairs(if base ~= nil then { base } else wanted.haves end) do
+      local joined = false
+      -- GitHub answers 404 for a commit it does not hold, and for two that share no history. The likeliest come first.
+      for i, have in ipairs(if base ~= nil then { base } else wanted.haves end) do
+        if joined or i > HAVES_MOST then break end
         local page, total = 1, 0
         while page == 1 or (page - 1) * 100 < total do
           local got, why = self:get("compare/" .. have .. "..." .. want .. "?per_page=100&page=" .. tostring(page))
           if got == nil then
-            if why.code == 404 and page == 1 and base == nil then break end
+            if why.code == 404 and page == 1 then break end
             return nil, why
           end
-          base = have
+          base, joined = have, true
           local reply = Json.object_of(got) or {}
           total = Json.integer_of(reply["total_commits"]) or 0
-          if total > GithubCarrier.MOST_COMMITS then return too_many() end
           for _, oid in ipairs(self:keep(Json.array_of(reply["commits"]) or {})) do
+            if new[oid] == nil and not wanted.has_history(oid) then lacks = lacks + 1 end
             new[oid] = true
           end
+          if lacks > GithubCarrier.MOST_COMMITS then return too_many() end
           page = page + 1
         end
-        if base ~= nil then break end
       end
-      if base == nil then return false end
+      if not joined then whole[want] = true end
     end
-    return new
+    return new, whole
   end
 
   --- Fetches each tree under `oid` that the store lacks, and appends each missing file to `files`. `at` is the
@@ -611,11 +618,13 @@ local class Carrier is Git.Carrier
     local depth = wanted.depth
     -- In a cut history, a walk over the parents alone cannot tell a commit older than the cut, and would bring all the
     -- history from there.
-    local new: {string:boolean} | false = false
-    if depth == nil and next(wanted.cuts) ~= nil then
-      local found, why = self:since(wanted)
-      if found == nil then return nil, why end
-      new = found
+    local cuts_here = depth == nil and next(wanted.cuts) ~= nil
+    local new: mut {string:boolean} = {}
+    local whole: mut {string:boolean} = {}
+    if cuts_here then
+      local since, others = self:since(wanted)
+      if since == nil then return nil, others end
+      new, whole = since, others
     end
     -- The commits to bring and their trees, whose files are asked for once every commit is known: a fetch of too many
     -- ends before it has asked for the first.
@@ -630,7 +639,7 @@ local class Carrier is Git.Carrier
       if #roots >= GithubCarrier.MOST_COMMITS then
         return too_many()
       end
-      if self.told[oid] == nil and new == false and (depth == nil or depth > 1) then
+      if self.told[oid] == nil and (not cuts_here or whole[oid] == true) and (depth == nil or depth > 1) then
         local ok, why = self:learn(oid)
         if not ok then return nil, why end
       end
@@ -649,7 +658,7 @@ local class Carrier is Git.Carrier
       end
       roots[#roots + 1] = { commit = oid, tree = tree }
       local parents = Json.array_of(fields["parents"]) or {}
-      if (depth ~= nil and level >= depth) or (new ~= false and new[oid] ~= true) then
+      if (depth ~= nil and level >= depth) or (cuts_here and new[oid] ~= true and whole[oid] ~= true) then
         if #parents > 0 then cut[#cut + 1] = oid end
       elseif depth ~= nil or wanted.cuts[oid] ~= true then
         if wanted.cuts[oid] == true then uncut[#uncut + 1] = oid end
@@ -658,6 +667,7 @@ local class Carrier is Git.Carrier
           if parent == nil or not is_oid(parent) then
             return refuse("the reply for commit " .. oid .. " names a parent with no sha")
           end
+          if whole[oid] == true then whole[parent] = true end
           if depth_of[parent] == nil then
             depth_of[parent] = level + 1
             queue[#queue + 1] = parent
@@ -741,6 +751,7 @@ local class Carrier is Git.Carrier
   end
 
   function holds(self, oid: string): (boolean) | (nil, Failure)
+    if self.token == "" then return refuse("a push needs a token") end
     local found, why = self:commit(oid)
     if found ~= nil then return true end
     -- GitHub answers 409 for any object of a repository with no commit, and the push then tells of it.

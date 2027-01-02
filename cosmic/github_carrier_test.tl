@@ -187,6 +187,22 @@ local function test_a_cut_clone_stays_cut_at_an_older_branch(tmp: string)
   assert(repo:has(first) and not repo:shallow())
 end
 
+--- A branch with a history of its own comes whole beside one that goes on from the cut.
+local function test_a_cut_clone_takes_an_unrelated_branch(tmp: string)
+  local host = hosted(tmp, false)
+  local repo = clone(host, "", tmp .. "/clone", 1)
+  local data = assert(host:repo():read(THIRD)).data
+  local root = GitFixture.loose(host.root, "commit", (data:gsub("\nparent %x+", "")))
+  local pages = GitFixture.loose(host.root, "commit", (data:gsub("\nparent %x+", "\nparent " .. root)))
+  local tip = GitFixture.loose(host.root, "commit", (data:gsub("\nparent %x+", "\nparent " .. THIRD)))
+  assert(Fs.write(host.root .. "/.git/refs/heads/main", tip .. "\n"))
+  assert(Fs.write(host.root .. "/.git/refs/heads/pages", pages .. "\n"))
+  assert(repo:fetch(URL, { "refs/heads/main", "refs/heads/pages" },
+    { carrier = carrier(host, ""), timeout_ns = TIMEOUT, remote = "origin" }))
+  assert(#assert(repo:log({ from = tip })) == 2 and #assert(repo:log({ from = pages })) == 2)
+  assert(repo:merge_base(THIRD, tip) == THIRD and repo:has(root))
+end
+
 --- A commit GitHub tells with no zone, a signed one, and a tree too large for one list come as they are.
 local function test_commits_and_trees_are_made_again(tmp: string)
   local host = hosted(tmp, false)
