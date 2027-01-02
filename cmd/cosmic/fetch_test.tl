@@ -123,6 +123,14 @@ local function test_a_digest_mismatch_names_both_and_sends_nothing(tmp: string)
   end
 end
 
+local function test_a_bad_status_tells_the_first_line_of_a_text()
+  local ran = run({ url }, { reply("502 Bad Gateway", "Content-Type: text/plain; charset=utf-8\r\n", "no machine \27[2Jhere\nmore") })
+  assert(ran.code == 1 and ran.out == "", ran.out)
+  assert(ran.err:find("HTTP 502: no machine .*here\n$") ~= nil and ran.err:find("\27", 1, true) == nil, ran.err)
+  local page = run({ url }, { reply("502 Bad Gateway", "Content-Type: text/html\r\n", "no machine") })
+  assert(page.err == "cosmic: fetch: " .. url .. ": HTTP 502\n", page.err)
+end
+
 local function test_a_bad_status_fails_and_names_it(tmp: string)
   local ran = run({ url }, { reply("404 Not Found", "", "<html>no</html>") })
   assert(ran.code == 1, tostring(ran.code))
