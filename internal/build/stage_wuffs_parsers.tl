@@ -86,7 +86,7 @@ end
 
 --- Writes each header of the tree at `root` in a project below `stage`, and returns the folder of that project, or nil
 --- and the exit status of the writer.
-local function compile(root: string, stage: string): (string) | (nil, integer)
+local function compile(root: string, stage: string, guard: Signal.Guard): (string) | (nil, integer)
   local tree = stage .. "/tree"
   for _, name in ipairs(in_core(root, ".wuffs")) do
     copy(root, tree, "core/" .. name)
@@ -102,6 +102,8 @@ local function compile(root: string, stage: string): (string) | (nil, integer)
   env["COSMIC_STANDALONE"], env["COSMIC_BUILD_HOME"] = "0", stage .. "/build"
   local argv, its_env, fds = Proc.relaunch_command({ "internal/build/write_wuffs_parsers.tl" }, env, nil, false)
   if argv == nil then error(tostring(its_env)) end
+  -- `Child.run` does not see a signal that came before it.
+  if guard:cancelled() ~= 0 then error("interrupted") end
   local result = assert(Child.run(argv, { cwd = tree, env = its_env, fds = fds, timeout_ns = Child.FOREVER }))
   if not result.ok then return nil, Child.shell_status(result) end
   return tree
@@ -120,10 +122,10 @@ function StageWuffsParsers.run(root: string, argv: {string}): integer
     return 0
   end
   -- A signal ends the compiler first. This program ends by it after the stage is gone.
-  local _ <close> = assert(Signal.guard())
+  local guard <close> = assert(Signal.guard())
   local stage = assert(Fs.mkdtemp("wuffs-parsers-"))
   local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(stage) end)
-  local tree, status = compile(root, stage)
+  local tree, status = compile(root, stage, guard)
   if tree == nil then return status end
   local same = true
   for _, name in ipairs(in_core(tree, "_wuffs.h")) do
