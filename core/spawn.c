@@ -2381,7 +2381,7 @@ COSMIC_SYSCALL(spawn, 1) {
    * where the start names nothing at that number: the child relays its
    * own profile on it. Any other program, a held one, or one given a
    * directory or another relay is handed nothing, as a start hands only
-   * what it names. */
+   * what it names but for this and a file of reads (below). */
   int relay = cosmic_profile_relay();
   bool unheld = !o.unveiling && !o.granting && !o.promising && !o.offline && !o.credentials;
 #if defined(__APPLE__)
@@ -2395,6 +2395,21 @@ COSMIC_SYSCALL(spawn, 1) {
     source[relay] = relay;
     if (relay > top) top = relay;
   }
+
+  /* A held child that is this program's core cannot open the file its test
+   * has it tell its reads in, so it is handed a descriptor of the file, at
+   * the lowest number the start names nothing at. The child closes it
+   * before any of its Lua runs (core/coverage.c's `open_loads`). */
+  bool vouched = cosmic_coverage_vouched(envp);
+  struct cosmic_told told = { .at = -1 };
+#if defined(__linux__)
+  if (!unheld && !vouched && cosmic_coverage_gathered() && runs_own_core(path)) {
+    int at = 3;
+    while (at <= CHILD_FD_MAX && source[at] >= 0) at++;
+    if (at <= CHILD_FD_MAX) told.at = at;
+    if (told.at > top) top = told.at;
+  }
+#endif
 
   int status_pipe[2];
   if (pipe(status_pipe) != 0) {
@@ -2617,10 +2632,8 @@ COSMIC_SYSCALL(spawn, 1) {
     lua_pushinteger(L, grant_error);
     return 3;
   }
-  bool vouched = cosmic_coverage_vouched(envp);
-  char **given = cosmic_coverage_environment(envp);
-  char told_in[COSMIC_LOADS_PATH];
-  cosmic_coverage_told_in(envp, given, told_in);
+  char **given = cosmic_coverage_environment(envp, &told);
+  if (told.at >= 0) source[told.at] = told.fd;
   struct spawn_plan plan = {
     .path = path, .argv = argv, .envp = given, .cwd = cwd, .source = source, .top = top,
     .status_read = status_read, .status_write = status_write,
@@ -2672,6 +2685,13 @@ COSMIC_SYSCALL(spawn, 1) {
   int dumpable = o.dropping ? prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) : -1;
   if (dumpable == 2) dumpable = 0;
 #endif
+  /* Told before the start where a test gathers it, so that this process,
+   * killed once it has started the program, has told of it. A path not there
+   * starts nothing, but one in the start's own directory or root may be
+   * there for the child alone. */
+  bool elsewhere = o.unveiling || (cwd != NULL && path[0] != '/');
+  if (!vouched && cosmic_coverage_gathered() && (elsewhere || access(path, F_OK) == 0))
+    cosmic_observe_started(L, path);
   pid_t pid = start_child(&plan, &fork_error);
   /* The child has its own copy of the ruleset's descriptor from its
    * start, or never started; so too the memfd's. */
@@ -2702,6 +2722,7 @@ COSMIC_SYSCALL(spawn, 1) {
   }
 #endif
   close(status_write);
+  if (told.fd >= 0) close(told.fd);
   if (given != envp) free(given);
   if (envp != COSMIC_ENVIRON) cosmic_free(envp);
   cosmic_free(argv);
@@ -2732,7 +2753,7 @@ COSMIC_SYSCALL(spawn, 1) {
       kill(pid, SIGKILL);
       cosmic_reap(pid);
     }
-    if (told_in[0] != '\0') (void)unlink(told_in);
+    if (told.path[0] != '\0') (void)unlink(told.path);
     close(status_read);
     /* Named, so that it is not read as the program's own refusal. */
     lua_pushnil(L);
@@ -2742,7 +2763,7 @@ COSMIC_SYSCALL(spawn, 1) {
   }
 #endif
   if (pid < 0) {
-    if (told_in[0] != '\0') (void)unlink(told_in);
+    if (told.path[0] != '\0') (void)unlink(told.path);
     close(status_read);
     remove_root_dir(&root);
     return cosmic_fail(L, fork_error);
@@ -2781,7 +2802,7 @@ COSMIC_SYSCALL(spawn, 1) {
 
   int answered = spawn_answer(L, status_read, pid, &root, &o, idmap_path);
   bool started = !lua_isnil(L, -answered);
-  if (!started && told_in[0] != '\0') (void)unlink(told_in);
+  if (!started && told.path[0] != '\0') (void)unlink(told.path);
   if (started && !vouched) cosmic_observe_started(L, path);
   return answered;
 }

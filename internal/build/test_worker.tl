@@ -107,7 +107,7 @@ local record worker
     --- benchmark called once in a plain run.
     mut timing?: Timing
     --- Modules of the program that the worker and its test's child processes read. Recorded by the worker at exit and
-    --- reported by each child process at its exit (core/coverage.c's `report_observed`).
+    --- reported by each child process as it makes them (core/coverage.c's `observed_path`).
     mut child_loads?: ChildLoads
   end
 
@@ -1169,13 +1169,17 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
   end
 end
 
---- Reads `text`, a process's report of the modules it read (core/coverage.c's `report_observed`), into `loads`. A
---- truncated report (from a killed or still-running process) counts as reading every module, because what it read
---- afterward is unknown.
+--- Reads `text`, a process's report of the modules it read (core/coverage.c's `observed_path`), into `loads`. The process
+--- writes each line before it does anything with what it read, so a killed process's report is complete. These count as
+--- reading every module: a process that never said it reports (`live`), one that gathers its own processes' reads
+--- (`gathers`) and did not reach its `end`, and a last line that is not whole.
 local function child_loads(text: string, loads: worker.ChildLoads, seen: mut {string:boolean})
   loads.processes = loads.processes + 1
-  local finished = false
-  for line in text:gmatch("[^\n]+") do
+  local complete = false
+  -- The file is as large as its room, and zero past what was written.
+  local zero = text:find("\0", 1, true)
+  local written = if zero ~= nil then text:sub(1, zero - 1) else text end
+  for line in written:gmatch("[^\n]+") do
     local name = line:match("^module (.+)$")
     if name ~= nil then
       if seen[name] ~= true then
@@ -1185,11 +1189,14 @@ local function child_loads(text: string, loads: worker.ChildLoads, seen: mut {st
     else
       local why = line:match("^all (.+)$")
       if why ~= nil and loads.all == "" then loads.all = why end
-      if line == "end" then finished = true end
+      if line == "live" or line == "end" then complete = true end
+      if line == "gathers" then complete = false end
     end
   end
-  -- Takes precedence over any other reason: what the process read afterward is unknown.
-  if not finished then loads.all = "a process's report of its reads was cut short" end
+  -- Takes precedence over any other reason: what else the process read is unknown.
+  if not complete or written:sub(-1) ~= "\n" then
+    loads.all = "a process's report of its reads was cut short"
+  end
 end
 
 --- Folds into `into` every hit line written to `directory` by processes the test started (see [`Coverage.children`]),
@@ -1212,7 +1219,7 @@ local function child_hits(directory: string, into: Coverage.Tally): worker.Child
       if name:find(".loads.", 1, true) ~= nil then
         local told = loads or { processes = 0, modules = {}, all = "" }
         loads = told
-        -- An unreadable file has no `end` marker either, so it counts as reading every module.
+        -- An unreadable file has no `live` marker either, so it counts as reading every module.
         child_loads(text or "", told, seen)
       elseif text ~= nil then
         for path, line in text:gmatch("([^\t\n]+)\t(%d+)\n") do
