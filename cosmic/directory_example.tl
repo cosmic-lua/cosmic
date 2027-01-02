@@ -55,7 +55,7 @@ function Example.serve_events()
         return {
           open = function(_: Directory.How): Directory.Open
             return {
-              read = function(_: integer, _: integer): (string) | (nil, Failure)
+              next = function(_: integer): (string) | (nil, Failure)
                 local event, why = events:receive()
                 if event == nil then return nil, why end
                 return if event == false then "" else event .. "\n" end

@@ -908,7 +908,7 @@ local class Cache is FileTree.Disk
   --- Returns what was found of `path` in the turn `turn`, open. `live` is the same file as the server has it open, if it has.
   function opened(self, path: string, node: Node, turn: integer, look: FileTree.Look, data: string?, live: FileTree.Open?): FileTree.Open
     local open: Kept = {
-      is_dir = look.kind == "dir", cache = self, path = path, node = node, turn = turn, number = look.id or 0, its = look,
+      is_dir = look.kind == "dir", asked = nil, cache = self, path = path, node = node, turn = turn, number = look.id or 0, its = look,
       data = data, locks = nil, live = live, opening = nil, given = false, moved = false, nameless = false, next_piece = 0, stride = 1,
     }
     open.locks = open
@@ -969,7 +969,7 @@ local class Cache is FileTree.Disk
   --- Returns `open`, the file at `path` that is open to be written, as one that this hears of.
   function written(self, path: string, open: FileTree.Open?, why: string?, errno: integer?): (FileTree.Open) | (nil, string, integer)
     if open == nil then return nil, why or "", errno or 0 end
-    local made: Written = { is_dir = open.is_dir, cache = self, path = path, its = open, locks = open.locks }
+    local made: Written = { is_dir = open.is_dir, asked = nil, cache = self, path = path, its = open, locks = open.locks }
     self.written_to[made] = true
     return made
   end

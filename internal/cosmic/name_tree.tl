@@ -342,7 +342,7 @@ local class Names is FileTree.Disk
     local seeks = st.kind == "file" or st.kind == "block"
     local opened: Opened = {
       is_dir = false, fd = fd, how = how, number = number_of(st), on_disk = on_disk and seeks, told = told, steady = steady,
-      grows = grows, seeks = seeks, waits = st.kind == "fifo", closed = false, taken = nil, flocked = false, locks = nil, where = nil,
+      grows = grows, seeks = seeks, waits = st.kind == "fifo", closed = false, taken = nil, flocked = false, locks = nil, asked = nil, where = nil,
     }
     opened.locks = opened
     return opened

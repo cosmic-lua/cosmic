@@ -172,7 +172,7 @@ local class ServedFiles is MountedFiles.Files
   end
 
   function begin_in(self, path: string): integer
-    local start: Start = { is_dir = true, set = nil, where = nil, locks = nil }
+    local start: Start = { is_dir = true, set = nil, asked = nil, where = nil, locks = nil }
     self.last = self.last + 1
     self.handles[self.last] = { path = path, open = start, reads = false, users = 0, lost = nil }
     return self.last
@@ -213,6 +213,7 @@ local class ServedFiles is MountedFiles.Files
   function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
     local handle = self.handles[id]
     if handle == nil then return nil, refused(sys.EBADF) end
+    if handle.open.asked ~= nil then handle.open:asked(at) end
     return handle.open:read(at, count)
   end
 

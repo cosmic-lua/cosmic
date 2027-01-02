@@ -81,7 +81,7 @@ local function served(tmp: string, does: function(Net.Address, Held))
           open = function(_: Directory.How): Directory.Open
             held.open = held.open + 1
             return {
-              read = function(_: integer, _: integer): (string) | (nil, Failure)
+              next = function(_: integer): (string) | (nil, Failure)
                 local event, why = held.events:receive()
                 if event == nil then return nil, why end
                 return if event == false then "" else event end
@@ -1403,6 +1403,52 @@ local function test_requests_wait_while_their_replies_are_not_read()
     while closed < 2 do
       assert(Clock.sleep(Clock.ms(1)))
     end
+
+  end)
+end
+
+--- A program whose read was given up as the answer came asks again at the same offset, and has the same bytes, also where it asks
+--- for fewer.
+local function test_bytes_that_did_not_reach_a_reader_come_again(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local conn <close> = assert(Net.connect(address, { timeout_ns = LONG }))
+    open_by(conn, "event", 0)
+    local frames = ninep.frames()
+    local function ask(at: integer, count: integer)
+      assert(conn:write(ninep.encode(ninep.Tread, 1, { 1, at, count })))
+    end
+    local function answer(): string
+      while true do
+        local message = frames:next(ninep.MSIZE)
+        assert(message ~= nil)
+        if message ~= false then return message:str(1) end
+        local data, why = conn:read()
+        assert(data ~= nil and data ~= false, tostring(why))
+        frames:feed(data)
+      end
+    end
+    local function read(at: integer, count: integer): string
+      ask(at, count)
+      return answer()
+    end
+    for _, event in ipairs({ "one two", "three", "four" }) do
+      assert(held.events:send(event))
+    end
+    assert(read(0, 100) == "one two")
+    assert(read(0, 3) == "one")
+    assert(read(3, 2) == " t")
+    assert(read(5, 100) == "wo")
+    assert(read(7, 100) == "three")
+    assert(read(7, 100) == "three")
+    -- Offsets can also count what the program wrote, or only the reads.
+    assert(read(50, 100) == "four")
+    -- Two that wait at one offset are two reads, and each has other bytes.
+    ask(54, 3)
+    ask(54, 3)
+    assert(Clock.sleep(Clock.ms(2)))
+    assert(held.events:send("fivesix"))
+    assert(answer() == "fiv")
+    assert(answer() == "esi")
   end)
 end
 
@@ -1459,5 +1505,46 @@ local function test_a_file_beside_replies_that_are_not_read()
       assert(Clock.sleep(Clock.ms(5)))
     end
     assert(said == "whole", tostring(said))
+  end)
+end
+
+--- No event is lost, and none comes twice, where reads are given up as the events come and the next read is sent at once.
+local function test_reads_that_are_given_up_lose_nothing(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local conn <close> = assert(Net.connect(address, { timeout_ns = LONG }))
+    open_by(conn, "event", 0)
+    local events <const> = 400
+    local sends = Poll.spawn(function()
+      for i = 1, events do
+        assert(held.events:send(("%04d"):format(i)))
+        if i % 3 == 0 then assert(Clock.sleep(1000 * (i % 7))) end
+      end
+    end)
+    local frames = ninep.frames()
+    local got, tag = "", 10
+    while #got < 4 * events do
+      tag = tag + 2
+      assert(conn:write(ninep.encode(ninep.Tread, tag, { 1, #got, 4 })))
+      -- Each second one is given up, with its reply perhaps on its way, and the next goes at once.
+      local gives_up = tag % 4 == 0
+      if gives_up then assert(conn:write(ninep.encode(ninep.Tflush, tag + 1, { tag }))) end
+      while not gives_up do
+        local message = frames:next(ninep.MSIZE)
+        assert(message ~= nil)
+        if message == false then
+          local data, why = conn:read()
+          assert(data ~= nil and data ~= false, tostring(why))
+          frames:feed(data)
+        elseif message.tag == tag then
+          assert(message.type == ninep.Rread)
+          got = got .. message:str(1)
+          break
+        end
+      end
+    end
+    assert(sends:join())
+    for i = 1, events do
+      assert(got:sub(4 * i - 3, 4 * i) == ("%04d"):format(i), ("%d: %s"):format(i, got:sub(4 * i - 3, 4 * i)))
+    end
   end)
 end

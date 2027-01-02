@@ -1143,6 +1143,7 @@ local class Session
     elseif open ~= nil and kind == ninep.Tread and self.plain and open.is_dir then
       self:read_stats(lane, tree, path, message)
     elseif open ~= nil and kind == ninep.Tread then
+      if open.asked ~= nil then open:asked(message:int(2)) end
       if lane.prompt then
         self:read_now(open, message, message:int(2))
         return true

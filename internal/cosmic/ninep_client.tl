@@ -1533,7 +1533,7 @@ local class Client is FileTree.Disk
     local on_disk = is_on_disk(attr)
     local open: Remote = {
       steady = steady, on_disk = self.on_disk and on_disk,
-      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),
+      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, asked = nil, known = look_of(attr),
       ahead = if not on_disk and beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,
       lost = nil, changes = 0,
