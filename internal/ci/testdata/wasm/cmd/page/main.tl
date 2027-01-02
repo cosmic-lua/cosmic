@@ -57,6 +57,11 @@ local function in_child(word: string): integer
   elseif word == "get" then
     local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
     print("child got " .. reply.body)
+  elseif word == "requests" then
+    for _, url in ipairs({ "https://api.example.com/v1", "https://other.example/v1", "http://mack/", "http://other.example/v1" }) do
+      local got, why = Http.get(url, { headers = { authorization = "Bearer key:api.example.com" }, timeout_ns = Clock.seconds(10) })
+      print(if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(why) end)
+    end
   elseif word:sub(1, 1) == "/" then
     assert(Fs.write(word, "by a child"))
   elseif word == "becomes safe" then
@@ -275,8 +280,7 @@ local function counts(): integer
   return 0
 end
 
---- A program keeps its lock of a database that it only reads, and still sees each change: those of others, and those
---- of another handle of its own.
+--- A program that reads a database again and again sees each change: those of others, and those of another handle of its own.
 local function reads_and_counts(): integer
   local db <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
   assert(db:exec("CREATE TABLE counted (n INTEGER NOT NULL); INSERT INTO counted VALUES (0)"))
@@ -339,8 +343,7 @@ local function sums(db: Sqlite.Handle, times: integer): string
   return table.concat(all, " ")
 end
 
---- A program that keeps its locks between two reads undoes what another left half done, says so where it may not
---- write, keeps no descriptor open by them, and has more databases than there are places for such locks.
+--- A program undoes what another left half done, says so where it may not write, and keeps no descriptor of a database open.
 local function reads_after_halves(): integer
   local db <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
   assert(db:exec("CREATE TABLE half (n INTEGER NOT NULL, x TEXT NOT NULL)"))
@@ -392,23 +395,6 @@ local function reads_after_halves(): integer
   assert(sys.dup2(other_file, onto))
   assert(sys.close(onto))
   assert(sys.close(other_file))
-  local many: mut {Sqlite.Handle} = {}
-  for i = 1, 20 do
-    local one = assert(Sqlite.open("/tmp/many" .. tostring(i), { writable = true }))
-    assert(one:exec("CREATE TABLE half (n INTEGER NOT NULL); INSERT INTO half VALUES (" .. tostring(i) .. ")"))
-    many[i] = one
-  end
-  for _ = 1, 3 do
-    for i, one in ipairs(many) do
-      assert(sums(one, 2) == tostring(i) .. " " .. tostring(i))
-    end
-  end
-  for i, one in ipairs(many) do
-    assert(one:run("UPDATE half SET n = n + 1"))
-    assert(sums(one, 1) == tostring(i + 1))
-    assert(one:close())
-  end
-  print("many")
   return 0
 end
 
@@ -655,85 +641,6 @@ local function serve(): integer
     end,
   }))
   print("stopped " .. tostring(trouble))
-  return 0
-end
-
---- Goes on in a second page from where the first one saved it, with all that it holds: a child at two pipes, one that computes, a connection
---- within the page and one that leads out of it, a file with no name, a lock and a change of a database that is not committed. One child sleeps, one
---- holds the signals, and one writes more than its pipe takes.
-local function saved(): integer
-  local function start(word: string): Child.Handle
-    local argv, env, fds, cwd = Proc.relaunch_command({ word })
-    if argv == nil then error(tostring(env)) end
-    return assert(Child.start(argv, { stdin = "stream", stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
-  end
-  local echoes <close> = start("echoes")
-  local busy <close> = start("computes")
-  local said = Stream.lines(assert(echoes.stdout_stream))
-  local far = assert(Net.dial("echo.example", 7))
-  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local near = assert(Net.connect(listener.address))
-  local other = assert(listener:accept())
-  local by_name <close> = assert(Net.listen(Net.unix("/tmp/kept.sock")))
-  assert(near:write("sent before"))
-  local file = assert(sys.open("/tmp/nameless", sys.O_RDWR | sys.O_CREAT, 0x180))
-  assert(sys.unlink("/tmp/nameless"))
-  assert(sys.write(file, "no name"))
-  assert(Fs.write("/tmp/named", "a name"))
-  assert(sys.symlink("named", "/tmp/leads"))
-  local watch <close> = assert(Watch.open({ "/tmp/named", "/data" }))
-  local lock = assert(sys.open("/data/lock", sys.O_RDWR | sys.O_CREAT, 0x180))
-  assert(sys.flock(lock, "exclusive", 0))
-  local db <close> = assert(Sqlite.open("/data/saved.db", { writable = true }))
-  assert(db:exec("CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2)"))
-  -- A lock that this program only keeps between two reads holds up no writer of the second page.
-  local kept_db <close> = assert(Sqlite.open("/data/kept.db", { writable = true }))
-  assert(kept_db:exec("CREATE TABLE counted (n INTEGER NOT NULL); INSERT INTO counted VALUES (1)"))
-  assert(counted(kept_db) == 1 and counted(kept_db) == 1)
-  local fills <close> = start("fills")
-  local filled = Stream.lines(assert(fills.stdout_stream))
-  assert(filled:next()! == "fills")
-  local guards <close> = start("guards")
-  local guarded = Stream.lines(assert(guards.stdout_stream))
-  assert(guarded:next()! == "holds")
-  local naps <close> = start("naps")
-  local napped = Stream.lines(assert(naps.stdout_stream))
-  assert(napped:next()! == "naps")
-  local kept, began = assert(Fs.stat("/data/lock")).ino, Clock.monotonic_ns()
-  assert(Stream.lines(assert(busy.stdout_stream)):next()! == "computes")
-  print("saves")
-  -- The second page types this.
-  local typed, _ = Fs.stdin:read(100)
-  print("typed " .. tostring(typed) .. ", the clock went on " .. tostring(Clock.monotonic_ns() >= began))
-  print(tostring(napped:next()!))
-  local size = 0
-  for line in filled:each() do
-    size = size + #line
-  end
-  print("filled " .. tostring(size) .. " " .. tostring(Child.shell_status(assert(fills:wait()))))
-  assert(assert(guards.stdin_stream):write("a line\n"))
-  assert(guarded:next()! == "lets go")
-  assert(sys.kill(guards.pid, sys.SIGTERM))
-  print("guards " .. tostring(Child.shell_status(assert(guards:wait()))))
-  assert(assert(echoes.stdin_stream):write("a line\n"))
-  print(tostring(said:next()!))
-  print("computed " .. tostring(Child.shell_status(assert(busy:wait()))))
-  print("within " .. tostring(other:read(100)!) .. " " .. tostring(near:close()!))
-  print("by name " .. tostring(Net.connect(by_name.address) ~= nil and by_name:accept() ~= nil))
-  local got, lost = far:read(100)
-  print("out " .. tostring(got) .. " " .. named(lost!.errno))
-  assert(sys.lseek(file, 0, sys.SEEK_SET))
-  print(assert(sys.read(file, 100)) .. ", " .. assert(Fs.read("/tmp/leads")) .. ", the same file " .. tostring(assert(Fs.stat("/data/lock")).ino == kept))
-  local _, _ = watch:wait(0)
-  assert(Fs.write("/tmp/named", "another"))
-  print("changed " .. table.concat(assert(watch:wait()), " "))
-  local _ = child("lock of data", { timeout_ns = Clock.seconds(20) })
-  local _ = child("write of data", { timeout_ns = Clock.seconds(20) })
-  print("then " .. tostring(counted(kept_db)))
-  assert(db:exec("COMMIT"))
-  print("rows " .. tostring(assert(db:one("SELECT count(*) FROM t")):integer(1)))
-  assert(echoes.stdin_stream):close()!
-  print("ended " .. tostring(Child.shell_status(assert(echoes:wait()))))
   return 0
 end
 
@@ -1199,19 +1106,6 @@ local function finds(): integer
   return 0
 end
 
---- What a program held to the mounts of a new root still has, and has not, once a second page goes on with it.
-local function goes_on_held(): integer
-  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  print("naps")
-  assert(Clock.sleep(Clock.ms(300)))
-  local near <close> = assert(Net.connect(listener.address))
-  assert(near:write("its own listener"))
-  print(tostring(assert(listener:accept()):read(100)!))
-  local _, why = Net.dial("echo.example", 7, { timeout_ns = Clock.seconds(5) })
-  print("connect " .. named(why!.errno))
-  return 0
-end
-
 --- Starts programs under a new root, and becomes one.
 local function roots(becomes: boolean): integer
   Poll.run(function()
@@ -1461,12 +1355,13 @@ local function copies_a_disk(): integer
   return 0
 end
 
---- Serves the keys of a page, as `cosmic machine --keys FILE --encrypted` does for core/wasm/keys.mjs.
+--- Serves the keys of a page, as `cosmic keys serve --encrypted FILE` does for core/wasm/keys.mjs.
 local function serves_keys(words: {string}): integer
   local requests: Requests = { skip = nil }
-  local key = if words[4] == "--encrypted" then assert(Stream.read_exact(requests, 32)) else nil end
+  local encrypted = words[2] == "--encrypted"
+  local key = if encrypted then assert(Stream.read_exact(requests, 32)) else nil end
   Poll.run(function()
-    local keys = assert(Factotum.open(words[3]!, { key = key }))
+    local keys = assert(Factotum.open(words[if encrypted then 3 else 2 end]!, { key = key }))
     assert(KeysPage.serve(requests, Stream.to_fd(1), keys, Net.tcp("127.0.0.1", KeysPage.PORT)))
     assert(keys:close())
   end)
@@ -1489,6 +1384,32 @@ local function uses_keys(host: string): integer
       print((part:gsub("\n$", "")))
     end
     print((assert(Fs.read(at .. "/ctl")):gsub("\n$", "")))
+  end)
+  return 0
+end
+
+--- Makes requests as the programs of a machine with keys do: to a host with a key, to one of the machine's own network, and to others.
+local function asks_the_machine(): integer
+  Poll.run(function()
+    local server = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local keys = assert(Factotum.open("/tmp/keys.db"))
+    assert(keys:add("api.example.com", "sk-typed-0123456789"))
+    local env = assert(keys:proxy(function(host: string, _: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      if host ~= "mack" then return nil, NetProxy.outside(host) end
+      return Net.connect(server.address, { timeout_ns = timeout_ns })
+    end))
+    for name, value in pairs(env) do
+      assert(sys.setenv(name, value))
+    end
+    local serves = Poll.spawn(function()
+      local conn <close> = assert(server:accept())
+      local head = conn:read(4096)
+      assert(head ~= nil and head ~= false)
+      assert(conn:write("HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 13\r\n\r\nmack, by http"))
+    end)
+    assert(child("requests", { timeout_ns = Clock.seconds(20) }).ok)
+    assert(serves:join())
+    assert(keys:close())
   end)
   return 0
 end
@@ -1520,6 +1441,7 @@ local function main(words: {string}): integer
   if word == "sockets" then return sockets() end
   if word == "linked" then return linked() end
   if word == "pipes" then return pipes() end
+  if word == "asks the machine" then return asks_the_machine() end
   if word == "tunnel" then return tunnel() end
   if word == "watches" then return watches() end
   if word == "watches others" then return watches_others() end
@@ -1528,7 +1450,6 @@ local function main(words: {string}): integer
   if word == "websocket" then return mounts_a_websocket() end
   if word == "directory" then return uses_directory() end
   if word == "rooted" or word == "roots" then return roots(word == "roots") end
-  if word == "goes on held" then return goes_on_held() end
   if word == "rooted twice" then return roots_twice() end
   if word == "plants a disk" then return plants_a_disk() end
   if word == "plants" then return plants() end
@@ -1562,8 +1483,7 @@ local function main(words: {string}): integer
     end
     return 0
   end
-  if word == "saved" then return saved() end
-  if word == "machine" then return serves_keys(words) end
+  if word == "serves-keys" then return serves_keys(words) end
   if word == "keys" then return uses_keys(words[2]!) end
   if word == "echoes" then
     local count = 0
@@ -1571,40 +1491,6 @@ local function main(words: {string}): integer
       count = count + 1
       print("echoes " .. line .. " " .. tostring(count))
     end
-    return 0
-  end
-  if word == "fills" then
-    print("fills")
-    for _ = 1, 5 do
-      print(string.rep("x", 100000))
-    end
-    return 0
-  end
-  if word == "naps" then
-    print("naps")
-    local began = Clock.monotonic_ns()
-    assert(Clock.sleep(Clock.ms(300)))
-    print("slept it all " .. tostring(Clock.monotonic_ns() - began >= Clock.ms(300)))
-    return 0
-  end
-  if word == "guards" then
-    local guard <close> = assert(Signal.guard())
-    print("holds")
-    local _, _ = Fs.stdin:read(100)
-    guard:close()!
-    print("lets go")
-    assert(Clock.sleep(Clock.seconds(20)))
-    return 0
-  end
-  if word == "lock of data" then
-    local file = assert(sys.open("/data/lock", sys.O_RDWR, 0))
-    local held, _ = sys.flock(file, "exclusive", 0)
-    print("a child's lock " .. tostring(held))
-    return 0
-  end
-  if word == "write of data" then
-    local db <close> = assert(Sqlite.open("/data/kept.db", { writable = true, busy_timeout_ns = 0 }))
-    print("a child writes " .. tostring((db:run("UPDATE counted SET n = 2")) ~= nil))
     return 0
   end
   if word == "computes" then

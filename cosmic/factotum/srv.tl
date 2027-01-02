@@ -41,7 +41,8 @@
 --- programs have it as the service `keys` at [`Service.MACHINE`]: `mount /dev/machine/keys /mnt/factotum`. With `--name`, the machine has keys of
 --- its own instead, and an app gives it a database with `--keys`.
 ---
---- In a web page, [`cosmic.factotum.page`] runs it for the page, which puts the keys into the requests itself ([`Keys.signed`]).
+--- In a web page whose machine has no keys, [`cosmic.factotum.page`] runs it for the page, which puts the keys into the requests itself
+--- ([`Keys.signed`]).
 ---
 --- The keys are in an SQLite database, which only its owner can read. It is encrypted only if [`Factotum.open`] gets a key for it.
 

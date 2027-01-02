@@ -32,7 +32,6 @@ extern "C" {
     u32 w2c_g0;
     u32 w2c_cosmic_wasm_waiting;
     u32 w2c_cosmic_wasm_program;
-    u32 w2c_cosmic_wasm_sealed;
     wasm_rt_memory_t w2c_memory;
     wasm_rt_funcref_table_t w2c_T0;
   } w2c_core;
@@ -60,10 +59,6 @@ extern "C" {
   /* import: 'wasi_snapshot_preview1' 'environ_sizes_get' */
   u32 w2c_wasi__snapshot__preview1_environ_sizes_get(struct w2c_wasi__snapshot__preview1*, u32, u32);
   void wasm_tailcall_w2c_wasi__snapshot__preview1_environ_sizes_get(void **instance_ptr, void *tail_call_stack, wasm_rt_tailcallee_t *next);
-
-  /* import: 'wasi_snapshot_preview1' 'fd_advise' */
-  u32 w2c_wasi__snapshot__preview1_fd_advise(struct w2c_wasi__snapshot__preview1*, u32, u64, u64, u32);
-  void wasm_tailcall_w2c_wasi__snapshot__preview1_fd_advise(void **instance_ptr, void *tail_call_stack, wasm_rt_tailcallee_t *next);
 
   /* import: 'wasi_snapshot_preview1' 'fd_close' */
   u32 w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__preview1*, u32);
@@ -202,15 +197,6 @@ extern "C" {
 
   /* export: 'cosmic_wasm_resume' */
   u32 w2c_core_cosmic_wasm_resume(w2c_core*);
-
-  /* export: 'cosmic_wasm_seal' */
-  u32 w2c_core_cosmic_wasm_seal(w2c_core*, u32);
-
-  /* export: 'cosmic_wasm_sealed' */
-  u32* w2c_core_cosmic_wasm_sealed(w2c_core* instance);
-
-  /* export: 'cosmic_wasm_open' */
-  u32 w2c_core_cosmic_wasm_open(w2c_core*, u32);
 
 #ifdef __cplusplus
 }

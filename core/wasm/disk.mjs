@@ -1,12 +1,13 @@
 // The private storage of a page as one disk: a database and its write-ahead log, for the one program that has it. Its files have the names of
 // what they are, and hold the bytes as they come, so the database is opened with a key where nobody else is to read it.
 //
-// The log of SQLite says what a commit is, so nothing here is written twice, as `PrivateFiles` of host.mjs does for files of any kind: a stop at
-// any moment leaves a log whose last commit is whole, or is not one.
+// The log of SQLite says what a commit is, so nothing here is written twice: a stop at any moment leaves a log whose last commit is whole, or is not one.
 
 import {refuse} from './host.mjs';
 
 const NOSPC = 51, ACCES = 2;
+/** What a browser says of a file that another worker has open. The second is Safari's. */
+const HELD = ['NoModificationAllowedError', 'InvalidStateError'];
 /** How much of the storage a file that grows takes at a time, so that a full one refuses a write as it is made. */
 const PLACE = 2 ** 18;
 /** The most that is read at once, and the space that may lie between one read and the next of a row. */
@@ -114,7 +115,7 @@ class LogBytes extends DiskBytes {
   trim() {}
 }
 
-/** A store of files for a `Host`, as `PrivateFiles` is, that has the database `/disk.db` and what SQLite has beside it. A program opens it with
+/** A store of files for a `Host` that has the database `/disk.db` and what SQLite has beside it. A program opens it with
  *  `exclusive` ([`Volume.open`]). What was written is kept as the program waits. */
 export class Disk {
   /** Opens the disk `name`, or makes it. Where a worker that had it was just ended, the browser lets go of its files a moment later: they are
@@ -128,7 +129,7 @@ export class Disk {
         const held = await directory.getFileHandle(file, {create: true});
         let handle;
         while (!handle) try { handle = await held.createSyncAccessHandle(); } catch (error) {
-          if (error.name !== 'NoModificationAllowedError') throw error;
+          if (!HELD.includes(error.name)) throw error;
           if (performance.now() > until) throw new Error(`the disk "${name}" is open in another tab or worker: close it, then load this page again`);
           await new Promise(done => setTimeout(done, 20));
         }

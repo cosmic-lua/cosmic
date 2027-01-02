@@ -69,7 +69,7 @@
 --- - `disk.mjs`: `Disk` is a store in the browser for one database of one program, for its `Host`.
 --- - `keys.mjs`: `Keys` keeps a person's API keys in the browser. The program sends `key:HOST` in an authorization
 ---   header, and `Keys` replaces it with the key for HOST. The program cannot read the key, but it can add one or sign the
----   person in by the files of [`cosmic.factotum.srv`]. It needs a page of cosmic itself, because it runs `cosmic machine --keys`.
+---   person in by the files of [`cosmic.factotum.srv`]. It needs a page of cosmic itself, because it runs `cosmic keys serve`.
 --- - `passkey.mjs`: `createPasskey(title)` makes a passkey, and `askPasskey()` asks for one. Each returns `{id, key}` to a
 ---   page: 32 bytes that only that passkey produces, as the key of an encrypted [`cosmic.volume`]. A new passkey comes
 ---   without `key` in some browsers. Then ask for it once the password manager has stored it.
@@ -91,7 +91,9 @@
 ---
 --- - `index.html`, `worker.js`, `app.webmanifest` and `icon.svg`: each written only if missing from the folder (the
 ---   icon only with the manifest). Together they form a page that shows what the program writes and sends typed lines
----   to the program. You can edit them. An iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">`
+---   to the program. `worker.js` gives the program the folder `/disk`, which keeps one database, `/disk/disk.db`, in the
+---   browser. A program that keeps files there opens it as a [`cosmic.volume`] with `exclusive` and mounts it. You can
+---   edit the files. An iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">`
 ---   names.
 --- - `files.json`: the SHA-256 of every file in the folder. It leaves out what `--online` names,
 ---   `launcher.bin`, names that begin with `.`, and `_headers`, `_redirects`, `_routes.json` and `_worker.js`, which

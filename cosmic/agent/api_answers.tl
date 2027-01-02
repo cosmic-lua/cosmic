@@ -2,7 +2,6 @@
 --- that of [`cosmic.agent`].
 
 local Agent = require("cosmic.agent")
-local type AgentService = require("cosmic.agent.service")
 local Attachment = require("cosmic.agent.attachment")
 local Choice = require("cosmic.agent.choice")
 local Defer = require("cosmic.defer")
@@ -40,8 +39,8 @@ local record ApiAnswers
   end
 end
 
---- Returns the name that [`Choice.backend`] has for the setting `model`, or nil if an agent service answers that one. The
---- models of OpenRouter have a slash, as those of a service, so `openrouter/` is before their names.
+--- Returns the name that [`Choice.backend`] has for the setting `model`, or nil if another module answers that one. The
+--- models of OpenRouter have a slash, as those of the other modules, so `openrouter/` is before their names.
 function ApiAnswers.model(model: string): string?
   local routed = model:match("^openrouter/(.+/.+)$")
   if routed ~= nil then return routed end
@@ -89,7 +88,7 @@ local function teller(turn: Runner.Turn): function(event: Agent.Event), function
   local spoke = false
   local block: integer? = nil
   -- What the requests used, by the model, and the models in the order in which they came.
-  local used: mut {string: AgentService.Usage} = {}
+  local used: mut {string: Runner.Usage} = {}
   local models: mut {string} = {}
   -- The model of the last request, and the tokens that this request read and wrote.
   local last, held = "", 0
@@ -121,7 +120,7 @@ local function teller(turn: Runner.Turn): function(event: Agent.Event), function
       local model = request.served or request.model
       local before = used[model]
       if before == nil then models[#models + 1] = model end
-      local found: AgentService.Usage = before or { model = model, cost_usd = 0 }
+      local found: Runner.Usage = before or { model = model, cost_usd = 0 }
       local cost = request.cost
       last = model
       held = (request.input_tokens or 0) + (request.cache_read or 0) + (request.cache_write_5m or 0) + (request.cache_write_1h or 0) + (request.output_tokens or 0)
