@@ -33,6 +33,7 @@
 --- mask given to either.
 --- @computes
 
+local Map = require("cosmic.map")
 local raw_xml = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
@@ -785,10 +786,7 @@ local function mend(c: Bytes, nsym: integer): integer?
     if d == 0 then
       m = m + 1
     else
-      local before: mut {integer: integer} = {}
-      for i, v in pairs(lam) do
-        before[i] = v
-      end
+      local before = Map.copy(lam)
       local factor = gdiv(d, b)
       for i, v in pairs(prev) do
         lam[i + m] = (lam[i + m] or 0) ~ gmul(factor, v)
@@ -1026,10 +1024,7 @@ local function decode_modules(size: integer, dark: {integer: boolean}): Qr.Decod
   -- The patterns, drawn apart, mark which modules hold no data.
   local patterns: Grid = { size = size, dark = {}, fixed = {} }
   function_patterns(patterns, version, shape("M"))
-  local modules: mut {integer: boolean} = {}
-  for i, v in pairs(dark) do
-    modules[i] = v
-  end
+  local modules = Map.copy(dark)
   local g: Grid = { size = size, dark = modules, fixed = patterns.fixed }
   local format = read_format(g)
   if format == nil then return nil, "qr: the format information is unreadable" end

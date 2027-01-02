@@ -5,6 +5,7 @@
 --- [`cosmic.web.htmx`] serves. Bumping the pinned files fails this test
 --- until a person has read what changed and classified the new names.
 
+local Array = require("cosmic.array")
 local dialect = require("cosmic.template.dialect")
 local Fs = require("cosmic.fs")
 local Htmx = require("cosmic.web.htmx")
@@ -32,10 +33,7 @@ end
 --- Whether the dialect says something of `name`, or lists it as needing no rule.
 local function classified(table_: dialect.Table, name: string): boolean
   if table_:classify(name) ~= nil then return true end
-  for _, plain in ipairs(dialect.registry["htmx"]!.plain) do
-    if plain == name then return true end
-  end
-  return false
+  return Array.contains(dialect.registry["htmx"]!.plain, name)
 end
 
 local function test_every_attribute_the_vendored_htmx_reads_is_classified()

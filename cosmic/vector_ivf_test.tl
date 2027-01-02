@@ -3,6 +3,7 @@
 --- query that scores only the rows of its nearest few clusters, measured
 --- for recall against exact search.
 
+local Array = require("cosmic.array")
 local Rand = require("cosmic.rand")
 local Sqlite = require("cosmic.sqlite")
 local Vector = require("cosmic.vector")
@@ -368,10 +369,7 @@ end
 local function test_nearest_is_the_best_inner_product_ties_to_the_lower()
   local points = dataset()
   local found = assert(Vector.kmeans(corpus_of(points), 6))
-  local centroids: mut {string} = {}
-  for _, c in ipairs(found) do
-    centroids[#centroids + 1] = c
-  end
+  local centroids = Array.copy(found)
   -- A repeated centroid, so a tie is certain.
   centroids[#centroids + 1] = assert(found[2])
   for i = 1, #points, 37 do

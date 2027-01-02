@@ -39,6 +39,7 @@
 local Html = require("cosmic.html")
 local HtmlTree = require("cosmic.html.tree")
 local ShownElements = require("cosmic.html.shown")
+local Map = require("cosmic.map")
 local json = require("internal.cosmic.json")
 local raw = require("internal.cosmic.tags")
 
@@ -433,12 +434,7 @@ local class Comparison
       parts[#parts + 1] = node.text
     elseif node.kind == "element" then
       parts[#parts + 1] = node.namespace .. " " .. node.name
-      local names: mut {string} = {}
-      for name in pairs(node.attributes) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
-      for _, name in ipairs(names) do
+      for _, name in ipairs(Map.sorted_keys(node.attributes)) do
         local value = node.attributes[name]!
         parts[#parts + 1] = ("%d %d "):format(#name, #value) .. name .. value
       end

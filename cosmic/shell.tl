@@ -24,6 +24,7 @@
 --- These calls enforce no policy of their own. What a caller may read, write or reach is controlled by its sandbox
 --- ([`cosmic.sandbox`]).
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Regex = require("cosmic.regex")
@@ -234,10 +235,7 @@ end
 --- sort by line number (`a.tl:9` before `a.tl:10`), whereas [`table.sort`] puts `a.tl:10` first. When `by` is given,
 --- sorts by the key `by` returns for each item, breaking ties by the whole item.
 function Shell.version_sort(list: {string}, by?: function(string): string): mut {string}
-  local out: mut {string} = {}
-  for _, v in ipairs(list) do
-    out[#out + 1] = v
-  end
+  local out = Array.copy(list)
   local keys: mut {string: string} = {}
   if by ~= nil then
     for _, v in ipairs(out) do

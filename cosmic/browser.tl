@@ -40,6 +40,7 @@
 --- The driver speaks the DevTools protocol over a pipe, so no port is open. [`Page.send`] sends any command of it, for
 --- what this module has no call for.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
@@ -277,10 +278,7 @@ local class Page
     -- One within the page that is there, as to "#part", loads nothing.
     if loader == nil then return true end
     return self:_arrive(function(): boolean
-      for _, one in ipairs(self._documents) do
-        if one == loader then return true end
-      end
-      return false
+      return Array.contains(self._documents, loader)
     end, deadline, url)
   end
 

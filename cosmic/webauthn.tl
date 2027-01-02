@@ -38,6 +38,7 @@
 --- (`crossOrigin`). No extension is requested, and extensions reported by an authenticator or browser are ignored.
 --- @public
 
+local Array = require("cosmic.array")
 local Cbor = require("cosmic.cbor")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -197,10 +198,7 @@ local function descriptors(list: {Webauthn.Credential}): {Json.Value}
   for _, c in ipairs(list) do
     local d: mut {string: Json.Value} = { type = "public-key", id = Codec.base64url(c.id) }
     if #c.transports > 0 then
-      local t: mut {Json.Value} = {}
-      for i, name in ipairs(c.transports) do
-        t[i] = name
-      end
+      local t = Array.copy(c.transports)
       d["transports"] = Json.array(t)
     end
     out[#out + 1] = d

@@ -8,6 +8,7 @@
 ---     -- { "100.64.0.3:5432", "[fd7a:115c:a1e0::3]:5432" }
 --- @tree
 
+local Array = require("cosmic.array")
 local Address = require("cosmic.relay.address")
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
@@ -40,10 +41,7 @@ end
 --- Whether `peer` is one of the nodes `target` names.
 local function names(target: Grant.Tailnet, peer: TsStatus.Peer, status: TsStatus.Status): boolean
   if target.kind == "tag" then
-    for _, tag in ipairs(peer.tags) do
-      if tag == target.name then return true end
-    end
-    return false
+    return Array.contains(peer.tags, target.name)
   end
   if #peer.tags > 0 then return false end
   local user = status.users[peer.user_id]

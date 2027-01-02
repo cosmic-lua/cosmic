@@ -2,6 +2,7 @@
 --- numbers included, that it gets in a directory of the system. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- (cosmic/fuzz.tl).
 
+local Map = require("cosmic.map")
 local cache_tree = require("internal.cosmic.cache_tree")
 local disk_files = require("internal.cosmic.disk_files")
 local Fuzz = require("cosmic.fuzz")
@@ -296,12 +297,7 @@ local function run(root: string, input: string): {string}
       tell(path .. " " .. refusal(names_errno))
       return
     end
-    local sorted: mut {string} = {}
-    for name in pairs(names) do
-      sorted[#sorted + 1] = name
-    end
-    table.sort(sorted)
-    for _, name in ipairs(sorted) do
+    for _, name in ipairs(Map.sorted_keys(names)) do
       local whole = path .. "/" .. name
       local st, _, st_errno = sys.lstat(root .. whole)
       tell(whole .. " " .. told_stat(st, st_errno))

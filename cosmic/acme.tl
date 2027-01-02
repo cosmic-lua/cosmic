@@ -55,9 +55,11 @@
 -- Account Binding and renewal information (RFC 9773), once a caller
 -- needs one.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Codec = require("cosmic.codec")
+local Map = require("cosmic.map")
 local Der = require("internal.cosmic.der")
 local quoted = require("internal.cosmic.quoted")
 local Hash = require("cosmic.hash")
@@ -792,10 +794,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       if fresh == nil then return nil, why end
       local header: mut {string: Json.Value} = { alg = jws_alg, nonce = fresh, url = url }
       if with_jwk == true then
-        local jwk: mut {string: Json.Value} = {}
-        for name, value in pairs(key.public:jwk()) do
-          jwk[name] = value
-        end
+        local jwk = Map.copy(key.public:jwk())
         header["jwk"] = jwk
       else
         local kid = account_url
@@ -854,10 +853,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       local payload: mut {string: Json.Value} = {}
       local contact = o.contact
       if contact ~= nil then
-        local listed: mut {Json.Value} = {}
-        for i, address in ipairs(contact) do
-          listed[i] = address
-        end
+        local listed = Array.copy(contact)
         payload["contact"] = Json.array(listed)
       end
       if o.terms_agreed == true then payload["termsOfServiceAgreed"] = true end

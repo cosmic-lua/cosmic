@@ -27,6 +27,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Map = require("cosmic.map")
 local Der = require("internal.cosmic.der")
 local quoted = require("internal.cosmic.quoted")
 local Failure = require("cosmic.failure")
@@ -475,10 +476,7 @@ end
 ---     local key = Key.generate("p256")
 ---     local set = { keys = Json.array({ Jose.jwk(key.public, "2026-11") }) }
 function Jose.jwk(key: Key.Public, kid?: string): {string: Json.Value}
-  local jwk: mut {string: Json.Value} = {}
-  for name, value in pairs(key:jwk()) do
-    jwk[name] = value
-  end
+  local jwk = Map.copy(key:jwk())
   jwk["alg"] = jose_alg(key.alg)
   jwk["use"] = "sig"
   if kid ~= nil then jwk["kid"] = kid end
@@ -493,10 +491,7 @@ end
 ---     local key = Key.generate("p256")
 ---     local token = Jose.sign(key, { iss = "https://example.com", sub = "ada" }, { kid = "2026-11" })
 function Jose.sign(key: Key.Secret, payload: {string: Json.Value}, header?: {string: Json.Value}): string
-  local head: mut {string: Json.Value} = {}
-  for name, value in pairs(header or {}) do
-    head[name] = value
-  end
+  local head = Map.copy(header or {})
   local own = jose_alg(key.alg)
   local named = head["alg"]
   local pss = own == "RS256" and named == "PS256"

@@ -8,6 +8,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -34,10 +35,7 @@ end
 --- and the handle it returns waits on what it was given.
 local function reloaded(alter: function(mut {string: any})): Entry
   local real = require("internal.cosmic.process") as mut {string: any} -- cast: to replace members by name -- checked: cast_refused
-  local copy: mut {string: any} = {}
-  for name, value in pairs(real) do
-    copy[name] = value
-  end
+  local copy = Map.copy(real)
   alter(copy)
   local changed: mut {string: any} = {}
   for name, value in pairs(copy) do

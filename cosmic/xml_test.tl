@@ -1,3 +1,4 @@
+local Map = require("cosmic.map")
 local Stream = require("cosmic.stream")
 local Xml = require("cosmic.xml")
 local Bench = require("cosmic.bench")
@@ -12,12 +13,7 @@ local function show(events: {Xml.Event}): string
     if element ~= nil then parts[#parts + 1] = element end
     local attributes = e.attributes
     if attributes ~= nil then
-      local names: mut {string} = {}
-      for name in pairs(attributes) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
-      for _, name in ipairs(names) do
+      for _, name in ipairs(Map.sorted_keys(attributes)) do
         parts[#parts + 1] = name .. "=" .. assert(attributes[name])
       end
     end

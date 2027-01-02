@@ -6,6 +6,7 @@
 local Array = require("cosmic.array")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Number = require("cosmic.number")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
@@ -301,11 +302,7 @@ local function test_a_key_twice_is_found_after_null_members()
   end
   local text = "{" .. table.concat(members, ",")
   local read = assert(Json.decode_object(text .. "}"))
-  local names: mut {string} = {}
-  for name in pairs(read) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(read)
   assert(table.concat(names, ",") == "key 10,key 15,key 20,key 5")
   for i = 1, 20 do
     for _, name in ipairs({ "key " .. tostring(i), "key \\u003" .. tostring(i):sub(1, 1) .. tostring(i):sub(2) }) do

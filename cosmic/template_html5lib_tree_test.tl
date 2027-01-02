@@ -284,10 +284,7 @@ local END_TAGS <const>: {string} = {
 --- What follows a slot cannot change where the slot stands, so any that
 --- compiles will do, and one is found with no slot.
 local function closer_for(input: string, tree: {string}): string?
-  local tails: mut {string} = {}
-  for _, tail in ipairs(END_TAGS) do
-    tails[#tails + 1] = tail
-  end
+  local tails = Array.copy(END_TAGS)
   local names = foreign_names(tree)
   for _, root in ipairs({ "svg", "math" }) do
     for _, one in ipairs(names) do

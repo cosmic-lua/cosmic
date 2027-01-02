@@ -8,6 +8,7 @@
 --- a sandbox nest (`requires`); where this host gives no user namespace,
 --- Landlock or seccomp each skips itself (Test.skip).
 
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
@@ -293,18 +294,12 @@ local function test_a_grant_through_a_link_past_a_cap_is_refused(tmp: string)
     assert(why:find("is reached through a link", 1, true) ~= nil and why:find(swap.to, 1, true) ~= nil, why)
   end
   -- From a host path past the cap: the same.
-  local from: mut {Sandbox.Grant} = {}
-  for _, grant in ipairs(at.grants) do
-    from[#from + 1] = grant
-  end
+  local from = Array.copy(at.grants)
   from[#from + 1] = { path = "/w", from = at.work, letters = "rwc" }
   local why = ChildPolicy.refused(at.probe, { isolate = { "file" }, grants = from }, at.work)
   assert(why:find("or from " .. at.work, 1, true) ~= nil, why)
   -- One that gives no letter the cap leaves out holds nothing back: it starts.
-  local reads: mut {Sandbox.Grant} = {}
-  for _, grant in ipairs(at.grants) do
-    reads[#reads + 1] = grant
-  end
+  local reads = Array.copy(at.grants)
   reads[#reads + 1] = { path = hooks, letters = "r" }
   local read = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = reads }, at.work, { "cat", ".git/config" })
   assert(read.code == 0, tostring(read.code) .. ": " .. read.said)

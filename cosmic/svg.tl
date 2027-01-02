@@ -23,6 +23,8 @@
 --- run or followed unchecked.
 --- @public
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local raw = require("internal.cosmic.xml")
 local Html = require("cosmic.html")
 
@@ -88,23 +90,14 @@ function Svg.el(name: string, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.N
   if name:find(NAME) == nil then
     error("svg: " .. string.format("%q", name) .. " is not an element name", 2)
   end
-  local own: mut {string: Svg.Value} = {}
-  for k, v in pairs(attrs or {}) do
-    own[k] = v
-  end
-  local kids: mut {Svg.Node} = {}
-  for _, kid in ipairs({ ... }) do
-    kids[#kids + 1] = kid
-  end
+  local own = Map.copy(attrs or {})
+  local kids = Array.copy({ ... })
   return { name = name, attrs = own, kids = kids }
 end
 
 --- Returns a group node that writes the nodes of `list` in order.
 function Svg.all(list: {Svg.Node}): Svg.Node
-  local kids: mut {Svg.Node} = {}
-  for _, kid in ipairs(list) do
-    kids[#kids + 1] = kid
-  end
+  local kids = Array.copy(list)
   return { name = "", attrs = {}, kids = kids }
 end
 
@@ -135,10 +128,7 @@ end
 
 --- Returns a new table with `attrs` and `more`, where `more` overrides `attrs`.
 local function merged(attrs: {string: Svg.Value}, more: {string: Svg.Value}?): {string: Svg.Value}
-  local out: mut {string: Svg.Value} = {}
-  for k, v in pairs(attrs) do
-    out[k] = v
-  end
+  local out = Map.copy(attrs)
   for k, v in pairs(more or {}) do
     out[k] = v
   end
@@ -220,12 +210,7 @@ local function write(node: Svg.Node, o: mut {string})
     error("svg: " .. string.format("%q", node.name) .. " is not an element name", 0)
   end
   o[#o + 1] = "<" .. node.name
-  local names: mut {string} = {}
-  for name in pairs(node.attrs) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(node.attrs)) do
     if name:find(NAME) == nil then
       error("svg: " .. string.format("%q", name) .. " is not an attribute name", 0)
     end
