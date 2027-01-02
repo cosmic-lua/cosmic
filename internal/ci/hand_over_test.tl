@@ -38,6 +38,10 @@ end
 
 local DIFF <const> = "git -c core.quotePath=false diff --name-only --diff-filter=d FETCH_HEAD...HEAD"
 local TYPES <const> = "bin/cosmic test --check-types a_test.tl"
+local UNSANDBOXED <const> = "env COSMIC_TEST_SANDBOX=0 COSMIC_TEST_PLATFORM=other bin/cosmic test --all a_test.tl"
+local REMOTE <const> = "git ls-remote origin refs/heads/topic#2"
+local HOLDS_REMOTE <const> = "git merge-base --is-ancestor def HEAD"
+local ALL_PULLS <const> = "GET pulls?state=all&per_page=100&head=o:topic%232"
 
 local function test_a_branch_is_checked_and_not_pushed(tmp: string)
   local ran: mut {string} = {}
@@ -45,7 +49,9 @@ local function test_a_branch_is_checked_and_not_pushed(tmp: string)
     { [DIFF] = "a.tl\na_test.tl\ninternal/ci/fixtures/b_test.tl\ninternal/ci/testdata/c_test.tl\ntestdata/d_test.tl\n" }, {}))
   same(said, "topic#2 passed every check")
   same_list(ran, { "git branch --show-current", "git status --porcelain", MERGING, "git fetch --quiet origin main",
-    "git merge --quiet --no-edit FETCH_HEAD", "git rev-parse HEAD", DIFF, "bin/cosmic check .", TYPES, "bin/cosmic test --quiet" })
+    "git merge --quiet --no-edit FETCH_HEAD", "git rev-parse HEAD", DIFF, "bin/cosmic check .", TYPES, UNSANDBOXED,
+    "git status --porcelain",
+    "bin/cosmic test --quiet" })
 end
 
 --- The changed tests and the tree are still checked, and the message says what did not run.
@@ -53,7 +59,7 @@ local function test_the_suite_can_be_left_to_the_pull_request(tmp: string)
   local got = assert(Flags.parse({ "--no-suite" }, 1, HandOver.spec()))
   local ran: mut {string} = {}
   assert(HandOver.command(got, context(tmp, ran, { [DIFF] = "a_test.tl\n" }, {})) == 0)
-  same_list({ ran[#ran - 1]!, ran[#ran]! }, { "bin/cosmic check .", TYPES })
+  same_list({ ran[#ran - 3]!, ran[#ran - 2]!, ran[#ran - 1]!, ran[#ran]! }, { "bin/cosmic check .", TYPES, UNSANDBOXED, "git status --porcelain" })
   same(HandOver.hand_over(context(tmp, {}, {}, {}), nil, true), "topic#2 passed its checks; the whole suite did not run here")
 end
 
@@ -68,6 +74,19 @@ local function test_every_check_runs_and_each_failure_is_a_line(tmp: string)
       "suite failed; full log: " .. tmp .. "/suite.log\n  only\n  these")
   same((assert(Fs.read(tmp .. "/check.log"))), "\nnoise\ncheck: FAIL  layout: a.tl\n")
   same(ran[#ran]!, "bin/cosmic test --quiet")
+end
+
+--- A changed test that writes into the checkout is named as such, which a sandbox would have refused.
+local function test_a_changed_test_that_writes_into_the_checkout_fails(tmp: string)
+  local ran: mut {string} = {}
+  local clean = context(tmp, ran, { [DIFF] = "a_test.tl\n" }, {})
+  local c: HandOver.Context = { repository = clean.repository, logs = tmp, client = clean.client,
+    run = function(argv: {string}): HandOver.Ran
+      local before = ran[#ran]
+      local got = clean.run(argv)
+      return if before == UNSANDBOXED then { ok = true, output = "?? left.txt\n", errors = "" } else got end
+    end }
+  Test.raises(function() HandOver.hand_over(c) end, "a test may not write into it:\n?? left.txt")
 end
 
 --- Nothing is checked or pushed from a checkout that holds what the push would leave out, or off the change's branch.
@@ -102,6 +121,43 @@ local function test_a_branch_that_passed_is_pushed_and_opened_ready(tmp: string)
   for _, field in ipairs({ '"title":"a: b"', '"body":"why"', '"head":"topic#2"', '"base":"main"', '"draft":false' }) do
     assert(fake.bodies[2]!:find(field, 1, true) ~= nil, field .. " is not in " .. fake.bodies[2]!)
   end
+end
+
+--- A branch of GitHub that the checkout lacks is replaced where a closed pull request left it, and refused before any
+--- check otherwise.
+local function test_a_branch_that_cannot_move_forward_is_replaced_or_refused_before_the_checks(tmp: string)
+  local closed = '{"number":5,"state":"closed","head":{"sha":"def"}}'
+  for pulls, replaced in pairs({
+      ["[" .. closed .. "]"] = true,
+      ["[]"] = false,
+      ['[{"number":5,"state":"closed","head":{"sha":"123"}}]'] = false,
+      ['[{"number":6,"state":"open","head":{"sha":"def"}},' .. closed .. "]"] = false,
+      ["[" .. closed .. ',{"number":4,"state":"open","head":{"sha":"def"}}]'] = false,
+  }) do
+    local ran: mut {string} = {}
+    local fake = GithubApiFake.new(function(method: string, path: string): GithubApi.Reply?
+      if method .. " " .. path == ALL_PULLS then return GithubApiFake.reply(pulls) end
+      return GithubApiFake.reply(if method == "GET" then "[]" else '{"number":7,"html_url":"https://x/7","draft":false}' end)
+    end, "repos/o/r/")
+    local passed, said = pcall(HandOver.hand_over, context(tmp, ran, { [REMOTE] = "def\trefs/heads/topic#2\n" },
+      { [HOLDS_REMOTE] = "" }, fake.client), { title = "t", body = "b", draft = false })
+    assert(passed == replaced, pulls .. ": " .. tostring(said))
+    same(ran[#ran]!, if replaced then
+      "git push --quiet --set-upstream --force-with-lease=refs/heads/topic#2:def origin abc:refs/heads/topic#2"
+      else HOLDS_REMOTE end)
+  end
+end
+
+--- A branch of GitHub that the checkout holds is moved forward, with no question to the API.
+local function test_a_branch_that_moves_forward_is_pushed_plainly(tmp: string)
+  local ran: mut {string} = {}
+  local fake = GithubApiFake.new(function(method: string, _path: string): GithubApi.Reply?
+    return GithubApiFake.reply(if method == "GET" then "[]" else '{"number":7,"html_url":"https://x/7","draft":false}' end)
+  end, "repos/o/r/")
+  HandOver.hand_over(context(tmp, ran, { [REMOTE] = "def\trefs/heads/topic#2\n" }, {}, fake.client),
+    { title = "t", body = "b", draft = false })
+  same(ran[#ran]!, "git push --quiet --set-upstream origin abc:refs/heads/topic#2")
+  same(fake.calls[1]!, NO_PULL)
 end
 
 --- What is pushed is what was tested: a file written or a commit made while the checks ran stops it.
@@ -139,14 +195,14 @@ local function test_a_push_that_fails_opens_nothing(tmp: string)
   assert(#fake.calls == 0)
 end
 
---- Past the most that run with `--check-types`, the rest are counted.
+--- Past the most that run by themselves, the rest are counted.
 local function test_changed_tests_past_the_most_are_counted(tmp: string)
   local listed: mut {string} = {}
   for n = 1, 32 do
     listed[n] = "t" .. tostring(n) .. "_test.tl"
   end
   local said = HandOver.hand_over(context(tmp, {}, { [DIFF] = table.concat(listed, "\n") }, {}))
-  assert(said:find("not run with --check-types: 2", 1, true) ~= nil, said)
+  assert(said:find("not run by themselves: 2", 1, true) ~= nil, said)
 end
 
 --- The command's status, and the draft and the text its line gives.
