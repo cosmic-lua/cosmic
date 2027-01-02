@@ -109,6 +109,10 @@ void cosmic_process_entered (void);
  * it, so the guard's holder still sees it. */
 bool cosmic_signal_caught (void);
 
+/* Whether a guard or a watch of a signal is open, whose wake pipe a fork
+ * would share. */
+bool cosmic_signals_held (void);
+
 /* The longest a wait sleeps before it asks again whether a guard caught
  * a signal. A signal that lands between that question and the sleep
  * only sets the guard's flag, so a sleep with no bound could outlast

@@ -129,7 +129,7 @@ end
         assert(Clock.sleep(1000000))
       end
       if ran.err:find("child: start: No such file or directory", 1, true) ~= nil then
-        -- Moved before the start opened it, so no descriptor names it and it stays (core/spawn.c's TODO): try another.
+        -- Moved before the start opened it, so no descriptor names it and it stays (core/spawn_root.c's TODO): try another.
         local stays = assert(Fs.list(top))
         assert(#stays == 1, table.concat(stays, " "))
         assert(Fs.remove_tree(top .. "/" .. stays[1]!))

@@ -46,8 +46,9 @@ pub const libraries = [_][]const u8{
 /// start of a program from a file.
 pub const left_out = [_][]const u8{
     "address.c", "boot.c",         "cache_owner.c",   "namespace_calls.c",
-    "profile.c", "sandbox_root.c", "sandbox_rules.c", "socket.c",
-    "spawn.c",   "startup.c",      "syscalls.c",
+    "profile.c", "sandbox_root.c", "sandbox_rules.c", "signals.c",
+    "socket.c",  "spawn.c",        "spawn_options.c", "spawn_root.c",
+    "startup.c", "syscalls.c",
     "watch.c",
 };
 

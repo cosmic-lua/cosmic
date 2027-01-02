@@ -145,7 +145,7 @@ struct spawn_plan {
   char *const *resolved_paths;
   char *const *given_names;
   /* The links the root makes so each given name resolves there as on the
-   * host (core/spawn.c's `host_links`): `link_count` places, each with
+   * host (core/spawn_root.c's `host_links`): `link_count` places, each with
    * where it leads. */
   char *const *link_places;
   char *const *link_targets;

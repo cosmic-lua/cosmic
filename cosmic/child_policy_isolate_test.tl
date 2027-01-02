@@ -564,7 +564,7 @@ local function test_a_link_the_root_shows_is_run_by_its_name_under_isolate_file(
   local through = ChildPolicy.under(alias .. "/bin/python", by_alias, tmp .. "/real", {})
   assert(through.code == 0 and through.said == alias .. "/bin/python\n", through.said)
   -- A grant named through two links: the root makes each link on the
-  -- way where the host has it (core/spawn.c's host_links), so real/python
+  -- way where the host has it (core/spawn_root.c's host_links), so real/python
   -- shows run.sh there, as it does on the host.
   assert(Fs.mkdirs(tmp .. "/w"))
   assert(sys.symlink(tmp .. "/real", tmp .. "/w/bin"))

@@ -93,7 +93,7 @@ local record testing
   --- writes beside this one at the worst moment. [`fail_at()`] disarms it, and returns whether it was left unfired. A swap
   --- the kernel refuses leaves both names as they were. Two points fail nothing, and are for this alone, each passed
   --- once per path of an unveiled start: "grant_walked", as this process has walked the path to its file
-  --- (core/spawn.c), in the order the paths were given, and "bind_opened", as the child holds that file and has made
+  --- (core/spawn_root.c), in the order the paths were given, and "bind_opened", as the child holds that file and has made
   --- no place for it (core/sandbox_root.c), in the order they are placed, a shorter place first. Raises off Linux.
   exchange_at: function(point: string, one: string, other: string, skip?: integer)
 
