@@ -1908,17 +1908,6 @@ function Relation.subtype_known(self: Relation.Judge, a: Type, b: Type): boolean
   return Rules.rel(self, a, b, false) == nil or known_below(self, a, b)
 end
 
---- Returns nil if [`Relation.subtype_known`] holds, or the refusal from the strict relation otherwise.
-function Relation.refuse_known(self: Relation.Judge, a: Type, b: Type): Relation.Refusal?
-  owned(self, a)
-  owned(self, b)
-  local r = self:refuse(a, b)
-  if r ~= nil and known_below(self, a, b) then
-    return nil
-  end
-  return r
-end
-
 function Relation.field_pairs(self: Relation.Judge, pattern: Named, actual: Named): {Type}?
   owned(self, pattern)
   owned(self, actual)
