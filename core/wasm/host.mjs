@@ -24,7 +24,7 @@ const LINKS_MOST = 40;
 const STAMP_UNIT = 64;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
 const POLL_IN = 1, POLL_OUT = 2;
-// What WASI calls O_NONBLOCK; and the bit of a mode that says a named pipe (core/wasm/compat.h).
+// What WASI calls O_NONBLOCK.
 const NONBLOCK = 4;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20, PIPE_MOST = 1 << 16;
 const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -148,7 +148,6 @@ class Stream {
     this.handler.write(bytes);
     return bytes.length;
   }
-  /** Takes `bytes` back, which were read of it and not used. */
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
 }
 
@@ -660,8 +659,7 @@ class Processes {
 
 /** The bytes of a file in memory. */
 class MemoryBytes {
-  /** `changes`: how often they were written or cut. */
-  constructor(bytes = new Uint8Array()) { this.bytes = bytes; this.size = bytes.length; this.changes = 0; }
+  constructor(bytes = new Uint8Array()) { this.bytes = bytes; this.size = bytes.length; }
   read(into, at) {
     const part = this.bytes.subarray(at, Math.min(at + into.length, this.size));
     into.set(part);
@@ -670,7 +668,6 @@ class MemoryBytes {
   write(from, at) {
     this.room(at + from.length);
     this.bytes.set(from, at);
-    this.changes++;
     this.size = Math.max(this.size, at + from.length);
     return from.length;
   }
@@ -682,7 +679,6 @@ class MemoryBytes {
   }
   resize(size) {
     this.room(size);
-    this.changes++;
     if (size < this.size) this.bytes.fill(0, size, this.size);
     this.size = size;
   }
@@ -1426,6 +1422,7 @@ function locked(list, owner, kind, start, end) {
   if (kind !== 'u') next.push({owner, alone: kind === 'w', start, end});
   return next;
 }
+
 export class Host {
   /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory or in parts ([`PartedBytes`]), `out(fd, bytes)` for what the
    *  program prints, `schemes` (name to `(url, stream, held, named) => handler`) and the [`Policy`] that holds the program, if

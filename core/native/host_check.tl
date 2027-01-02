@@ -277,6 +277,11 @@ local function main(words: {string}): integer
             assert(assert(full:accept()):close())
           end
         end },
+      { name = "a named pipe", tool = true, prints = "fifo\n",
+        words = { "-e", 'local Clock = require("cosmic.clock") while Fs.stat("/fifo") == nil do assert(Clock.sleep(Clock.ms(10))) end print(assert(Fs.stat("/fifo")).kind)' },
+        beside = function(run: Running)
+          assert(sys.mkfifo(run.root .. "/fifo", 384))
+        end },
       { name = "watches" }, { name = "watches others", beside = function(run: Running)
         assert(Fs.mkdirs(run.root .. "/shared"))
         assert(Fs.write(run.root .. "/shared/shared.db", ""))
