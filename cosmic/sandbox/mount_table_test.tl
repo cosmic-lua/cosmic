@@ -1,8 +1,8 @@
---- What [`cosmic.sandbox.policy`] reads of the host to tell which files a mount shows.
+--- What [`cosmic.sandbox.mount_table`] reads of the host to tell which files a mount shows.
 
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
-local rules = require("cosmic.sandbox.policy")
+local MountTable = require("cosmic.sandbox.mount_table")
 local sys = require("cosmic.sys")
 
 --- The files behind a device are those of each loop device it is made of, found through a partition and through the
@@ -20,7 +20,7 @@ local function test_backing_files_reads_the_devices_a_device_is_made_of(tmp: str
   assert(sys.symlink("../../dm-1", base .. "/dm-1/slaves/dm-1"))
   assert(sys.symlink("dm-1", base .. "/253:1"))
   local function files(name: string): string
-    local found = Array.copy(rules.backing_files(base .. "/" .. name))
+    local found = Array.copy(MountTable.backing_files(base .. "/" .. name))
     table.sort(found)
     return table.concat(found, "|")
   end

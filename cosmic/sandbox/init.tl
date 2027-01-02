@@ -308,7 +308,9 @@ end
 ---     local merged = assert(Sandbox.union({ grants = { { path = "/", letters = "r" }, { at_most = "/", letters = "r" } } }))
 ---     print(Sandbox.caps_unreached(merged)) -- nil
 function Sandbox.caps_unreached(merged: Sandbox.Policy, base?: string): string?
-  return rules.caps_unreached(merged, base)
+  -- Most policies have no cap, and then the four modules of the check are not loaded.
+  if #rules.caps(merged) == 0 then return nil end
+  return require("cosmic.sandbox.caps").unreached(merged, base)
 end
 
 --- Returns the policy for profile `name` on this host, or nil and a Failure if `name` is unknown or this host cannot
@@ -1250,7 +1252,7 @@ function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions
   local named, named_why = Sandbox.union(Sandbox.named(merged, here))
   if named == nil then return nil, named_why end
   merged = named
-  local unreached = rules.caps_unreached(merged, here)
+  local unreached = Sandbox.caps_unreached(merged, here)
   if unreached ~= nil then return denied(unreached) end
   local live = rules.live_caps(merged, here)
   if #live > 0 then
