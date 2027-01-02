@@ -10,18 +10,8 @@ local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
 local Zip = require("cosmic.zip")
 local sys = require("cosmic.sys")
+local files_fixture = require("internal.build.files_fixture")
 local Vendor = require("internal.build.vendor")
-
-local function write_all(root: string, files: {string:string})
-  assert(Fs.mkdirs(root))
-  for path, data in pairs(files) do
-    local dir = path:match("^(.*)/[^/]+$")
-    if dir ~= nil then
-      assert(Fs.mkdirs(root .. "/" .. dir))
-    end
-    assert(Fs.write(root .. "/" .. path, data))
-  end
-end
 
 --- A tar archive at `path` holding `files`, each with `modes[path]` or
 --- the default mode.
@@ -49,7 +39,7 @@ end
 --- `files`; returns what `vendor.tl` exited with.
 local function run(dir: string, pin: string, files: {string:string},
                    modes?: {string:integer}): integer
-  write_all(dir .. "/tree", { ["PIN"] = pin, ["old/gone.c"] = "stale" })
+  files_fixture.write(dir .. "/tree", { ["PIN"] = pin, ["old/gone.c"] = "stale" })
   local archive = dir .. "/archive.tar"
   write_tar(archive, files, modes)
   return Vendor.run({ dir .. "/tree", archive }, "internal/build/vendor.tl")
@@ -86,8 +76,8 @@ local function test_a_tree_keeps_what_the_pin_names(dir: string)
 end
 
 local function test_a_link_to_a_directory_is_removed_not_followed(dir: string)
-  write_all(dir .. "/outside", { ["kept.c"] = "not the tree's" })
-  write_all(dir .. "/tree", { ["PIN"] = "strip pkg/\nkeep src/*.c\n" })
+  files_fixture.write(dir .. "/outside", { ["kept.c"] = "not the tree's" })
+  files_fixture.write(dir .. "/tree", { ["PIN"] = "strip pkg/\nkeep src/*.c\n" })
   assert(Fs.symlink("../outside", dir .. "/tree/linked"))
   write_tar(dir .. "/archive.tar", { ["pkg/src/one.c"] = "one" })
   assert(Vendor.run({ dir .. "/tree", dir .. "/archive.tar" }, "internal/build/vendor.tl") == 0)
@@ -133,7 +123,7 @@ local function test_a_pin_with_no_keep_at_all_is_refused(dir: string)
 end
 
 local function test_keeps_from_a_zip_archive_too(dir: string)
-  write_all(dir .. "/tree", { ["PIN"] = "strip pkg/\nkeep src/*.c\n" })
+  files_fixture.write(dir .. "/tree", { ["PIN"] = "strip pkg/\nkeep src/*.c\n" })
   local archive = dir .. "/archive.zip"
   write_zip(archive, {
     ["pkg/src/one.c"] = "one",
@@ -145,7 +135,7 @@ local function test_keeps_from_a_zip_archive_too(dir: string)
 end
 
 local function test_a_single_file_pin_vendors_the_download_as_its_file(dir: string)
-  write_all(dir .. "/tree", {
+  files_fixture.write(dir .. "/tree", {
     ["PIN"] = "url https://example.com/certs/upstream-name.pem\nfile cacert.pem\nkeep cacert.pem\n",
     ["old/gone.c"] = "stale",
   })
@@ -157,7 +147,7 @@ local function test_a_single_file_pin_vendors_the_download_as_its_file(dir: stri
 end
 
 local function test_a_single_file_pin_whose_keep_misses_its_file_is_refused(dir: string)
-  write_all(dir .. "/tree", { ["PIN"] = "file cacert.pem\nkeep other.pem\n" })
+  files_fixture.write(dir .. "/tree", { ["PIN"] = "file cacert.pem\nkeep other.pem\n" })
   local download = dir .. "/cacert.pem"
   assert(Fs.write(download, "cert bytes"))
   assert(Vendor.run({ dir .. "/tree", download }, "internal/build/vendor.tl") == 1)
@@ -168,7 +158,7 @@ end
 --- `file`, is an error: vendoring it as one blob would ignore every keep
 --- and exit 0.
 local function test_an_unreadable_archive_without_a_file_line_is_an_error(dir: string)
-  write_all(dir .. "/tree", {
+  files_fixture.write(dir .. "/tree", {
     ["PIN"] = "url https://example.com/pkg.tar.gz\nkeep src/*.c\n",
     ["src/kept.c"] = "the tree as it was",
   })

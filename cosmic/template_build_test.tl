@@ -6,9 +6,9 @@
 
 -- The project is built with the checker, which holds it to no ceiling: the Teal that [`cosmic.template`] writes is the
 -- grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
-local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local importer = require("internal.build.importer")
 local template_fixture = require("internal.build.template_fixture")
 local work = require("internal.build.work")
@@ -29,17 +29,6 @@ local record data
 end
 return data
 ]]
-
---- Writes `files` (paths to text) under `root`.
-local function write(root: string, files: {string: string})
-  for name, text in pairs(files) do
-    local dir = name:match("^(.*)/[^/]*$")
-    if dir ~= nil then
-      assert(Fs.mkdirs(root .. "/" .. dir))
-    end
-    assert(Fs.write(root .. "/" .. name, text))
-  end
-end
 
 --- Stages and compiles the project at `root`: the Lua of each module by
 --- import path, or nil and what refused.
@@ -73,8 +62,7 @@ end
 --- Writes `files` to the fresh project `case` of `tmp` and compiles it.
 local function project(tmp: string, case: string, files: {string: string}): {string: string}?, string
   local root = tmp .. "/" .. case
-  assert(Fs.mkdirs(root))
-  write(root, files)
+  files_fixture.write(root, files)
   return compile(root)
 end
 
@@ -155,17 +143,16 @@ end
 
 local function test_editing_a_template_makes_its_module_again(tmp: string)
   local root = tmp .. "/edit"
-  assert(Fs.mkdirs(root))
-  write(root, { ["data.tl"] = DATA, ["page.tmpl"] = "{{type Page from data}}{{mode text}}one {{.title}}" })
+  files_fixture.write(root, { ["data.tl"] = DATA, ["page.tmpl"] = "{{type Page from data}}{{mode text}}one {{.title}}" })
   local first, first_trouble = compile(root)
   assert(first ~= nil, first_trouble)
   assert(text_of(first, "page", { title = "t" }) == "one t")
-  write(root, { ["page.tmpl"] = "{{type Page from data}}{{mode text}}two {{.title}}!" })
+  files_fixture.write(root, { ["page.tmpl"] = "{{type Page from data}}{{mode text}}two {{.title}}!" })
   local second, second_trouble = compile(root)
   assert(second ~= nil, second_trouble)
   local out = text_of(second, "page", { title = "t" })
   assert(out == "two t!", out)
-  write(root, { ["page.tmpl"] = "{{type Page from data}}{{mode text}}{{.nope}}" })
+  files_fixture.write(root, { ["page.tmpl"] = "{{type Page from data}}{{mode text}}{{.nope}}" })
   local third, third_trouble = compile(root)
   assert(third == nil and third_trouble:find("page.tmpl:1:", 1, true) ~= nil, tostring(third_trouble))
 end

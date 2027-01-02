@@ -7,6 +7,7 @@ local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
+local files_fixture = require("internal.build.files_fixture")
 local build_paths = require("internal.build.paths")
 local support = require("internal.build.test_support_fixture")
 local nested = require("internal.build.nested_test_fixture")
@@ -612,10 +613,7 @@ local function test_a_named_run_shows_the_refusals_whichever_way_the_file_is_nam
   }
   for _, case in ipairs(cases) do
     local root = tmp .. "/" .. case.name
-    for file, source in pairs(case.files) do
-      assert(Fs.mkdirs(Fs.dirname(root .. "/" .. file)))
-      assert(Fs.write(root .. "/" .. file, source))
-    end
+    files_fixture.write(root, case.files)
     local output = tmp .. "/" .. case.name .. ".out"
     local result = invoke(root, output, case.selector)
     local text = assert(Fs.read(output))

@@ -8,6 +8,7 @@
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local files_fixture = require("internal.build.files_fixture")
 local importer = require("internal.build.importer")
 local shared_compiles = require("internal.build.shared_compiles")
 local work = require("internal.build.work")
@@ -89,9 +90,7 @@ local function analyzer_checkout(root: string, changed?: {string:string})
   for name, source in pairs(changed or {}) do
     files[name] = source
   end
-  for name, source in pairs(files) do
-    assert(Fs.write(root .. "/" .. name, source))
-  end
+  files_fixture.write(root, files)
 end
 
 --- A boot names its analyzer by the tree's sources before it parses any, and takes that analyzer's parses alone. A tree

@@ -2,6 +2,7 @@
 --- it types, read from the tree it is written from and held to the files as they were staged.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local CheckerDeclarations = require("lang.checker_declarations")
 local work = require("internal.build.work")
 
@@ -27,9 +28,7 @@ local function own_tree(tmp: string, files: {string: string}): work.Handle, stri
   assert(Fs.mkdirs(root .. "/lang"))
   assert(Fs.write(root .. "/core/.keep", ""))
   assert(Fs.write(root .. "/internal/build/importer.tl", "return {}\n"))
-  for file, text in pairs(files) do
-    assert(Fs.write(root .. "/" .. file, text))
-  end
+  files_fixture.write(root, files)
   local handle = assert(work.open(root))
   local staged, why = work.stage(handle, { own = true })
   assert(staged ~= nil, tostring(why))

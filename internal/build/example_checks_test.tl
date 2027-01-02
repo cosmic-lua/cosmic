@@ -12,6 +12,7 @@ local fanout = require("internal.build.compile_fanout")
 local Test = require("cosmic.test")
 local example_checks = require("internal.build.example_checks")
 local fixture = require("internal.build.docs_fixture")
+local files_fixture = require("internal.build.files_fixture")
 
 -- The checker types an example against the declarations the tool carries, which only a worker that holds the tool's
 -- database ("cosmic") has.
@@ -508,9 +509,7 @@ local function test_copies_keep_what_one_run_keeps(dir: string)
   assert(Fs.mkdirs(dir .. "/doc/guides"))
   assert(Fs.mkdirs(dir .. "/built"))
   local files: {string: string} = { ["cosmic/thing_example.tl"] = refusing, ["cosmic/thing.tl"] = text }
-  for name, held in pairs(files) do
-    assert(Fs.write(dir .. "/" .. name, held))
-  end
+  files_fixture.write(dir, files)
   assert(Fs.write(dir .. "/doc/guides/fixture.md", source("# Fixture", "", "```teal", "print(Fs)", "```")))
   local db = fixture.database(dir .. "/built", files)
   local path = dir .. "/built/" .. assert(assert(Fs.list(dir .. "/built"))[1], "the fixture wrote its database")

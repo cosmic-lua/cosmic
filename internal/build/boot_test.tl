@@ -17,6 +17,7 @@ local artifact = require("internal.build.artifact")
 local boot = require("internal.build.boot")
 local build_paths = require("internal.build.paths")
 local exit_status = require("internal.build.exit_status")
+local files_fixture = require("internal.build.files_fixture")
 local importer = require("internal.build.importer")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "lang/prelude.d.tl", letters = "r" }, { path = "lang/stdlib.d.tl", letters = "r" } } }
@@ -214,10 +215,7 @@ local function small_tree(tmp: string, modules: {string:string}): string
   for path, text in pairs(modules) do
     files[path] = text
   end
-  for path, text in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
-    assert(Fs.write(root .. "/" .. path, text))
-  end
+  files_fixture.write(root, files)
   return root
 end
 

@@ -3,6 +3,7 @@
 --- program itself carries, which a policy of the profile "cosmic" gives a worker.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local tree_ci = require("internal.build.tree_checks.ci")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -10,10 +11,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- The complaints of `ci_testdata` over a tree of `files` (by their path below `internal/ci/testdata`).
 local function told(dir: string, files: {string: string}): string
   local base = dir .. "/tree/internal/ci/testdata"
-  for name, text in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(base .. "/" .. name)))
-    assert(Fs.write(base .. "/" .. name, text))
-  end
+  files_fixture.write(base, files)
   return table.concat(tree_ci.ci_testdata(dir .. "/tree"), "\n")
 end
 
