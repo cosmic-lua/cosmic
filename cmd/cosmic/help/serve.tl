@@ -12,7 +12,8 @@
 --- `cosmic machine --name lab serve claude` runs one in the machine `lab`. Other programs of this computer have it with
 --- `mount ~/.local/state/cosmic/machines/lab/srv/claude /n/claude`.
 ---
---- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]). In a `cosmic machine`
+--- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]). It gets no
+---   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL` of the environment. In a `cosmic machine`
 ---   with a disk too, it has the home folder of the computer, and its own tools do not find the files on the disk.
 --- - `agent` is conversations with `cosmic agent` ([`cosmic.agent.srv`]), with your keys. They are sessions of sessions.db, so
 ---   `cosmic agent show` and `cosmic agent chat --session` have them too. Those that `cosmic agent ask` and `chat` start
