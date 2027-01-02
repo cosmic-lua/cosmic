@@ -549,7 +549,7 @@ local function refused_at_end(): (nil, Failure)
 end
 
 --- Deletes the conversations in the database file `path` that never had a setting, a file, a text or a command that is kept.
---- `clone` made them, and nobody used them.
+--- `clone` made them, and nobody used them. No other program may have the database: [`AgentService.run`] takes the socket first.
 local function sweep(path: string): (true) | (nil, Failure)
   local opened, why = Sqlite.open(path, { writable = true })
   if opened == nil then return nil, why end
@@ -842,11 +842,8 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   end)
   if kept == nil then return nil, why end
   all = kept.at
-  local swept, unswept = sweep(path)
-  if swept == nil then
-    local _, _ = kept.close()
-    return nil, unswept
-  end
+  -- If this fails, the next start does it.
+  local _, _ = sweep(path)
 
   return {
     at = kept.at,
