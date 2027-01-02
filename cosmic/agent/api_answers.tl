@@ -163,8 +163,11 @@ local function answer(turn: Runner.Turn, db: Sqlite.Handle, options: Agent.Optio
     if #texts > 0 then begins() end
     return texts
   end
+  local after = agent.after
   agent.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
-    return if call.caller == "model" and result.images ~= nil then linked(turn, result) else nil end
+    local made = if after ~= nil then after(call, result) else nil end
+    local last = made or result
+    return if call.caller == "model" and last.images ~= nil then linked(turn, last) else made end
   end
   local done, failed = agent:prompt(turn.text, images)
   uses(agent.context)
@@ -209,6 +212,20 @@ function ApiAnswers.runner(options: ApiAnswers.Options): Runner
       made, why = ApiAnswers.options(name, dir)
     end
     if made == nil then return nil, why! end
+    local budget = made.budget
+    local limits = settings["budget"]
+    if limits ~= nil then
+      budget, why = Agent.budget(limits)
+      if budget == nil then return nil, why! end
+      local model = made.model or ""
+      if budget.cost ~= nil and not (made.provider ~= nil and made.provider!.reports_cost) and Agent.cost(model, {}) == nil then
+        return nil, Failure.new("budget cost: the price of " .. model .. " is not known")
+      end
+    end
+    local function auto(): boolean return turn:setting("auto") == "on" end
+    if auto() and made.judge == nil then
+      return nil, Failure.new("auto: no judge is here. Write `auto off` to ctl, and the agent asks nobody")
+    end
     local tools: mut {Tools.Tool} = {}
     local system, where = made.system, made.where
     local commands = made.commands
@@ -258,9 +275,20 @@ function ApiAnswers.runner(options: ApiAnswers.Options): Runner
     local known = learned[turn.id] or {}
     learned[turn.id] = known
     return answer(turn, options.db, { ...made, cwd = dir, effort = settings["effort"] or made.effort, tools = tools, worker = worker, system = system, where = where,
-      commands = commands }, known)
+      commands = commands, budget = budget, auto = auto }, known)
   end
-  return { answers = answers, tools = { "own", "machine" }, stops = true, clear = function(id: string): (true) | (nil, Failure)
+  local takes: {string: function(value: string): (true) | (nil, Failure)} = {
+    auto = function(value: string): (true) | (nil, Failure)
+      if value == "on" or value == "off" then return true end
+      return nil, Failure.new("auto takes on or off")
+    end,
+    budget = function(value: string): (true) | (nil, Failure)
+      local budget, why = Agent.budget(value)
+      if budget == nil then return nil, why end
+      return true
+    end,
+  }
+  return { answers = answers, tools = { "own", "machine" }, takes = takes, stops = true, clear = function(id: string): (true) | (nil, Failure)
     return clear(options.db, id)
   end }
 end

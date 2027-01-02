@@ -144,6 +144,40 @@ local function test_a_hook_that_raises_fails_closed()
   assert(not ran and odd_answer:find("Blocked: the tool's paths failed: ", 1, true) ~= nil, odd_answer)
 end
 
+local function test_a_judge_is_asked_while_auto_mode_is_on()
+  local dir = assert(Fs.absolute(scratch()))
+  assert(Fs.write(dir .. "/a.txt", "fine"))
+  local reads = calling({ { name = "read", input = { path = "a.txt" } } })
+  local a = agent_fixture.api({ reads, reads, DONE })
+  local auto = false
+  local s = Agent.new({ sign = keyed("k"), cwd = dir, base_url = "https://api.test", send = a.send, system = "", tools = { READ },
+    auto = function(): boolean return auto end, after = function(_: Agent.Call, _: Tools.Result): Tools.Result?
+      auto = true
+      return nil
+    end })
+  assert(s:prompt("go"))
+  assert(said(a, 2):find("fine", 1, true) ~= nil and said(a, 2):find("Blocked", 1, true) == nil, said(a, 2))
+  assert(said(a, 3):find("Blocked: auto mode is on, and there is no judge here", 1, true) ~= nil, said(a, 3))
+end
+
+--- A judge is asked about what a tool's code calls too, where the agent has no `before`.
+local function test_a_judge_is_asked_about_the_calls_of_code()
+  local code: Tools.Tool = { name = "code", snippet = "Code", guidelines = {}, description = "Code.",
+    schema = { type = "object", properties = NONE },
+    run = function(_: Tools.Object, c: Tools.Context): Tools.Result
+      local guard = c.guard
+      return { text = if guard == nil then "no guard" else tostring(guard("git.push", NONE)) end, is_error = false }
+    end }
+  local a = agent_fixture.api({ calling({ { name = "code", input = NONE } }), DONE })
+  local s = Agent.new({ sign = keyed("k"), cwd = assert(Fs.absolute(scratch())), base_url = "https://api.test", send = a.send,
+    system = "", tools = { code }, auto = function(): boolean return true end,
+    judge = function(call: Agent.Call): string?
+      return if call.caller == "code" then "JUDGE-NO " .. call.name else nil end
+    end })
+  assert(s:prompt("go"))
+  assert(said(a, 2):find("JUDGE-NO git.push", 1, true) ~= nil, said(a, 2))
+end
+
 local function test_paths_are_checked_as_granted()
   local check = Check.paths({ grants = { { path = "/a/b", letters = "r" } } })
   local function asked(path: string): string?

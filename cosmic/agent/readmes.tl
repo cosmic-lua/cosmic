@@ -71,6 +71,10 @@ id. A setting counts from the next answer that begins, also for a text that wait
     tools WORDS     `own` is the tools that the agent brings, and `none` is no tools. `machine` is those of the
                     program that has `ID/loop`. An agent can take fewer of these words
     dir PATH        the folder where the agent works, on its own computer
+    auto on|off     whether a judge, which is a model too, decides in the person's place what the agent may do. Only for a
+                    model with an API, if this service has a judge. It counts at once
+    budget LIMITS   the most that each answer may use: `tokens=N`, `cost=USD`, `turns=N` or `time=N`, with `s`, `m` or `h`,
+                    and commas between them. Only for a model with an API
 
 A write takes these commands too, which have no words:
 
