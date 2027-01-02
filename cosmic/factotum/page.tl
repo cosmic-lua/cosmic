@@ -1,6 +1,6 @@
 --- @public
 --- The keys of a person in a web page. The page makes the requests of its programs itself, so it asks here for the key of
---- each one. This runs in a `cosmic machine --keys` of its own, beside the machine with the programs, because those could
+--- each one. `cosmic keys serve` runs this in a process of its own, beside the machine with the programs, because those could
 --- otherwise read the memory that has the keys. The module `keys.mjs`, which `cosmic pack --page` writes, is its client.
 ---
 --- The page speaks with it by messages, one JSON object on each line. A request ([`Page.Request`]) has an `id` and one action,

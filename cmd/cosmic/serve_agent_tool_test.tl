@@ -134,8 +134,7 @@ local function test_a_conversation(tmp: string)
       local other = base .. "/agent/" .. assert(Fs.read(base .. "/agent/clone")):match("^(%w+)")!
       assert(Fs.write(other .. "/ctl", "model echo\n"))
       local sent, _ = Fs.write(other .. "/cons", "hi")
-      assert(sent == nil and assert(Fs.read(other .. "/status")):find("serves no agent echo", 1, true) ~= nil)
-      -- Claude Code needs no service of its own.
+      assert(sent == nil and assert(Fs.read(other .. "/status")):find("no agent here answers for the model echo", 1, true) ~= nil)
       assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
       assert(Fs.write(other .. "/cons", "hi"))
       local answer, unanswered = Fs.read(other .. "/cons")
@@ -242,27 +241,28 @@ local function test_claude_in_a_machine(tmp: string)
   env["PATH"] = tmp .. "/bin:/usr/bin:/bin"
   assert(Fs.mkdirs(tmp .. "/bin"))
   assert(Fs.write(tmp .. "/bin/claude", '#!/bin/sh\nread -r _\n{ echo "$HOME"; pwd -P; } >&2\n', 0x1ed))
-  local program = Test.cosmic({ "machine", "--name", "lab", "serve", "claude" },
+  local program = Test.cosmic({ "machine", "--name", "lab", "serve", "agent" },
     { timeout_ns = Clock.seconds(60), grace_ns = Clock.seconds(5), cwd = tmp, env = env, stdin = "stream", stdout = "capture", stderr = "capture" })
   local child <close> = assert(Child.start(program.argv, program.options))
   local state = tmp .. "/.local/state/cosmic/"
-  local socket = state .. "machines/lab/srv/claude"
+  local socket = state .. "machines/lab/srv/agent"
   wait_for(socket, child)
-  local mounted <close> = assert(Directory.mount(tmp .. "/claude", Net.unix(socket)))
+  local mounted <close> = assert(Directory.mount(tmp .. "/agent", Net.unix(socket)))
   assert(not mounted.closed)
-  local talk = tmp .. "/claude/" .. assert(Fs.read(tmp .. "/claude/clone")):match("^(%w+)")!
+  local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^(%w+)")!
+  assert(Fs.write(talk .. "/ctl", "model claude\n"))
   assert(Fs.write(talk .. "/cons", "hi"))
   local _, _ = Fs.read(talk .. "/cons")
   local log = assert(Fs.read(talk .. "/log"))
   assert(log:find(tmp .. "\\n" .. assert(Fs.absolute(tmp)), 1, true) ~= nil, log)
   assert(child:stop())
-  assert(Fs.stat(state .. "agent") == nil, "the conversations left the disk")
+  assert(Fs.stat(tmp .. "/.local/share/cosmic/agent") == nil, "the conversations left the disk")
 end
 
 --- A line that the command cannot serve is refused before it listens.
 local function test_what_it_refuses(tmp: string)
   local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
-  for line, words in pairs({ ["codex"] = "no such command: codex", ["claude --commands"] = "--commands", ["agent work"] = "serve: agent: takes no words",
+  for line, words in pairs({ ["codex"] = "no such command: codex", ["claude"] = "model claude/opus", ["agent work"] = "serve: agent: takes no words",
       ["agent --grant .:q"] = "serve: agent: ", ["agent --grant="] = "usage: cosmic serve agent",
       ["agent --hostname a.b"] = "--hostname takes one DNS label", ["cmd --hostname a"] = "--hostname" }) do
     local argv: mut {string} = { "serve" }

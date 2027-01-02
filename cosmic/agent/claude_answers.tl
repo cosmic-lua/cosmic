@@ -1,20 +1,15 @@
 --- @public
---- Serves Claude Code as files, with the key or the sign-in that it has ([`cosmic.agent.service`]). Run it on the computer that has Claude
---- Code:
----
----     cosmic serve claude
----
---- With `--port 5640`, the other machines of the tailnet have it too.
+--- The module that answers a conversation of [`cosmic.agent.srv`] with the Claude Code of this computer ([`cosmic.agent.runner`]),
+--- with the key or the sign-in that it has. `cosmic serve agent` has it for the models `claude/opus` and so on.
 ---
 --- Each text starts a process of Claude Code, which continues the conversation that Claude Code stores. So each setting
 --- counts from the next text, and a conversation goes on after the service starts again.
 ---
---- - `model` and `effort` take the words of the options `--model` and `--effort`. Without one, Claude Code chooses.
+--- - `model` and `effort` take the words of the options `--model` and `--effort`. Without an effort, Claude Code chooses.
 --- - `tools own` gives Claude Code its tools, by its own settings. If these make it ask before a call, the log has a
 ---   `question`, and the call waits for `allow` or `deny`. `tools none` leaves it with words alone.
---- - `tools machine` gives it the tools of the machine that has the conversation, by `ID/mcp` ([`cosmic.agent.service`]).
----   It asks nobody before such a call. `tools own machine` gives it both. If no machine has `ID/mcp` open when the
----   answer begins, the answer fails.
+--- - `tools machine` gives it the tools of the program that has the loop of the conversation ([`cosmic.agent.loop`]).
+---   It asks nobody before such a call. `tools own machine` gives it both.
 --- - `dir` is the folder that it works in. Without one, it is the folder where the service was started.
 ---   Claude Code finds no files on the disk of a `cosmic machine`. There, `dir` is a folder of the computer, and the home folder of
 ---   the computer if there is none. `tools machine` gives it the disk.
@@ -22,7 +17,6 @@
 --- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` are of its Agent
 --- SDK.
 
-local AgentService = require("cosmic.agent.service")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -36,7 +30,7 @@ local type Object = {string: Json.Value}
 local object = Retold.object
 local NOTHING <const>: Object = {}
 
-local record ClaudeService
+local record ClaudeAnswers
 end
 
 --- Starts the words after the first one in the folder that the first one names, or here if it is "". Claude Code gets the environment,
@@ -55,7 +49,7 @@ local MACHINE <const>: {string} = { "--allowedTools=mcp__machine__*", '--mcp-con
 local TOOL <const> = "mcp__machine__"
 
 --- Returns the text of a tool's result. An image in it is put in the files of the conversation, and the text links it.
-local function text_of(turn: AgentService.Turn, content?: Json.Value): string
+local function text_of(turn: Runner.Turn, content?: Json.Value): string
   if content is string then return content end
   local out: mut {string} = {}
   for _, item in ipairs(Json.array_of(content) or {}) do
@@ -95,19 +89,19 @@ local function kept_of(memory: string): Kept
   return { session = Json.string_of(kept["session"]) or "", used = object(kept["used"]) }
 end
 
-local function keep(turn: AgentService.Turn, kept: Kept): (true) | (nil, Failure)
+local function keep(turn: Runner.Turn, kept: Kept): (true) | (nil, Failure)
   local text, why = Json.encode({ session = kept.session, used = kept.used })
   if text == nil then return nil, why end
   return turn:remember(text)
 end
 
 --- Returns true if the setting `tools` of `turn` has the word `kind`.
-local function has_tools(turn: AgentService.Turn, kind: string): boolean
+local function has_tools(turn: Runner.Turn, kind: string): boolean
   return (" " .. (turn.settings["tools"] or "") .. " "):find(" " .. kind .. " ", 1, true) ~= nil
 end
 
 --- Returns the words that start Claude Code for `turn`.
-local function words_for(turn: AgentService.Turn): {string}
+local function words_for(turn: Runner.Turn): {string}
   local words: mut {string} = table.move(IN_FOLDER, 1, #IN_FOLDER, 1, {})
   words[#words + 1] = turn.settings["dir"] or ""
   table.move(WORDS, 1, #WORDS, #words + 1, words)
@@ -133,7 +127,7 @@ local function words_for(turn: AgentService.Turn): {string}
 end
 
 --- Puts what a line of Claude Code or of the tools says in the log.
-local function tell(turn: AgentService.Turn, content?: Json.Value): (true) | (nil, Failure)
+local function tell(turn: Runner.Turn, content?: Json.Value): (true) | (nil, Failure)
   for _, item in ipairs(Json.array_of(content) or {}) do
     local block = object(item)
     local told, why: true?, Failure? = true, nil
@@ -149,7 +143,7 @@ local function tell(turn: AgentService.Turn, content?: Json.Value): (true) | (ni
 end
 
 --- Asks about the call in `line`, and gives Claude Code the answer.
-local function ask(turn: AgentService.Turn, program: Program.Running, turns: Poll.Lock, line: Object)
+local function ask(turn: Runner.Turn, program: Program.Running, turns: Poll.Lock, line: Object)
   local request = object(line["request"])
   local id = Json.string_of(request["tool_use_id"]) or Json.string_of(line["request_id"]) or ""
   local input = object(request["input"])
@@ -163,7 +157,7 @@ local function ask(turn: AgentService.Turn, program: Program.Running, turns: Pol
 end
 
 --- Passes the message of MCP in `line` to the machine, and gives Claude Code the answer.
-local function pass(turn: AgentService.Turn, program: Program.Running, turns: Poll.Lock, line: Object)
+local function pass(turn: Runner.Turn, program: Program.Running, turns: Poll.Lock, line: Object)
   local message = object(object(line["request"])["message"])
   local answer: mut {string: Json.Value} = {}
   local got, why = turn:mcp(message)
@@ -221,7 +215,7 @@ end
 --- Puts what the answer used in the log, a line for each model. `models` is the `modelUsage` of Claude Code. It counts from
 --- the start of the conversation, so the answer used what is more than in `before`. A Claude Code that was killed did not
 --- store its counts, and the next one starts lower: these are then the counts of the answer.
-local function tell_usage(turn: AgentService.Turn, models: Object, before: Object, last: Last): (true) | (nil, Failure)
+local function tell_usage(turn: Runner.Turn, models: Object, before: Object, last: Last): (true) | (nil, Failure)
   local names: mut {string} = {}
   for name in pairs(models) do
     names[#names + 1] = name
@@ -255,7 +249,7 @@ local function tell_usage(turn: AgentService.Turn, models: Object, before: Objec
 end
 
 --- Reads the lines of `program` until the answer is over.
-local function follow(turn: AgentService.Turn, program: Program.Running, turns: Poll.Lock): (true) | (nil, Failure)
+local function follow(turn: Runner.Turn, program: Program.Running, turns: Poll.Lock): (true) | (nil, Failure)
   local lines = Stream.lines(program, math.maxinteger)
   local asking: mut {string: Poll.Task} = {}
   local _ended <close> = Defer.new(function()
@@ -339,12 +333,12 @@ local function follow(turn: AgentService.Turn, program: Program.Running, turns: 
   end
 end
 
---- Returns the agent that answers with Claude Code, which `start` starts ([`Program.here`]).
-function ClaudeService.agent(start: Program.Start): AgentService.Agent
+--- Returns the module with which [`cosmic.agent.srv`] runs Claude Code ([`Files.Options.runners`]). `start` starts it ([`Program.here`]).
+function ClaudeAnswers.runner(start: Program.Start): Runner
   return {
     settings = { tools = "own" },
     tools = { "own", "machine" },
-    answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+    answers = function(turn: Runner.Turn): (true) | (nil, Failure)
       local content, unread = turn:content()
       if content == nil then return nil, unread end
       local machine = has_tools(turn, "machine")
@@ -356,7 +350,7 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
       local program, why = start(words_for(turn))
       if program == nil then return nil, Failure.within(why, "Claude Code did not start") end
       local _closed <close> = Defer.new(function() local _, _ = program:close() end)
-      local turns = Poll.lock("claude_code.srv: a write outside a task")
+      local turns = Poll.lock("claude_answers: a write outside a task")
       if machine then
         local begun, unbegun = send(program, turns, { type = "control_request", request_id = "start",
           request = { subtype = "initialize", sdkMcpServers = Json.array({ "machine" }) } })
@@ -369,17 +363,4 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
   }
 end
 
---- Returns the module with which [`cosmic.agent.srv`] runs Claude Code itself ([`Files.Options.runners`]). `start` starts it.
-function ClaudeService.runner(start: Program.Start): Runner
-  local agent = ClaudeService.agent(start)
-  return { answers = function(turn: Runner.Turn): (true) | (nil, Failure)
-    return agent.answers(turn)
-  end, settings = agent.settings, tools = agent.tools }
-end
-
---- Serves Claude Code of this computer at the socket of the service `claude`, until a signal comes.
-function ClaudeService.run(): (true) | (nil, Failure)
-  return AgentService.run("claude", ClaudeService.agent(Program.here))
-end
-
-return ClaudeService
+return ClaudeAnswers

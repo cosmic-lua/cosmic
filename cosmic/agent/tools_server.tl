@@ -1,6 +1,5 @@
---- The tools of this machine for an agent that runs elsewhere. An agent service has the file `ID/mcp` for them
---- ([`cosmic.agent.service`]): the program that opens it to read and to write is an MCP server for that conversation,
---- with a JSON object on each line. [`cosmic.agent.loop`] does this with the tools of [`cosmic.agent.tools`].
+--- The tools of the program that has the loop of a conversation ([`cosmic.agent.loop`]), as an MCP server for the agent.
+--- [`cosmic.agent.tools_client`] asks it, and Claude Code does by [`Runner.Turn.mcp`].
 ---
 --- It speaks the revisions of MCP that begin with `initialize`, which the agents that run on a computer still use.
 --- [`cosmic.mcp.server`] refuses these. An agent asks for its tools here only by `tools/list` and `tools/call`.

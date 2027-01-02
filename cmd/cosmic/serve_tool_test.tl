@@ -55,7 +55,7 @@ local function serves(tmp: string, name: string, words: string)
   end)
 end
 
-local function test_claude(tmp: string) serves(tmp, "claude", "ID/cons") end
+local function test_agent(tmp: string) serves(tmp, "agent", "ID/cons") end
 local function test_cmd(tmp: string) serves(tmp, "cmd", "Runs commands on the computer") end
 local function test_unix(tmp: string) serves(tmp, "unix", "clone") end
 
@@ -75,9 +75,9 @@ local function test_a_node_that_cannot_join(tmp: string)
       local near <close> = assert(Net.connect(Net.unix(tmp .. "/s/cosmic/srv/unix.sock")))
       local _ = near
     end
-    local claude = Test.cosmic({ "serve", "claude", "--hostname", "sockets" }, { ...options, stderr = "capture" })
-    local second = assert(Child.run(claude.argv, claude.options))
-    assert(second.code == 5 and second.stderr == "cosmic: serve: claude: another process runs the node sockets\n", second.stderr)
+    local agent = Test.cosmic({ "serve", "agent", "--hostname", "sockets" }, { ...options, stderr = "capture" })
+    local second = assert(Child.run(agent.argv, agent.options))
+    assert(second.code == 5 and second.stderr == "cosmic: serve: agent: another process runs the node sockets\n", second.stderr)
     assert(sys.kill(child.pid, sys.SIGTERM))
     assert(lines:next() == false)
     assert(assert(child:wait()).code == 0)
