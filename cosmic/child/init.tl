@@ -88,7 +88,7 @@ local with_grants = Hold.with_grants
 local ChildOptions = require("cosmic.child.options")
 local ChildHandle = require("cosmic.child.handle")
 local ChildWiring = require("cosmic.child.wiring")
--- Only a start under a policy loads cosmic.child.plan and cosmic.child.relay, and only one that the system refuses
+-- A start with no policy loads neither cosmic.child.plan nor cosmic.child.relay, and only one that the system refuses
 -- loads cosmic.child.hint.
 local type ChildRelay = require("cosmic.child.relay")
 local type Result = ChildHandle.Result
