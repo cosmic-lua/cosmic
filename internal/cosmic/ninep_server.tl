@@ -477,7 +477,7 @@ local class Session
     self:reply(ninep.Rgetattr, message.tag, {
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
       KINDS[look.kind]! | look.mode, sys.geteuid(), sys.getegid(),
-      if look.nameless == true then 0 elseif look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
+      if look.nameless == true then 0 elseif look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, look.size // 512 + (if look.size % 512 > 0 then 1 else 0 end),
       seconds, ns, seconds, ns, changed // 1000000000, changed % 1000000000, 0, 0, if look.on_disk == true then if look.untold == true then ninep.UNTOLD else ninep.ON_DISK end elseif look.steady then ninep.STEADY else 0 end, 0,
     })
   end

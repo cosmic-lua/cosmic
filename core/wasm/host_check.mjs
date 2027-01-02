@@ -637,12 +637,14 @@ async function serves() {
   const {port1, port2} = new MessageChannel();
   port1.on('message', () => { if (!Atomics.load(shared.flags, 1)) shared.serve(); port2.postMessage(0); });
   port2.postMessage(0);
-  await new Promise(done => setTimeout(done, 200));
+  // By the time this thread had a processor: on a machine with other work, 200 ms of a clock had 4 turns.
+  const began = process.threadCpuUsage(), used = () => { const {user, system} = process.threadCpuUsage(began); return (user + system) / 1000; };
+  while (used() < 200) await new Promise(done => setTimeout(done, 10));
   port1.close();
   clearInterval(ticks);
   shared.seats.clear();
   assert.equal(woken, 100);
-  // One for each 4 ms, on a machine that does nothing else.
+  // About one for each 4 ms.
   assert(asked > 1000 && turns > 5, `${asked} calls and ${turns} turns`);
 }
 
@@ -807,6 +809,23 @@ async function keysOfPage() {
   keys = await Keys.open('keys-locked', {...options, key: lock});
   assert.deepEqual([await keys.hosts(), await keys.state('node'), (await sent(keys, {authorization: NAME}))[0].authorization], [[HOST, 'typed.example'], '{"a":1}', KEY]);
   await keys.close();
+
+  // Those of a machine, which its client asks among the lines of its screen.
+  const told = [], mine = Keys.of({stdin: {push: bytes => told.push(JSON.parse(Buffer.from(bytes)))}}, options), added = mine.add(HOST, KEY);
+  mine.heard({id: '', hosts: []});
+  await new Promise(done => setTimeout(done));
+  assert.deepEqual(told, [{id: '', keys: {id: '1', add: {host: HOST, key: KEY}}}]);
+  mine.heard({id: '', hosts: [{host: HOST, proto: 'header'}]});
+  mine.heard({id: '1', done: true});
+  await added;
+  assert.deepEqual(await mine.hosts(), [HOST]);
+  const refused = mine.delete('none.example'), unanswered = mine.state('node');
+  await new Promise(done => setTimeout(done));
+  mine.heard({id: '2', error: 'no'});
+  await assert.rejects(refused, /^Error: no$/);
+  const closes = assert.rejects(unanswered, /closed/);
+  await mine.close();
+  await closes;
 
   // In memory alone.
   keys = await Keys.open(null, options);

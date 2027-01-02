@@ -100,8 +100,8 @@ To use a key, send key:HOST in place of it, over https, to that host alone:
 
 It can also be in the headers X-Api-Key and X-Goog-Api-Key, or the user or password of a Basic header.
 The host is one at port 443, and the key has 16 or more visible ASCII characters and no space.
-In a web page, the host can have another port, and the key can be shorter.
-On a computer or in an app, a program that cosmic machine started has the variables of env. Start another one with them:
+In a web page, the host can have another port.
+A program that cosmic machine started has the variables of env. Start another one with them:
 
   (set -a; . ./env; curl ...)
 
@@ -114,7 +114,7 @@ To have Claude Code use your Claude subscription, run claude setup-token, and ad
 
 The name key:claude.ai then stands for it at api.anthropic.com too, and CLAUDE_CODE_OAUTH_TOKEN is in env.
 
-In a web page, a program needs no variables, and env is empty. A request that needs a missing key waits
+In a web page, a program needs no variables. A request that needs a missing key waits
 while a program has needkey open. It goes on when the key is added, and fails when the last program
 closes needkey. Without a sign-in to GitHub, a GET or HEAD request goes there without the name of the key.
 On a computer or in an app, a request that needs a missing key goes to the host as it is, and nothing waits.

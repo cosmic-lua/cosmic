@@ -18,6 +18,7 @@ local sys = require("cosmic.sys")
 local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local unix_socket = require("internal.build.unix_socket")
+local Poll = require("cosmic.poll")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/tls", letters = "r" } } }
 
@@ -136,6 +137,59 @@ local function test_the_keys_of_the_person_are_spent(tmp: string)
   end)
 end
 
+--- Returns the next line that has `text`.
+local function line_with(lines: Stream.Lines, text: string): string
+  while true do
+    local line = lines:next()
+    assert(line is string, "no line has " .. text)
+    if line:find(text, 1, true) ~= nil then return line end
+  end
+end
+
+--- The screen of a machine adds and deletes a key by the machine itself.
+local function test_a_client_has_the_keys_of_its_machine(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local name = "Bearer key:api.a.test"
+  local get_it = ("cosmic %s/get.tl https://api.a.test/ Authorization '%s'; "):format(tmp, name)
+  with_hosts(tmp, function(env: {string: string}, _: {string})
+    local started = Test.cosmic({ "machine", "--screen", "--keys", "keys.db", "disk.db", "sh", "-c",
+      "mount /dev/machine/draw /dev/draw; { read id; echo '{}' > /dev/draw/$id/data; read act < /dev/draw/$id/data; " .. get_it .. "echo '{}' > /dev/draw/$id/data; read act < /dev/draw/$id/data; " .. get_it ..
+        "} < /dev/draw/clone" },
+      { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
+    local child = assert(Child.start(started.argv, started.options))
+    local input, lines = assert(child.stdin_stream), Stream.lines(assert(child.stdout_stream))
+    assert(input:write(("k"):rep(32)))
+    assert(line_with(lines, '"keys"') == '{"id":"","keys":{"hosts":[],"id":""}}')
+    local id = assert(line_with(lines, '"draw"'):match('"id":"(%w+)"'))
+    assert(input:write('{"id":"","keys":{"id":"1","add":{"host":"api.a.test","key":"' .. KEY .. '"}}}\n'))
+    assert(line_with(lines, '"keys":{"hosts"'):find('"host":"api.a.test"', 1, true) ~= nil)
+    assert(line_with(lines, '"keys"') == '{"id":"","keys":{"done":true,"id":"1"}}')
+    assert(input:write(('{"id":"%s","act":{}}\n'):format(id)))
+    local _ = line_with(lines, '"draw"')
+    assert(input:write('{"id":"","keys":{"id":"2","delete":"api.a.test"}}\n'))
+    assert(line_with(lines, '"id":"2"'):find('"done":true', 1, true) ~= nil)
+    assert(input:write(('{"id":"%s","act":{}}\n'):format(id)))
+    local result = assert(child:wait())
+    assert(child:close())
+    assert(result.stderr == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n200 api.a.test " .. name .. "\n", result.stderr)
+  end)
+  -- One that does not read the answers holds nothing once its input has ended.
+  local pipe = assert(sys.pipe())
+  local flood = Test.cosmic({ "machine", "--screen", "--keys", "keys.db", "disk.db", "sh", "-c",
+    "mount /dev/machine/draw /dev/draw; { read id; while echo '{\"k\":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone" },
+    { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(30) })
+  local unread <close> = assert(Child.start(flood.argv, flood.options))
+  assert(sys.close(pipe.writer))
+  assert(assert(unread.stdin_stream):write(("k"):rep(32)))
+  assert(Poll.readable(pipe.reader, Clock.seconds(10)))
+  -- The output is full by then.
+  assert(Clock.sleep(Clock.seconds(1)))
+  assert(assert(unread.stdin_stream):write('{"id":"","keys":{"bad":1}}\n{"id":"","keys":{"id":"1","state":"x"}}\n'))
+  assert(assert(unread.stdin_stream):close())
+  assert(assert(unread:wait()).code == 128 + sys.SIGKILL)
+  assert(sys.close(pipe.reader))
+end
+
 --- The first program of a machine with a disk spends the keys of an encrypted file that the client names, and those of this
 --- computer are not in /mnt/factotum. Another program of the client deletes a key while the machine runs. Another key of the file, a part of one and a file
 --- that is not encrypted are refused, before any program starts.
@@ -175,18 +229,10 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     -- A disk that is not encrypted changes nothing for the keys.
     local machine = start({ "machine", "--screen", "--keys", "keys.db", "plain.db", "sh", "-c",
       get_it .. "mount /dev/machine/draw /dev/draw; { read id; echo '{}' > /dev/draw/$id/data; head -n 1 /dev/draw/$id/data; } < /dev/draw/clone; " .. get_it }, KEYS)
-    local drawn = Stream.lines(assert(machine.stdout_stream)):next()
-    assert(drawn is string, "it drew nothing")
+    local drawn = line_with(Stream.lines(assert(machine.stdout_stream)), '"draw"')
     local deletes = start({ "keys", "serve", "--encrypted", "keys.db" }, KEYS .. '{"id":"1","delete":"api.a.test"}\n')
-    local told = Stream.lines(assert(deletes.stdout_stream))
-    while true do
-      local line = told:next()
-      assert(line is string, "it did not delete")
-      if line:find('"id":"1"', 1, true) ~= nil then
-        assert(line:find('"done":true', 1, true) ~= nil, line)
-        break
-      end
-    end
+    local told = line_with(Stream.lines(assert(deletes.stdout_stream)), '"id":"1"')
+    assert(told:find('"done":true', 1, true) ~= nil, told)
     assert(assert(deletes.stdin_stream):close())
     assert(ends(deletes).code == 0)
     assert(assert(machine.stdin_stream):write(('{"id":"%s","act":{"n":1}}\n'):format(assert(drawn:match('"id":"(%w+)"')))))
