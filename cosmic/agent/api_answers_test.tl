@@ -49,9 +49,6 @@ local function machine(tmp: string, replies: {Json.Value}, body: function(Machin
               if before ~= nil then before(#api.sent + 1) end
               return api.send(url, options)
             end }
-        end,
-        service = function(name: string): (string) | (nil, Failure)
-          return nil, Failure.new("no service " .. name)
         end }))
       return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
     end

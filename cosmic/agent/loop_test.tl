@@ -2,7 +2,6 @@
 
 local type Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
-local AgentService = require("cosmic.agent.service")
 local Clock = require("cosmic.clock")
 local HeldClock = require("cosmic.clock.testing")
 local Directory = require("cosmic.directory")
@@ -12,6 +11,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Loop = require("cosmic.agent.loop")
 local Poll = require("cosmic.poll")
+local type Runner = require("cosmic.agent.runner")
 local Sessions = require("cosmic.agent.sessions")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -19,7 +19,7 @@ local type Tools = require("cosmic.agent.tools")
 
 Test.policy{ env = { "TMPDIR" }, loopback = { "127.0.0.1" } }
 
-local type Answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+local type Answers = function(turn: Runner.Turn): (true) | (nil, Failure)
 
 --- What a test has.
 local record Machine
@@ -58,8 +58,6 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
           if ready ~= nil then ready() end
         end)
     end
-    local talks = assert(AgentService.new({ answers = answers, tools = { "machine" } }, tmp .. "/kept.db"))
-    local service <close> = assert(Directory.serve(tmp .. "/n", talks.at))
     local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { who("own") },
       api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
         return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = "/",
@@ -71,7 +69,7 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
         end
         return run(id, "service", true)
       end end,
-      service = function(_: string): string return tmp .. "/n" end }))
+      runners = { echo = { answers = answers, tools = { "machine" } } } }))
     local served <close> = assert(Directory.serve(at, agents.at))
     body({ at = at, began = began, sent = api.sent, window = function(id: string, name: string): function()
       local has = false
@@ -86,8 +84,7 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
         local _, _ = task:join()
       end
     end })
-    assert(not service.closed and not served.closed)
-    talks.close()
+    assert(not served.closed)
   end)
 end
 
@@ -113,7 +110,7 @@ local NOTHING <const>: {string: Json.Value} = {}
 local function test_a_window_has_the_loop_and_else_the_service_starts_one(tmp: string)
   local text_reply = agent_fixture.text_reply
   machine(tmp, { call(NOTHING), text_reply("one"), call({ answer = "done" }), call({ wait = true }), call(NOTHING), text_reply("two"), call(NOTHING), text_reply("three") },
-    function(_: AgentService.Turn): (true) | (nil, Failure)
+    function(_: Runner.Turn): (true) | (nil, Failure)
       return nil, Failure.new("nobody asks this")
     end, function(m: Machine)
       local id = begin(m.at, "model opus\ntools machine\n")
@@ -144,10 +141,10 @@ local function test_a_window_has_the_loop_and_else_the_service_starts_one(tmp: s
     end)
 end
 
---- An agent that answers elsewhere has the tools of the window too, and goes on when the window closes.
-local function test_an_agent_elsewhere_has_the_tools_of_the_window(tmp: string)
+--- Another module has the tools of the window too, and goes on when the window closes.
+local function test_another_module_has_the_tools_of_the_window(tmp: string)
   local calls, lost = 0, 0
-  machine(tmp, {}, function(turn: AgentService.Turn): (true) | (nil, Failure)
+  machine(tmp, {}, function(turn: Runner.Turn): (true) | (nil, Failure)
     local input: {string: Json.Value} = { wait = turn.text == "wait" and lost == 0 }
     while true do
       calls = calls + 1
@@ -173,8 +170,8 @@ local function test_an_agent_elsewhere_has_the_tools_of_the_window(tmp: string)
 end
 
 --- The text of the window comes after what the server itself says of the tools.
-local function test_an_agent_elsewhere_is_told_the_instructions(tmp: string)
-  machine(tmp, {}, function(turn: AgentService.Turn): (true) | (nil, Failure)
+local function test_another_module_is_told_the_instructions(tmp: string)
+  machine(tmp, {}, function(turn: Runner.Turn): (true) | (nil, Failure)
     local got = assert(turn:mcp({ jsonrpc = "2.0", id = 1, method = "initialize", params = NOTHING }))
     return turn:reply(assert(Json.string_of(assert(Json.object_of(got["result"]))["instructions"])))
   end, function(m: Machine)
@@ -196,7 +193,7 @@ local function test_a_program_that_comes_late(tmp: string)
   local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local text_reply = agent_fixture.text_reply
   local called = false
-  machine(tmp, { call(NOTHING), text_reply("one"), text_reply("two") }, function(turn: AgentService.Turn): (true) | (nil, Failure)
+  machine(tmp, { call(NOTHING), text_reply("one"), text_reply("two") }, function(turn: Runner.Turn): (true) | (nil, Failure)
     called = true
     local got, why = turn:mcp({ jsonrpc = "2.0", id = 1, method = "tools/call", params = { name = "who", arguments = NOTHING } })
     if got == nil then return nil, why end
@@ -219,7 +216,7 @@ local function test_a_program_that_comes_late(tmp: string)
     says(talk, "b", "two")
     assert(table.concat(m.began, " ") == "service window", table.concat(m.began, " "))
     ends()
-    -- The same for an agent that answers elsewhere.
+    -- The same for another module.
     local other = begin(m.at, "model echo\ntools machine\n")
     assert(Fs.write(m.at .. "/" .. other .. "/cons", "go"))
     while not called do
@@ -244,7 +241,7 @@ end
 local function test_a_model_with_the_tools_of_both_computers(tmp: string)
   local text_reply = agent_fixture.text_reply
   local there: Json.Value = { content = { { type = "tool_use", id = "u", name = "machine_who", input = NOTHING } }, stop_reason = "tool_use" }
-  machine(tmp, { call(NOTHING), there, text_reply("one"), there, text_reply("two"), text_reply("three") }, function(_: AgentService.Turn): (true) | (nil, Failure)
+  machine(tmp, { call(NOTHING), there, text_reply("one"), there, text_reply("two"), text_reply("three") }, function(_: Runner.Turn): (true) | (nil, Failure)
     return nil, Failure.new("nobody asks this")
   end, function(m: Machine)
     local id = begin(m.at, "model opus\ntools own machine\n")
@@ -273,7 +270,7 @@ end
 local function test_a_stop_while_a_program_starts(tmp: string)
   local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local text_reply = agent_fixture.text_reply
-  machine(tmp, { call({ wait = true }), call({ answer = "done" }), text_reply("two") }, function(_: AgentService.Turn): (true) | (nil, Failure)
+  machine(tmp, { call({ wait = true }), call({ answer = "done" }), text_reply("two") }, function(_: Runner.Turn): (true) | (nil, Failure)
     return nil, Failure.new("nobody asks this")
   end, function(m: Machine)
     local id = begin(m.at, "model opus\ntools machine\n")
@@ -310,8 +307,7 @@ local function test_a_start_that_fails_after_a_stop(tmp: string)
         starts = starts + 1
         assert(Clock.sleep(Clock.ms(60)))
         return nil, Failure.new("start " .. tostring(starts))
-      end,
-      service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
+      end }))
     local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
     local talk <const> = tmp .. "/agent/" .. begin(tmp .. "/agent", "model opus\ntools machine\n")
     assert(Fs.write(talk .. "/cons", "a"))
@@ -334,7 +330,7 @@ local function test_a_database_that_another_program_has(tmp: string)
   for i = 1, 10 do
     replies[i] = agent_fixture.text_reply("ok")
   end
-  machine(tmp, replies, function(_: AgentService.Turn): (true) | (nil, Failure)
+  machine(tmp, replies, function(_: Runner.Turn): (true) | (nil, Failure)
     return nil, Failure.new("nobody asks this")
   end, function(m: Machine)
     local id = begin(m.at, "model opus\n")
