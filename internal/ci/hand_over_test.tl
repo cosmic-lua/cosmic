@@ -54,7 +54,7 @@ local function test_the_suite_can_be_left_to_the_pull_request(tmp: string)
   local ran: mut {string} = {}
   assert(HandOver.command(got, context(tmp, ran, { [DIFF] = "a_test.tl\n" }, {})) == 0)
   same_list({ ran[#ran - 1]!, ran[#ran]! }, { "bin/cosmic check .", TYPES })
-  assert(HandOver.hand_over(context(tmp, {}, {}, {}), nil, true):find("the whole suite did not run here", 1, true) ~= nil)
+  same(HandOver.hand_over(context(tmp, {}, {}, {}), nil, true), "topic#2 passed its checks; the whole suite did not run here")
 end
 
 local function test_every_check_runs_and_each_failure_is_a_line(tmp: string)

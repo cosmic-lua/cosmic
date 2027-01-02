@@ -9,7 +9,7 @@
 --- its pull request is opened, or the open pull request's text is updated. Unless `--draft` is given, the pull
 --- request is ready for a train ([`internal/ci/train.tl`] takes it once its `gate` is green). Review comes between
 --- the two forms: run the first form before review. With `--no-suite`, either form leaves the whole suite to the
---- pull request's own checks, which run it again.
+--- pull request's own checks.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Descriptor = require("internal.ci.descriptor")
@@ -196,7 +196,9 @@ function HandOver.hand_over(c: HandOver.Context, request?: HandOver.Request, no_
   local rest = if left_out == 0 then "" else
     "; changed test files not run with --check-types: " .. tostring(left_out) end
   if no_suite == true then rest = rest .. "; the whole suite did not run here" end
-  if request == nil or client == nil then return branch .. " passed every check" .. rest end
+  if request == nil or client == nil then
+    return branch .. (if no_suite == true then " passed its checks" else " passed every check" end) .. rest
+  end
   -- An edit or a commit made while the checks ran was not tested.
   if git(c, { "status", "--porcelain" }) ~= "" or git(c, { "rev-parse", "HEAD" }) ~= tested then
     error("the checkout changed while its checks ran; run this again", 0)
