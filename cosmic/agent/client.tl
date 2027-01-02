@@ -54,8 +54,12 @@ local record Client
     mut on?: function(line: Client.Line)
     --- Sends `text` to the agent, and waits until its answer is over and [`on`] has all lines of it. Returns nil and a Failure if
     --- the answer failed or was stopped, or if the service refuses the text. A model that works can take the text before the end of
-    --- its answer, but with `later` the text waits for that end.
+    --- its answer, but with `later` the text waits for that end. If the answer is paused, the text
+    --- goes on waiting, but one that comes after the pause ends that answer.
     ask: function(self: Talk, text: string, later?: boolean): (true) | (nil, Failure)
+    --- Has the agent go on with an answer that was paused (the line `pause` in `log`), or that the end of the service cut off, and
+    --- waits until it is over or paused again. Returns nil and a Failure then if it has no normal end, and if there is no such answer.
+    resume: function(self: Talk): (true) | (nil, Failure)
     --- Writes `line` to `ctl`: a command such as `stop`, or a setting such as `model opus`.
     ctl: function(self: Talk, line: string): (true) | (nil, Failure)
     --- Answers the question about the call `call`, whose `id` a line `question` has. The agent gets `words`, such as the reason for
@@ -158,6 +162,13 @@ local function in_program(at: Directory.At): Place
   }
 end
 
+--- How an answer ended.
+local record Awaited
+  mut over: boolean
+  --- Why it has no normal end.
+  mut why?: Failure
+end
+
 local class State is Client.Talk
   id: string
   mut on?: function(line: Client.Line)
@@ -170,6 +181,11 @@ local class State is Client.Talk
   --- The file `event`, and the task that waits there.
   event: Opened
   mut follower?: Poll.Task
+  --- The answer that [`resume`] waits for, and what tells that it has ended.
+  mut awaited?: Awaited
+  ended: Poll.Notifier
+  --- Whether the service tells nothing more.
+  mut broken: boolean
 
   --- Gives [`on`] the lines that the log has and that were not read yet.
   function catch_up(self): (true) | (nil, Failure)
@@ -193,12 +209,20 @@ local class State is Client.Talk
   end
 
   function tell(self, text: string)
-    local on = self.on
-    if on == nil then return end
     local fields, _ = Json.decode_object(text, { null_value = Json.null })
     -- The log of an older cosmic can have a line that was cut.
     if fields == nil then return end
-    on({ kind = Json.string_of(fields["kind"]) or "", turn = Json.integer_of(fields["turn"]) or 0, text = Json.string_of(fields["text"]) or "", fields = fields })
+    local on, kind = self.on, Json.string_of(fields["kind"]) or ""
+    if on ~= nil then
+      on({ kind = kind, turn = Json.integer_of(fields["turn"]) or 0, text = Json.string_of(fields["text"]) or "", fields = fields })
+    end
+    if kind ~= "end" and kind ~= "pause" then return end
+    local why = if kind == "pause" then "the answer is paused again" else Json.string_of(fields["why"]) end
+    local awaited = self.awaited
+    if awaited == nil then return end
+    awaited.over, awaited.why = true, if why ~= nil then Failure.new(why) else nil end
+    self.awaited = nil
+    self.ended:notify_all()
   end
 
   --- Reads the log each time that the service says that something changed, until that ends.
@@ -242,6 +266,29 @@ local class State is Client.Talk
     return true
   end
 
+  function resume(self): (true) | (nil, Failure)
+    -- What ended before is then read.
+    local read, unread = self:catch_up()
+    if read == nil then return nil, unread end
+    local awaited: Awaited = { over = false, why = nil }
+    self.awaited = awaited
+    local done, why = self:ctl("resume")
+    if done == nil then
+      self.awaited = nil
+      return nil, why
+    end
+    while not awaited.over do
+      if self.follower == nil or self.broken then
+        return nil, Failure.new("the log of the service has ended")
+      end
+      local woken, cancelled = self.ended:wait()
+      if woken == nil then return nil, cancelled end
+    end
+    local trouble = awaited.why
+    if trouble ~= nil then return nil, trouble end
+    return true
+  end
+
   function ctl(self, line: string): (true) | (nil, Failure)
     return self:put(self.id .. "/ctl", line .. "\n")
   end
@@ -259,6 +306,7 @@ local class State is Client.Talk
   function close(self)
     local follower = self.follower
     self.follower = nil
+    self.ended:notify_all()
     if follower == nil then return end
     Poll.shielded(function()
       follower:cancel()
@@ -284,7 +332,7 @@ local function talk_of(place: Place, id: string, new: boolean): (Client.Talk) | 
     local _, _ = event.close()
     return nil, unread
   end
-  local talk: State = { id = id, on = nil, place = place, log = log, rest = "", reading = Poll.lock("a client is used outside a task"), event = event, follower = nil }
+  local talk: State = { id = id, on = nil, place = place, log = log, rest = "", reading = Poll.lock("a client is used outside a task"), event = event, follower = nil, awaited = nil, ended = Poll.notifier(), broken = false }
   if not new then
     local read, why = talk:catch_up()
     if read == nil then
@@ -293,7 +341,11 @@ local function talk_of(place: Place, id: string, new: boolean): (Client.Talk) | 
       return nil, why
     end
   end
-  talk.follower = Poll.spawn(function() talk:follow() end)
+  talk.follower = Poll.spawn(function()
+    talk:follow()
+    talk.broken = true
+    talk.ended:notify_all()
+  end)
   return talk
 end
 

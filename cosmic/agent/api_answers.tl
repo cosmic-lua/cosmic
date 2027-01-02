@@ -2,6 +2,7 @@
 --- that of [`cosmic.agent`].
 
 local Agent = require("cosmic.agent")
+local AgentMcp = require("cosmic.agent.mcp")
 local Attachment = require("cosmic.agent.attachment")
 local Choice = require("cosmic.agent.choice")
 local Defer = require("cosmic.defer")
@@ -27,6 +28,18 @@ local record ApiAnswers
     api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
     tools?: {Tools.Tool}
     worker?: function(): Worker.Set
+    --- As [`Files.Options.keeps`].
+    keeps?: boolean
+  end
+
+  --- What the answers of one conversation have in common.
+  record Kept
+    --- The model and the folder that `made` is for.
+    model: string
+    dir: string
+    made: Agent.Options
+    --- What runs the snippets, once an answer needed it.
+    mut worker?: Worker.Set
   end
 
   --- What an agent finds out by its requests, as [`Agent.Session`] has it.
@@ -157,6 +170,7 @@ local function answer(turn: Runner.Turn, db: Sqlite.Handle, options: Agent.Optio
   agent.context, agent.context_of, agent.price_step = learned.context, learned.context_of, learned.price_step
   agent.no_images, agent.drops_thinking = learned.no_images, learned.drops_thinking == true
   local hears, begins, uses = teller(turn)
+  agent.closing = function(): boolean return turn:closing() end
   agent.on, agent.stopping = hears, function(): boolean return turn:stopped() end
   agent.steering = function(): {string}
     local texts = turn:steers()
@@ -169,18 +183,49 @@ local function answer(turn: Runner.Turn, db: Sqlite.Handle, options: Agent.Optio
     local last = made or result
     return if call.caller == "model" and last.images ~= nil then linked(turn, last) else made end
   end
-  local done, failed = agent:prompt(turn.text, images)
+  local done, failed: true?, Failure? = nil, nil
+  if turn.resumes then
+    done, failed = agent:resume()
+  else
+    done, failed = agent:prompt(turn.text, images)
+  end
   uses(agent.context)
+  if agent.paused then turn:pauses() end
   learned.context, learned.context_of, learned.price_step = agent.context, agent.context_of, agent.price_step
   learned.no_images, learned.drops_thinking = agent.no_images, agent.drops_thinking
-  if done == nil then return nil, failed end
+  if done == nil then return nil, failed! end
   return true
+end
+
+--- Returns the agent of the conversation `id` of `db` to read and change its messages. It sends no request.
+local function silent(db: Sqlite.Handle, id: string): (Agent.Session) | (nil, Failure)
+  return agent_of({ sign = function(): {string: string} return {} end, cwd = "/", tools = {}, system = "", where = "" }, db, id)
+end
+
+--- Returns whether the agent can go on with the last answer in the conversation `id` of `db`.
+local function unfinished(db: Sqlite.Handle, id: string): boolean
+  local agent, _ = silent(db, id)
+  if agent == nil then return false end
+  -- Its program can have ended while a tool ran.
+  local settled, _ = agent:settle()
+  return settled ~= nil and agent:unfinished()
+end
+
+--- Ends the programs of `kept`, except those that `new` has too.
+local function close(kept: ApiAnswers.Kept, new?: ApiAnswers.Kept)
+  local made = kept.made
+  local next_made = if new ~= nil then new.made else nil end
+  local worker, mcp, provider = kept.worker, made.mcp, made.provider
+  if worker ~= nil and (new == nil or new.worker ~= worker) then Worker.close(worker) end
+  if mcp ~= nil and (next_made == nil or next_made.mcp ~= mcp) then AgentMcp.close(mcp) end
+  if provider ~= nil and provider.close ~= nil and (next_made == nil or next_made.provider ~= provider) then
+    provider.close!()
+  end
 end
 
 --- Has the model of the next text know nothing of what was said before in the conversation `id` of `db`.
 local function clear(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
-  -- No request goes out, so there is nothing to sign.
-  local agent, why = agent_of({ sign = function(): {string: string} return {} end, cwd = "/", tools = {}, system = "", where = "" }, db, id)
+  local agent, why = silent(db, id)
   if agent == nil then return nil, why end
   return agent:clear()
 end
@@ -201,24 +246,48 @@ local AWAY <const> = "The tools of the person's own machine are not here now, as
 --- Returns the module for the conversations of `options.db`.
 function ApiAnswers.runner(options: ApiAnswers.Options): Runner
   local learned: mut {string: ApiAnswers.Learned} = {}
+  local keeping: mut {string: ApiAnswers.Kept} = {}
+  --- Returns what the next answer of the conversation `id` needs, and closes what the answer before had for another model or folder.
+  local function kept_for(id: string, model: string, dir: string): (ApiAnswers.Kept) | (nil, Failure)
+    local before = keeping[id]
+    if before ~= nil and before.model == model and before.dir == dir then return before end
+    local made, why: Agent.Options?, Failure? = nil, nil
+    if options.api ~= nil then
+      made, why = options.api(id, model, dir)
+    else
+      made, why = ApiAnswers.options(model, dir)
+    end
+    if made == nil then return nil, why! end
+    -- The worker began in its folder. Another model can go on with what the snippets left there.
+    local worker = made.worker or (if before ~= nil and before.dir == dir then before.worker else nil end)
+    local kept: ApiAnswers.Kept = { model = model, dir = dir, made = made, worker = worker }
+    if before ~= nil then close(before, kept) end
+    keeping[id] = kept
+    return kept
+  end
+  local function ends(id: string)
+    local kept = keeping[id]
+    keeping[id] = nil
+    if kept ~= nil then Poll.shielded(function() close(kept) end) end
+  end
   local function answers(turn: Runner.Turn): (true) | (nil, Failure)
     local settings = turn.settings
     local name = ApiAnswers.model(settings["model"] or "") or ""
     local dir = settings["dir"] or options.cwd
-    local made, why: Agent.Options?, Failure? = nil, nil
-    if options.api ~= nil then
-      made, why = options.api(turn.id, name, dir)
-    else
-      made, why = ApiAnswers.options(name, dir)
-    end
-    if made == nil then return nil, why! end
+    local kept, why = kept_for(turn.id, name, dir)
+    if kept == nil then return nil, why end
+    local _ends <close> = Defer.new(function()
+      if options.keeps ~= true then ends(turn.id) end
+    end)
+    local made = kept.made
     local budget = made.budget
     local limits = settings["budget"]
     if limits ~= nil then
-      budget, why = Agent.budget(limits)
-      if budget == nil then return nil, why! end
+      local limited, unlimited = Agent.budget(limits)
+      if limited == nil then return nil, unlimited end
+      budget = limited
       local model = made.model or ""
-      if budget.cost ~= nil and not (made.provider ~= nil and made.provider!.reports_cost) and Agent.cost(model, {}) == nil then
+      if limited.cost ~= nil and not (made.provider ~= nil and made.provider!.reports_cost) and Agent.cost(model, {}) == nil then
         return nil, Failure.new("budget cost: the price of " .. model .. " is not known")
       end
     end
@@ -259,22 +328,19 @@ function ApiAnswers.runner(options: ApiAnswers.Options): Runner
         end
       end
     end
-    local worker: Worker.Set? = nil
-    local _closes <close> = Defer.new(function()
-      local runs = worker
-      if runs ~= nil then Poll.shielded(function() Worker.close(runs) end) end
-    end)
     if own then
       for i, tool in ipairs(made.tools or options.tools or Tools.all()) do
         table.insert(tools, i, tool)
       end
-      worker = if options.worker ~= nil then options.worker() else Worker.new() end
+      if kept.worker == nil then
+        kept.worker = if options.worker ~= nil then options.worker() else Worker.new() end
+      end
     end
     -- The model never gets a text that was stopped while the tools started.
     if turn:stopped() then return nil, Failure.new("stopped") end
     local known = learned[turn.id] or {}
     learned[turn.id] = known
-    return answer(turn, options.db, { ...made, cwd = dir, effort = settings["effort"] or made.effort, tools = tools, worker = worker, system = system, where = where,
+    return answer(turn, options.db, { ...made, cwd = dir, effort = settings["effort"] or made.effort, tools = tools, worker = if own then kept.worker else nil end, system = system, where = where,
       commands = commands, budget = budget, auto = auto }, known)
   end
   local takes: {string: function(value: string): (true) | (nil, Failure)} = {
@@ -288,7 +354,9 @@ function ApiAnswers.runner(options: ApiAnswers.Options): Runner
       return true
     end,
   }
-  return { answers = answers, tools = { "own", "machine" }, takes = takes, stops = true, clear = function(id: string): (true) | (nil, Failure)
+  return { answers = answers, tools = { "own", "machine" }, takes = takes, stops = true, ends = ends, unfinished = function(id: string): boolean
+    return unfinished(options.db, id)
+  end, clear = function(id: string): (true) | (nil, Failure)
     return clear(options.db, id)
   end }
 end
