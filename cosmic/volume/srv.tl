@@ -36,9 +36,10 @@ The files of AT as they were on earlier days.
     new           takes the whole path of a file, and a read then gives the path of its copy in the newest snapshot. This
                   makes a snapshot first if the newest one does not have the file as it is now. An empty line always
                   makes one, and a read then gives its folder
-    copy          takes the whole path of a new file, and writes a copy of the disk to it, with the snapshots. An encrypted
-                  disk has an encrypted copy, with the same key. A read then gives the path, once the copy is complete. AT
-                  waits until then
+    copy          takes the whole path of a new file, and writes a copy of the disk to it: all files, also those that the
+                  snapshots leave out, and the snapshots. The program that has the disk makes the file, so the path is
+                  one of that program, and not on this disk. An encrypted disk has an encrypted copy, with the same key.
+                  A read then gives the path, once the copy is complete. All of the disk waits until then
 
 A snapshot costs nothing when it is made. After that it keeps what is deleted or changed, also if that was a secret. The next
 snapshot compresses it, and keeps equal parts of files once. To free that space, remove the folder of the snapshot.

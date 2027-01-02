@@ -56,7 +56,7 @@
 --- - `disk`: the files of the disk alone, as a disk for another machine, if its file is on this computer. Not in a page or an app whose machine has no `--keys`.
 --- - `dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), if there is a disk. A program makes a snapshot:
 ---   `mount /dev/machine/dump /n/dump; { echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
----   Only the machine can open its disk while it runs, so a backup asks it for a copy: `{ echo /backup/disk.db >&0; cat; } <> /n/dump/copy`.
+---   Only the machine can open its disk while it runs, so a backup asks it for a copy of all files, in a file that is not on the disk: `{ echo /backup/disk.db >&0; cat; } <> /n/dump/copy`.
 --- - `prog`: each program that runs ([`cosmic.proc.srv`]): `mount /dev/machine/prog /prog; cat /prog/1/status`.
 --- - `cmd`: starts commands ([`cosmic.child.srv`]). Its usual place is `/cmd`.
 --- - `draw`: draws on the screen of the client ([`cosmic.draw.srv`]), with `--screen`. Its usual place is `/dev/draw`.
