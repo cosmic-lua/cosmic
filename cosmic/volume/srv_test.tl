@@ -193,10 +193,7 @@ local function test_a_snapshot_packs_what_the_earlier_ones_keep(tmp: string)
     assert(Fs.write(home .. "/plan.md", old))
     local day = keep(dump, "")
     assert(Fs.write(home .. "/plan.md", "three cups\n"))
-    -- The volume of `served` keeps a file with no name for 10 s, so this one changes in place too.
-    assert(Fs.append(home .. "/plan.md", "four cups\n"))
     local volume <close> = assert(Volume.mounted(home))
-    assert(volume.files.db:run("DELETE FROM file WHERE path IS NULL"))
     local function loose(): integer
       return assert(volume.files.db:one("SELECT count(*) FROM piece_was WHERE bytes IS NOT NULL")):integer(1)
     end

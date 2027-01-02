@@ -241,9 +241,10 @@ every module above them reads and writes the volume. When no volume is
 mounted, those functions are the core's own. Because SQLite makes its
 file calls in C, a mounted volume provides a VFS that calls the same
 functions ([`core/volume_vfs.c`]). A database can therefore live inside
-a volume, with SQLite's locks taken on a system file beside the volume's
-own. A program started by [`cosmic.child`] mounts its parent's volumes
-from an environment variable before its main module runs.
+a volume. A volume has one owner: the program that opens it has its file
+for itself. Another program asks the owner for the files, as below. A
+program started by [`cosmic.child`] mounts what its parent serves, from an
+environment variable, before its main module runs.
 
 A mount is a name for the files of a volume, those that a program
 serves, or a directory of the system. [`Directory.bind`] and
@@ -327,9 +328,8 @@ calls cannot wait for a task, so they have a connection of their own. The
 program that serves must not hold its thread at a lock, as `db:exec` does:
 the other program lets go of it by a message that only a task here can
 take. `db:run` and `db:transact` let the tasks run.
-`cosmic machine FILE` opens its disk `exclusive` and
-gives it to its programs so, in a page and in an app too, and no
-program gets its key. It also serves
+`cosmic machine FILE` gives its disk to its programs so, in a page and
+in an app too, and no program gets its key. It also serves
 the snapshots of the disk, as the service `dump` at `/dev/machine`, because no other program can open
 them: views in the same connection show each one
 ([`internal/cosmic/volume_history.tl`]). An `ATTACH` needs a
@@ -372,18 +372,16 @@ machine's input, after the key of the disk.
 [`cosmic.watch`] waits for files to change, with one queue of the system
 ([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
 stream that the host fills. A mounted volume adds its files to the same
-queue. The system tells of a write to the volume's log, whoever makes
-it, and [`internal/cosmic/volume_calls.tl`] then compares each watched
-file's time of change, which moves on with every change. No queue of the
+queue. Only its owner changes it, so each change tells the watches of
+that program, and [`internal/cosmic/volume_calls.tl`] then compares each
+watched file's time of change, which moves on with every change. No queue of the
 system can hold a connection, so a watcher waits for those of served
 volumes beside it ([`internal/cosmic/watch_also.tl`]).
 
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
 the log and the journal, as it goes to disk, bound to its place. A
-volume passes its key on and knows no more of it. A child gets the keys
-of its parent's volumes through a pipe, because others can read an
-environment. In a page, [`core/wasm/passkey.mjs`] makes such a key from
+volume passes its key on and knows no more of it. In a page, [`core/wasm/passkey.mjs`] makes such a key from
 a passkey, and the page gives it to the program.
 
 A page can also keep a person's API keys outside of its host
@@ -476,8 +474,8 @@ from, such as `copy_file_range`, triggers a skip only when the test's
 failure message says the call is absent.
 
 `Disk` ([`core/wasm/disk.mjs`]) stores one database in the browser's
-private storage, for one program that has it for itself ([`Volume.open`]
-with `exclusive`): `cosmic machine` serves it to the others. The keys of
+private storage, for the one program that opens it ([`Volume.open`]):
+`cosmic machine` serves it to the others. The keys of
 a page are in a disk too. Its files are open from the start, because the
 browser only opens files asynchronously and SQLite cannot wait.
 SQLite keeps a write-ahead log there, which needs no shared memory with

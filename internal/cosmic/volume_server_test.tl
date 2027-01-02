@@ -40,7 +40,7 @@ local LONG <const> = Clock.seconds(30)
 --- Runs `does` with a volume of its own at `tmp/v`, which is served. Nobody else can open its database.
 local function served(tmp: string, does: function(volume: Volume.Open, server: volume_server.Served))
   Poll.run(function()
-    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true, key = ("k"):rep(32) }))
+    local volume <close> = assert(Volume.open(tmp .. "/v.db", { key = ("k"):rep(32) }))
     assert(volume:mount(tmp .. "/v"))
     assert(Fs.mkdirs(tmp .. "/v/d"))
     local server <close> = assert(volume_server.serve(volume.files))

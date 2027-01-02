@@ -46,19 +46,18 @@ struct volume_file {
   sqlite3_file base;
   /* The descriptor that the calls know it by. */
   lua_Integer fd;
-  /* A database's locks and its shared memory are those of a file of the
-   * system beside the volume's own database, opened through SQLite's own
-   * VFS: NULL where no other process opens the volume's database, or nothing
-   * can change it. */
+  /* Where another program serves the files, or this one serves them to
+   * others, a database's locks and its shared memory are those of a file of
+   * the system beside the volume's own database, opened through SQLite's own
+   * VFS. NULL where the files are this program's alone, where a page has no
+   * such file, and where nothing can change the database. The system frees
+   * the locks of a program that ends, but the server can still have a last
+   * change of it to do. So who means to change the database, or opens its
+   * log, has the server's lock too, which is free only once all that its last
+   * owner asked is done. Who only reads asks nobody. */
   sqlite3_file *beside;
   sqlite3_filename beside_name;
-  /* Whether another program serves the files, or this one serves them to
-   * others. The system frees the locks of a program that ends, but the server
-   * can still have a last change of it to do. So who means to change the
-   * database, or opens its log, has the server's lock too, which is free only
-   * once all that its last owner asked is done. Who only reads asks nobody. */
-  bool served;
-  /* The server's lock level, where `beside` is NULL or `served`. */
+  /* The server's lock level. */
   int level;
   /* Whether the log is open, and the server's lock stays with SHARED. */
   bool logs;
@@ -290,7 +289,7 @@ static int go_to (struct volume_file *f, int level) {
  * now on, for what reads ahead of it. */
 static void is_steady (const struct volume_file *f, bool steady) {
   struct ask ask = { .name = "steady", .fd = f->fd, .amount = steady };
-  if (f->served) answered(&ask);
+  answered(&ask);
 }
 
 /* The server's level for a file that has `level` beside it. */
@@ -305,7 +304,7 @@ static int volume_lock (sqlite3_file *file, int level) {
   if (f->beside == NULL) return f->level >= level ? SQLITE_OK : go_to(f, level);
   int rc = f->beside->pMethods->xLock(f->beside, level);
   if (rc == SQLITE_OK) is_steady(f, true);
-  if (rc != SQLITE_OK || !f->served || f->level >= served_level(f, level)) return rc;
+  if (rc != SQLITE_OK || f->level >= served_level(f, level)) return rc;
   int before = f->level;
   rc = go_to(f, level);
   /* SQLite keeps what it has if it cannot get more: SHARED, or RESERVED, for
@@ -326,7 +325,7 @@ static int volume_unlock (sqlite3_file *file, int level) {
     is_steady(f, false);
   }
   int rc = SQLITE_OK;
-  if (f->served && f->level > served_level(f, level)) rc = go_to(f, served_level(f, level));
+  if (f->level > served_level(f, level)) rc = go_to(f, served_level(f, level));
   int beside = f->beside->pMethods->xUnlock(f->beside, level);
   return rc != SQLITE_OK ? rc : beside;
 }
@@ -336,7 +335,7 @@ static int volume_unlock (sqlite3_file *file, int level) {
  * can have died as it removed the log. Puts that database in `database`. */
 static int ready_for_log (const char *name, struct volume_file **database) {
   struct volume_file *f = locked_last;
-  if (f == NULL || f->name == NULL || !f->served) return SQLITE_OK;
+  if (f == NULL || f->name == NULL || f->beside == NULL) return SQLITE_OK;
   size_t length = strlen(f->name);
   if (strncmp(name, f->name, length) != 0 || strcmp(name + length, "-wal") != 0) return SQLITE_OK;
   if (f->level < SQLITE_LOCK_SHARED) {
@@ -415,7 +414,7 @@ static int volume_shm_lock (sqlite3_file *file, int offset, int count, int flags
   struct volume_file *f = (struct volume_file *)file;
   if (f->beside == NULL) return SQLITE_OK;
   unsigned parts = (((1u << count) - 1) << offset) & 3;
-  if (!f->served || (flags & SQLITE_SHM_EXCLUSIVE) == 0 || parts == 0) {
+  if ((flags & SQLITE_SHM_EXCLUSIVE) == 0 || parts == 0) {
     int rc = f->beside->pMethods->xShmLock(f->beside, offset, count, flags);
     /* While one reads, no page that it takes from the database changes: it
      * takes those that do from the log. */
@@ -550,7 +549,6 @@ static int volume_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
   /* The first letter says whether the file can be written. */
   if (out_flags != NULL && beside[0] == 'r') *out_flags = (flags & ~SQLITE_OPEN_READWRITE) | SQLITE_OPEN_READONLY;
   else if (out_flags != NULL) *out_flags = flags;
-  f->served = beside[0] == 'b';
   if (database != NULL && database->other == NULL) {
     f->kept = sqlite3_malloc64(sizeof *f->kept);
     if (f->kept == NULL) {
@@ -561,7 +559,7 @@ static int volume_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
     f->other = database;
     database->other = f;
   }
-  if ((flags & SQLITE_OPEN_MAIN_DB) != 0 && (beside[0] == 's' || f->served)) {
+  if ((flags & SQLITE_OPEN_MAIN_DB) != 0 && beside[0] == 'b') {
     int rc = open_beside(f, beside + 1);
     if (rc != SQLITE_OK) {
       volume_close(file);

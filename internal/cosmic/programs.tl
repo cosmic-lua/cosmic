@@ -37,11 +37,9 @@ end
 --- One of the directories that a program had at its start, and from where.
 local record Mounted
   path: string
-  --- The database of a volume; or for files that a program serves, its socket, its address or its URL, or with a slash at
+  --- A directory of the system; or for files that a program serves, its socket, its address or its URL, or with a slash at
   --- the end the folder with the sockets of several.
   from: string
-  --- The snapshot of the volume.
-  snapshot?: integer
   --- What of the served files is there, if it is not all.
   part?: string
 end
@@ -229,7 +227,7 @@ function programs.mounts(env: {string}): {Mounted}
   local mounted: mut {Mounted} = {}
   local fields = handed(env)
   for i = 2, #fields - 6, 7 do
-    local path, source, snapshot, kind, base = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!, fields[i + 5]!
+    local path, source, kind, base = fields[i]!, fields[i + 2]!, fields[i + 4]!, fields[i + 5]!
     if kind == "first" then
       -- The program does not find those before by a path.
       mounted = {}
@@ -237,14 +235,14 @@ function programs.mounts(env: {string}): {Mounted}
     end
     local below = if base ~= "/" then base:sub(2) else nil end
     if kind ~= "served" then
-      mounted[#mounted + 1] = { path = path, from = source, snapshot = math.tointeger(tonumber(snapshot)), part = below }
+      mounted[#mounted + 1] = { path = path, from = source, part = below }
       continue
     end
     local served = Packed.unpack(source)
     if served[1] == "volume" then served = Packed.unpack(served[2] or "") end
     local from, port, part = served[2] or "", served[3] or "0", served[5] or ""
     mounted[#mounted + 1] = {
-      path = path, snapshot = nil, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,
+      path = path, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,
       from = if served[1] == "services" then from .. "/" elseif port ~= "0" then from .. ":" .. port else from end,
     }
   end

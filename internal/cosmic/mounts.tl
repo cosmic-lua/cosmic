@@ -2,12 +2,11 @@
 --- [`cosmic.volume`] without requiring that module. [`./internal/cosmic/volume_calls.tl`] sets this while one is mounted.
 
 local type page_policy = require("internal.cosmic.page_policy")
-local sys = require("cosmic.sys")
 
 --- What a program under a new root is to reach, and nothing else. The host of a page or an app holds it to this
 --- ([`./internal/cosmic/reach.tl`]).
 local record Reach
-  --- Paths of the system with no link in them, as [`cosmic.sandbox`] has them. `d` is a database that it opens.
+  --- Paths of the system with no link in them, as [`cosmic.sandbox`] has them.
   paths: mut {page_policy.Path}
   --- Servers of files: a URL, a line end and the directory of its files that is mounted.
   mounts: mut {string}
@@ -19,11 +18,8 @@ local record Handed
   text: string
   --- The directory that the system starts it in, where that is not the one asked for; nil for that one.
   cwd?: string
-  --- Why it cannot start in the directory asked for, which is in a volume that this program finds locked, for one.
+  --- Why it cannot start in the directory asked for.
   refused?: string
-  --- What the program is to read from a pipe ([`Mounts.told`]), or nil where no volume of these is encrypted: the keys, 32 bytes for each, in the order in which the text names their volumes. They are in no variable, which every
-  --- program of the user can look at and which is passed on.
-  keys?: string
   --- Nil where the program is under no new root. It then reaches all that this one does.
   --- `programs` are the system's paths of what is started.
   reach?: function(programs: {string}): Reach
@@ -127,26 +123,6 @@ end
 function Mounts.first_name(path: string): string
   local mounted = Mounts.now
   return if mounted ~= nil then mounted.first_name(path) else path end
-end
-
---- What tells the pipe that is open as `fd` here, as `number` where that is given, from other files: nil where
---- `fd` is not open. A program below one of the system may have the variable but another file at the number.
-function Mounts.told(fd: integer, number?: integer): string?
-  -- It raises for the file of the program itself.
-  local called, st = pcall(sys.fstat, fd)
-  if not called or st == nil then return nil end
-  return ("%d:%s:%d:%d"):format(number or fd, st.kind, st.dev, st.ino)
-end
-
---- A pipe that holds `bytes`, few enough for every system's pipe, and then ends: its reading end.
-function Mounts.pipe_of(bytes: string): (integer) | (nil, string)
-  local ends, trouble = sys.pipe()
-  if ends == nil then return nil, trouble end
-  local wrote, why = sys.write(ends.writer, bytes)
-  local _, _ = sys.close(ends.writer)
-  if wrote == #bytes then return ends.reader end
-  local _, _ = sys.close(ends.reader)
-  return nil, why or "a pipe did not take them whole"
 end
 
 return Mounts

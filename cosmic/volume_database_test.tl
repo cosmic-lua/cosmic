@@ -96,64 +96,6 @@ local function test_connections_wait_for_each_other_in_a_volume_in_memory(tmp: s
   assert(answer(one, "SELECT t FROM a") == "one two three")
 end
 
---- While a task waits for the volume's lock, another reads and writes a database in the volume. SQLite's calls for the files
---- there cannot wait for the first task's turn.
-local function test_a_database_is_used_while_a_task_waits_for_the_volume(tmp: string)
-  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(volume:mount(tmp .. "/v"))
-  local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true }))
-  assert(db:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
-  local other <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true, busy_timeout_ns = 0 }))
-  assert(other:exec("BEGIN IMMEDIATE"))
-  Poll.run(function()
-    local written = false
-    local writing = Poll.spawn(function()
-      assert(Fs.write(tmp .. "/v/file", "hello"))
-      written = true
-    end)
-    -- Long enough that the next try of the write is some milliseconds away.
-    assert(Clock.sleep(Clock.ms(40)))
-    assert(answer(db, "SELECT t FROM a") == "one", answer(db, "SELECT t FROM a"))
-    assert(other:exec("COMMIT"))
-    assert(db:run("INSERT INTO a VALUES ('two')"))
-    assert(not written)
-    -- The insert is committed, and does not wait for the other task's write.
-    assert(other:exec("BEGIN IMMEDIATE; COMMIT"))
-    assert(writing:join())
-  end)
-  assert(answer(db, "SELECT t FROM a") == "one two")
-  assert(assert(Fs.read(tmp .. "/v/file")) == "hello")
-end
-
---- A change of a volume that meets a lock at its commit holds the thread: no other task finds it half done. In a page a
---- volume has no write-ahead log, and a commit waits for who reads.
-local function test_a_commit_of_a_volume_lets_no_task_between(tmp: string)
-  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(volume:mount(tmp .. "/v"))
-  local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true }))
-  assert(db:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
-  local own = volume.files.db
-  assert(own:exec("PRAGMA journal_mode = TRUNCATE"))
-  own:busy_timeout(Clock.ms(40))
-  local other <close> = assert(Sqlite.open(tmp .. "/v.db"))
-  local reading <close> = assert(other:query("SELECT id FROM file"))
-  local first, trouble = reading:next()
-  assert(first ~= nil and first ~= false, tostring(trouble))
-  Poll.run(function()
-    local ended = false
-    local writing = Poll.spawn(function()
-      assert(not Fs.write(tmp .. "/v/file", "hello"))
-      ended = true
-    end)
-    assert(Clock.sleep(0))
-    assert(ended)
-    assert(writing:join())
-  end)
-  assert(reading:close())
-  assert(Fs.write(tmp .. "/v/file", "hello"))
-  assert(answer(db, "SELECT t FROM a") == "one")
-end
-
 local function test_a_database_of_then_is_read(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(tmp .. "/v"))
@@ -285,33 +227,6 @@ local function test_an_older_connection_takes_no_journal_of_then(tmp: string)
   local last <close> = assert(Sqlite.open(path))
   local said = answer(last, "SELECT count(*) || ' ' || (SELECT group_concat(integrity_check) FROM pragma_integrity_check) AS t FROM a")
   assert(said == "3501 ok", said)
-end
-
---- Programs that write one database at a time lose nothing, and one that is killed leaves nothing half done.
-local function test_programs_share_a_database_in_a_volume(tmp: string)
-  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
-  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(volume:mount(tmp .. "/v"))
-  local path = tmp .. "/v/x.db"
-  do
-    local db <close> = assert(Sqlite.open(path, { writable = true }))
-    assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0); CREATE TABLE line (text TEXT);" ..
-        "INSERT INTO line SELECT printf('%0200d', value) FROM generate_series(1, 500)"))
-  end
-  local running: mut {Child.Handle} = {}
-  for _ = 1, 3 do
-    running[#running + 1] = assert(Child.start({ program, "add", path, "40" },
-      { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
-  end
-  for _, process in ipairs(running) do
-    assert(assert(process:wait()).ok)
-  end
-  local stopped = assert(Child.run({ program, "stop", path }, { stdout = "null", stderr = "inherit", timeout_ns = LONG }))
-  assert(not stopped.ok and assert(Fs.status(path .. "-journal")).exists)
-  local db <close> = assert(Sqlite.open(path, { writable = true }))
-  assert(answer(db, "SELECT n AS t FROM counted") == "120", answer(db, "SELECT n AS t FROM counted"))
-  assert(answer(db, "SELECT count(*) AS t FROM line WHERE text = 'lost'") == "0")
-  assert(not assert(Fs.status(path .. "-journal")).exists)
 end
 
 --- Random statements for [`volume_database_play.play`].

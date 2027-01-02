@@ -3,12 +3,14 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
+local volume_server = require("internal.cosmic.volume_server")
 local sys = require("cosmic.sys")
 
-Test.policy({ profiles = { "system", "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } })
+Test.policy({ profiles = { "system", "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } })
 
 --- Runs `text` in `cosmic sh`.
 local function sh(text: string): Child.Result
@@ -60,19 +62,24 @@ local function test_a_program_reads_and_writes_files_of_a_volume()
   local volume <close> = assert(Volume.open(dir .. "/v.db"))
   assert(volume:mount(dir .. "/v"))
   assert(Fs.write(dir .. "/v/in", "text\n"))
-  for _, start in ipairs({ "", "exec " }) do
-    local function run(text: string): Child.Result
-      local program = Test.cosmic({ "sh", "-c", start .. text }, { timeout_ns = Clock.seconds(20), cwd = dir, stdout = "capture", stderr = "capture" })
-      return assert(Child.run(program.argv, program.options))
+  Poll.run(function()
+    -- The sandbox of a test that runs programs of the system has no socket with a path.
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ <close> = assert(volume_server.serve(volume.files, listener))
+    for _, start in ipairs({ "", "exec " }) do
+      local function run(text: string): Child.Result
+        local program = Test.cosmic({ "sh", "-c", start .. text }, { timeout_ns = Clock.seconds(20), cwd = dir, stdout = "capture", stderr = "capture" })
+        return assert(Child.run(program.argv, program.options))
+      end
+      local read = run("/bin/cat < v/in")
+      assert(read.stdout == "text\n", read.stderr)
+      local wrote = run("/bin/sh -c 'echo out; echo err >&2' > v/out 2> v/err")
+      assert(wrote.ok, wrote.stderr)
+      assert(Fs.read(dir .. "/v/out") == "out\n" and Fs.read(dir .. "/v/err") == "err\n")
+      assert(Fs.remove(dir .. "/v/out"))
+      assert(Fs.remove(dir .. "/v/err"))
     end
-    local read = run("/bin/cat < v/in")
-    assert(read.stdout == "text\n", read.stderr)
-    local wrote = run("/bin/sh -c 'echo out; echo err >&2' > v/out 2> v/err")
-    assert(wrote.ok, wrote.stderr)
-    assert(Fs.read(dir .. "/v/out") == "out\n" and Fs.read(dir .. "/v/err") == "err\n")
-    assert(Fs.remove(dir .. "/v/out"))
-    assert(Fs.remove(dir .. "/v/err"))
-  end
+  end)
 end
 
 --- A shell that has to stay, here for its job, takes the program with it.

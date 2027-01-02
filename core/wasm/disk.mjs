@@ -115,8 +115,8 @@ class LogBytes extends DiskBytes {
   trim() {}
 }
 
-/** A store of files for a `Host` that has the database `/disk.db` and what SQLite has beside it. A program opens it with
- *  `exclusive` ([`Volume.open`]). What was written is kept as the program waits. */
+/** A store of files for a `Host` that has the database `/disk.db` and what SQLite has beside it. A program opens it with [`Volume.open`]
+ *  and has it for itself. What was written is kept as the program waits. */
 export class Disk {
   /** Opens the disk `name`, or makes it. Where a worker that had it was just ended, the browser lets go of its files a moment later: they are
    *  waited for, `wait` milliseconds at most. */

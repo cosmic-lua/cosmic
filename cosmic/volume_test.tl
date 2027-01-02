@@ -27,19 +27,7 @@ local function read(path: string): string
   return (assert(Fs.read(path)))
 end
 
---- A program opens a volume that another is writing in, and reads it as it was.
-local function test_a_volume_opens_while_another_program_writes(tmp: string)
-  local path = tmp .. "/v.db"
-  assert(assert(Volume.open(path)):close())
-  local writer <close> = assert(Sqlite.open(path, { writable = true }))
-  assert(writer:exec("BEGIN IMMEDIATE"))
-  local volume <close> = assert(Volume.open(path))
-  assert(volume:mount(tmp .. "/v"))
-  assert(assert(Fs.stat(tmp .. "/v")).kind == "dir")
-  assert(writer:exec("ROLLBACK"))
-end
-
---- A new volume has its tables in its log, which takes fewer syncs than a journal. It is whole for another program, and in the file
+--- A new volume has its tables in its log, which takes fewer syncs than a journal. They are in the file
 --- once it is closed.
 local function test_a_new_volume_begins_in_its_log(tmp: string)
   local path = tmp .. "/v.db"
@@ -47,10 +35,7 @@ local function test_a_new_volume_begins_in_its_log(tmp: string)
     local volume <close> = assert(Volume.open(path))
     assert(volume:mount(tmp .. "/v"))
     assert(assert(Fs.stat(path)).size == 4096)
-    local other <close> = assert(Volume.open(path))
-    assert(other:mount(tmp .. "/w"))
     assert(Fs.write(tmp .. "/v/a", "one"))
-    assert(read(tmp .. "/w/a") == "one")
   end
   assert(assert(Fs.stat(path)).size > 4096 and not assert(Fs.status(path .. "-wal")).exists)
 end
@@ -184,11 +169,6 @@ local function pieces(volume: Volume.Open): integer
   return assert(volume.files.db:one("SELECT count(*) FROM piece"))!:integer(1)
 end
 
---- Has the files with no name seem to have lost it long ago.
-local function age(volume: Volume.Open)
-  assert(volume.files.db:run("UPDATE file SET changed = 0 WHERE path IS NULL"))
-end
-
 --- A journal of a disk in a page has 1 MiB of room (core/wasm/host.mjs), so a removal of files must do with less, however large
 --- they are and however many go at a time. A journal that keeps its bytes shows the longest there was.
 local function test_a_removal_needs_a_short_journal(tmp: string)
@@ -199,15 +179,11 @@ local function test_a_removal_needs_a_short_journal(tmp: string)
   for i = 1, 40 do
     assert(Fs.write(tmp .. "/v/small" .. tostring(i), ("x"):rep(200000)))
   end
-  assert(Fs.write(tmp .. "/v/last", "x"))
   assert(Fs.remove(tmp .. "/v/large"))
   for i = 1, 40 do
     assert(Fs.remove(tmp .. "/v/small" .. tostring(i)))
   end
-  assert(pieces(volume) > 1500, "the files with no name went at once")
-  age(volume)
-  assert(Fs.remove(tmp .. "/v/last"))
-  assert(pieces(volume) == 1, tostring(pieces(volume)) .. " pieces are left")
+  assert(pieces(volume) == 0, tostring(pieces(volume)) .. " pieces are left")
   local longest = assert(sys.stat(tmp .. "/v.db-journal")).size
   assert(longest < 200000, "a journal had " .. tostring(longest) .. " bytes")
 end
@@ -218,35 +194,17 @@ local function test_a_full_volume_removes_files(tmp: string)
   local db = volume.files.db
   assert(volume:mount(tmp .. "/v"))
   assert(Fs.write(tmp .. "/v/large", ("x"):rep(8 << 20)))
-  for i = 1, 2 do
-    assert(Fs.write(tmp .. "/v/f" .. tostring(i), "x"))
-  end
+  assert(Fs.write(tmp .. "/v/f", "x"))
   -- Each piece that goes takes a page more than it gives back, and there are 40.
-  assert(db:exec("CREATE TABLE more (b BLOB); CREATE TRIGGER grows AFTER DELETE ON piece BEGIN INSERT INTO more VALUES (zeroblob(20000)); END"))
-  assert(Fs.remove(tmp .. "/v/large"))
-  age(volume)
-  assert(db:exec("PRAGMA max_page_count = " .. tostring(assert(db:one("PRAGMA page_count"))!:integer(1) + 40)))
-  assert(Fs.remove(tmp .. "/v/f1"))
-  assert(Fs.read(tmp .. "/v/f1") == nil)
-  local left = pieces(volume)
-  assert(left > 400 and left < 500, tostring(left) .. " pieces are left")
-  assert(db:exec("PRAGMA max_page_count = 1000000"))
-  assert(Fs.remove(tmp .. "/v/f2"))
-  assert(pieces(volume) == 2, tostring(pieces(volume)) .. " pieces are left")
-end
-
---- So it is where the volume is exclusive, whose files go as they lose their name.
-local function test_a_full_exclusive_volume_removes_files(tmp: string)
-  local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
-  local db = volume.files.db
-  assert(volume:mount(tmp .. "/v"))
-  assert(Fs.write(tmp .. "/v/large", ("x"):rep(8 << 20)))
   assert(db:exec("CREATE TABLE more (b BLOB); CREATE TRIGGER grows AFTER DELETE ON piece BEGIN INSERT INTO more VALUES (zeroblob(20000)); END"))
   assert(db:exec("PRAGMA max_page_count = " .. tostring(assert(db:one("PRAGMA page_count"))!:integer(1) + 40)))
   assert(Fs.remove(tmp .. "/v/large"))
   assert(Fs.read(tmp .. "/v/large") == nil)
   local left = pieces(volume)
-  assert(left > 400 and left < 512, tostring(left) .. " pieces are left")
+  assert(left > 400 and left < 513, tostring(left) .. " pieces are left")
+  assert(db:exec("PRAGMA max_page_count = 1000000"))
+  assert(Fs.remove(tmp .. "/v/f"))
+  assert(pieces(volume) == 0, tostring(pieces(volume)) .. " pieces are left")
 end
 
 --- A file that is deleted in part, as by a program that ended, is gone for who has it open, and goes with the next change.
@@ -267,12 +225,17 @@ local function test_a_file_deleted_in_part_is_gone(tmp: string)
   local _, _, set = volume.files:set(id, 384, nil)
   assert(held == sys.ENOENT and got == sys.ENOENT and written == sys.ENOENT and set == sys.ENOENT)
   assert(Fs.remove(tmp .. "/v/g"))
-  assert(pieces(volume) == 1 and db:one("SELECT 1 FROM file WHERE id = ?1", { id }) == nil)
+  assert(pieces(volume) == 0 and db:one("SELECT 1 FROM file WHERE id = ?1", { id }) == nil)
 end
 
 --- The number of a file at `path`.
 local function number(volume: Volume.Open, path: string): integer
   return assert(volume.files.db:one("SELECT id FROM file WHERE path = ?1", { path }))!:integer(1)
+end
+
+--- Takes the name of the file `id` and leaves its pieces, as a removal does before they go.
+local function unname(volume: Volume.Open, id: integer)
+  assert(volume.files.db:run("UPDATE file SET path = NULL, directory = NULL WHERE id = ?1", { id }))
 end
 
 --- Steps of one piece end, also at an empty file and at one whose last piece has gone.
@@ -282,32 +245,29 @@ local function test_the_smallest_steps_delete_whole_files(tmp: string)
   assert(Fs.write(tmp .. "/v/f", ("x"):rep(50000)))
   assert(Fs.write(tmp .. "/v/empty", ""))
   local ids = { number(volume, "/f"), number(volume, "/empty") }
-  assert(Fs.remove(tmp .. "/v/f"))
-  assert(Fs.remove(tmp .. "/v/empty"))
+  for _, id in ipairs(ids) do
+    unname(volume, id)
+  end
   local first, steps = 1, 0
   while first <= 2 do
-    first, steps = assert(volume.files:delete_some(ids, math.maxinteger, first, 1)), steps + 1
+    first, steps = assert(volume.files:delete_some(ids, first, 1)), steps + 1
     assert(steps < 10, "the steps do not end")
   end
   assert(steps == 6 and pieces(volume) == 0, tostring(steps) .. " steps")
   assert(volume.files.db:one("SELECT 1 FROM file WHERE path IS NULL") == nil)
 end
 
---- Between two steps a file can get its name back, and a program can tell that it has one open.
+--- Between two steps a file can get its name back, and a program can have one open.
 local function test_a_step_leaves_a_file_that_is_named_or_open(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(tmp .. "/v"))
   assert(Fs.write(tmp .. "/v/named", "x"))
   assert(Fs.write(tmp .. "/v/open", "x"))
   local ids = { number(volume, "/named"), number(volume, "/open") }
+  local fd = assert(sys.open(tmp .. "/v/open", sys.O_RDONLY))
   assert(Fs.remove(tmp .. "/v/open"))
-  assert(volume.files:delete_some(ids, 1, 1, 256) == 3 and pieces(volume) == 2, "a file went that had just lost its name")
-  local told = tmp .. "/v.db-lock-" .. tostring(ids[2]!) .. "-open"
-  local fd = assert(sys.open(told, sys.O_RDWR | sys.O_CREAT, 384))
-  assert(sys.flock(fd, "shared", 0))
-  assert(volume.files:delete_some(ids, math.maxinteger, 1, 256) == 3)
-  assert(Fs.read(tmp .. "/v/named") == "x" and pieces(volume) == 2)
-  assert(sys.stat(told) ~= nil, "the lock of who has it open is gone")
+  assert(volume.files:delete_some(ids, 1, 256) == 3)
+  assert(Fs.read(tmp .. "/v/named") == "x" and sys.pread(fd, 2, 0) == "x" and pieces(volume) == 2)
   assert(sys.close(fd))
 end
 
@@ -320,8 +280,8 @@ local function test_snapshots_and_files_with_no_name(tmp: string)
   assert(Fs.write(tmp .. "/v/f", bytes))
   local id = number(volume, "/f")
   local with_it = assert(volume:snapshot("with it"))
-  assert(Fs.remove(tmp .. "/v/f"))
-  assert(volume.files:delete_some({ id }, math.maxinteger, 1, 2) == 1)
+  unname(volume, id)
+  assert(volume.files:delete_some({ id }, 1, 2) == 1)
   assert(volume:restore(with_it.id))
   assert(Fs.read(tmp .. "/v/f") == bytes)
   local _, _, got = volume.files:read(id, 0, 3)
@@ -329,9 +289,9 @@ local function test_snapshots_and_files_with_no_name(tmp: string)
 
   assert(Fs.write(tmp .. "/v/g", bytes))
   local other = number(volume, "/g")
-  assert(Fs.remove(tmp .. "/v/g"))
+  unname(volume, other)
   assert(volume:snapshot("without it"))
-  assert(volume.files:delete_some({ other }, math.maxinteger, 1, 256) == 2)
+  assert(volume.files:delete_some({ other }, 1, 256) == 2)
   assert(assert(db:one("SELECT count(*) FROM piece_was WHERE id >> 24 = ?1", { other }))!:integer(1) == 0)
 end
 
@@ -344,48 +304,27 @@ local function test_a_database_of_something_else_is_refused(tmp: string)
   assert(volume == nil and why.path == tmp .. "/other.db", tostring(why))
 end
 
---- Two handles of one volume, as two programs have, see each other's files at once.
-local function test_two_programs_share_a_volume(tmp: string)
-  local one <close> = assert(Volume.open(tmp .. "/v.db"))
-  local two <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(one:mount(tmp .. "/one"))
-  assert(two:mount(tmp .. "/two"))
-  assert(Fs.write(tmp .. "/one/f", ("a"):rep(40000)))
-  local reader <close> = assert(Fs.open_read(tmp .. "/two/f"))
-  assert(reader:read(5) == "aaaaa")
-  -- A file that is replaced stays whole for who has it open.
-  assert(Fs.write(tmp .. "/one/f", "b"))
-  assert(assert(sys.pread(reader.fd, 100000, 0)) == ("a"):rep(40000))
-  assert(read(tmp .. "/two/f") == "b")
-  local left = assert(Fs.open_read(tmp .. "/one/f"))
-  local right = assert(Fs.open_read(tmp .. "/two/f"))
-  assert(sys.flock(left.fd, "exclusive", 0))
-  local got, _, _ = sys.flock(right.fd, "exclusive", 0)
-  assert(not got)
-  assert(left:close())
-  assert(sys.flock(right.fd, "exclusive", 0))
-  assert(right:close())
-end
-
---- One that a process has for itself is no other handle's, nor a child's, and holds its locks in memory.
-local function test_an_exclusive_volume_is_this_process_s_alone(tmp: string)
+--- A volume that is open is not opened again, also not by this process, and holds its locks in memory.
+local function test_a_volume_has_one_owner(tmp: string)
   local path = tmp .. "/v.db"
   do
-    local alone <close> = assert(Volume.open(path, { exclusive = true }))
-    assert(alone:mount(tmp .. "/v"))
+    local volume <close> = assert(Volume.open(path))
+    assert(volume:mount(tmp .. "/v"))
     assert(Fs.write(tmp .. "/v/f", "a"))
     local file <close> = assert(Fs.open_read(tmp .. "/v/f"))
     assert(sys.flock(file.fd, "exclusive", 0))
     -- There is no `-shm`, and no file for a lock.
     assert(names(tmp) == "v v.db v.db-wal", names(tmp))
-    local id = assert(alone:snapshot()).id
-    assert(assert(alone:at(id)):close())
+    local id = assert(volume:snapshot()).id
+    assert(assert(volume:at(id)):close())
     local other <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
     local row, busy = other:one("SELECT count(*) FROM file")
     assert(row == nil and busy!.code == Sqlite.BUSY, tostring(busy))
+    local second, why = Volume.open(path)
+    assert(second == nil and why.code == Sqlite.BUSY and why.message:find("one owner", 1, true) ~= nil, tostring(why))
   end
-  local shared <close> = assert(Volume.open(path))
-  assert(shared:mount(tmp .. "/v"))
+  local again <close> = assert(Volume.open(path))
+  assert(again:mount(tmp .. "/v"))
   assert(read(tmp .. "/v/f") == "a")
 end
 
@@ -577,7 +516,7 @@ local function test_a_byte_that_the_disk_changed_fails_the_read(tmp: string)
       assert(volume:copy(path))
     end
     do
-      local volume <close> = assert(Volume.open(path, { exclusive = true }))
+      local volume <close> = assert(Volume.open(path))
       assert(volume:mount(home))
       assert(Fs.write(home .. "/good", ("GOODBYTES "):rep(1000)))
       assert(Fs.write(home .. "/bad", ("BADDBYTES "):rep(500) .. "ZQXJ " .. ("BADDBYTES "):rep(500)))
@@ -585,7 +524,7 @@ local function test_a_byte_that_the_disk_changed_fails_the_read(tmp: string)
     local raw = assert(Fs.read(path))
     local at = raw:find("ZQXJ ", 1, true)!
     assert(Fs.write(path, raw:sub(1, at - 1) .. "X" .. raw:sub(at + 1)))
-    local volume <close> = assert(Volume.open(path, { exclusive = true }))
+    local volume <close> = assert(Volume.open(path))
     assert(volume:mount(home))
     local got, why = Fs.read(home .. "/bad")
     assert(got == nil and why.errno == 5, tostring(why))
@@ -593,7 +532,7 @@ local function test_a_byte_that_the_disk_changed_fails_the_read(tmp: string)
   end
 end
 
---- A file that a program removes while it has it open is its own until it closes it, whatever other programs do.
+--- A file that a program removes while it has it open is its own until it closes it.
 local function test_an_open_file_with_no_name_stays(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(tmp .. "/v"))
@@ -602,17 +541,10 @@ local function test_an_open_file_with_no_name_stays(tmp: string)
   assert(sys.unlink(tmp .. "/v/f"))
   assert(Fs.write(tmp .. "/v/g", "gone"))
   assert(Fs.remove(tmp .. "/v/g"))
-  -- As if it was all long ago, for the volume of another program.
-  local db <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
-  assert(db:exec("UPDATE file SET changed = 1 WHERE path IS NULL"))
-  local other <close> = assert(Volume.open(tmp .. "/v.db"))
-  assert(other:mount(tmp .. "/w"))
-  assert(Fs.write(tmp .. "/w/h", ""))
-  assert(Fs.remove(tmp .. "/w/h"))
   assert(sys.pread(fd, 10, 0) == "kept")
   assert(sys.write(fd, " on"))
   assert(sys.close(fd))
-  assert(Fs.write(tmp .. "/w/h", ""))
-  assert(Fs.remove(tmp .. "/w/h"))
-  assert(assert(db:rows("SELECT count(*) FROM file WHERE path IS NULL AND changed = 1"))[1]!:integer(1) == 0)
+  assert(Fs.write(tmp .. "/v/h", ""))
+  assert(Fs.remove(tmp .. "/v/h"))
+  assert(assert(volume.files.db:one("SELECT count(*) FROM file WHERE path IS NULL")):integer(1) == 0)
 end

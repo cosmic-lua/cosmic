@@ -1,6 +1,5 @@
 --- Internal: the snapshots of a [`cosmic.volume`], over the tables that [`./internal/cosmic/volume_files.tl`] keeps for them.
 
-local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -166,19 +165,12 @@ end
 function History.pack(files: VolumeFiles, closed: function(): boolean): (true) | (nil, Failure)
   local last = 0
   while not closed() do
-    local began = Clock.monotonic_ns()
     local at, why = pack_some(files.db, last)
     if at == nil then return nil, why end
     if at == false then return true end
     last = at
-    if files.locks ~= nil then
-      -- Other programs look for the lock only now and then, so it must be free for as long as it was held.
-      local slept, unslept = Clock.sleep(Clock.monotonic_ns() - began)
-      if slept == nil then return nil, unslept end
-    else
-      local give_way = Waits.give_way
-      if give_way ~= nil then give_way() end
-    end
+    local give_way = Waits.give_way
+    if give_way ~= nil then give_way() end
   end
   return true
 end
@@ -292,8 +284,6 @@ function History.restore(files: VolumeFiles, id: integer, name: string): (Snapsh
       DROP TABLE fresh;
     ]])
     if not put then return nil, put_why end
-    local lost, errno = files:claim_all()
-    if lost ~= nil then return nil, Failure.of_errno(errno, lost) end
     return true
   end)
   if not done then return nil, failed end
@@ -320,22 +310,17 @@ local function views_of(db: Files, id: integer, ending: string): (true) | (nil, 
   return db:exec(views)
 end
 
---- Has the connection `db` show the volume as it was at the snapshot `id`, by the names of the tables of today.
-function History.go_back(db: Files, id: integer): (true) | (nil, Failure)
-  return views_of(db, id, "")
-end
-
 --- How many snapshots were opened by [`History.beside`].
 local besides = 0
 
---- Returns the files of the snapshot `id` of `files`, which the connection of `files` reads: no other connection can open that
+--- Returns the files of the snapshot `id` of `files`, which the connection of `files` reads, because no other connection can open the
 --- volume. End with [`History.leave`]. Returns nil and a Failure if there is no such snapshot, or if the database refuses the views.
 function History.beside(files: VolumeFiles, id: integer): (VolumeFiles) | (nil, Failure)
   besides = besides + 1
   local ending = "_" .. tostring(besides)
   local made, why = views_of(files.db, id, ending)
   if not made then return nil, why end
-  return volume_files.new(files.db, files.device ~ (id << 40), nil, nil, id, nil, ending)
+  return volume_files.new(files.db, files.device ~ (id << 40), nil, id, ending)
 end
 
 --- Removes the views of `files`, which [`History.beside`] returned. Returns nil and a Failure if the database refuses that.

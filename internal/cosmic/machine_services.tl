@@ -417,7 +417,7 @@ local class Services
   --- Opens the disk, which has the key `key` if it is encrypted, mounts it, and goes to its root. Only this program opens its file, and serves it
   --- to the others.
   function opens_disk(self, file: string, key?: string): (true) | (nil, Failure)
-    local volume, unopened = Volume.open(file, { key = key, exclusive = true })
+    local volume, unopened = Volume.open(file, { key = key })
     if volume == nil then return nil, unopened end
     self.disk = volume
     local mounted, why = volume:mount(HOME)

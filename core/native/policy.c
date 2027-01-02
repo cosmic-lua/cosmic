@@ -83,7 +83,7 @@ static char *string (struct reader *r) {
 }
 
 static int letter (char c) {
-  return c == 'r' ? GIVES_R : c == 'w' ? GIVES_W : c == 'x' ? GIVES_X : c == 'c' ? GIVES_C : c == 'd' ? GIVES_D : 0;
+  return c == 'r' ? GIVES_R : c == 'w' ? GIVES_W : c == 'x' ? GIVES_X : c == 'c' ? GIVES_C : 0;
 }
 
 /* Returns true if `path` begins with a slash, ends with none, and has no part
@@ -152,7 +152,7 @@ static bool member (struct reader *r, struct policy *policy) {
   size_t count = 0;
   bool known = name != NULL && takes(r, ':');
   if (known && strcmp(name, "paths") == 0)
-    known = grants(r, &policy->paths, &policy->path_count, GIVES_R | GIVES_W | GIVES_X | GIVES_C | GIVES_D);
+    known = grants(r, &policy->paths, &policy->path_count, GIVES_R | GIVES_W | GIVES_X | GIVES_C);
   else if (known && strcmp(name, "caps") == 0) known = grants(r, &policy->caps, &policy->cap_count, GIVES_R | GIVES_X);
   else if (known && strcmp(name, "connect") == 0) known = strings(r, &policy->connect, &policy->connect_count);
   else if (known && strcmp(name, "mounts") == 0) known = policy->rooted = !policy->rooted && strings(r, &policy->mounts, &policy->mount_count);
@@ -204,17 +204,6 @@ static bool within (const char *at, const char *above) {
   return strncmp(at, above, length) == 0 && (at[length] == '\0' || at[length] == '/');
 }
 
-/* Returns true if `path` is the database at `of`, or what SQLite has beside
- * it: its journal, its log and the index of that, and the locks of a volume's files
- * (cosmic/volume.tl). */
-static bool beside (const char *path, const char *of) {
-  size_t length = strlen(of);
-  if (strncmp(path, of, length) != 0) return false;
-  path += length;
-  return *path == '\0' || strcmp(path, "-journal") == 0 || strcmp(path, "-wal") == 0 || strcmp(path, "-shm") == 0
-    || (strncmp(path, "-lock-", 6) == 0 && strchr(path, '/') == NULL);
-}
-
 /* Returns true if an entry with no letters, between `above` and `path`, takes
  * away what one at `above` gives. */
 static bool covered (const struct policy *policy, const char *path, const char *above) {
@@ -234,8 +223,6 @@ bool host_policy_gives (const struct policy *policy, const char *path, unsigned 
     if (within(path, one->path) && !(strictly && strcmp(path, one->path) == 0) && !covered(policy, path, one->path)) given |= one->letters;
   }
   for (size_t i = 0; i < policy->cap_count; i++) if (within(path, policy->caps[i].path)) given &= policy->caps[i].letters;
-  for (size_t i = 0; i < policy->path_count; i++)
-    if ((policy->paths[i].letters & GIVES_D) != 0 && beside(path, policy->paths[i].path)) given |= GIVES_R | GIVES_W | GIVES_C;
   return (letters & ~given) == 0;
 }
 

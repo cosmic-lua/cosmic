@@ -1,7 +1,7 @@
 --- The child of cosmic/directory_bind_test.tl, a main for [`Fake.build`], because a new root holds for the rest of a process. Each
 --- word is a step: "bind", "join" (a bind after "b" or "a", with "c" or not), "unmount", "link", "dirs" (the directories in
 --- one), "watch" (waits for what a line of the shell changes), "cd", "cwd", "ls", "cat", "put", "save" (a new
---- file, synced), "mkdir", "real", "new" (renames to a new name), "volume" (mounts a database at a directory), "memory" (mounts a volume in memory), "keep" (opens a database and writes a row), "row" (writes one more to
+--- file, synced), "mkdir", "real", "new" (renames to a new name), "volume" (mounts a database at a directory, and serves it to who this program starts), "memory" (mounts a volume in memory), "keep" (opens a database and writes a row), "row" (writes one more to
 --- it and prints how many there are), "serve" (serves files at a directory), "asked" (prints which
 --- of its names were asked for, and how often), "start" (starts the program that is named), "held"
 --- (starts `pwd` in a directory, under a policy that gives the second one), "move", "remove" and "clear" (rename, rmdir and remove a tree), "become"
@@ -17,10 +17,12 @@ local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
+local volume_server = require("internal.cosmic.volume_server")
 local Watch = require("cosmic.watch")
 
 --- What stays open until the end.
 local volumes: mut {Volume.Open} = {}
+local servers: mut {volume_server.Served} = {}
 local folders: mut {Directory.Served} = {}
 local database: Sqlite.Handle? = nil
 --- How often each name was asked for in what "serve" serves.
@@ -101,6 +103,8 @@ local function steps(words: {string})
       volumes[#volumes + 1] = volume
       local done, why = volume:mount(word())
       if done == nil then print(tostring(why)) end
+      local server = assert(volume_server.serve(volume.files))
+      servers[#servers + 1] = server
     elseif step == "memory" then
       local volume = assert(Volume.memory())
       volumes[#volumes + 1] = volume
@@ -178,6 +182,9 @@ local function main(words: {string}): integer
     steps(words)
     for _, folder in ipairs(folders) do
       folder:close()
+    end
+    for _, server in ipairs(servers) do
+      server:close()
     end
   end)
   return 0
