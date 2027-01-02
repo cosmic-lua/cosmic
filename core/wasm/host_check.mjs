@@ -909,7 +909,7 @@ async function sockets() {
   assert.ok(told.includes('more') && told.includes('silent word'), told.join());
 }
 
-/** A program has the services of the page's host in /srv, and so at /n. Here each leads to a port of the page. */
+/** A program has the services of the page's host in /dev/machine/host, and here at /n. Here each leads to a port of the page. */
 async function services() {
   const said = [], opened = [];
   class Host_ {

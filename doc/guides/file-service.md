@@ -156,8 +156,8 @@ files there in these ways:
   address fails at the mount. A program that has a connection already,
   such as one through a proxy, calls [`Directory.mount_connection`].
 - If `notes.tl` runs in a `cosmic machine`, the socket is
-  `/dev/machine/notes`, for the programs of that machine. They mount it:
-  `mount /dev/machine/notes /n/notes`. Other programs of this computer
+  `/srv/notes`, for the programs of that machine. They mount it:
+  `mount /srv/notes /n/notes`. Other programs of this computer
   have it only if the machine has a name, as `cosmic machine --name lab`
   starts: at `~/.local/state/cosmic/machines/lab/srv/notes`.
 - `cosmic machine --page 8100 --service notes` gives them to
@@ -230,7 +230,8 @@ buy bread
 
 `cosmic machine --serve laptop home.db` serves all files of a machine in
 this way, as the service `laptop`: its disk at `/machine`, and its
-services as folders in `/dev/machine`, such as `/dev/machine/cmd`. Who can
+services as folders in `/dev/machine` and `/srv`, such as
+`/dev/machine/cmd`. Who can
 connect can run programs as you.
 
 The service `/dev/machine/disk` of a machine gives its disk alone. A
@@ -238,7 +239,7 @@ program of the machine offers it on the tailnet:
 
 ```text
 mount /dev/machine/tailnet /net/tailnet
-echo 'serve disk 5640' > /net/tailnet/ctl
+echo 'serve /dev/machine/disk 5640' > /net/tailnet/ctl
 ```
 
 On another computer, `cosmic machine tcp://mack:5640 sh` then runs a

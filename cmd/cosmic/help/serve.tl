@@ -5,7 +5,7 @@
 ---     cosmic serve unix --port 5642
 ---
 --- The files are at the socket of the service `NAME` ([`Service.run`]). In `cosmic sh`,
---- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them, or `mount /dev/machine/NAME /n/NAME` if a program of a
+--- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them, or `mount /srv/NAME /n/NAME` if a program of a
 --- `cosmic machine` serves them. `cosmic machine --page 8100 --service NAME` gives them to a page. `README` there says what
 --- each file is.
 ---

@@ -8,8 +8,8 @@
 --- other program, and no second machine, can open it meanwhile.
 ---
 --- The disk can also be that of a machine on another computer: `cosmic machine tcp://mack:5640 sh`. The programs run here, and have that
---- disk at `/machine`. The services in `/dev/machine` are those of the machine here. On the other computer, a program of the
---- machine there offers its disk on the tailnet: `mount /dev/machine/tailnet /net/tailnet; echo 'serve disk 5640' > /net/tailnet/ctl`. The address is a `tcp://`, `ws://` or `wss://` URL, or
+--- disk at `/machine`. The services in `/dev/machine` and `/srv` are those of the machine here. On the other computer, a program of the
+--- machine there offers its disk on the tailnet: `mount /dev/machine/tailnet /net/tailnet; echo 'serve /dev/machine/disk 5640' > /net/tailnet/ctl`. The address is a `tcp://`, `ws://` or `wss://` URL, or
 --- `unix:PATH` for a socket, such as one that ssh forwards. A file with such a name is `./unix:PATH`. An address that gives all files of a machine, as `--serve` does, works too.
 ---
 --- - Both machines can run at the same time. Each sees what the other changes, and they keep each other out of a database as two programs do, but
@@ -39,11 +39,18 @@
 --- standard error. Once standard input ends, a program that draws has 5 seconds to store its state and end, and another one is killed
 --- (status 137). A signal ends the programs, and then the machine.
 ---
---- The machine has services, and mounts none of them. Their sockets are in `/dev/machine`. A program
---- mounts what it wants, for itself and those that it starts: `mount /dev/machine/notes /n/notes`. A program that looks for a service at a
---- path of its own, such as `ps` at `/prog`, finds it after you mount it there. These services are there:
+--- The machine has services, and mounts none of them. A program mounts what it wants, for itself and those that it starts. Their sockets are in three places:
 ---
---- - `NAME`: each one that a program of the machine serves with [`Service.run`]. In a page or its app, they are in `/srv`.
+--- - `/srv` has those that programs of the machine serve with [`Service.run`]: `mount /srv/notes /n/notes`.
+--- - `/dev/machine` has those that the machine itself gives: `mount /dev/machine/prog /prog`.
+--- - `/dev/machine/host` has what is the computer's. On a computer, these are all its files, with its sockets. `/home/ann/plan.md` is also
+---   `/dev/machine/host/home/ann/plan.md`, and what has no such name is not a file of this computer, such as the disk. In a page, these are the services of the
+---   computer that it has (`--service`): `mount /dev/machine/host/notes /n/notes`.
+---
+--- On a computer, the sockets in `/srv` are those of the folder `/dev/machine/srv`. If the computer has files in `/srv`, they stay there, and come first: if
+--- one has the name of a service, the service is only in `/dev/machine/srv`. A program that looks for a service at a
+--- path of its own, such as `ps` at `/prog`, finds it after you mount it there. The machine itself gives these:
+---
 --- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
 ---   tells how to use them. `cosmic agent` mounts them there itself.
 --- - `disk`: the files of the disk alone, as a disk for another machine, if its file is on this computer. Not in a page.
@@ -55,10 +62,7 @@
 --- - `unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page or an app. Its usual place is `/net/unix`.
 --- - `tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]), but not in a page or an app:
 ---   `mount /dev/machine/tailnet /net/tailnet; cat /net/tailnet/status` tells its state, and `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service
----   in `/dev/machine` to its other machines. With `cmd` as NAME, they can run programs as you.
----
---- The folder `/dev/machine/host` has all files of this computer, but not in a page or an app. `/home/ann/plan.md` is also
---- `/dev/machine/host/home/ann/plan.md`, and what has no such name is not a file of this computer, such as the disk.
+---   in `/srv` to its other machines. NAME can also be the path of a socket. With `/dev/machine/cmd`, they can run programs as you.
 ---
 --- A program has a service of this computer by its path: `mount ~ann/.local/state/cosmic/srv/notes.sock /n/notes`. In a machine with a
 --- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one, but for `draw`. With `--serve` it
@@ -69,7 +73,7 @@
 ---
 --- - `disk.db` is its disk.
 --- - `keys.db` has its keys. They are not yours: a new machine has none.
---- - `srv` is the folder `/dev/machine` of its programs. A machine with no name has a temporary one.
+--- - `srv` is the folder `/srv` of its programs, and `dev` has the sockets in `/dev/machine`. A machine with no name has temporary ones.
 ---
 --- Other programs of this computer have the services of the machine there: `mount ~/.local/state/cosmic/machines/lab/srv/notes /n/notes`. You
 --- can also link a socket of this computer into the folder:
@@ -107,7 +111,7 @@
 --- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
 ---
 --- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
---- files of this computer, by the paths that its programs have ([`cosmic.fs.srv`]). A service in `/dev/machine` is a folder with its files there, and not a
+--- files of this computer, by the paths that its programs have ([`cosmic.fs.srv`]). A service in `/dev/machine` or `/srv` is a folder with its files there, and not a
 --- socket: with the machine at `/n/laptop`, `bind /n/laptop/dev/machine/prog /prog` has its programs. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
 --- can connect to the socket can run programs as you, by the files of `cmd`.
 --- [The guide](../../../doc/guides/file-service.md#serve-the-files-you-have) says how another computer has the files over ssh.
@@ -115,10 +119,10 @@
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
 ---
---- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]), also with `--name`, at `/n/NAME`, and may be repeated.
+--- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]), also with `--name`, at `/dev/machine/host/NAME`, and may be repeated.
 --- The page has no other service. It can also be the path, with a `/`, of a socket that speaks 9P2000.L, such as `./notes.sock`. That
---- has the name of its file without `.sock`. `--service /cmd` gives the page the commands of this command, at `/n/cmd`: the page can then run any program
---- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, at `/n/unix`: it can then connect to each one that you
+--- has the name of its file without `.sock`. `--service /cmd` gives the page the commands of this command, as `cmd`: the page can then run any program
+--- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, as `unix`: it can then connect to each one that you
 --- can connect to. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
 --- cannot choose another.
 ---
@@ -162,7 +166,7 @@ local command: Flags.Command = {
     { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine, as the service laptop" },
     { line = "--name lab services.tl", about = "run services.tl in the machine lab, which has a disk, keys and services of its own" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
-    { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
+    { line = "--page 8100 --service notes", about = "the same, and the page has the service notes of this computer" },
   },
   rest = own_words,
   spec = {

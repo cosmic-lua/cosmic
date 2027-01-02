@@ -91,8 +91,14 @@ local HOME <const> = "/machine"
 local COMMANDS <const> = "/cmd"
 local UNIX <const> = "/net/unix"
 
---- Where the sockets of the services of the machine are.
+--- Where the sockets of what the machine gives are.
 local MACHINE <const> = Service.MACHINE
+
+--- Where the sockets of the services that its programs run are.
+local POSTS <const> = "/srv"
+
+--- The folders of those two in the directory of a machine.
+local OWN_SOCKETS <const>, POSTED_SOCKETS <const> = "/dev", "/srv"
 
 --- Where the files of this computer are, without the disk of the machine, until they are at [`MACHINE`].
 local HOST <const> = "/machine-host"
@@ -182,12 +188,21 @@ local function from_root(path: string): (string) | (nil, Failure)
   return here .. "/" .. path
 end
 
---- Returns the directory of the machine `name`, with the folder of its sockets in it, which it makes.
+--- Makes the folders for the sockets of a machine in its `directory`.
+local function make_folders(directory: string): (true) | (nil, Failure)
+  for _, folder in ipairs({ OWN_SOCKETS, POSTED_SOCKETS }) do
+    local made, why = Fs.mkdirs(directory .. folder, 0x1c0)
+    if made == nil then return nil, why end
+  end
+  return true
+end
+
+--- Returns the directory of the machine `name`, with the folders of its sockets in it, which it makes.
 local function directory_of(name: string): (string) | (nil, Failure)
   local state, why = Fs.state_dir("cosmic")
   if state == nil then return nil, why end
   local own = state .. "/machines/" .. name
-  local made, unmade = Fs.mkdirs(own .. "/srv", 0x1c0)
+  local made, unmade = make_folders(own)
   if made == nil then return nil, unmade end
   return own
 end
@@ -245,17 +260,28 @@ local function lacks(path: string, why: Failure)
   bare.err("cosmic: machine: no " .. path .. ": " .. bare.escape(why.message, { strict_utf8 = true }))
 end
 
---- Has the files of each service in the folder `sockets` at [`MACHINE`] for this process alone: who has its files from another computer cannot connect
+--- Has the files of each service in the folder `sockets` at `at` for this process alone: who has its files from another computer cannot connect
 --- to a socket there. The programs have the sockets.
-local function shows_services(sockets: string): (true) | (nil, Failure)
+local function shows_services(sockets: string, at: string): (true) | (nil, Failure)
   local volume_calls = require("internal.cosmic.volume_calls")
   local place = sockets .. "/.files"
   local own = require("internal.cosmic.served_files").own(require("internal.cosmic.service_tree").new(sockets))
   local mounted, why, errno = volume_calls.mount(own, place)
   if not mounted then return nil, Failure.of_errno(errno, why, place) end
-  local bound, unbound = Directory.bind(place, MACHINE, { order = "before" })
+  local bound, unbound = Directory.bind(place, at, { order = "before" })
   if bound == nil then return nil, unbound end
   return Directory.unmount(place)
+end
+
+--- Has the services that programs run at [`POSTS`]. If the computer has files there, they stay, and come first: the person can keep a home or
+--- the data of a service there, and start the machine among them.
+local function joins_posts(): (true) | (nil, Failure)
+  local posted, computers = MACHINE .. POSTED_SOCKETS, MACHINE .. "/host" .. POSTS
+  if Fs.stat(computers) == nil then return Directory.bind(posted, POSTS) end
+  -- In another machine, that one's services are there until now.
+  local there, why = Directory.bind(computers, POSTS)
+  if there == nil then return nil, why end
+  return Directory.bind(posted, POSTS, { order = "after" })
 end
 
 --- What the programs of this machine have as files.
@@ -269,9 +295,9 @@ local class Offered
   --- What gives the disk to the programs and to other machines, and its snapshots.
   mut disk_served?: volume_server.Served
   mut dump?: Dump.Open
-  --- The folder with the sockets of the services of the machine. Nil in another machine, whose services its programs then have.
-  mut sockets?: string
-  --- Whether that folder is one for this run alone, which `open` makes and `close` removes.
+  --- The directory of the machine, with the folders of its sockets. Nil in another machine, whose services its programs then have.
+  mut directory?: string
+  --- Whether that directory is one for this run alone, which `open` makes and `close` removes.
   mut temporary: boolean
   --- Whether the machine has a name.
   named: boolean
@@ -289,7 +315,7 @@ local class Offered
 
   --- Gives the files `at` as the service `name`, at [`MACHINE`].
   function offers_as(self, name: string, at: Service.At): (true) | (nil, Failure)
-    local served, why = Directory.listen(Net.unix(assert(self.sockets) .. "/" .. name), at, { stale = "replace" })
+    local served, why = Directory.listen(Net.unix(assert(self.directory) .. OWN_SOCKETS .. "/" .. name), at, { stale = "replace" })
     if served == nil then return nil, why end
     self.served[#self.served + 1] = served
     return true
@@ -297,8 +323,16 @@ local class Offered
 
   --- Gives the services that the machine always has, and then those that it can lack, which it says. Returns nil and a Failure if the programs
   --- cannot have a service of the machine.
-  function offers_own(self, sockets: string): (true) | (nil, Failure)
-    local bound, why = Directory.bind(sockets, MACHINE)
+  function offers_own(self, directory: string): (true) | (nil, Failure)
+    local sockets, posted = directory .. OWN_SOCKETS, directory .. POSTED_SOCKETS
+    if Wasm.here then
+      -- The page puts there what it gives its machine, and the services of the computer in `host`. All its programs have one `/srv`.
+      for _, folder in ipairs({ MACHINE .. "/host", POSTS }) do
+        local there, unmade = Fs.mkdirs(folder)
+        if there == nil then return nil, unmade end
+      end
+    end
+    local bound, why = Directory.bind(sockets, MACHINE, if Wasm.here then { order = "before" } else nil end)
     if bound == nil then return nil, why end
     -- A machine that was killed can leave one, and this one can have no screen.
     local _, _ = Fs.remove(sockets .. "/draw")
@@ -307,7 +341,20 @@ local class Offered
     if not Wasm.here then
       local hosted, unhosted = Directory.bind(HOST, MACHINE .. "/host")
       if hosted == nil then return nil, unhosted end
-      local offers = Offers.new(Offers.daemon(Tailscale.connect), sockets)
+      local there, unmade = Directory.bind(posted, MACHINE .. POSTED_SOCKETS)
+      if there == nil then return nil, unmade end
+      local joined, unjoined = joins_posts()
+      if joined == nil then return nil, unjoined end
+      local offers = Offers.new(Offers.daemon(Tailscale.connect), posted, function(path: string): string
+        -- With `--serve`, this process has files there and no sockets.
+        local folder, name = path:match("^(.*)/([^/]+)$")
+        -- The computer's own files are first in `/srv`.
+        if folder == MACHINE .. POSTED_SOCKETS or (folder == POSTS and Fs.stat(MACHINE .. "/host" .. path) == nil) then
+          return posted .. "/" .. name!
+        end
+        if folder == MACHINE then return sockets .. "/" .. name! end
+        return path
+      end)
       self.offers = offers
       services["unix"] = Unix.open()
       services["tailnet"] = Files.tree(Files.daemon(Tailscale.connect, function(server: string): (string | false) | (nil, Failure)
@@ -348,14 +395,24 @@ local class Offered
     return true
   end
 
+  --- Makes a directory for this run alone.
+  function makes_directory(self): (string) | (nil, Failure)
+    local directory, why = Fs.mkdtemp("cosmic-machine-")
+    if directory == nil then return nil, why end
+    self.directory = directory
+    local made, unmade = make_folders(directory)
+    if made == nil then return nil, unmade end
+    return directory
+  end
+
   --- Gives the programs the screen of the client, as the service `draw`.
   function offers_screen(self, at: Service.At): (true) | (nil, Failure)
-    if self.sockets == nil then
+    if self.directory == nil then
       -- A machine in a machine has a client of its own, and all else from that one.
-      local folder, why = Fs.mkdtemp("cosmic-machine-")
-      if folder == nil then return nil, why end
-      self.sockets, self.temporary = folder, true
-      local bound, unbound = Directory.bind(folder, MACHINE, { order = "before" })
+      self.temporary = true
+      local directory, why = self:makes_directory()
+      if directory == nil then return nil, why end
+      local bound, unbound = Directory.bind(directory .. OWN_SOCKETS, MACHINE, { order = "before" })
       if bound == nil then return nil, unbound end
     end
     return self:offers_as("draw", at)
@@ -402,13 +459,15 @@ local class Offered
       self.disk_served = served
     end
     if self.temporary then
-      local folder, why = Fs.mkdtemp("cosmic-machine-")
-      if folder == nil then lacks(MACHINE, why) end
-      self.sockets = folder
+      local made, why = self:makes_directory()
+      if made == nil then
+        lacks(MACHINE, why)
+        return true
+      end
     end
-    local sockets = self.sockets
-    if sockets == nil then return true end
-    local offered, why = self:offers_own(sockets)
+    local directory = self.directory
+    if directory == nil then return true end
+    local offered, why = self:offers_own(directory)
     if offered ~= nil then return true end
     if self.named or self.keys_key ~= nil then return nil, why end
     lacks(MACHINE, why)
@@ -423,10 +482,16 @@ local class Offered
     if Fs.stat(HOST) ~= nil then assert(Directory.unmount(HOST)) end
     local path = self.all_at
     if path == nil then return true end
-    local sockets = self.sockets
-    if sockets ~= nil then
-      local shown, unshown = shows_services(sockets)
+    local directory = self.directory
+    if directory ~= nil then
+      local shown, unshown = shows_services(directory .. OWN_SOCKETS, MACHINE)
       if shown == nil then return nil, unshown end
+      if not Wasm.here then
+        local posted, unposted = shows_services(directory .. POSTED_SOCKETS, MACHINE .. POSTED_SOCKETS)
+        if posted == nil then return nil, unposted end
+        local joined, unjoined = joins_posts()
+        if joined == nil then return nil, unjoined end
+      end
     end
     -- The machine in a page loads each module over the network, and seldom needs this one.
     local all, unserved = require("cosmic.fs.srv").listen(Net.unix(path), { stale = "replace" })
@@ -447,8 +512,8 @@ local class Offered
     if self.dump ~= nil then self.dump!.close() end
     if self.disk_served ~= nil then self.disk_served!:close() end
     if self.far ~= nil then self.far!:close() end
-    local sockets = self.sockets
-    if self.temporary and sockets ~= nil then local _, _ = Fs.remove_tree(sockets) end
+    local directory = self.directory
+    if self.temporary and directory ~= nil then local _, _ = Fs.remove_tree(directory) end
   end
 end
 
@@ -556,14 +621,13 @@ local function run(read: verb_spec.Read): integer
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
-  local sockets: string? = nil
   local directory: string? = nil
   -- A machine with no disk in another one has the services of that one. With `--serve` it has its own, as it can serve only these.
-  local temporary = name == nil and (file ~= nil or serve ~= nil or Fs.stat(MACHINE) == nil)
+  local temporary = name == nil and (file ~= nil or serve ~= nil or Fs.stat(MACHINE .. "/prog") == nil)
   if name ~= nil then
     local own, nowhere = directory_of(name)
     if own == nil then return undone(nowhere) end
-    directory, file, sockets = own, own .. "/disk.db", own .. "/srv"
+    directory, file = own, own .. "/disk.db"
   end
   local all_at: string? = nil
   if serve ~= nil then
@@ -592,7 +656,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, far_at = if far_at ~= nil and far_at ~= false then far_at else nil end, far = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
+  local shares: Offered = { served = {}, directory = directory, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, far_at = if far_at ~= nil and far_at ~= false then far_at else nil end, far = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
   if not Wasm.here and (temporary or name ~= nil) then
     -- Before the disk is there. In a machine they are not the files of that machine.
     local outer = MACHINE .. "/host"

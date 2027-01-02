@@ -65,8 +65,9 @@ local function complain(name: string, trouble: string)
   local _, _ = Fs.stderr:write(("tailnet: the service %s: %s\n"):format(name, trouble))
 end
 
---- Connects to the service `name`, whose socket is in `folder` with one of the two names of [`Service.socket`].
+--- Connects to the service `name`, whose socket is in `folder` with one of the two names of [`Service.socket`], or at `name` if that is a path.
 local function reach(folder: string, name: string): (Net.Conn) | (nil, Failure)
+  if name:sub(1, 1) == "/" then return Net.connect(Net.unix(name)) end
   local there, why = Net.connect(Net.unix(folder .. "/" .. name .. ".sock"))
   if there ~= nil then return there end
   local plain, _ = Net.connect(Net.unix(folder .. "/" .. name))
@@ -106,6 +107,8 @@ local class Offers
   network: Network
   --- The folder with the sockets of the services.
   folder: string
+  --- Returns where this process has the socket that others have at a path. Nil if that is the path itself.
+  find?: function(path: string): string
   --- What is offered, by the name of the service. Leave it to the calls of this class.
   mut open: mut {string: Offer}
   --- The last offer of each name that is asked for and does not listen yet.
@@ -126,7 +129,7 @@ local class Offers
       complain(name, address .. " is no machine of the tailnet")
       return
     end
-    local there, why = reach(self.folder, name)
+    local there, why = reach(self.folder, if self.find ~= nil then self.find!(name) else name end)
     if there == nil then
       if why.kind ~= "cancelled" then complain(name, why.message) end
       return
@@ -135,11 +138,13 @@ local class Offers
     carry(near, there, who.user.login_name)
   end
 
-  --- Offers the service `name` at `port` of this machine, in a task of [`Poll.run`]. This takes the place of an offer of it at
+  --- Offers the service `name`, or the one whose socket is at the path `name` from the root, at `port` of this machine, in a task of [`Poll.run`]. This takes the place of an offer of it at
   --- another port. The service need not run yet: while it does not, each connection is closed, and standard error says why.
   --- Returns nil and a Failure if this cannot listen there, or if another call changes the offer meanwhile.
   function serve(self, name: string, port: integer): (true) | (nil, Failure)
-    if not FileTree.is_name(name) then return nil, Failure.new("no service can have that name") end
+    if name:sub(1, 1) ~= "/" and not FileTree.is_name(name) then
+      return nil, Failure.new("no service can have that name")
+    end
     if port < 1 or port > 65535 then
       return nil, Failure.new(("a port is a number from 1 to 65535, not %d"):format(port))
     end
@@ -209,9 +214,10 @@ local class Offers
   end
 end
 
---- Returns what offers the services whose sockets are in `folder`, such as [`Service.sockets`], on `network`. It offers none at first.
-function Offers.new(network: Network, folder: string): Offers
-  return { network = network, folder = folder, open = {}, coming = {} }
+--- Returns what offers the services whose sockets are in `folder`, such as [`Service.sockets`], on `network`. It offers none at first. `find`
+--- returns where this process has the socket that others have at a path; without it, that is the path itself.
+function Offers.new(network: Network, folder: string, find?: function(path: string): string): Offers
+  return { network = network, folder = folder, find = find, open = {}, coming = {} }
 end
 
 --- Listens at `port` of each address of this computer in its tailnet.

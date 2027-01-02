@@ -78,7 +78,9 @@ local function test_a_service_has_the_login_of_its_caller(tmp: string)
   local is: mut {string: string} = { state = "Running", knows = "yes" }
   with_daemon(tmp, is, function(connect: function(): (Tailscale.Client) | (nil, Failure))
     assert(Fs.mkdirs(tmp .. "/srv"))
-    local offers <close> = Offers.new(Offers.daemon(connect), tmp .. "/srv")
+    local offers <close> = Offers.new(Offers.daemon(connect), tmp .. "/srv", function(path: string): string
+      return if path == "/else/plain" then tmp .. "/srv/plain" else path end
+    end)
     local at = tmp .. "/tailnet"
     local _files <close> = assert(Directory.serve(at, Files.tree(Files.daemon(connect), offers)))
     local function says(line: string): string
@@ -103,6 +105,14 @@ local function test_a_service_has_the_login_of_its_caller(tmp: string)
     refuses("serve plain " .. tostring(port), "in use")
     assert(assert(asked(tmp, other)) == "ann@example.com\n", "a refused port ended the offer")
     assert(says("serve plain") == "")
+    -- By its path, from another folder.
+    local path = tmp .. "/srv/plain"
+    assert(says("serve " .. path .. " " .. tostring(other)) == "")
+    assert(assert(asked(tmp, other)) == "ann@example.com\n")
+    assert(says("serve " .. path) == "")
+    assert(says("serve /else/plain " .. tostring(other)) == "")
+    assert(assert(asked(tmp, other)) == "ann@example.com\n")
+    assert(says("serve /else/plain") == "")
     assert(asked(tmp, other) == nil)
     -- It moves.
     assert(says("serve notes " .. tostring(other)) == "")
