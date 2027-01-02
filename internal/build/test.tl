@@ -101,7 +101,6 @@ local checked_reach = require("internal.build.checked_reach")
 local clock = require("internal.build.clock")
 local progress = require("internal.build.progress")
 local c_functions = require("internal.build.c_functions")
-local c_check = require("internal.build.c")
 local dispatch_sites = require("internal.build.dispatch_sites")
 local importer = require("internal.build.importer")
 local Refusals = require("internal.build.refusals")
@@ -2517,7 +2516,8 @@ local function require_of_host(ctx: Run): integer?
     ctx.sandbox_answer = answer
     return { ok = answer.ok, why = answer.why, broken = answer.broken }
   end, ctx.promises or {}, ctx.leg or "", ctx.sandboxed == true, function(): string?, string
-    return c_check.worker_zig(assert(ctx.root), Env.all(), ctx.sandboxed == true)
+    -- Loaded here, since only a run that calls zig needs it.
+    return require("internal.build.c").worker_zig(assert(ctx.root), Env.all(), ctx.sandboxed == true)
   end)
   ctx.c_unavailable = {}
   if ctx.own_tree == true and (ctx.whole == true or ctx.unentered_out ~= nil) and host ~= nil then
