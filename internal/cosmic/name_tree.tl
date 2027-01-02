@@ -5,6 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local database_locks = require("internal.cosmic.database_locks")
 local FileTree = require("internal.cosmic.file_tree")
 local Mounts = require("internal.cosmic.mounts")
 local name_watch = require("internal.cosmic.name_watch")
@@ -16,12 +17,6 @@ local volume_calls = require("internal.cosmic.volume_calls")
 
 --- An errno that [`cosmic.sys`] does not name. Each system has the same number for it.
 local ENXIO <const> = 6
-
---- The first of the bytes that SQLite locks in a database. The next one is for RESERVED, and 510 more are for who reads.
-local PENDING_BYTE <const>, RESERVED_BYTE <const>, SHARED_BYTES <const>, SHARED_COUNT <const> = 0x40000000, 0x40000001, 0x40000002, 510
-
---- SQLite's levels of a database's lock.
-local SHARED <const>, RESERVED <const>, PENDING <const>, EXCLUSIVE <const> = 1, 2, 3, 4
 
 --- The longest time between two tries to open a pipe that nobody reads yet.
 local LONGEST_PAUSE <const> = Clock.ms(20)
@@ -73,9 +68,8 @@ local class Opened is FileTree.Lockable
   --- Whether the next read waits first: a pipe that nobody writes yet is not at its end.
   mut waits: boolean
   mut closed: boolean
-  --- SQLite's lock level here, and the file that has its locks; -1 before the first one.
-  mut level: integer
-  mut lock_fd: integer
+  --- SQLite's locks of it here, from the first call for one on.
+  mut taken?: database_locks.Locks
   --- Whether `lock` took one.
   mut flocked: boolean
   --- This file itself.
@@ -162,10 +156,12 @@ local class Opened is FileTree.Lockable
     if not keeps then volume_calls.cut(self.fd) end
     if not self.seeks then Poll.closing(self.fd) end
     -- While SQLite has the file locked here, the system's close comes later, and would keep these locks until then.
-    if self.level > 0 or volume_calls.is_own(self.fd) then local _, _, _ = self:ask_server(0) end
-    if self.level > 0 then local _ = self:go_to(self.lock_fd, 0) end
+    local taken = self.taken
+    if (taken ~= nil and taken.level > 0) or volume_calls.is_own(self.fd) then
+      local _, _, _ = self:ask_server(0)
+    end
+    if taken ~= nil then taken:close() end
     if self.flocked then local _, _ = sys.flock(self.fd, "unlock") end
-    if self.lock_fd >= 0 and self.lock_fd ~= self.fd then local _, _ = sys.close(self.lock_fd) end
     return sys.close(self.fd)
   end
 
@@ -212,56 +208,21 @@ local class Opened is FileTree.Lockable
     return locks:lock_database(level)
   end
 
-  --- Returns the descriptor of the file that has SQLite's locks. It is the database itself, but for one in a volume.
-  function locked_by(self): (integer) | (nil, string, integer)
-    if self.lock_fd >= 0 then return self.lock_fd end
+  --- Returns SQLite's locks for the database. They are at the file itself, but for one in a volume.
+  function locked_by(self): (database_locks.Locks) | (nil, string, integer)
+    local known = self.taken
+    if known ~= nil then return known end
     local mounted = Mounts.now
-    if mounted ~= nil and mounted.holds(self.fd) then
+    if mounted == nil or not mounted.holds(self.fd) then
+      self.taken = database_locks.of(self.fd)
+    else
       local beside = volume_calls.database_lock(self.fd)
       if beside == nil then return nil, refused(sys.EOPNOTSUPP) end
-      local fd, why, errno = sys.open(mounted.first(beside), sys.O_RDWR | sys.O_CREAT, 0x180)
-      if fd == nil then return nil, why, errno end
-      self.lock_fd = fd
-    else
-      self.lock_fd = self.fd
+      local made, why, errno = database_locks.at(mounted.first(beside))
+      if made == nil then return nil, why, errno end
+      self.taken = made
     end
-    return self.lock_fd
-  end
-
-  --- Goes to SQLite's lock level `level` by locks of the file `fd`. Returns 0, or the errno of the lock that it did not get.
-  function go_to(self, fd: integer, level: integer): integer
-    local function takes(how: string, start: integer, length: integer): integer
-      local got, _, errno = sys.lock_bytes(fd, how, start, length)
-      return if got then 0 else errno end
-    end
-    local errno = 0
-    if level == 0 then
-      errno = takes("unlock", PENDING_BYTE, 2 + SHARED_COUNT)
-      if errno == 0 then self.level = 0 end
-    elseif level == SHARED and self.level == 0 then
-      -- Who waits to write has the byte PENDING, so that no reader more comes in.
-      errno = takes("shared", PENDING_BYTE, 1)
-      if errno == 0 then
-        errno = takes("shared", SHARED_BYTES, SHARED_COUNT)
-        local _ = takes("unlock", PENDING_BYTE, 1)
-      end
-      if errno == 0 then self.level = SHARED end
-    elseif level == SHARED and self.level > SHARED then
-      errno = takes("shared", SHARED_BYTES, SHARED_COUNT)
-      if errno == 0 then errno = takes("unlock", PENDING_BYTE, 2) end
-      if errno == 0 then self.level = SHARED end
-    elseif level == RESERVED and self.level < RESERVED then
-      errno = takes("exclusive", RESERVED_BYTE, 1)
-      if errno == 0 then self.level = RESERVED end
-    elseif level == EXCLUSIVE then
-      if self.level < PENDING then
-        errno = takes("exclusive", PENDING_BYTE, 1)
-        if errno == 0 then self.level = PENDING end
-      end
-      if errno == 0 then errno = takes("exclusive", SHARED_BYTES, SHARED_COUNT) end
-      if errno == 0 then self.level = EXCLUSIVE end
-    end
-    return errno
+    return self.taken!
   end
 
   --- Takes the same locks as SQLite itself does, so a program here that has the database open is kept out too. For a database
@@ -270,27 +231,11 @@ local class Opened is FileTree.Lockable
     if self:has_server() and volume_calls.database_lock(self.fd) == nil then
       return self:ask_server(level)
     end
-    local fd, no_fd, fd_errno = self:locked_by()
-    if fd == nil then return nil, no_fd, fd_errno end
-    local before = self.level
-    if level < before then
-      -- The lock here goes too if the server is gone, which ends the one there.
-      local _, _, _ = self:ask_server(level)
-      local errno = self:go_to(fd, level)
-      if errno ~= 0 then return nil, refused(errno) end
-      return true
-    end
-    local errno = self:go_to(fd, level)
-    local got, why, got_errno: boolean?, string?, integer? = errno == 0, nil, nil
-    if errno ~= 0 and errno ~= sys.EAGAIN then got, why, got_errno = nil, refused(errno) end
-    if got == true then got, why, got_errno = self:ask_server(level) end
-    if got ~= true and before < RESERVED then
-      -- SQLite takes itself to be where it was, and lets go of nothing more. Who had RESERVED asks again, or lets go of all.
-      if errno == 0 then local _, _, _ = self:ask_server(before) end
-      local _ = self:go_to(fd, before)
-    end
-    if got == nil then return nil, why!, got_errno! end
-    return got
+    local taken, why, errno = self:locked_by()
+    if taken == nil then return nil, why, errno end
+    return taken:go_with(level, function(to: integer): (boolean) | (nil, string, integer)
+      return self:ask_server(to)
+    end)
   end
 
   --- Who asks from elsewhere has no memory in common with the programs here, so it has no open log.
@@ -306,13 +251,9 @@ local class Opened is FileTree.Lockable
       return locks:reserved()
     end
     if volume_calls.is_own(self.fd) then return volume_calls.reserved_own(self.fd) end
-    if self.level >= RESERVED then return true end
-    local fd, no_fd, fd_errno = self:locked_by()
-    if fd == nil then return nil, no_fd, fd_errno end
-    local free, why, errno = sys.lock_bytes(fd, "test", RESERVED_BYTE, 1)
-    if free then return false end
-    if errno == sys.EAGAIN then return true end
-    return nil, why, errno
+    local taken, why, errno = self:locked_by()
+    if taken == nil then return nil, why, errno end
+    return taken:reserved()
   end
 end
 
@@ -401,7 +342,7 @@ local class Names is FileTree.Disk
     local seeks = st.kind == "file" or st.kind == "block"
     local opened: Opened = {
       is_dir = false, fd = fd, how = how, number = number_of(st), on_disk = on_disk and seeks, told = told, steady = steady,
-      grows = grows, seeks = seeks, waits = st.kind == "fifo", closed = false, level = 0, lock_fd = -1, flocked = false, locks = nil, where = nil,
+      grows = grows, seeks = seeks, waits = st.kind == "fifo", closed = false, taken = nil, flocked = false, locks = nil, where = nil,
     }
     opened.locks = opened
     return opened

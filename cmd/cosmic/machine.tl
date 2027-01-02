@@ -292,7 +292,7 @@ local class Offered
   --- Where the disk is if another program serves it, and that disk once it is mounted.
   far_at?: Net.Address | string
   mut far?: Directory.Served
-  --- What gives the disk to the programs, and its snapshots.
+  --- What gives the disk to the programs and to other machines, and its snapshots.
   mut disk_served?: volume_server.Served
   mut dump?: Dump.Open
   --- The directory of the machine, with the folders of its sockets. Nil in another machine, whose services its programs then have.
@@ -312,8 +312,6 @@ local class Offered
   --- The path of the socket where other programs have all files of this machine; nil if none was asked for.
   all_at?: string
   mut all?: FsSrv.Served
-  --- What gives the disk alone to other programs, as a service of the machine.
-  mut disk_alone?: FsSrv.Served
 
   --- Gives the files `at` as the service `name`, at [`MACHINE`].
   function offers_as(self, name: string, at: Service.At): (true) | (nil, Failure)
@@ -363,12 +361,11 @@ local class Offered
         return keys:auth_key(server)
       end), offers)
     end
-    if self.disk ~= nil then
-      -- No other computer connects to a page, which would load the module over the network.
+    if self.disk_served ~= nil then
+      -- No other computer connects to a page.
       if not Wasm.here then
-        local alone, unserved = require("cosmic.fs.srv").listen(Net.unix(sockets .. "/disk"), { stale = "replace" }, HOME)
-        if alone == nil then return nil, unserved end
-        self.disk_alone = alone
+        local given, ungiven = self.disk_served!:listen(Net.unix(sockets .. "/disk"), { stale = "replace" })
+        if given == nil then return nil, ungiven end
       end
       local dump, undone = require("cosmic.volume.srv").open(HOME, { without = { "/.cache" } })
       if dump == nil then
@@ -503,7 +500,6 @@ local class Offered
 
   function close(self)
     if self.all ~= nil then self.all!:close() end
-    if self.disk_alone ~= nil then self.disk_alone!:close() end
     for _, served in ipairs(self.served) do
       served:close()
     end
@@ -658,7 +654,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, directory = directory, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, far_at = if far_at ~= nil and far_at ~= false then far_at else nil end, far = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil, disk_alone = nil }
+  local shares: Offered = { served = {}, directory = directory, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, far_at = if far_at ~= nil and far_at ~= false then far_at else nil end, far = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
   if not Wasm.here and (temporary or name ~= nil) then
     -- Before the disk is there. In a machine they are not the files of that machine.
     local outer = MACHINE .. "/host"

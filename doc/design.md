@@ -316,7 +316,11 @@ lock only there, which is no message, and the memory that a write-ahead log need
 file. So programs share a database in write-ahead mode, and a read of pages
 that the program still has asks the server nothing. Who writes needs the server's lock too: the
 system frees the locks of a program that was killed, and the server may
-still have a last write of it to do. A page has only the server's locks,
+still have a last write of it to do. A program of another computer, which
+comes by the service `disk` of a machine, cannot take the locks at that
+file. The server takes them for it ([`internal/cosmic/volume_tree.tl`]), so
+it can use a database, but not one in write-ahead mode that a program of
+the machine has open. A page has only the server's locks,
 and no such log. While SQLite holds a lock, the
 client reads a database ahead, because nobody else can write it. SQLite's
 calls cannot wait for a task, so they have a connection of their own. The
@@ -2827,6 +2831,7 @@ with the status `proposed`.
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`internal/cosmic/volume_history.tl`]: ../internal/cosmic/volume_history.tl
 [`internal/cosmic/volume_server.tl`]: ../internal/cosmic/volume_server.tl
+[`internal/cosmic/volume_tree.tl`]: ../internal/cosmic/volume_tree.tl
 [`internal/cosmic/watch_also.tl`]: ../internal/cosmic/watch_also.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
