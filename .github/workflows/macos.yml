@@ -66,6 +66,10 @@
         COSMIC_CI_REQUIRE_SANDBOX: "0",
         COSMIC_CI_DECLARED_KEYS: "1",
         COSMIC_CI_EVENT: "pull_request",
+        # Every directory with tests but internal/build, internal/ci and eval, a third of the suite's time: of 91 tests
+        # that failed here to January 2027, none was theirs. The darwin suite runs those of them that
+        # internal/ci/darwin-tests.txt lists, and a full run of ci.yml runs them all.
+        COSMIC_CI_SUITE_DIRECTORIES: "cmd core cosmic internal/cosmic internal/polish internal/shell js lang test",
       },
       steps: [
         {
