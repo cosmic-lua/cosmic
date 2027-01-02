@@ -112,6 +112,8 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
   -- What the requests used, by the model, and the models in the order in which they came.
   local used: mut {string: AgentService.Usage} = {}
   local models: mut {string} = {}
+  -- The model of the last request, and the tokens that this request read and wrote.
+  local last, held = "", 0
   local function say(text: string)
     if text == "" then return end
     spoke = true
@@ -142,6 +144,8 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
       if before == nil then models[#models + 1] = model end
       local found: AgentService.Usage = before or { model = model, cost_usd = 0 }
       local cost = request.cost
+      last = model
+      held = (request.input_tokens or 0) + (request.cache_read or 0) + (request.cache_write_5m or 0) + (request.cache_write_1h or 0) + (request.output_tokens or 0)
       used[model] = { model = model, input = (found.input or 0) + (request.input_tokens or 0), output = (found.output or 0) + (request.output_tokens or 0),
         cache_read = (found.cache_read or 0) + (request.cache_read or 0),
         cache_write = (found.cache_write or 0) + (request.cache_write_5m or 0) + (request.cache_write_1h or 0),
@@ -150,7 +154,7 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
   end
   return hears, function() spoke = false end, function(context?: integer)
     for _, model in ipairs(models) do
-      turn.says("usage", AgentService.usage_fields({ ...used[model]!, context = context }))
+      turn.says("usage", AgentService.usage_fields({ ...used[model]!, context = context, held = if model == last and held > 0 then held else nil end }))
     end
   end
 end
