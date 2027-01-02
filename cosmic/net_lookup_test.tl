@@ -2,6 +2,7 @@
 --- server on loopback that answers from a table, and decoded.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Dns = require("cosmic.dns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -201,6 +202,7 @@ local function test_a_param_given_twice_fails()
 end
 
 local function test_a_lookup_with_no_answer_ends_at_its_timeout()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   Poll.run(function()
     local silent <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local port = assert(silent.address.port)

@@ -8,6 +8,7 @@ local agent_fixture = require("internal.build.agent_fixture")
 local Attachment = require("cosmic.agent.attachment")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Compaction = require("cosmic.agent.compaction")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
@@ -596,6 +597,7 @@ end
 --- calls of its last reply given results of stopped, and the next prompt gets
 --- a budget of its own.
 local function test_a_turn_ends_where_its_budget_is_spent()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local function calling(id: string, n: integer): Json.Value
     return { content = { say_call(id, "") }, stop_reason = "tool_use",
       usage = { input_tokens = n, output_tokens = n, cache_read_input_tokens = n, cache_creation_input_tokens = n } }

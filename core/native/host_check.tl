@@ -2,7 +2,7 @@
 ---
 ---     bin/cosmic core/native/host_check.tl HOST PROGRAM TOOL [CASE...]
 ---
---- HOST is `cosmic-host` as `bin/zig build native-host` leaves it, and PROGRAM is internal/ci/testdata/wasm/cmd/page, built with
+--- HOST is `cosmic-host` as `bin/zig build native-host-here` leaves it, and PROGRAM is internal/ci/testdata/wasm/cmd/page, built with
 --- `--arch wasi-wasm32`. TOOL is cosmic itself as such a module, as `cosmic pack --without launcher --arch wasi-wasm32 -o TOOL`
 --- writes it. All cases run if none is named. Prints a line for each, and exits 1 if one fails.
 
@@ -10,6 +10,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
+local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -17,6 +18,7 @@ local type Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
+local Service = require("cosmic.service")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
@@ -262,6 +264,10 @@ local function main(words: {string}): integer
       if one == nil then break end
       waiting[#waiting + 1] = one
     end
+    local notes = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _served <close> = Directory.serve_connections(notes, function(_: Net.Conn): Directory.At?
+      return Service.folder({ today = Service.file({ read = function(): string return "a sunny day" end }) })
+    end)
     local echoes = "=127.0.0.1:" .. tostring(echo.address.port)
     local secure = "https://localhost:" .. tostring(address.port) .. "/over"
     local cases: {Case} = {
@@ -277,10 +283,15 @@ local function main(words: {string}): integer
             assert(assert(full:accept()):close())
           end
         end },
-      { name = "watches", beside = function(run: Running)
+      { name = "a named pipe", tool = true, prints = "fifo\n",
+        words = { "-e", 'local Clock = require("cosmic.clock") while Fs.stat("/fifo") == nil do assert(Clock.sleep(Clock.ms(10))) end print(assert(Fs.stat("/fifo")).kind)' },
+        beside = function(run: Running)
+          assert(sys.mkfifo(run.root .. "/fifo", 384))
+        end },
+      { name = "watches" }, { name = "watches others", beside = function(run: Running)
         assert(Fs.mkdirs(run.root .. "/shared"))
         assert(Fs.write(run.root .. "/shared/shared.db", ""))
-        until_said(run, "the page writes")
+        until_said(run, "another writes")
         -- Until it is told of one: it prints that before it waits.
         while true do
           assert(Fs.append(run.root .. "/shared/shared.db", "x"))
@@ -326,6 +337,11 @@ local function main(words: {string}): integer
       { name = "given by the app", tool = true, prints = "cmd dump host prog tailnet\nnotes\nposted\n",
         words = { "sh", "-c", "mkdir -p /dev/machine/host /srv; echo > /dev/machine/tailnet; echo > /dev/machine/host/notes; echo > /srv/posted; " ..
           "cosmic machine /tmp/given.db sh -c 'echo $(ls /dev/machine); ls /dev/machine/host /srv | grep -x -e notes -e posted'" } },
+      -- The name of a socket that the app knows is an empty file, also for a program under a new root.
+      { name = "given by the app, held", tool = true, prints = "a sunny day\n", options = { "--url", "unix:/run/app/notes=127.0.0.1:" .. tostring(notes.address.port) },
+        words = { "sh", "-c", "mkdir -p /run/app /part; : > /run/app/notes; cosmic -e '" ..
+          'local Directory = require("cosmic.directory") assert(Directory.mount("/part/notes", require("cosmic.net").unix("/run/app/notes"))) assert(Directory.bind("/part", "/")) ' ..
+          'assert(require("cosmic.child").run({ assert(require("cosmic.proc").executable()), "-e", [[print(require("cosmic.fs").read("/notes/today"))]] }, { stdout = "inherit", stderr = "inherit", timeout_ns = 20000000000 }))' .. "'" } },
       -- A part of the machine's disk is the new root of a program there: what it starts has that part, with a database in it, and no more.
       { name = "rooted disk", tool = true, closes = '"said"', input = "",
         reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,

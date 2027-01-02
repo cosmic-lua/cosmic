@@ -56,7 +56,7 @@ const work = async (program, patched, key) => {
     const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': bytes, '/patch/patched.tl': new TextEncoder().encode(patched)}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
       schemes: {late}, out: (_, bytes) => { text += decoder.decode(bytes); }});
     host.parents('/root/'); host.mount('/work', files);
-    host.offer('/late/word', 'late:word');
+    host.offer_socket('/late/word', 'late:word');
     host.stdin.opened(); host.stdin.push(input); host.stdin.end();
     const code = await host.run(module);
     steps.push({name: words[0].slice(0, 9), ms: performance.now() - start, code, text});

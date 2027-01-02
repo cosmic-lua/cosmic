@@ -505,8 +505,8 @@ static uint32_t leads (program *p, const char *url, struct way *to) {
     }
     free(parts.data);
   }
-  if (file) {
-    if (to->port == 0) return W_CONNREFUSED;
+  /* A file without a port can be the name of a socket that only the app knows. */
+  if (to->port > 0 && file) {
     snprintf(to->url, sizeof to->url, "tcp:127.0.0.1:%d", to->port);
     strcpy(to->name, "127.0.0.1");
   }

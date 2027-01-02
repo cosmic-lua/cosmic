@@ -55,6 +55,7 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type MachineKeys = require("internal.cosmic.machine_keys")
+local type NetProxy = require("cosmic.net.proxy")
 local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
@@ -678,14 +679,15 @@ local class Keys
   --- that a program needs to use it. A program sends `key:HOST` in place of the key, as [`cosmic.machine`] has it for
   --- [`Machine.Key`]. A key that is added or deleted counts from the next connection on. The variables have a password, because
   --- each user of this computer can connect to the proxy. [`close`] ends it. A second call returns the same variables.
-  --- Returns nil and a Failure if the proxy cannot start.
-  function proxy(self): ({string: string}) | (nil, Failure)
+  --- Returns nil and a Failure if the proxy cannot start. `network` is as in [`MachineKeys.open`]: the connections go to the hosts of a
+  --- network that this program is in by itself.
+  function proxy(self, network?: NetProxy.Dial): ({string: string}) | (nil, Failure)
     if self.puts ~= nil then return self.env end
     if self.closed then return nil, Failure.new(CLOSED) end
     local made, unmade = require("internal.cosmic.machine_keys").open(function(_: string, _: string, _?: string)
     end, function(host: string): (MachineKeys.Found | false) | (nil, Failure)
       return self:found(host)
-    end)
+    end, nil, network)
     if made == nil then return nil, unmade end
     self.puts = made
     for name, value in pairs(made.env) do

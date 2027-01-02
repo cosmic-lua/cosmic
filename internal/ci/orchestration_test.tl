@@ -62,6 +62,7 @@ local record DarwinCase
   ran: string
   ok: boolean
   stood: integer
+  directories?: string
 end
 local record ChecksCase
   name: string
@@ -1679,6 +1680,13 @@ local function test_the_darwin_suite_runs_on_the_macos_legs_gating_runs_alone(tm
       ran = "test --census --all\n", ok = true, stood = 0 },
     { name = "linux-push", target = "x86_64-linux-musl", event = "push", sandbox = "1",
       ran = "test --census\n", ok = true, stood = 3 },
+    -- A suite of some directories: the listed modules of the others run here whatever stood.
+    { name = "macos-some", target = "aarch64-macos", event = "pull_request", sandbox = "0", directories = "core  js",
+      ran = "test --census core js\n" .. darwin .. "\n", ok = true, stood = 3 },
+    { name = "macos-some-none-stood", target = "aarch64-macos", event = "pull_request", sandbox = "0", directories = "core js",
+      ran = "test --census core js\ntest --all --census internal/build/b_test.tl\n", ok = true, stood = 0 },
+    { name = "macos-some-all-listed", target = "aarch64-macos", event = "pull_request", sandbox = "0",
+      directories = "core internal", ran = "test --census core internal\n", ok = true, stood = 0 },
   }
   for _, case in ipairs(cases) do
     local fake = tmp .. "/" .. case.name
@@ -1709,8 +1717,10 @@ local function test_the_darwin_suite_runs_on_the_macos_legs_gating_runs_alone(tm
     local env = context(fake, runner_temp, { TARGET = case.target,
       TMPDIR = tmp, COSMIC_CI_EVENT = case.event,
       COSMIC_CI_REQUIRE_SANDBOX = case.sandbox,
-      COSMIC_CI_DECLARED_KEYS = if case.sandbox == "1" then "0" else "1" end })
-    for _, phase in ipairs({ "build", "darwin-suite" }) do
+      COSMIC_CI_DECLARED_KEYS = if case.sandbox == "1" then "0" else "1" end,
+      COSMIC_CI_SUITE_DIRECTORIES = case.directories or "" })
+    for _, phase in ipairs(if case.directories == nil then { "build", "darwin-suite" } else
+        { "boot", "local-suite", "darwin-suite" } end) do
       local outcome = Fixture.call("darwin-" .. case.name .. "-" .. phase,
         append(base, { "platform", phase }), project, tmp .. "/logs", env)
       local err = Fixture.read(outcome.err)

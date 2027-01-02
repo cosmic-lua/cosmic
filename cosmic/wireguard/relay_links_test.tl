@@ -1,6 +1,7 @@
 --- A tunnel of [`cosmic.wireguard`] that goes through a relay ([`Wireguard.Options.relay`]) to one that has UDP.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
@@ -87,6 +88,7 @@ local function url_of(port: integer): string
 end
 
 local function test_a_tunnel_goes_through_a_relay_and_again_after_a_loss()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   beside(function(config: Wireguard.Config, port: integer, cut: function())
     local tunnel <close> = assert(Wireguard.start(config, { relay = { url = url_of(port), token = TOKEN } }))
     assert(tunnel:port() == nil)
@@ -135,6 +137,7 @@ end
 --- Only a handshake that goes unanswered says that a WebSocket is dead: a keepalive is never answered, and a
 --- handshake given up long ago says nothing.
 local function test_a_dead_web_socket_is_opened_again_and_a_quiet_one_is_kept()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local _ <close> = Defer.new(function() Pages.web_socket = nil end)
   local record Case
     what: string

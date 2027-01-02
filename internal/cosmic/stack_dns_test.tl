@@ -1,6 +1,7 @@
 --- Lookups at name servers that a userspace stack reaches: a server of the test's own on a second stack.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Dns = require("cosmic.dns")
 local Netstack = require("cosmic.netstack")
 local NetstackFixture = require("internal.build.netstack_fixture")
@@ -136,6 +137,7 @@ end
 
 --- Some servers answer nothing to an AAAA question.
 local function test_one_family_stands_where_the_other_is_not_answered()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local function answers(query: Dns.Message): {string}
     if query.questions[1]!.type == Dns.AAAA then return {} end
     return { reply(query, BOTH) }
@@ -264,6 +266,7 @@ local function test_a_whole_answer_stands_where_the_other_is_cut_and_tcp_is_sile
 end
 
 local function test_a_failure_goes_on_to_the_next_domain_though_another_server_is_silent()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local function answers(query: Dns.Message, server: string): {string}
     if query.questions[1]!.name == "nas.home.test" then return { reply(query, BOTH) } end
     return if server == FIRST then { reply(query, {}, 2) } else {} end

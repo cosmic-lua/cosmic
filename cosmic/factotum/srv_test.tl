@@ -1,14 +1,19 @@
 --- Keys as files ([`cosmic.factotum.srv`]).
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")
 local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local type Http = require("cosmic.http")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Env = require("cosmic.env")
+local Net = require("cosmic.net")
+local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -267,6 +272,7 @@ local function signed_in(tmp: string, seconds: integer, refresh?: string)
 end
 
 local function test_a_person_signs_in_by_the_file_signin(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"error":"authorization_pending"}', '{"access_token":"ghu_1","token_type":"bearer","expires_in":28800,"refresh_token":"ghr_1"}' },
     function(keys: Factotum.Keys, at: string, sent: {string})
       assert(assert(Fs.read(at .. "/signin")) == "")
@@ -311,6 +317,7 @@ local function test_a_sign_in_that_cannot_start_fails_the_write(tmp: string)
 end
 
 local function test_a_newer_sign_in_ends_the_one_that_waits(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"error":"access_denied"}', CODE:gsub("AB", "CD") }, function(keys: Factotum.Keys, at: string, _: {string})
     assert(Fs.write(at .. "/signin", "github.com"))
     local first <close> = assert(Fs.open_read(at .. "/signin"))
@@ -332,10 +339,11 @@ end
 
 --- A code gives a token once.
 local function test_a_close_waits_for_the_token_of_a_sign_in(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"access_token":"ghu_1","expires_in":28800}' }, function(keys: Factotum.Keys, at: string, sent: {string})
     assert(Fs.write(at .. "/signin", "github.com"))
     while #sent < 2 do
-      assert(Clock.sleep(Clock.ms(1)))
+      assert(Clock.sleep(Clock.ms(4)))
     end
     assert(keys:close())
   end)
@@ -345,6 +353,7 @@ local function test_a_close_waits_for_the_token_of_a_sign_in(tmp: string)
 end
 
 local function test_a_token_that_comes_after_the_close_fails_the_sign_in(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"access_token":"ghu_1","expires_in":28800}' }, function(keys: Factotum.Keys, _: string, sent: {string})
     local code = assert(keys:start_sign_in("github.com"))
     local why: mut {string} = {}
@@ -353,7 +362,7 @@ local function test_a_token_that_comes_after_the_close_fails_the_sign_in(tmp: st
       why[1] = tostring(unfinished)
     end)
     while #sent < 2 do
-      assert(Clock.sleep(Clock.ms(1)))
+      assert(Clock.sleep(Clock.ms(4)))
     end
     assert(keys:close())
     assert(finishing:join())
@@ -362,6 +371,7 @@ local function test_a_token_that_comes_after_the_close_fails_the_sign_in(tmp: st
 end
 
 local function test_a_sign_in_goes_on_in_the_next_run(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local TOKENS <const> = '{"access_token":"ghu_1","token_type":"bearer"}'
   signing(tmp, { CODE }, function(_: Factotum.Keys, at: string, sent: {string})
     assert(Fs.write(at .. "/signin", "github.com"))
@@ -546,4 +556,52 @@ local function test_a_renewal_is_kept_when_the_one_who_asked_is_killed(tmp: stri
     assert(again:find("github.com") == "ghu_2")
     assert(again:close())
   end)
+end
+
+--- A network that the program is in by itself gets the connections to its hosts, also by plain HTTP. Another host goes to the network of this computer,
+--- and a server of this computer is reached without the proxy.
+local function test_a_network_of_the_program_takes_its_hosts(tmp: string)
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    return { status = 200, body = req.headers["host"] or "" }
+  end }, function(server: Net.Address)
+    local keys = assert(Factotum.open(tmp .. "/keys.db"))
+    local asked: mut {string} = {}
+    local env = assert(keys:proxy(function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      asked[#asked + 1] = host .. ":" .. tostring(port)
+      if host ~= "mack" then return nil, NetProxy.outside(host) end
+      return Net.connect(server, { timeout_ns = timeout_ns })
+    end))
+    assert(Env.with("http_proxy", env["http_proxy"], function()
+      assert(Env.with("no_proxy", env["no_proxy"], function()
+        assert(assert(Http.get("http://mack:8000/", { timeout_ns = Clock.seconds(10) })).body == "mack:8000")
+        assert(table.concat(asked, " ") == "mack:8000", table.concat(asked, " "))
+        local here = ("127.0.0.1:%d"):format(assert(server.port))
+        assert(assert(Http.get("http://" .. here .. "/", { timeout_ns = Clock.seconds(10) })).body == here)
+        assert(#asked == 1, asked[2])
+        assert(assert(Http.get("http://nobody.invalid/", { timeout_ns = Clock.seconds(10) })).status == 502)
+        assert(asked[2] == "nobody.invalid:80", asked[2])
+      end))
+    end))
+    assert(keys:close())
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- A computer can have a proxy for https alone. Plain HTTP does not go there.
+local function test_plain_http_does_not_go_to_a_proxy_for_https(tmp: string)
+  local troubles = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+    return { status = 200, body = "direct" }
+  end }, function(server: Net.Address)
+    -- Nothing answers at port 1.
+    assert(Env.with("https_proxy", "http://127.0.0.1:1", function()
+      local keys = assert(Factotum.open(tmp .. "/keys.db"))
+      local env = assert(keys:proxy())
+      assert(Env.with("http_proxy", env["http_proxy"], function()
+        local got = assert(Http.get(("http://127.0.0.1:%d/"):format(assert(server.port)), { timeout_ns = Clock.seconds(10) }))
+        assert(got.status == 200 and got.body == "direct", got.body)
+      end))
+      assert(keys:close())
+    end))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end

@@ -97,14 +97,15 @@ local MODELS <const> = [[
 
     opus, gpt-6-luna          a model with an API, by its name
     openrouter/VENDOR/NAME    a model of OpenRouter, in the same way
-    claude/opus               the model `opus` of the agent service `claude`
+    claude/opus               the model `opus` of Claude Code, with the key or the sign-in that it has on its computer
     echo                      the agent service `echo`
 
-A conversation can change to another model of the same service, or from one model with an API to another.
+A conversation can change to another model of the same agent, or from one model with an API to another.
 
 A model with an API has the tools of `own`, of `machine`, of both or none. `own` is those of the computer of this service,
-which work in `dir`. With both, the names of those of `machine` begin with `machine_`. Its answer ends if this service ends.
-An agent service works on. The calls of `machine` work in the folder of the program that has `ID/loop`. They fail while there
+which work in `dir`. With both, the names of those of `machine` begin with `machine_`. Claude Code has those of `own` if nobody
+set `tools`, and asks by `confirm` before a call if its settings say so. The answer of a model with an API ends if
+this service ends, and so does that of a Claude Code that this service runs. An agent service works on. The calls of `machine` work in the folder of the program that has `ID/loop`. They fail while there
 is none. If this service can start none, a model with an API has those of `own` from the next text on, and is told so.
 
 A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands
@@ -118,8 +119,9 @@ Conversations with agents: start one, send it texts, and read what it answers an
 
 # Files
 
-    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`. `began` is the
-                 time of the first text, and `text` its first 200 characters
+    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state`, and `why` if the last
+                 answer failed or was stopped. After the first text, `began` is its time, and `text` its first 200
+                 characters
     clone        the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
                  from the first setting, file or text on, and is kept from the first text on
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
@@ -142,9 +144,12 @@ An agent that answers texts: each conversation with it is a folder.
 
 # Files
 
+    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state`, and `why` if the last
+                 answer failed or was stopped. After the first text, `began` is its time, and `text` its first 200
+                 characters
     clone        the `ctl` of a new conversation: each open takes an id, which the first line has. The conversation is
-                 kept from the first setting, file or text on. Without one, it is gone when the service ends
-    archive/     the conversations that `archive` took out of the listing. `ID/` has their files too
+                 in the listing at once. If nobody uses it, it is gone when the service starts again
+    archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `turn` is the
                  number of the last text in the log. `waiting` is how many texts wait for their turn

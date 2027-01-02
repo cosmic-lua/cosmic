@@ -2,6 +2,7 @@
 
 local AgentService = require("cosmic.agent.service")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Directory = require("cosmic.directory")
 local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
@@ -164,6 +165,7 @@ local function test_clear_forgets_what_the_ending_answer_remembers(tmp: string)
 end
 
 local function test_a_clear_that_cannot_be_kept_forgets_nothing(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   served(tmp, function(at: string)
     local talk = begun(at)
     local db <close> = assert(Sqlite.open(tmp .. "/kept.db", { writable = true }))
@@ -249,13 +251,13 @@ local function test_an_archived_conversation_comes_back_with_a_text(tmp: string)
     local talk = begun(at)
     local id = talk:match("[^/]+$")!
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event index")
     assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
     assert(assert(Fs.read(talk .. "/ctl")):find(id, 1, true) == 1)
     assert(Fs.append(talk .. "/cons", "hello"))
     assert(Fs.read(talk .. "/cons") == "You said: hello")
     assert(#assert(Fs.list(at .. "/archive")) == 0)
-    assert(#assert(Fs.list(at)) == 6)
+    assert(#assert(Fs.list(at)) == 7)
   end)
 end
 
@@ -382,7 +384,7 @@ local function test_delete_ends_the_answer_and_removes_all(tmp: string)
     has(tmp, talk, "so far")
     local file <close> = assert(Fs.open_read(talk .. "/cons"))
     assert(Fs.remove_tree(talk))
-    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 5)
+    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 6)
     assert(log_of(tmp, talk) == "")
     local part, why = file:read(100)
     while part is string do
@@ -420,14 +422,14 @@ local function test_the_log_ends_and_only_ctl_begins(tmp: string)
     assert(log == log_of(tmp, talk) and assert(Fs.stat(talk .. "/log")).size == #log)
     assert(table.concat(assert(Fs.list(talk)), " ") == "as cons ctl event files log mcp status")
     local readme = assert(Fs.read(at .. "/README"))
-    for _, name in ipairs({ "clone", "archive/", "confirm" }) do
+    for _, name in ipairs({ "index", "clone", "archive/", "confirm" }) do
       assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
     end
     for _, name in ipairs(assert(Fs.list(talk))) do
       assert(readme:find("\n    ID/" .. name, 1, true) ~= nil, name)
     end
     local none = Fs.append(at .. "/clone/log", "x")
-    assert(none == nil and #assert(Fs.list(at)) == 6)
+    assert(none == nil and #assert(Fs.list(at)) == 7)
   end)
 end
 
@@ -494,5 +496,83 @@ end
 local function test_its_entries_are_as_in_each_service(tmp: string)
   served(tmp, function(at: string)
     Entries.check(at, { text = "model m\n", closes = "archive" })
+  end)
+end
+
+--- Returns the lines of `index`, without the times.
+local function index_of(at: string): string
+  return (assert(Fs.read(at .. "/index")):gsub('"began":"%d[^"]+Z"', '"began":T'))
+end
+
+local function test_index_has_a_line_for_each_conversation(tmp: string)
+  local one, two = "", ""
+  local long = ("\u{e9}"):rep(300)
+  served(tmp, function(at: string)
+    assert(index_of(at) == "")
+    one, two = begun(at):match("[^/]+$")!, begun(at):match("[^/]+$")!
+    assert(index_of(at) == ('{"dir":"","id":"%s","model":"","state":"idle"}\n{"dir":"","id":"%s","model":"","state":"idle"}\n'):format(one, two), index_of(at))
+    assert(Fs.append(at .. "/" .. one .. "/ctl", "model m\ndir /tmp\n"))
+    assert(Fs.append(at .. "/" .. one .. "/cons", long))
+    assert(Fs.read(at .. "/" .. one .. "/cons"))
+    assert(Fs.append(at .. "/" .. two .. "/cons", "fail"))
+    assert(Fs.read(at .. "/" .. two .. "/cons") == nil)
+  end)
+  local first = ('{"began":T,"dir":"/tmp","id":"%s","model":"m","state":"idle","text":"%s"}\n'):format(one, ("\u{e9}"):rep(200))
+  local function second(more: string): string
+    return ('{"began":T,"dir":"","id":"%s","model":"","state":%s,"text":"fail"%s}\n'):format(two, if more == "" then '"works"' else '"idle"' end, more)
+  end
+  -- Another service reads it from the database.
+  served(tmp, function(at: string)
+    assert(index_of(at) == first .. second(',"why":"no answer today"'), index_of(at))
+    assert(Fs.append(at .. "/" .. two .. "/cons", "wait"))
+    has(tmp, two, "so far")
+    assert(index_of(at) == first .. second(""), index_of(at))
+    assert(Fs.append(at .. "/" .. two .. "/ctl", "stop\n"))
+    assert(Fs.read(at .. "/" .. two .. "/cons") == nil)
+    assert(index_of(at) == first .. second(',"why":"stopped"'), index_of(at))
+    assert(Fs.append(at .. "/" .. two .. "/cons", "hello"))
+    assert(Fs.read(at .. "/" .. two .. "/cons"))
+    assert(index_of(at):find("why", 1, true) == nil, "the last answer did not fail")
+    assert(Fs.append(at .. "/" .. one .. "/ctl", "archive\n"))
+    assert(index_of(at):find(one, 1, true) == nil and index_of(at):find(two, 1, true) ~= nil)
+  end)
+end
+
+local function test_index_has_a_line_for_one_that_cannot_be_read(tmp: string)
+  local good, bad = "", ""
+  served(tmp, function(at: string)
+    good, bad = begun(at):match("[^/]+$")!, begun(at):match("[^/]+$")!
+    -- The first line of the log is longer than one read of it.
+    assert(Fs.append(at .. "/" .. good .. "/cons", ("x"):rep(100000)))
+    assert(Fs.read(at .. "/" .. good .. "/cons"))
+    assert(Fs.append(at .. "/" .. bad .. "/ctl", "model m\n"))
+  end)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/kept.db", { writable = true }))
+    assert(db:run("UPDATE entries SET state = '{' WHERE id = ?1", { bad }))
+  end
+  served(tmp, function(at: string)
+    local index = index_of(at)
+    assert(index:find('"id":"' .. good .. '","model":"","state":"idle","text":"' .. ("x"):rep(200) .. '"}\n', 1, true) ~= nil, index)
+    assert(index:find('"id":"' .. bad .. '","model":"","state":"idle","why":"', 1, true) ~= nil, index)
+  end)
+end
+
+local function test_clone_lists_a_conversation_at_once(tmp: string)
+  local blank, set, filed, away = "", "", "", ""
+  served(tmp, function(at: string)
+    local event <close> = assert(Fs.open_read(at .. "/event"))
+    blank = begun(at):match("[^/]+$")!
+    assert(event:read(200) == '{"id":"' .. blank .. '","op":"new"}\n')
+    assert(table.concat(assert(Fs.list(at)), " "):find(blank, 1, true) ~= nil)
+    set, filed = begun(at):match("[^/]+$")!, begun(at):match("[^/]+$")!
+    away = begun(at):match("[^/]+$")!
+    assert(Fs.append(at .. "/" .. away .. "/ctl", "archive\n"))
+    assert(Fs.append(at .. "/" .. set .. "/ctl", "effort low\n"))
+    assert(Fs.write(at .. "/" .. filed .. "/files/a.txt", "a"))
+  end)
+  served(tmp, function(at: string)
+    assert(Fs.stat(at .. "/" .. blank) == nil, "nothing is left of one that nobody used")
+    assert(Fs.stat(at .. "/archive/" .. away) ~= nil and Fs.stat(at .. "/" .. set) ~= nil and Fs.stat(at .. "/" .. filed) ~= nil)
   end)
 end

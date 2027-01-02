@@ -4,6 +4,7 @@
 --- README says how they were made.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -174,6 +175,7 @@ local function test_a_read_cancelled_as_its_record_comes_leaves_it()
 end
 
 local function test_a_dialed_connections_timeout_bounds_its_handshake()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local stacks = NetstackFixture.pair()
   local a, b = stacks.a, stacks.b
   Poll.run(function()

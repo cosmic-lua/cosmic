@@ -287,7 +287,7 @@ end
 --- A run that hangs is ended before the job is, and what it said until then is kept.
 local function test_execute_says_a_run_was_ended_at_its_limit(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "0", { "#!/bin/sh", "trap 'sleep 1; echo \"test: FAIL b\"; exit 130' TERM",
+  fake_checkout(root, "0", { "#!/bin/sh", "trap 'sleep 0.2; echo \"test: FAIL b\"; exit 130' TERM",
     "echo 'test: running 3/4 tests'", "while :; do sleep 0.1; done" })
   assert(Fs.mkdirs(temp))
   local seams = Seams.calls()
@@ -296,7 +296,7 @@ local function test_execute_says_a_run_was_ended_at_its_limit(tmp: string)
   seams.child_run = function(argv: {string}, options?: Child.Options): Child.Result?, string
     local given = assert(options)
     bound.value = given.timeout_ns
-    return run(argv, { timeout_ns = Clock.seconds(2), grace_ns = given.grace_ns, process_group = given.process_group,
+    return run(argv, { timeout_ns = Clock.seconds(1), grace_ns = given.grace_ns, process_group = given.process_group,
       cwd = given.cwd, env = given.env, stdout = given.stdout, stderr = given.stderr })
   end
   local log = assert(Descriptor.open_write(tmp .. "/log"))

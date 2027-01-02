@@ -235,15 +235,21 @@ services as folders in `/dev/machine` and `/srv`, such as
 connect can run programs as you.
 
 The service `/dev/machine/disk` of a machine gives its disk alone. A
-program of the machine offers it on the tailnet:
+program of the machine offers it on a tailnet, where the machine is a
+node of its own, here `mack`:
 
 ```text
 mount /dev/machine/tailnet /net/tailnet
+echo 'up name=mack' > /net/tailnet/ctl
+cat /net/tailnet/login
 echo 'serve /dev/machine/disk 5640' > /net/tailnet/ctl
 ```
 
-On another computer, `cosmic machine tcp://mack:5640 sh` then runs a
-shell with that disk. See `cosmic help machine`.
+`login` has the address where you approve the machine, if it has no
+auth key. Another machine in the tailnet has the disk by
+`mount tcp://mack:5640 /n/mack`. On another computer that is itself
+in the tailnet, by Tailscale's own program,
+`cosmic machine tcp://mack:5640 sh` runs a shell with that disk. See `cosmic help machine`.
 
 9front has all files by ssh as above, and `-c` lets it make files:
 

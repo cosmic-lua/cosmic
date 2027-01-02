@@ -4,6 +4,7 @@ local type Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
 local AgentService = require("cosmic.agent.service")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")
@@ -192,6 +193,7 @@ end
 
 --- A program that the service starts can come late: after a stop, or after a window.
 local function test_a_program_that_comes_late(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local text_reply = agent_fixture.text_reply
   local called = false
   machine(tmp, { call(NOTHING), text_reply("one"), text_reply("two") }, function(turn: AgentService.Turn): (true) | (nil, Failure)
@@ -269,6 +271,7 @@ end
 
 --- The program that the service starts never comes, or comes after a stop.
 local function test_a_stop_while_a_program_starts(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local text_reply = agent_fixture.text_reply
   machine(tmp, { call({ wait = true }), call({ answer = "done" }), text_reply("two") }, function(_: AgentService.Turn): (true) | (nil, Failure)
     return nil, Failure.new("nobody asks this")

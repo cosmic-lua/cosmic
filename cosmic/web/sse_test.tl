@@ -4,6 +4,7 @@
 
 local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
@@ -779,6 +780,7 @@ local function test_a_bad_option_closes_the_source_it_was_given()
 end
 
 local function test_a_quiet_stream_with_heartbeats_outlives_the_servers_timeouts()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local hub = Sse.new_hub({})
   local app = hub_app(hub, { heartbeat_ns = Clock.ms(25), retry_ms = 100 })
   local failure: string? = nil
