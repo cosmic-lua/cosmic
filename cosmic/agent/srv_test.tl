@@ -671,7 +671,7 @@ local function test_a_conversation_is_deleted(tmp: string)
     local _, refused = Fs.write(none .. "/cons", "hello")
     assert(tostring(refused):find("has no tools", 1, true) ~= nil, tostring(refused))
     there = assert(Fs.list(tmp .. "/n"))
-    assert(#there == 6, table.concat(there, " "))
+    assert(#there == 7, table.concat(there, " "))
     assert(Fs.write(other .. "/ctl", "stop\n"))
   end)
 end
