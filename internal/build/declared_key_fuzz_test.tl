@@ -9,8 +9,10 @@
 --- dropped, a field drawn again, or one present or not.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
+local Map = require("cosmic.map")
 local declared_key = require("internal.build.declared_key")
 local key_parts = require("internal.build.key_parts")
 local test_inputs = require("internal.build.test_inputs")
@@ -103,11 +105,7 @@ local function canonical(d: Drawn): Drawn
       local name, value = support.nth(env, i), support.nth(env, i + 1)
       if name ~= "" then values[name] = value end
     end
-    local names: mut {string} = {}
-    for name in pairs(values) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(values)
     local pairs_out: mut {string} = {}
     for _, name in ipairs(names) do
       local value = values[name]
@@ -153,10 +151,7 @@ local function copy(d: Drawn): Drawn
     out.scalars[name] = value
   end
   for name, list in pairs(d.lists) do
-    local each: mut {string} = {}
-    for i, entry in ipairs(list) do
-      each[i] = entry
-    end
+    local each = Array.copy(list)
     out.lists[name] = each
   end
   return out

@@ -34,6 +34,7 @@
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
+local Map = require("cosmic.map")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -454,10 +455,7 @@ end
 --- check that compiles extracts the core afresh (a copy and a hash), while a check settled by the memo starts no
 --- launcher.
 function c.own_caches(env: {string:string}, deps: string): {string:string}
-  local out: mut {string:string} = {}
-  for name, value in pairs(env) do
-    out[name] = value
-  end
+  local out = Map.copy(env)
   out["COSMIC_ZIG_CACHE"] = deps .. "/zig-project"
   out["COSMIC_ZIG_GLOBAL_CACHE"] = deps .. "/zig-global"
   -- Variables that zig itself reads, matching what [`bin/zig`] sets for zig ([`Zig.passthrough_environment`]), for
@@ -1103,10 +1101,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     end
     if #unanswered == 0 then return "" end
     if bootstrap_digest ~= nil and not direct then
-      local variables: mut {string:string} = {}
-      for name, value in pairs(env) do
-        variables[name] = value
-      end
+      local variables = Map.copy(env)
       -- Try once: if a fetch fails here, running bin/cosmic tries again.
       if variables["COSMIC_BOOTSTRAP_ATTEMPTS"] == nil then
         variables["COSMIC_BOOTSTRAP_ATTEMPTS"] = "1"

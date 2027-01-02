@@ -7,6 +7,7 @@
 --- - any bytes
 ---
 --- Every generator draws from a [`Fuzz.Source`], so a failing input shrinks.
+local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 
 local record Programs
@@ -350,10 +351,7 @@ end
 
 --- Returns a program with a few of its tokens deleted, repeated, swapped or replaced.
 function Programs.mutated(src: Fuzz.Source): string
-  local tokens: mut {string} = {}
-  for _, token in ipairs(Programs.program(src)) do
-    tokens[#tokens + 1] = token
-  end
+  local tokens = Array.copy(Programs.program(src))
   for _ = 1, src:int(1, 3) do
     local n = #tokens
     if n > 0 then

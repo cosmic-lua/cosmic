@@ -2,6 +2,7 @@
 --- ([`internal.build.code_text`]), so a comment or layout change moves no key. This module is separate from
 --- internal.build.code_walk, because a test's worker loads internal.build.code_walk with no native module.
 
+local Array = require("cosmic.array")
 local AnalysisSchema = require("lang.analysis_schema")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
@@ -214,10 +215,7 @@ end
 
 function code_hash.identity(named: Named): string?, string
   local parts: mut {string} = { named.head or "" }
-  local names: mut {string} = {}
-  for _, name in ipairs(named.names) do
-    names[#names + 1] = name
-  end
+  local names = Array.copy(named.names)
   table.sort(names)
   for _, name in ipairs(names) do
     local hash, trouble = named.hash(name)

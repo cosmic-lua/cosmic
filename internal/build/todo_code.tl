@@ -7,6 +7,7 @@
 --- `.3`, and so on past the first. An item keeps the key of the TODO it tracks in `code_ref`, so a later read of the
 --- tree tells whether the TODO is still present.
 
+local Array = require("cosmic.array")
 local Hash = require("cosmic.hash")
 
 local record Code
@@ -195,10 +196,7 @@ end
 
 --- Returns `rows` sorted oldest first by date, with undated rows last.
 function Code.oldest(rows: {Code.Row}): {Code.Row}
-  local out: mut {Code.Row} = {}
-  for _, row in ipairs(rows) do
-    out[#out + 1] = row
-  end
+  local out = Array.copy(rows)
   table.sort(out, function(a: Code.Row, b: Code.Row): boolean
     local da, db = (if a.date == "" then "9999" else a.date end), (if b.date == "" then "9999" else b.date end)
     if da ~= db then return da < db end

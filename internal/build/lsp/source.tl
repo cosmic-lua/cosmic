@@ -46,6 +46,7 @@
 --- or older tool, until this tool's code stages it again. Which code staged the database is read again at every
 --- refresh, as the analyzer is.
 
+local Array = require("cosmic.array")
 local AnalysisSchema = require("lang.analysis_schema")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
@@ -787,14 +788,6 @@ local function held_by_another(src: source.View, hash: string, except: string): 
   return false
 end
 
---- Returns true if `held` (a file's texts in the scratch database) contains `hash`.
-local function holds(held: {string}, hash: string): boolean
-  for _, each in ipairs(held) do
-    if each == hash then return true end
-  end
-  return false
-end
-
 --- Removes `hash` from the texts recorded for `file` in the scratch database, without dropping its rows.
 local function unmark(src: source.View, file: string, hash: string)
   local held = src.scratched[file]
@@ -840,7 +833,7 @@ end
 local function derive(src: source.View, scratch: Sqlite.Handle, file: string, text: string, hash: string, quiet?: boolean,
                       parsed?: Ast.Chunk, known?: Derivation.Known)
   local old: {string} = src.scratched[file] or {}
-  if holds(old, hash) then
+  if Array.contains(old, hash) then
     -- Move `hash` to the front as the most recent text so an untouched text from another request is evicted first.
     if old[1] ~= hash then
       local reordered: mut {string} = { hash }
@@ -1540,7 +1533,7 @@ local function settle(src: source.View)
     if staged == nil then
       -- A file absent from the tree (deleted or renamed) has no module to serve.
       source.release(src, file)
-    elseif src.stubs and holds(held, staged.source_hash) then
+    elseif src.stubs and Array.contains(held, staged.source_hash) then
       local db, _ = database(src)
       if db == nil then return end
       local _, derived = read_places(db, staged.source_hash)

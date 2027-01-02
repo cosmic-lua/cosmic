@@ -68,6 +68,7 @@
 
 local Fs = require("cosmic.fs")
 local Doc = require("cosmic.doc")
+local Map = require("cosmic.map")
 local link_resolve = require("internal.build.link_resolve")
 local link_text = require("internal.cosmic.link_text")
 local symbol_index = require("internal.build.symbol_index")
@@ -431,11 +432,7 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
       end
     end
   end
-  local keys: mut {string} = {}
-  for key in pairs(wanted) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
+  local keys = Map.sorted_keys(wanted)
   local lines: mut {string} = {}
   for _, key in ipairs(keys) do
     -- `labels` and `wanted` are set together.

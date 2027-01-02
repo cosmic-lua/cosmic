@@ -16,6 +16,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Clock = require("cosmic.clock")
@@ -259,10 +260,7 @@ local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: strin
   said("2 ran, 3 stood")
   local directory = support.build_dir(root) .. "/stores"
   local function listed(): {string}
-    local entries: mut {string} = {}
-    for i, entry in ipairs(assert(Fs.list(directory))) do
-      entries[i] = entry
-    end
+    local entries = Array.copy(assert(Fs.list(directory)))
     table.sort(entries)
     return entries
   end
@@ -873,10 +871,7 @@ local function run_held_to_the_processor_check(tmp: string, modules: {string:str
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.write(root .. "/core/vector.c", (assert(Fs.read("core/vector.c")))))
   files_fixture.write(root .. "/suite", modules)
-  local env: mut {string:string} = {}
-  for name, value in pairs(environment(tmp .. "/cache/verdicts.db")) do
-    env[name] = value
-  end
+  local env = Map.copy(environment(tmp .. "/cache/verdicts.db"))
   env["COSMIC_TEST_DISPATCH_CHECK"] = "1"
   if open == true then env["COSMIC_TEST_SANDBOX"] = "0" end
   local text = run(root, tmp .. "/held.out", env, nil, true)

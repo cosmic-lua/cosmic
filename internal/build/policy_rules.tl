@@ -9,6 +9,7 @@
 --- applies the rules here.
 
 local type Lexer = require("lang.lexer")
+local Map = require("cosmic.map")
 local cache_names = require("internal.build.cache_names")
 local host_names = require("internal.build.host_names")
 -- A leaf that requires nothing, so it adds no module to what this module reaches.
@@ -135,11 +136,7 @@ end
 --- Returns an error message if `name` is not a host cache known to [`internal.build.cache_names`], or "" if it is.
 local function cache_fault(name: string): string
   if cache_names.names[name] ~= nil then return "" end
-  local known: mut {string} = {}
-  for each in pairs(cache_names.names) do
-    known[#known + 1] = each
-  end
-  table.sort(known)
+  local known = Map.sorted_keys(cache_names.names)
   return "no cache " .. name .. "; the caches are " .. table.concat(known, ", ")
 end
 

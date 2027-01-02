@@ -10,6 +10,7 @@
 
 local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local String = require("cosmic.string")
 local host_names = require("internal.build.host_names")
 local type host_requires = require("internal.build.host_requires")
@@ -141,11 +142,7 @@ local prerequisites: {string: string} = {
 --- runner probes them before workers start. The whole-tree check requires a CI leg to promise every name except
 --- `cpu:` names, which no leg can promise ([`internal.build.host_names`]).
 function c_functions.prerequisites(): mut {string: string}
-  local out: mut {string: string} = {}
-  for key, name in pairs(prerequisites) do
-    out[key] = name
-  end
-  return out
+  return Map.copy(prerequisites)
 end
 
 --- Returns prerequisites known to be absent, mapped to their reasons. `promises` is the list the run holds its leg
@@ -295,11 +292,7 @@ function c_functions.tally(functions: {Coverage.Function}, hits: Coverage.Hits,
     entered[span.key] = entered[span.key] == true or
       (here ~= nil and hit_between(here, span.first, span.stop))
   end
-  local keys: mut {string} = {}
-  for key in pairs(entered) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
+  local keys = Map.sorted_keys(entered)
   local tally: c_functions.Tally = { unentered = {}, entered = 0, exempted = 0,
     total = #keys, stale = {}, unavailable = {} }
   for _, key in ipairs(keys) do

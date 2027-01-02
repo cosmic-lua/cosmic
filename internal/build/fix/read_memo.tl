@@ -7,6 +7,7 @@
 --- The declarations visible to each comment line are stored once per distinct set of names, because many lines share
 --- the same set. Each set holds only its own names. The names visible to every comment (`everywhere`) are stored
 --- once.
+local Map = require("cosmic.map")
 local LinkText = require("internal.cosmic.link_text")
 local SyntaxLinks = require("internal.build.syntax_links")
 local check_memo = require("internal.build.check_memo")
@@ -104,11 +105,7 @@ function ReadMemo.encode(read: ReadMemo.Read): string
       made = made + 1
       id = made
       ids[declared] = id
-      local own: mut {string} = {}
-      for name in pairs(declared.names) do
-        own[#own + 1] = name
-      end
-      table.sort(own)
+      local own = Map.sorted_keys(declared.names)
       local row: mut {string} = { "set", tostring(id) }
       for _, name in ipairs(own) do
         row[#row + 1] = name

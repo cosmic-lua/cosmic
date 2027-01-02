@@ -8,8 +8,10 @@
 --- internal/ci/bootstrap-files.txt; an action's is one
 --- line. Each is also in [`internal.build.flow`]'s layout, which `cosmic fix`
 --- writes.
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 local flow = require("internal.build.flow")
@@ -754,10 +756,7 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
     local next_combos: mut {{string: string}} = {}
     for _, combo in ipairs(combos) do
       for _, v in ipairs(strings_of(value, "matrix " .. dim)) do
-        local c: mut {string: string} = {}
-        for k, x in pairs(combo) do
-          c[k] = x
-        end
+        local c = Map.copy(combo)
         c[dim] = v
         next_combos[#next_combos + 1] = c
       end
@@ -809,10 +808,7 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
       end
     end
     if not added then
-      local c: mut {string: string} = {}
-      for k, v in pairs(entry) do
-        c[k] = v
-      end
+      local c = Map.copy(entry)
       created[#created + 1] = c
     end
   end
@@ -870,11 +866,7 @@ end
 
 --- The names of `legs`, sorted, as one line.
 local function names_of(legs: {string: {string: string}}): string
-  local out: mut {string} = {}
-  for name in pairs(legs) do
-    out[#out + 1] = name
-  end
-  table.sort(out)
+  local out = Map.sorted_keys(legs)
   return table.concat(out, " ")
 end
 
@@ -1149,10 +1141,7 @@ local function test_every_driver_only_checkout_holds_the_same_paths()
         local uses = step.uses
         local paths = if uses is string and uses:match("^actions/checkout@") ~= nil then checked_out(step, env) else nil end
         if paths ~= nil and holds(paths, "bin/cosmic-bootstrap") then
-          local sorted: mut {string} = {}
-          for _, p in ipairs(paths) do
-            sorted[#sorted + 1] = p
-          end
+          local sorted = Array.copy(paths)
           table.sort(sorted)
           local key = table.concat(sorted, "\n")
           local where = path .. " job " .. name
@@ -2377,10 +2366,7 @@ local function test_mains_push_takes_what_its_train_left()
     end
   end
   table.sort(legs)
-  local carried: mut {string} = {}
-  for _, leg in ipairs(strings_of(assert(assert(carry.strategy).matrix)["leg"], "carry's legs")) do
-    carried[#carried + 1] = leg
-  end
+  local carried = Array.copy(strings_of(assert(assert(carry.strategy).matrix)["leg"], "carry's legs"))
   table.sort(carried)
   assert(table.concat(legs, ",") == table.concat(carried, ","), "carry takes the legs " .. table.concat(carried, ","))
   -- The paths and names of both caches, as the legs restore them.

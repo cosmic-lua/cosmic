@@ -6,6 +6,7 @@
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local type GitModule = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Time = require("cosmic.time")
@@ -107,10 +108,7 @@ local function with_submodules(top: string, files: {string:GitModule.TreeEntry},
     if e.mode == "160000" then waiting[#waiting + 1] = path end
   end
   if #waiting == 0 then return files end
-  local all: mut {string:GitModule.TreeEntry} = {}
-  for path, e in pairs(files) do
-    all[path] = e
-  end
+  local all = Map.copy(files)
   while #waiting > 0 do
     local at = table.remove(waiting)!
     local repo, _ = Git.open(top .. "/" .. at, { plain = true })

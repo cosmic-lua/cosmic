@@ -7,6 +7,7 @@
 --- wherever the program does; what a run of workers under one sees is in
 --- `test_sandbox_run_tool_test.tl`.
 
+local Array = require("cosmic.array")
 local TestInputsFixture = require("internal.build.test_inputs_fixture")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -44,11 +45,11 @@ local function test_a_path_another_bind_shows_is_not_bound_again(tmp: string)
   local inputs = { ...TestInputsFixture.effective({ "data/x.tl", "data/y.tl" }), reads = { "data" },
     host = { dir, dir .. "/given" } }
   local plan = test_sandbox.plan(root, scratch, inputs, {})
-  assert(support.holds(plan.reads, root .. "/data") and plan.at[root .. "/data"] == "/tree/data")
-  assert(not support.holds(plan.reads, root .. "/data/x.tl") and plan.at[root .. "/data/x.tl"] == nil)
-  assert(support.holds(plan.reads, root .. "/data/y.tl") and
+  assert(Array.contains(plan.reads, root .. "/data") and plan.at[root .. "/data"] == "/tree/data")
+  assert(not Array.contains(plan.reads, root .. "/data/x.tl") and plan.at[root .. "/data/x.tl"] == nil)
+  assert(Array.contains(plan.reads, root .. "/data/y.tl") and
       plan.at[root .. "/data/y.tl"] == "/tree/data/y.tl")
-  assert(support.holds(plan.reads, dir) and not support.holds(plan.reads, dir .. "/given"))
+  assert(Array.contains(plan.reads, dir) and not Array.contains(plan.reads, dir .. "/given"))
 end
 
 --- The program is named in the worker's build directory, its bin/cosmic,
@@ -83,16 +84,16 @@ local function test_the_tree_s_own_program_is_named_in_the_tree(tmp: string)
   else
     assert(elsewhere.program == nil, tostring(elsewhere.program))
   end
-  assert(support.holds(elsewhere.reads, executable))
+  assert(Array.contains(elsewhere.reads, executable))
   assert(sys.symlink(executable, support.build_dir(tree) .. "/bin/cosmic"))
   local plan = test_sandbox.plan(tree, scratch, inputs, {})
   assert(plan.program == test_sandbox.output .. "/bin/cosmic", tostring(plan.program))
   -- A worker that is not a tool keeps the runner's name.
   local plain = test_sandbox.plan(tree, scratch, TestInputsFixture.effective({}), {})
   assert(plain.program == nil, tostring(plain.program))
-  assert(support.holds(plan.reads, support.build_dir(tree) .. "/bin") and plan.at[support.build_dir(tree) .. "/bin"] ==
+  assert(Array.contains(plan.reads, support.build_dir(tree) .. "/bin") and plan.at[support.build_dir(tree) .. "/bin"] ==
       test_sandbox.output .. "/bin")
-  assert(not support.holds(plan.reads, executable), executable .. " is given at its own name")
+  assert(not Array.contains(plan.reads, executable), executable .. " is given at its own name")
 end
 
 --- A worker is given the tree's store, its closure's files and what its
@@ -117,24 +118,24 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   local plan = test_sandbox.plan(root, scratch, inputs, {})
   assert(plan.over == 0)
   -- Held from running the program, it has the store beneath nothing its hold grants.
-  assert(support.holds(plan.reads, support.build_dir(root) .. "/cosmic.db") and
+  assert(Array.contains(plan.reads, support.build_dir(root) .. "/cosmic.db") and
       plan.at[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.held_store and
       plan.store == test_sandbox.held_store)
-  assert(support.holds(plan.reads, root .. "/a/x.tl") and plan.at[root .. "/a/x.tl"] == "/tree/a/x.tl")
-  assert(support.holds(plan.reads, root .. "/data") and plan.at[root .. "/data"] == "/tree/data")
-  assert(not support.holds(plan.reads, root .. "/a/missing.tl"))
+  assert(Array.contains(plan.reads, root .. "/a/x.tl") and plan.at[root .. "/a/x.tl"] == "/tree/a/x.tl")
+  assert(Array.contains(plan.reads, root .. "/data") and plan.at[root .. "/data"] == "/tree/data")
+  assert(not Array.contains(plan.reads, root .. "/a/missing.tl"))
   for _, path in ipairs(plan.reads) do
     assert(path:find("outside", 1, true) == nil, "a read that climbs out of the tree: " .. path)
   end
-  assert(support.holds(plan.reads, host) and plan.at[host] == nil)
+  assert(Array.contains(plan.reads, host) and plan.at[host] == nil)
   assert(#plan.writes == 1 and plan.writes[1] == scratch and
       plan.at[scratch] == test_sandbox.scratch)
   assert(plan.trouble == "", plan.trouble)
   -- The runtime's own paths (/dev/null: a path that is not there is not
   -- given), but not the system's own, which it is not given undeclared,
   -- nor the host's /proc, which a policy's sandbox has one of its own for.
-  assert(support.holds(plan.reads, "/dev/null") and not support.holds(plan.reads, "/proc"))
-  assert(not support.holds(plan.reads, "/usr"))
+  assert(Array.contains(plan.reads, "/dev/null") and not Array.contains(plan.reads, "/proc"))
+  assert(not Array.contains(plan.reads, "/usr"))
   -- Declaring `system` gives the system's own paths too: see
   -- internal/build/test_sandbox_system_test.tl, whose worker has them to give.
   -- Given the store of its closure, a worker held from running the
@@ -146,21 +147,21 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   assert(Fs.write(closure_store, "c"))
   local closed = test_sandbox.plan(root, scratch, inputs, {}, closure_store)
   assert(closed.at[closure_store] == test_sandbox.held_store and
-      not support.holds(closed.reads, support.build_dir(root) .. "/cosmic.db"))
+      not Array.contains(closed.reads, support.build_dir(root) .. "/cosmic.db"))
   inputs.store = true
   local whole = test_sandbox.plan(root, scratch, inputs, {}, closure_store)
   assert(whole.at[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.output .. "/cosmic.db" and
       whole.store == test_sandbox.output .. "/cosmic.db" and
-      not support.holds(whole.reads, closure_store))
+      not Array.contains(whole.reads, closure_store))
   inputs.store = false
   -- A declared path not there yet is given nothing.
   local later = test_sandbox.plan(root, scratch, { ...inputs, reads = { "data/", "later/x" } }, {})
-  assert(not support.holds(later.reads, root .. "/later/x"))
+  assert(not Array.contains(later.reads, root .. "/later/x"))
   -- A declared cache is given to write at its own name, made first.
   inputs.cache_paths = { tmp .. "/caches/zig-global" }
   local cached = test_sandbox.plan(root, scratch, inputs, {})
   assert(cached.trouble == "", cached.trouble)
-  assert(support.holds(cached.writes, tmp .. "/caches/zig-global") and
+  assert(Array.contains(cached.writes, tmp .. "/caches/zig-global") and
       cached.at[tmp .. "/caches/zig-global"] == nil)
   do
     assert(assert(Fs.status(tmp .. "/caches/zig-global")).exists)
@@ -177,8 +178,8 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   inputs.cache_paths = { tmp .. "/caches/cores" }
   local nested = test_sandbox.plan(root, scratch, inputs, {})
   assert(nested.trouble == "", nested.trouble)
-  assert(support.holds(nested.writes, tmp .. "/caches/cores") and
-      not support.holds(nested.reads, stamp))
+  assert(Array.contains(nested.writes, tmp .. "/caches/cores") and
+      not Array.contains(nested.reads, stamp))
   -- The `bootstrap` cache: cores of its own, made in its scratch
   -- directory before it starts -- a ruleset that holds it walks what is
   -- there then -- and named to it, not the host's, which the cores
@@ -190,11 +191,11 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
     tostring(own_cores.env["COSMIC_PORTABLE_CACHE"]))
   local cores = assert(sys.stat(scratch .. "/cores"))
   assert(cores.kind == "dir" and (cores.mode & 511) == 448, tostring(cores.mode))
-  assert(not support.holds(own_cores.writes, tmp .. "/caches/cores") and
-      support.holds(own_cores.reads, stamp))
+  assert(not Array.contains(own_cores.writes, tmp .. "/caches/cores") and
+      Array.contains(own_cores.reads, stamp))
   inputs.cache_paths = {}
   local alone = test_sandbox.plan(root, scratch, inputs, {})
-  assert(support.holds(alone.reads, stamp))
+  assert(Array.contains(alone.reads, stamp))
   inputs.host = { host }
   -- A host path where the sandbox has its own -- its scratch directory,
   -- or above it, or /tmp or /tree themselves -- cannot be given, and
@@ -216,7 +217,7 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   assert(test_sandbox.plan(root, scratch, inputs, {}).trouble == "")
   local tooled = test_sandbox.plan(root, scratch, { ...inputs, network = {}, tool = true }, {})
   -- No o/bin here to give.
-  assert(not support.holds(tooled.reads, support.build_dir(root) .. "/bin"))
+  assert(not Array.contains(tooled.reads, support.build_dir(root) .. "/bin"))
 end
 
 --- Runs `cosmic test --all` on `root` with `env`, returning what it

@@ -36,6 +36,8 @@
 --- first. The shared file's location ([`check_memo.shared_path`]) stays in the cache directory whether or not
 --- `COSMIC_BUILD_CACHE` moves the compiles, so CI, which moves them, keeps these apart (internal/ci/checks_seal.tl).
 --- When `COSMIC_BUILD_CACHE` is `0`, a run shares no rows, just as a test worker does not.
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Clock = require("cosmic.clock")
 local CodeWalk = require("internal.build.code_walk")
 local Env = require("cosmic.env")
@@ -292,10 +294,7 @@ end
 function check_memo.code_of(core: string, reads?: check_memo.Reads): string?, string
   local parts, trouble = closure_parts(reads or TOOL, { "internal.build.fix" })
   if parts == nil then return nil, trouble end
-  local all: mut {string} = {}
-  for _, part in ipairs(parts) do
-    all[#all + 1] = part
-  end
+  local all = Array.copy(parts)
   all[#all + 1] = "core " .. core
   return Hash.hex_sha256(table.concat(all, "\n")), ""
 end
@@ -526,12 +525,7 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, partial?: boolean, w
   end
   if pending ~= nil and not skip then
     began = true
-    local keys: mut {string} = {}
-    for key in pairs(pending) do
-      keys[#keys + 1] = key
-    end
-    table.sort(keys)
-    for _, key in ipairs(keys) do
+    for _, key in ipairs(Map.sorted_keys(pending)) do
       write_row(db, kind, key, pending[key] or "")
     end
   end

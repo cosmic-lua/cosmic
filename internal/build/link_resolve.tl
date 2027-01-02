@@ -5,6 +5,7 @@
 --- See [`internal.build.links`] for the order in which a target is resolved.
 
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local String = require("cosmic.string")
 local Globals = require("internal.cosmic.globals")
 local link_text = require("internal.cosmic.link_text")
@@ -978,11 +979,7 @@ function link_resolve.answer(resolver: link_resolve.Resolver, kind: string, ask:
   if kind == "k" then
     return kind_at(resolver, ask) or ""
   elseif kind == "h" then
-    local names: mut {string} = {}
-    for name in pairs(headings_of(resolver, ask)) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(headings_of(resolver, ask))
     return table.concat(names, "\n")
   elseif kind == "s" then
     return said_of(symbols_named(resolver, ask))

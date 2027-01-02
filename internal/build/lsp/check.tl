@@ -41,6 +41,8 @@
 --- which the working database does not hold. When text being typed does not parse, completion reads the types of what
 --- the parser recovers from it ([`check.probe`]).
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local CodeText = require("internal.build.code_text")
@@ -674,10 +676,7 @@ end
 --- not served again, so the modules served in a check do not show everything the check read.
 local function reads_of(checker: Checker, direct: {string}): {string}
   local reads: mut {string:boolean} = {}
-  local pending: mut {string} = {}
-  for _, name in ipairs(direct) do
-    pending[#pending + 1] = name
-  end
+  local pending = Array.copy(direct)
   while #pending > 0 do
     local name = assert(table.remove(pending))
     if reads[name] == nil then
@@ -693,12 +692,7 @@ local function reads_of(checker: Checker, direct: {string}): {string}
       end
     end
   end
-  local names: mut {string} = {}
-  for name in pairs(reads) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
+  return Map.sorted_keys(reads)
 end
 
 --- Returns the digest of the current keys ([`source.key`]) for `names`, using "" for any name with no module.

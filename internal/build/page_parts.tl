@@ -191,10 +191,7 @@ function PageParts.lay(database: string, named: {string}): PageParts.Laid?, stri
   end
 
   -- The pages past these follow in the order of the file, so the index does not name them.
-  local named_pages: mut {integer} = {}
-  for i, page in ipairs(first) do
-    named_pages[i] = page
-  end
+  local named_pages = Array.copy(first)
   local count = #database // PAGE
   for page = 0, count - 1 do
     if placed[page] ~= true then first[#first + 1] = page end

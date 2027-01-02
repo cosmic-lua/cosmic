@@ -1,5 +1,7 @@
+local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
+local Map = require("cosmic.map")
 local test_inputs = require("internal.build.test_inputs")
 local key_parts = require("internal.build.key_parts")
 local type PolicyRules = require("internal.build.policy_rules")
@@ -66,11 +68,7 @@ local function test_a_type_only_edge_is_no_part_of_the_closure()
   local type_only = { ["lib.helper"] = { ["lib.deep"] = true, ["lib.declared"] = true } }
   assert(table.concat(test_inputs.modules(m, by_path, staged, type_only), " ") ==
       "lib.helper lib.thing_test")
-  local files: mut {string} = {}
-  for file in pairs(test_inputs.effective(m, by_path, staged, type_only).files) do
-    files[#files + 1] = file
-  end
-  table.sort(files)
+  local files = Map.sorted_keys(test_inputs.effective(m, by_path, staged, type_only).files)
   assert(table.concat(files, " ") == "lib/helper.tl lib/thing_test.tl", table.concat(files, " "))
   local direct = module("lib.direct_test", "lib/direct_test.tl", { "lib.helper", "lib.deep" })
   by_path[direct.path] = direct
@@ -93,11 +91,7 @@ local function test_a_declaration_brings_the_modules_it_requires()
   assert(table.concat(test_inputs.modules(m, by_path, staged, nil, declared_modules), " ") ==
       "lib.declared lib.deep lib.failure lib.helper lib.other lib.thing_test",
     table.concat(test_inputs.modules(m, by_path, staged, nil, declared_modules), " "))
-  local files: mut {string} = {}
-  for file in pairs(test_inputs.effective(m, by_path, staged, nil, false, declared_modules).files) do
-    files[#files + 1] = file
-  end
-  table.sort(files)
+  local files = Map.sorted_keys(test_inputs.effective(m, by_path, staged, nil, false, declared_modules).files)
   assert(table.concat(files, " ") ==
       "lib/declared.d.tl lib/deep/init.tl lib/failure.tl lib/helper.tl lib/other.tl lib/thing_test.tl", table.concat(files, " "))
   local type_only = { ["lib.helper"] = { ["lib.declared"] = true } }
@@ -112,11 +106,7 @@ end
 local function test_the_default_inputs_are_the_closure_and_the_pinned_environment()
   local m, by_path = tree()
   local effective = test_inputs.effective(m, by_path, staged)
-  local files: mut {string} = {}
-  for file in pairs(effective.files) do
-    files[#files + 1] = file
-  end
-  table.sort(files)
+  local files = Map.sorted_keys(effective.files)
   assert(table.concat(files, " ") ==
       "lib/declared.d.tl lib/deep/init.tl lib/helper.tl lib/thing_test.tl", table.concat(files, " "))
   assert(#effective.reads == 0 and #effective.host == 0)
@@ -320,10 +310,7 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
     end
     assert(by_path["internal.build.standalone"]).requires = needed
     if standalone then
-      local requires: mut {string} = {}
-      for _, name in ipairs(m.requires) do
-        requires[#requires + 1] = name
-      end
+      local requires = Array.copy(m.requires)
       requires[#requires + 1] = "internal.build.standalone"
       m.requires = requires
     end
@@ -410,11 +397,7 @@ local function test_a_pure_test_is_given_only_its_own_source_file()
   local function files_of(inputs?: PolicyRules.Declared, pure?: boolean): string
     local m, by_path = tree(inputs)
     local effective = test_inputs.effective(m, by_path, staged, nil, pure)
-    local files: mut {string} = {}
-    for file in pairs(effective.files) do
-      files[#files + 1] = file
-    end
-    table.sort(files)
+    local files = Map.sorted_keys(effective.files)
     return table.concat(files, " ")
   end
   assert(files_of(nil, true) == "lib/declared.d.tl lib/thing_test.tl", files_of(nil, true))

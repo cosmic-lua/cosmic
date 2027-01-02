@@ -9,6 +9,7 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Sessions = require("cosmic.agent.sessions")
+local Map = require("cosmic.map")
 local Sandbox = require("cosmic.sandbox")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
@@ -90,10 +91,7 @@ function agent_fixture.streamed(reply: string): Stream.Reader
   for i, item in ipairs(content or {}) do
     local block = assert(Json.to_object(item))
     local index = i - 1
-    local first: mut {string: Json.Value} = {}
-    for k, v in pairs(block) do
-      first[k] = v
-    end
+    local first = Map.copy(block)
     local deltas: mut {Json.Value} = {}
     local kind = block["type"]
     if kind == "text" then
