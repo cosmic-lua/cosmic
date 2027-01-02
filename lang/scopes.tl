@@ -1558,16 +1558,53 @@ end
 -- of once per build. A chunk's syntax is read-only, so its declarations never change.
 local declared_of: mut {Ast.Chunk: {string: Scopes.Global}} = setmetatable({}, { __mode = "k" })
 
+--- Writes to `out` the globals that `stats` declares, in order. Returns false if `stats` holds a statement that may hold
+--- a `global` deeper than this reads: any but a declaration, a `do` block and a global set to a name or a field of one,
+--- which are all a declaration file needs.
+local function read_globals(stats: {Ast.Stat}, out: mut {string: Scopes.Global}): boolean
+  local function add(b: Ast.Binding, kind: Scopes.Kind)
+    -- A binding with no name is one the parser refused and reported.
+    if b.name ~= "" then out[b.name] = { space = SPACES[kind]!, const = b.attr == "const" } end
+  end
+  for _, s in ipairs(stats) do
+    if s.kind == "Do" then
+      if not read_globals(s.body.stats, out) then return false end
+    elseif s.kind == "Local" then
+      for _, value in ipairs(s.values) do
+        local head: Ast.Exp = value
+        while head.kind == "Field" do
+          head = head.object
+        end
+        if head.kind ~= "Name" then return false end
+      end
+      if s.scope == "global" then
+        for _, b in ipairs(s.bindings) do
+          add(b, "local")
+        end
+      end
+    elseif s.kind == "Record" or s.kind == "Interface" or s.kind == "Enum" or s.kind == "Alias" or s.kind == "Import" then
+      if s.scope == "global" then
+        add(s.name, if s.kind == "Enum" and s.numeric == true then "integer_enum" else KINDS[s.kind]! end)
+      end
+    else
+      return false
+    end
+  end
+  return true
+end
+
 function Scopes.declared(chunk: Ast.Chunk): {string: Scopes.Global}
   local known = declared_of[chunk]
   if known ~= nil then
     return known
   end
-  local scoped = Scopes.build(chunk, "", {})
   local out: mut {string: Scopes.Global} = {}
-  for _, v in ipairs(scoped.list) do
-    if v.exported then
-      out[v.name] = { space = v.space, const = v.attr == "const" }
+  if not read_globals(chunk.body.stats, out) then
+    out = {}
+    for _, v in ipairs(Scopes.build(chunk, "", {}).list) do
+      if v.exported then
+        out[v.name] = { space = v.space, const = v.attr == "const" }
+      end
     end
   end
   declared_of[chunk] = out
