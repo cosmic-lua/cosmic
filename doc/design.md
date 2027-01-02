@@ -234,9 +234,8 @@ file too. [`core/wasm/services.mjs`] does that in
 `/dev/machine/host` with the
 services of `cosmic machine --page`.
 
-`PrivateFiles` stores files in the browser's private storage.
-[`cosmic.volume`] stores a tree of files in one database, both there and
-on other systems. A mounted volume replaces the file functions of
+[`cosmic.volume`] stores a tree of files in one database, in a page's
+`Disk` and on other systems. A mounted volume replaces the file functions of
 `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so
 every module above them reads and writes the volume. When no volume is
 mounted, those functions are the core's own. Because SQLite makes its
@@ -436,14 +435,9 @@ thread blocks. Processes then run in parallel, sockets open as files in
 any browser, and a signal can stop a busy process. A call that the host
 answers at once takes about 3 µs, because the host and the program each
 look for the other's word for a moment before their thread sleeps.
-Reading the program's own database needs no host call. A process keeps
-its shared lock of up to 16 other SQLite databases between two reads, as
-a lease. A read then calls the host only for pages that it does not
-hold: to take the lock and look for a journal is about twenty calls. The
-host takes a lease back by itself when another process asks to write
-([`core/wasm/leases.c`]). When a process ends, its worker runs the next
-one. A signal stops a waiting process or wakes one that catches it
-([`cosmic/signal.tl`]).
+Reading the program's own database needs no host call. When a process
+ends, its worker runs the next one. A signal stops a waiting process or
+wakes one that catches it ([`cosmic/signal.tl`]).
 
 A sleep in C, such as SQLite waiting for a lock, pauses the program with
 JSPI, so the process that holds the lock can run. Without JSPI, or in a
@@ -481,54 +475,24 @@ and the worker reports the call and the test message
 from, such as `copy_file_range`, triggers a skip only when the test's
 failure message says the call is absent.
 
-`PrivateFiles` keeps a pool of files open from startup because the
-browser only opens files asynchronously and SQLite cannot wait. A log
-makes multi-file changes atomic, so a closed tab or power loss leaves
-either the old state or the new. A write reserves its space in the
-browser's quota before it is accepted and is refused when the quota is
-full, so accepted bytes can be committed, and files can still be read,
-changed, and removed. The journal of a database reserves 1 MiB with its
-first write and keeps them, because SQLite needs a journal to remove
-what fills a disk. A volume deletes a large file in several
-transactions, each with a short journal. Reserved space that no commit
-used is zeros at the end of a file. Each block is sealed with
-XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
-not hide or detect file counts, file lengths, rollback to an older copy
-of a file or block, or file truncation. Other code in the same origin is
-trusted.
-
-`Disk` ([`core/wasm/disk.mjs`]) is a second store, for one database that
-one program has for itself ([`Volume.open`] with `exclusive`). The keys
-of a page are in one. The program that will own a page's other storage
-is to use it too.
+`Disk` ([`core/wasm/disk.mjs`]) stores one database in the browser's
+private storage, for one program that has it for itself ([`Volume.open`]
+with `exclusive`): `cosmic machine` serves it to the others. The keys of
+a page are in a disk too. Its files are open from the start, because the
+browser only opens files asynchronously and SQLite cannot wait.
 SQLite keeps a write-ahead log there, which needs no shared memory with
 one owner. That log says which commits are whole, so the store has none
 of its own, and no cipher either: the volume's key seals the pages. It
-gathers the pages of a commit into one write of
-the log. In Chromium, a small file is written in 1.8 ms, against 3.6 ms in
-`PrivateFiles`, and one of 256 kB in 7 ms, against 14.
+gathers the pages of a commit into one write of the log. In Chromium, a
+small file is written in 1.8 ms, and one of 256 kB in 7 ms. A write is
+refused when the browser's quota is full.
 
-[`core/wasm/host_check.mjs`] interrupts both stores at random points and
+[`core/wasm/host_check.mjs`] interrupts the store at random points and
 verifies the remaining state.
 [`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
 Firefox, and Chrome, where cosmic checks and runs a program whose files
 persist across a reload, where a worker that writes to a `Disk` is ended
 at random moments, and where the app starts with its server stopped.
-
-A reload ends every worker of a page. `Host.save` writes the whole
-machine into the pool first, and `Host.resume` goes on from there in the
-next page. A program that waits has nothing on the stack of wasm, since
-its Lua coroutine has yielded, so its linear memory is all of it. The
-host adds what it holds for the programs: descriptors, pipes, locks,
-connections within the page, and files in memory. A program that comes
-to no wait within 2 s after the others is ended: one that computes,
-or waits in another coroutine or under a call of C. A connection that
-leaves the page is reset. An image is used once, only by the same cosmic
-in a page that grants the same, and is gone as soon as a file of a
-mounted pool changes: a program that went on from an older one would
-hold what the files do not, or repeat its random numbers. It is sealed
-with AES-GCM, which browsers do in machine code, by a key derived from
-the pool's.
 
 An app that may start no process, as on a phone, runs programs with the
 native host ([`core/native/host.h`]). `bin/zig build native-host`
@@ -546,15 +510,6 @@ next access of memory, whose size is then 0. The host has no `tls:`
 scheme, so cosmic speaks TLS itself over `tcp:`. Both hosts pass the
 cases of [`core/wasm/host_cases.json`]; [`core/native/host_check.tl`]
 runs them in the native one.
-
-`cosmic_host_save` writes the native host's programs to a file, and
-`cosmic_host_resume` goes on with them in a later process, as a page
-does over a reload ([`core/native/image.c`]). It checks that the core,
-the program's words and the policies are the same, and that each file
-that a program has open is as it was. A file with no name any more is in
-the image. The image holds the programs' memory, with any key that is
-there, so it is sealed with XChaCha20-Poly1305 by a key that the app
-keeps ([`core/native/seal.c`]).
 
 Both hosts keep programs and pipes in code of their own. One kernel in C
 is to take its place ([`core/kernel/kernel.h`]), compiled to wasm for a
@@ -2686,8 +2641,6 @@ with the status `proposed`.
 [`core/lexer.c`]: ../core/lexer.c
 [`core/native/host.h`]: ../core/native/host.h
 [`core/native/host_check.tl`]: ../core/native/host_check.tl
-[`core/native/image.c`]: ../core/native/image.c
-[`core/native/seal.c`]: ../core/native/seal.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/sealed_vfs.c`]: ../core/sealed_vfs.c
 [`core/shortest.c`]: ../core/shortest.c
@@ -2700,7 +2653,6 @@ with the status `proposed`.
 [`core/wasm/host_cases.json`]: ../core/wasm/host_cases.json
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/keys.mjs`]: ../core/wasm/keys.mjs
-[`core/wasm/leases.c`]: ../core/wasm/leases.c
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c

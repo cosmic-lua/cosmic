@@ -29,9 +29,6 @@ local AT_ONCE <const> = 4
 --- What opens the disk of a machine and the file of its keys, and what the machine puts into the requests of its programs.
 local DISK_KEY <const>, KEYS_KEY <const>, KEY <const> = ("k"):rep(32), ("f"):rep(32), "sk-of-the-person-0123456789"
 
---- Why a host does not go on from an image that its key does not open.
-local UNOPENED <const> = "the image is of another key, or not whole"
-
 --- A program that prints what it finds under a new root.
 local LOOKS <const> = [[
 local Fs = require("cosmic.fs")
@@ -63,13 +60,6 @@ local record Running
   mut said: string
 end
 
---- What a host of a case is given: the image that it is saved to, the file of its key, and the database of the program.
-local record Files
-  image: string
-  key: string
-  database: string
-end
-
 local record Case
   name: string
   --- What follows the program's name; the name of the case if nil.
@@ -90,12 +80,6 @@ local record Case
   beside?: function(Running)
   --- What runs in the same root, once this has passed.
   after?: Case
-  --- The host is saved once the program has printed this, and a second host goes on, whose output counts too.
-  saves?: string
-  --- What happens between the two hosts to what they are given.
-  between?: function(Files)
-  --- Why the second host starts anew.
-  refused?: string
 end
 
 --- Returns the database that `program`, a module, has in it. Raises if there is none.
@@ -129,19 +113,12 @@ local function main(words: {string}): integer
   local database = scratch .. "/program.db"
   assert(Fs.write(database, database_of(program)))
   assert(Fs.write(scratch .. "/tool.db", database_of(tool)))
-  assert(Fs.write(scratch .. "/key", ("i"):rep(32)))
   local failed = 0
 
-  --- Runs a host for `case` to its end and adds what it prints to `run`. Saves it once `run` has `saves`, or else has it
-  --- read what the case types. Returns how it ended.
-  local function runs(case: Case, run: Running, files: Files, saves?: string): Child.Result
-    local argv: mut {string} = { host, "--mount", "/=" .. run.root, "--mount", "/bin/page=" .. files.database, "--env", "PWD=/data" }
-    if case.saves ~= nil then
-      argv[#argv + 1] = "--image"
-      argv[#argv + 1] = files.image
-      argv[#argv + 1] = "--image-key"
-      argv[#argv + 1] = files.key
-    end
+  --- Runs a host for `case`, whose program is in the database `from`, to its end, and adds what it prints to `run`.
+  --- Returns how it ended.
+  local function runs(case: Case, run: Running, from: string): Child.Result
+    local argv: mut {string} = { host, "--mount", "/=" .. run.root, "--mount", "/bin/page=" .. from, "--env", "PWD=/data" }
     for _, option in ipairs(case.options or {}) do
       argv[#argv + 1] = option
     end
@@ -154,11 +131,6 @@ local function main(words: {string}): integer
     local child <close> = assert(Child.start(argv, { stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) }))
     local input = assert(child.stdin_stream)
     local typing = Poll.spawn(function()
-      if saves ~= nil then
-        until_said(run, saves)
-        assert(sys.kill(child.pid, sys.SIGUSR1))
-        return
-      end
       assert(Clock.sleep(Clock.ms(300)))
       if case.input ~= nil then local _, _ = input:write(case.input) end
       if case.closes ~= nil then until_said(run, case.closes) end
@@ -182,18 +154,7 @@ local function main(words: {string}): integer
   local function passes(case: Case, root: string): boolean
     local began = Clock.monotonic_ns()
     local run: Running = { root = root, said = "" }
-    local files: Files = { image = root .. ".image", key = scratch .. "/key", database = if case.tool == true then scratch .. "/tool.db" else database end }
-    local saved = true
-    if case.between ~= nil then
-      files = { image = files.image, key = root .. ".key", database = root .. ".db" }
-      assert(Fs.write(files.database, assert(Fs.read(database))))
-      assert(Fs.write(files.key, assert(Fs.read(scratch .. "/key"))))
-    end
-    if case.saves ~= nil then
-      saved = Child.shell_status(runs(case, run, files, case.saves)) == 137 and assert(Fs.stat(files.image)).size > 0
-      if case.between ~= nil then case.between!(files) end
-    end
-    local ended = runs(case, run, files)
+    local ended = runs(case, run, if case.tool == true then scratch .. "/tool.db" else database end)
     local wanted = case.prints
     if wanted == nil then
       local text = ""
@@ -203,10 +164,7 @@ local function main(words: {string}): integer
       wanted = text
     end
     if case.reads ~= nil then run.said = case.reads(run.said) end
-    local passed = saved and ended.code == 0 and run.said == wanted
-    if case.refused ~= nil then passed = passed and (ended.stderr or ""):find(case.refused, 1, true) ~= nil end
-    -- An image is used once, and one that this key does not open stays.
-    if case.saves ~= nil then passed = passed and (Fs.stat(files.image) ~= nil) == (case.refused == UNOPENED) end
+    local passed = ended.code == 0 and run.said == wanted
     print(("%s %s, %d ms"):format(if passed then "passed" else "FAILED" end, case.name, (Clock.monotonic_ns() - began) // 1000000))
     if not passed then print("it ended with " .. tostring(Child.shell_status(ended)) .. " and printed:\n" .. run.said .. (ended.stderr or "") .. "instead of:\n" .. wanted!) end
     return passed
@@ -278,25 +236,6 @@ local function main(words: {string}): integer
         local reply = assert(Http.get("http://127.0.0.1:" .. forwarded .. "/page", { timeout_ns = Clock.seconds(20) }))
         assert(reply.body == "GET /page from 127.0.0.1", reply.body)
       end },
-      { name = "saved", input = "early", saves = "saves\n", options = { "--url", "tcp:echo.example:7" .. echoes } },
-      { name = "saved held", words = { "naps" }, saves = "naps\n", prints = "naps\nslept it all true\n", options = { "--policy", '{"paths":[{"path":"/","letters":"rwxc"}]}' } },
-      { name = "saved under a new root", words = { "goes on held" }, saves = "naps\n", prints = "naps\nits own listener\nconnect EACCES\n", options = { "--policy", '{"paths":[{"path":"/","letters":"rwxc"}],"mounts":["tcp:notes.example:564\\n/drawer"]}' } },
-      { name = "saved, then cut short", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
-        assert(Fs.write(files.image, assert(Fs.read(files.image)):sub(1, -5000)))
-      end, refused = UNOPENED },
-      { name = "saved, then one byte changed", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
-        local image = assert(Fs.read(files.image))
-        local at = #image - 100000
-        assert(Fs.write(files.image, image:sub(1, at - 1) .. string.char(image:byte(at)! ~ 1) .. image:sub(at + 1)))
-      end, refused = UNOPENED },
-      { name = "saved, then another key", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
-        -- The program's own words are in its memory, and not to be read in the file.
-        assert(assert(Fs.read(files.image)):find("slept it all", 1, true) == nil)
-        assert(Fs.write(files.key, ("j"):rep(32)))
-      end, refused = UNOPENED },
-      { name = "saved, then changed", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
-        assert(Fs.write(files.database, assert(Fs.read(files.database))))
-      end, refused = "a file that a program had open has changed" },
       -- The agent runs in the machine, over the person's key; then another machine has what it wrote, on the encrypted disk.
       { name = "machine", tool = true, words = { "machine", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
           "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
@@ -326,12 +265,6 @@ local function main(words: {string}): integer
           'local ran = assert(Child.run({ assert(Proc.executable()), "/app/looks.tl" }, { stdout = "inherit", stderr = "inherit", timeout_ns = 20000000000 })) print(ran.code)' ..
           "' | tr '\\n' ' '); { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
         prints = '{"id":"ID","draw":{"said":"kept 7 false false false 0 "}}\n{"id":"ID","eof":true}\n' },
-      -- A machine that is saved goes on with its disk, which one of its programs serves to the others.
-      { name = "saved with a disk", tool = true, saves = '"before"', input = "",
-        reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end, closes = '"after"',
-        words = { "machine", "--screen", "/tmp/machine.db", "sh", "-c", "mount /dev/machine/draw /dev/draw; echo one > file; { read id; echo '{\"said\":\"before\"}' > /dev/draw/$id/data; sleep 2; " ..
-          "echo two >> file; cosmic -e 'print((assert(require(\"cosmic.fs\").read(\"file\")):gsub(\"\\n\", \" \")))' > said; echo \"{\\\"after\\\":\\\"$(cat said)\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
-        prints = '{"id":"ID","draw":{"said":"before"}}\n{"id":"ID","draw":{"after":"one two "}}\n{"id":"ID","eof":true}\n' },
       -- An app's machine, which has the services of a tailnet node, and whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
       { name = "keys", tool = true, closes = '"gone"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
         words = { "machine", "--screen", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
@@ -345,7 +278,7 @@ local function main(words: {string}): integer
           until_said(run, '"said"')
           local deletes: Case = { name = "deletes", words = { "keys", "serve", "--encrypted", "/tmp/keys.db" }, closes = '"done"',
             input = KEYS_KEY .. '{"id":"1","delete":"api.a.test"}\n' }
-          local _ = runs(deletes, { root = run.root, said = "" }, { image = "", key = "", database = scratch .. "/tool.db" })
+          local _ = runs(deletes, { root = run.root, said = "" }, scratch .. "/tool.db")
         end },
       -- This program's own TLS, as the host has none.
       { name = "gets", words = { "gets", secure }, prints = "got /over by TLSv1.3\n", options = { "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" } },
