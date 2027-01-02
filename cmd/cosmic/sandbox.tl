@@ -513,7 +513,7 @@ end
 
 --- Returns a directory for this run and records it in `held` for removal after the run. It stays 0700 as
 --- [`StartFiles.mkdtemp`] creates it, because the sealed program holds the script's source and no other user on the
---- host may read it. When a root caller runs a program, [`Child.Options.own_database`] lets the program's group
+--- host may read it. When a root caller runs a program, `own_database` of [`Child.Options`] lets the program's group
 --- (`--user`'s, or one of its own) read it.
 local function scratch(held: Scratch): string?, string
   if held.dir ~= nil then return held.dir, "" end

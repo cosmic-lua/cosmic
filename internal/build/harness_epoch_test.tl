@@ -269,6 +269,8 @@ local unheld_split: {string:string} = {
   ["cosmic.sandbox.xcrun"] = "it finds the tool a macOS xcrun shim runs, and no worker is sandboxed on macOS",
   ["cosmic.child.cgroup"] = "it makes the cgroup of a policy's `limits.memory_bytes` or `limits.cpu_percent`, " ..
     "which no worker's policy has",
+  ["cosmic.child.relay"] = "it starts the network relay of a policy's `connect`, which no worker's policy has",
+  ["cosmic.child.hint"] = "it words the failure of a start that the system refused, and decides no start",
   ["cosmic.child.sink"] = "it writes an output to a file of a mounted cosmic.volume, and the harness " ..
     "mounts none for a worker",
 }

@@ -1,6 +1,6 @@
 --- Handles interactive connection prompts for `cosmic agent chat`. When a session command tries to connect to an
---- ungranted host, the person at the terminal decides whether to allow it ([`Child.Options.ask_connect`]). Each host
---- and port is prompted until answered, and the yes or no answer holds until the chat ends. Allowing a connection
+--- ungranted host, the person at the terminal decides whether to allow it (`ask_connect` of [`Child.Options`]). Each
+--- host and port is prompted until answered, and the yes or no answer holds until the chat ends. Allowing a connection
 --- opens only that host and port, and the relay's address checks still apply: a name resolving to a private or
 --- metadata address is still refused. (Behind an `https_proxy`, the proxy resolves the name and only the proxy can
 --- refuse the address.)
@@ -61,8 +61,8 @@ local class Asker
   --- Displays a question when nothing else does; nil when the terminal relay handles display.
   show?: function(text: string)
 
-  --- Returns whether a program may connect to `host` on `port`, matching [`Child.Options.ask_connect`]. Waits for an
-  --- answer if the target has not been answered yet, showing `why` if given. Cancelling the wait withdraws the
+  --- Returns whether a program may connect to `host` on `port`, matching `ask_connect` of [`Child.Options`]. Waits for
+  --- an answer if the target has not been answered yet, showing `why` if given. Cancelling the wait withdraws the
   --- question.
   function decide(self, host: string, port: integer, why?: string): Child.Approval?
     local target = Ip.authority(host, port)

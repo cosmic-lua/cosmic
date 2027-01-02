@@ -170,7 +170,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
   end
   local others = { "internal.build.test_sandbox", "internal.build.test_policy",
     "internal.build.caches", "internal.build.zig_caches",
-    "cosmic.child", "cosmic.child.hold", "cosmic.sandbox", "cosmic.sandbox.policy",
+    "cosmic.child", "cosmic.child.handle", "cosmic.child.hold", "cosmic.child.options", "cosmic.child.plan", "cosmic.child.wiring", "cosmic.sandbox", "cosmic.sandbox.policy",
     "internal.build.closure_store", "internal.build.writer",
     "internal.build.test_report", "internal.build.schema", "internal.build.importer", "internal.build.syntax_analyzer", "cosmic.removed",
     "cosmic.sqlite", "cosmic.sys", "internal.build.test", "internal.build.test_state" }
@@ -326,7 +326,7 @@ local function test_the_harness_walks_the_key_code_by_value()
   for _, name in ipairs({ "internal.build.test_key", "internal.build.stamp", "internal.build.declared_key", "internal.build.shared_verdicts",
       "internal.build.host_requires", "internal.build.library_by_name", "internal.build.artifact", "internal.build.test_sandbox", "internal.build.test_policy",
       "internal.build.caches", "internal.build.zig_caches", "internal.build.closure_store", "internal.build.schema", "internal.build.lua_tail",
-      "cosmic.child", "cosmic.child.hold", "cosmic.sandbox", "cosmic.sandbox.policy", "cosmic.time", "cosmic.sqlite", "cosmic.stream" }) do
+      "cosmic.child", "cosmic.child.handle", "cosmic.child.hold", "cosmic.child.options", "cosmic.child.plan", "cosmic.child.wiring", "cosmic.sandbox", "cosmic.sandbox.policy", "cosmic.time", "cosmic.sqlite", "cosmic.stream" }) do
     add(name)
   end
   -- internal.build.declared_key's edge to cosmic.stream is a `local type` one.

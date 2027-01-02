@@ -808,8 +808,8 @@ local function talk_in(r: Run, s: Agent.Session, on: Choice.Backend): Auto.Talk
 end
 
 --- Returns the callback a session's worker uses to ask about a target not covered by a grant
---- ([`Child.Options.ask_connect`]), or nil if nothing is asked. A held session asks its starter; otherwise the judge
---- or the user is asked. `on` is the backend for the session's conversation.
+--- (`ask_connect` of [`Child.Options`]), or nil if nothing is asked. A held session asks its starter; otherwise the
+--- judge or the user is asked. `on` is the backend for the session's conversation.
 local function ask_connect_of(r: Run, got: Flags.Parsed, on: Choice.Backend): (function(host: string, port: integer): Child.Approval?)?
   if not answers(r, got) then return nil end
   if r.io.env("COSMIC_AGENT_HELD") == "1" then

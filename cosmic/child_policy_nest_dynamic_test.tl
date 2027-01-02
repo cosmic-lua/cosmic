@@ -1,5 +1,5 @@
 --- A start under `nest` of a dynamic program ([`Child.start`]'s `policy`,
---- cosmic/child/init.tl's `nest_unmapped`): its loader maps the libraries
+--- cosmic/child/plan.tl's `nest_unmapped`): its loader maps the libraries
 --- beside it to run them, which a root's noexec bind refuses, so a policy
 --- that gives no `x` on that directory is refused before a child, naming
 --- the fix, rather than started to fail loading its first library.

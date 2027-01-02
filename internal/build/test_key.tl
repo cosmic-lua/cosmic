@@ -343,8 +343,8 @@ local harness_own <const>: {string} = { "internal.build.test_sandbox", "internal
 --- cosmic.child is held directly instead of a translation of the runner's own in internal.build.confine. A
 --- translation there would be a second copy of the code that holds a child, which would have to be kept as strict as
 --- the first.
-local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.hold", "cosmic.sandbox",
-  "cosmic.sandbox.policy" }
+local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.handle", "cosmic.child.hold",
+  "cosmic.child.options", "cosmic.child.plan", "cosmic.child.wiring", "cosmic.sandbox", "cosmic.sandbox.policy" }
 
 --- The code that makes a key and looks up a verdict under it. internal.build.test_key and internal.build.stamp (which
 --- provides the harness's digests and the sealed program's rows from the tool's stamps) are each held alone. Also

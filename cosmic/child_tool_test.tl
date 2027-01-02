@@ -321,7 +321,7 @@ return function(argv: {string}): integer
     -- kqueue refusing a child that has already exited, ESRCH), until
     -- /proc shows it a zombie, where there is a /proc. On Darwin the
     -- watch can be readable a moment before waitpid can reap the child;
-    -- a wait that finds it so waits out the exit (cosmic/child/init.tl's
+    -- a wait that finds it so waits out the exit (cosmic/child/handle.tl's
     -- `exited`), so this wait is exact there too.
     if done._exit_fd >= 0 then
       assert(Poll.readable(done._exit_fd, Clock.seconds(8)))
