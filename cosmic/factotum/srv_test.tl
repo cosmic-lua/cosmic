@@ -1,6 +1,7 @@
 --- Keys as files ([`cosmic.factotum.srv`]).
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")
 local Factotum = require("cosmic.factotum.srv")
@@ -267,6 +268,7 @@ local function signed_in(tmp: string, seconds: integer, refresh?: string)
 end
 
 local function test_a_person_signs_in_by_the_file_signin(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"error":"authorization_pending"}', '{"access_token":"ghu_1","token_type":"bearer","expires_in":28800,"refresh_token":"ghr_1"}' },
     function(keys: Factotum.Keys, at: string, sent: {string})
       assert(assert(Fs.read(at .. "/signin")) == "")
@@ -311,6 +313,7 @@ local function test_a_sign_in_that_cannot_start_fails_the_write(tmp: string)
 end
 
 local function test_a_newer_sign_in_ends_the_one_that_waits(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"error":"access_denied"}', CODE:gsub("AB", "CD") }, function(keys: Factotum.Keys, at: string, _: {string})
     assert(Fs.write(at .. "/signin", "github.com"))
     local first <close> = assert(Fs.open_read(at .. "/signin"))
@@ -332,10 +335,11 @@ end
 
 --- A code gives a token once.
 local function test_a_close_waits_for_the_token_of_a_sign_in(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"access_token":"ghu_1","expires_in":28800}' }, function(keys: Factotum.Keys, at: string, sent: {string})
     assert(Fs.write(at .. "/signin", "github.com"))
     while #sent < 2 do
-      assert(Clock.sleep(Clock.ms(1)))
+      assert(Clock.sleep(Clock.ms(4)))
     end
     assert(keys:close())
   end)
@@ -345,6 +349,7 @@ local function test_a_close_waits_for_the_token_of_a_sign_in(tmp: string)
 end
 
 local function test_a_token_that_comes_after_the_close_fails_the_sign_in(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   signing(tmp, { CODE, '{"access_token":"ghu_1","expires_in":28800}' }, function(keys: Factotum.Keys, _: string, sent: {string})
     local code = assert(keys:start_sign_in("github.com"))
     local why: mut {string} = {}
@@ -353,7 +358,7 @@ local function test_a_token_that_comes_after_the_close_fails_the_sign_in(tmp: st
       why[1] = tostring(unfinished)
     end)
     while #sent < 2 do
-      assert(Clock.sleep(Clock.ms(1)))
+      assert(Clock.sleep(Clock.ms(4)))
     end
     assert(keys:close())
     assert(finishing:join())
@@ -362,6 +367,7 @@ local function test_a_token_that_comes_after_the_close_fails_the_sign_in(tmp: st
 end
 
 local function test_a_sign_in_goes_on_in_the_next_run(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local TOKENS <const> = '{"access_token":"ghu_1","token_type":"bearer"}'
   signing(tmp, { CODE }, function(_: Factotum.Keys, at: string, sent: {string})
     assert(Fs.write(at .. "/signin", "github.com"))

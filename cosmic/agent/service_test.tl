@@ -2,6 +2,7 @@
 
 local AgentService = require("cosmic.agent.service")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Directory = require("cosmic.directory")
 local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
@@ -164,6 +165,7 @@ local function test_clear_forgets_what_the_ending_answer_remembers(tmp: string)
 end
 
 local function test_a_clear_that_cannot_be_kept_forgets_nothing(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   served(tmp, function(at: string)
     local talk = begun(at)
     local db <close> = assert(Sqlite.open(tmp .. "/kept.db", { writable = true }))

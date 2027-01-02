@@ -753,6 +753,8 @@ local class Node is WebTailnet.Node
   owned: mut {Net.Address: boolean}
   --- Internal: the node's tasks that have not ended.
   tasks: mut {Poll.Task: boolean}
+  --- Internal: how long a certificate load waits for control in all ([`RECONNECT_WAIT_NS`]); a test shortens it.
+  mut reconnect_wait_ns: integer
   --- Internal: tasks waiting for the node to come up or close.
   ready: Poll.Waiters
   --- Internal: why the node stopped, if it did on its own.
@@ -2115,7 +2117,7 @@ local class Node is WebTailnet.Node
     local lacks: string? = nil
     return Tls.certs(function(min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
       passing = false
-      reconnect_left = RECONNECT_WAIT_NS
+      reconnect_left = self.reconnect_wait_ns
       if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
       -- One name after another, as tailscaled issues them.
       local all: mut {Tls.Pair} = {}
@@ -2895,6 +2897,7 @@ function Tailnet.new(opts: Options): Node
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tags = {}, mapped = false, expired_why = "",
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
+    reconnect_wait_ns = RECONNECT_WAIT_NS,
     ready = Poll.waiters("tailnet: a wait on a node runs only in a task of Poll.run"), failure = nil, closed = false, started = false,
   }
 end
