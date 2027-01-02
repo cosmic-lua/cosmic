@@ -1667,6 +1667,12 @@ function ninep_client.reach(tree: FileTree.Tree, timeout_ns: integer, path: stri
   return nil, why
 end
 
+--- Whether `tree` is one file and no directory, as the last connection to it said. This asks nothing, so it is false before the first.
+function ninep_client.is_file(tree: FileTree.Tree): boolean
+  local session = if tree is Client then tree:its_session() else nil end
+  return session ~= nil and not session.root_is_dir
+end
+
 --- Ends the connections of `tree`, one of [`ninep_client.new`]. Each later call for a file fails.
 function ninep_client.hang_up(tree: FileTree.Tree)
   if tree is Client then tree:hang_up() end
