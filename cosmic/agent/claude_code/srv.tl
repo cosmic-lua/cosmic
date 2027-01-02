@@ -1,5 +1,5 @@
 --- @public
---- Serves Claude Code as files, with its own sign-in ([`cosmic.agent.service`]). Run it on the computer that has Claude
+--- Serves Claude Code as files, with the key or the sign-in that it has ([`cosmic.agent.service`]). Run it on the computer that has Claude
 --- Code:
 ---
 ---     cosmic serve claude
@@ -29,6 +29,7 @@ local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
 local Retold = require("cosmic.agent.retold")
+local type Runner = require("cosmic.agent.runner")
 local Stream = require("cosmic.stream")
 
 local type Object = {string: Json.Value}
@@ -38,7 +39,8 @@ local NOTHING <const>: Object = {}
 local record ClaudeService
 end
 
---- Starts the words after the first one in the folder that the first one names, or here if it is "".
+--- Starts the words after the first one in the folder that the first one names, or here if it is "". Claude Code gets the environment,
+--- so it uses an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` there, and its own sign-in if there is neither.
 local IN_FOLDER <const>: {string} = { "sh", "-c", 'if [ -n "$1" ]; then cd -- "$1" || exit; fi; shift; exec "$@"', "sh" }
 local WORDS <const>: {string} = { "claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
   "--include-partial-messages" }
@@ -365,6 +367,14 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
       return follow(turn, program, turns)
     end,
   }
+end
+
+--- Returns the module with which [`cosmic.agent.srv`] runs Claude Code itself ([`Files.Options.runners`]). `start` starts it.
+function ClaudeService.runner(start: Program.Start): Runner
+  local agent = ClaudeService.agent(start)
+  return { answers = function(turn: Runner.Turn): (true) | (nil, Failure)
+    return agent.answers(turn)
+  end, settings = agent.settings, tools = agent.tools }
 end
 
 --- Serves Claude Code of this computer at the socket of the service `claude`, until a signal comes.

@@ -247,6 +247,7 @@ local function test_a_refusal_names_the_proxy()
 end
 
 local function test_a_request_begun_and_not_finished_is_refused()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   with_proxy({ head = Clock.ms(200) }, function(port: integer, dialed: {string}, logged: {string})
     local slow <close> = client(port)
     assert(slow:write("CONNECT wiki:443 HT"))
@@ -338,6 +339,7 @@ local function test_a_half_close_passes_through()
 end
 
 local function test_an_idle_tunnel_ends()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   with_proxy({ idle = Clock.ms(300) }, function(port: integer)
     local conn <close> = client(port)
     local started = Clock.monotonic_ns()

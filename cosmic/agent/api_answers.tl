@@ -1,45 +1,33 @@
---- Answers a conversation of [`cosmic.agent.srv`] with the API of a model. The loop is
---- that of [`cosmic.agent`], and what it does becomes lines of the log, as those of an agent service
---- ([`cosmic.agent.service`]).
+--- The module that answers a conversation of [`cosmic.agent.srv`] with the API of a model ([`cosmic.agent.runner`]). The loop is
+--- that of [`cosmic.agent`].
 
 local Agent = require("cosmic.agent")
-local AgentService = require("cosmic.agent.service")
+local type AgentService = require("cosmic.agent.service")
 local Attachment = require("cosmic.agent.attachment")
 local Choice = require("cosmic.agent.choice")
-local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Json = require("cosmic.json")
 local Linked = require("cosmic.agent.linked")
-local Rand = require("cosmic.rand")
+local Poll = require("cosmic.poll")
+local Prompt = require("cosmic.agent.prompt")
+local type Runner = require("cosmic.agent.runner")
 local Sessions = require("cosmic.agent.sessions")
 local type Sqlite = require("cosmic.sqlite")
-local type Tools = require("cosmic.agent.tools")
+local Tools = require("cosmic.agent.tools")
+local Worker = require("cosmic.agent.worker")
 
 local record ApiAnswers
-  --- One text for the agent, and what the conversation does for its answer.
-  record Turn
-    --- The text.
-    text: string
-    --- The database and the id of the conversation. The messages are read from there, and kept there.
+  --- What [`ApiAnswers.runner`] takes.
+  record Options
+    --- The database of the conversations. The messages are read from there, and kept there.
     db: Sqlite.Handle
-    id: string
-    --- The model, its key and its tools.
-    options: Agent.Options
-    --- Adds a line to the log: its kind, and the name and the value of each field.
-    says: function(kind: string, fields: {{Json.Value}})
-    --- Called when a message is in the database, with all words of the agent so far.
-    stored: function()
-    --- Returns the texts that came meanwhile, and that the model gets now.
-    steers: function(): {string}
-    --- Returns true if the answer must end.
-    stopped: function(): boolean
-    --- Returns the bytes of a file of the conversation, or false if there is none.
-    read: function(name: string): (string | false) | (nil, Failure)
-    --- Keeps a file of the conversation.
-    write: function(name: string, bytes: Codec.Bytes): (true) | (nil, Failure)
-    --- What the answers before this one learned of the model. This one adds to it.
-    learned: Learned
+    --- The folder of a conversation with no setting `dir`.
+    cwd: string
+    --- As [`Files.Options.api`], [`Files.Options.tools`] and [`Files.Options.worker`].
+    api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+    tools?: {Tools.Tool}
+    worker?: function(): Worker.Set
   end
 
   --- What an agent finds out by its requests, as [`Agent.Session`] has it.
@@ -70,10 +58,10 @@ function ApiAnswers.options(name: string, cwd: string): (Agent.Options) | (nil, 
 end
 
 --- Returns the images that the text of `turn` links.
-local function images_of(turn: ApiAnswers.Turn): ({Attachment.Item}) | (nil, Failure)
+local function images_of(turn: Runner.Turn): ({Attachment.Item}) | (nil, Failure)
   local out: mut {Attachment.Item} = {}
   for _, name in ipairs(Linked.names(turn.text)) do
-    local bytes, unread = turn.read(name)
+    local bytes, unread = turn:read_file(name)
     if bytes == nil then return nil, unread end
     if bytes ~= false then
       local image, why = Attachment.new(bytes, "image")
@@ -85,27 +73,18 @@ local function images_of(turn: ApiAnswers.Turn): ({Attachment.Item}) | (nil, Fai
 end
 
 --- Keeps the images of `result` as files of the conversation, and returns it with their links.
-local function linked(turn: ApiAnswers.Turn, result: Tools.Result): Tools.Result
+local function linked(turn: Runner.Turn, result: Tools.Result): Tools.Result
   local text = result.text
   for _, image in ipairs(result.images or {}) do
-    local id, why = Rand.id()
-    if id ~= nil then
-      local name = id .. "." .. (image.media_type:match("^image/(%w+)$") or "bin")
-      local kept, unkept = turn.write(name, image.data)
-      if kept ~= nil then
-        text = text .. "\n" .. Linked.link(name)
-        continue
-      end
-      why = unkept
-    end
-    text = text .. "\n[image: " .. tostring(why) .. "]"
+    local link, why = turn:keep_image(Attachment.block(image))
+    text = text .. "\n" .. (if link ~= nil then link else "[image: " .. tostring(why) .. "]" end)
   end
   return { ...result, text = text }
 end
 
 --- Returns the function that puts each event of the agent in the log, one that says that what comes next answers another
---- text, and one that puts in the log what all requests used.
-local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), function(), function(context?: integer)
+--- text, and one that puts in the log what all requests used. If a line cannot be written, [`Runner.Turn.stopped`] ends the answer.
+local function teller(turn: Runner.Turn): function(event: Agent.Event), function(), function(context?: integer)
   -- Whether this answer has words already, and the block of the last ones.
   local spoke = false
   local block: integer? = nil
@@ -117,7 +96,7 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
   local function say(text: string)
     if text == "" then return end
     spoke = true
-    turn.says("reply", { { "text", text } })
+    local _, _ = turn:reply(text)
   end
   local function hears(event: Agent.Event)
     if event.kind == "delta" then
@@ -131,11 +110,11 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
       end
     elseif event.kind == "message" then
       block = nil
-      turn.stored()
+      turn:stored()
     elseif event.kind == "tool" then
-      turn.says("call", { { "id", event.id }, { "name", event.name }, { "input", event.input } })
+      local _, _ = turn:call(event.id, event.name, event.input)
     elseif event.kind == "result" then
-      turn.says("result", { { "id", event.id }, { "text", event.result.text }, { "is_error", event.result.is_error } })
+      local _, _ = turn:result(event.id, event.result.text, event.result.is_error)
     elseif event.kind == "request" then
       local request = event.request
       if request.output_tokens == nil then return end
@@ -154,7 +133,7 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
   end
   return hears, function() spoke = false end, function(context?: integer)
     for _, model in ipairs(models) do
-      turn.says("usage", AgentService.usage_fields({ ...used[model]!, context = context, held = if model == last and held > 0 then held else nil end }))
+      local _, _ = turn:usage({ ...used[model]!, context = context, held = if model == last and held > 0 then held else nil end })
     end
   end
 end
@@ -166,22 +145,22 @@ local function agent_of(options: Agent.Options, db: Sqlite.Handle, id: string): 
   return Agent.new({ ...options, db = db, id = id, messages = loaded.messages, restarts = loaded.restarts, ended = loaded.ended })
 end
 
---- Has the agent answer the text of `turn`. Returns nil and a Failure if it does not end its answer.
-function ApiAnswers.answer(turn: ApiAnswers.Turn): (true) | (nil, Failure)
+--- Has the agent of `options` answer the text of `turn`, in the conversation of `db`. `learned` is what the answers before this
+--- one learned of the model, and this one adds to it. Returns nil and a Failure if it does not end its answer.
+local function answer(turn: Runner.Turn, db: Sqlite.Handle, options: Agent.Options, learned: ApiAnswers.Learned): (true) | (nil, Failure)
   local images, unread = images_of(turn)
   if images == nil then return nil, unread end
-  local agent, why = agent_of(turn.options, turn.db, turn.id)
+  local agent, why = agent_of(options, db, turn.id)
   if agent == nil then return nil, why end
   -- This program can have ended while a tool ran.
   local settled, unsettled = agent:settle()
   if settled == nil then return nil, unsettled end
-  local learned = turn.learned
   agent.context, agent.context_of, agent.price_step = learned.context, learned.context_of, learned.price_step
   agent.no_images, agent.drops_thinking = learned.no_images, learned.drops_thinking == true
   local hears, begins, uses = teller(turn)
-  agent.on, agent.stopping = hears, turn.stopped
+  agent.on, agent.stopping = hears, function(): boolean return turn:stopped() end
   agent.steering = function(): {string}
-    local texts = turn.steers()
+    local texts = turn:steers()
     if #texts > 0 then begins() end
     return texts
   end
@@ -197,11 +176,94 @@ function ApiAnswers.answer(turn: ApiAnswers.Turn): (true) | (nil, Failure)
 end
 
 --- Has the model of the next text know nothing of what was said before in the conversation `id` of `db`.
-function ApiAnswers.clear(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
+local function clear(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
   -- No request goes out, so there is nothing to sign.
   local agent, why = agent_of({ sign = function(): {string: string} return {} end, cwd = "/", tools = {}, system = "", where = "" }, db, id)
   if agent == nil then return nil, why end
   return agent:clear()
+end
+
+--- Returns true if the setting `tools` has the word `name`.
+local function has_word(tools: string?, name: string): boolean
+  return (" " .. (tools or "") .. " "):find(" " .. name .. " ", 1, true) ~= nil
+end
+
+--- Before the name of a tool of `machine`, for an agent that has those of this program too.
+local MACHINE <const> = "machine_"
+--- What such an agent is told.
+local WHERE <const> = "The tools whose names begin with " .. MACHINE .. " run on another computer than your other ones: a cosmic machine, where the person " ..
+  "works. Its files, programs and folders are not those of this computer. There, the tools have no sandbox."
+--- What an agent is told that has the tools of this program in place of those of `machine`.
+local AWAY <const> = "The tools of the person's own machine are not here now, as no window there shows this conversation. Your tools run on this computer."
+
+--- Returns the module for the conversations of `options.db`.
+function ApiAnswers.runner(options: ApiAnswers.Options): Runner
+  local learned: mut {string: ApiAnswers.Learned} = {}
+  local function answers(turn: Runner.Turn): (true) | (nil, Failure)
+    local settings = turn.settings
+    local name = ApiAnswers.model(settings["model"] or "") or ""
+    local dir = settings["dir"] or options.cwd
+    local made, why: Agent.Options?, Failure? = nil, nil
+    if options.api ~= nil then
+      made, why = options.api(turn.id, name, dir)
+    else
+      made, why = ApiAnswers.options(name, dir)
+    end
+    if made == nil then return nil, why! end
+    local tools: mut {Tools.Tool} = {}
+    local system, where = made.system, made.where
+    local commands = made.commands
+    local own = has_word(settings["tools"], "own")
+    if has_word(settings["tools"], "machine") then
+      local found, unfound = turn:machine()
+      if found == nil then return nil, unfound end
+      if found == false then
+        own = true
+        where = (where or Prompt.where(dir)) .. "\n\n" .. AWAY
+      elseif own then
+        where = (where or Prompt.where(dir)) .. "\n\n" .. WHERE .. " They work in the folder " .. found.cwd .. "." .. (if found.told ~= "" then "\n\nWhat follows is about them, and names them without " .. MACHINE .. ".\n\n" .. found.told else "" end)
+        for _, tool in ipairs(found.tools) do
+          tools[#tools + 1] = { ...tool, name = MACHINE .. tool.name, description = "In the cosmic machine of the person: " .. tool.description,
+            run = function(input: Tools.Object, context: Tools.Context): Tools.Result
+              local result = tool.run(input, context)
+              -- The line before the part of a long output ([`Sessions.pointer`]) names the tool that can read the whole.
+              return { ...result, text = (result.text:gsub("^(%[The whole output is kept as output %w+: in )run,", "%1" .. MACHINE .. "run,")) }
+            end }
+        end
+      else
+        if found.told ~= "" then
+          system, where = found.told, ""
+        else
+          where = "The tools run in a cosmic machine, where the person works, in the folder " .. found.cwd .. "."
+        end
+        -- The program with the loop runs them as it likes.
+        commands = true
+        for i, tool in ipairs(found.tools) do
+          tools[i] = tool
+        end
+      end
+    end
+    local worker: Worker.Set? = nil
+    local _closes <close> = Defer.new(function()
+      local runs = worker
+      if runs ~= nil then Poll.shielded(function() Worker.close(runs) end) end
+    end)
+    if own then
+      for i, tool in ipairs(made.tools or options.tools or Tools.all()) do
+        table.insert(tools, i, tool)
+      end
+      worker = if options.worker ~= nil then options.worker() else Worker.new() end
+    end
+    -- The model never gets a text that was stopped while the tools started.
+    if turn:stopped() then return nil, Failure.new("stopped") end
+    local known = learned[turn.id] or {}
+    learned[turn.id] = known
+    return answer(turn, options.db, { ...made, cwd = dir, effort = settings["effort"] or made.effort, tools = tools, worker = worker, system = system, where = where,
+      commands = commands }, known)
+  end
+  return { answers = answers, tools = { "own", "machine" }, stops = true, clear = function(id: string): (true) | (nil, Failure)
+    return clear(options.db, id)
+  end }
 end
 
 return ApiAnswers

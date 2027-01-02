@@ -166,7 +166,7 @@ function Session.new(request: Session.Request): Shell
   end
   local mask = Machine.umask()
   return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
-    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false }, {
+    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false, interrupted = false }, {
       builtins = request.builtins or builtins, commands = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
     })
@@ -204,6 +204,10 @@ local function attended(shell: Shell, body: function()): boolean, Flow.Quit?
   local quit: Flow.Quit? = nil
   local task = Flow.spawn(body, function(by: Flow.Quit) quit = by end)
   shell.tasks[1] = task
+  -- A signal can come between two of these, or during one that waits for nothing and so ends as if none had: it ends the next one. A
+  -- prompt goes on after Ctrl-C.
+  local session = shell.session
+  if session.ended or (session.interrupted and not shell.interactive) then task:cancel() end
   local ok = task:join()
   while #shell.tasks > 0 do table.remove(shell.tasks) end
   return ok == nil, quit
@@ -211,6 +215,7 @@ end
 
 --- Ends what runs in the foreground.
 local function interrupt(shell: Shell)
+  shell.session.interrupted = true
   for i = #shell.tasks, 1, -1 do
     local task = shell.tasks[i]
     if task ~= nil then task:cancel() end

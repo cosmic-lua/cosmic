@@ -2,7 +2,6 @@
 
 local type Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
-local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")
@@ -93,11 +92,7 @@ local function log_of(talk: string): string
   return table.concat(out, "\n")
 end
 
-local function waits(is: function(): boolean)
-  while not is() do
-    assert(Clock.sleep(Clock.ms(1)))
-  end
-end
+local waits = agent_fixture.waits
 
 local function idle(talk: string)
   waits(function(): boolean

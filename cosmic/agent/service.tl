@@ -18,7 +18,6 @@
 --- starts again ([`cosmic.service.collection`]).
 
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Collection = require("cosmic.service.collection")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
@@ -27,7 +26,6 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Linked = require("cosmic.agent.linked")
 local Poll = require("cosmic.poll")
-local Rand = require("cosmic.rand")
 local Readmes = require("cosmic.agent.readmes")
 local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
@@ -491,17 +489,9 @@ local class Turn is AgentService.Turn
 
   --- Keeps an image, and returns the link to it.
   function keep_image(self, block: Object): (string) | (nil, Failure)
-    local source = object(block["source"])
-    local bytes, garbled = Codec.unbase64(Json.string_of(source["data"]) or "")
-    if bytes == nil then return nil, garbled end
-    local id, undrawn = Rand.id()
-    if id == nil then return nil, undrawn end
-    local kind = (Json.string_of(source["media_type"]) or ""):match("^image/(%w+)$")
-    if kind == nil then return nil, Failure.new("the block has no image") end
-    local name = id .. "." .. kind
-    local kept, unkept = self.talk.entry:write_file(name, bytes)
-    if kept == nil then return nil, unkept end
-    return Linked.link(name)
+    return Linked.keep_image(block, function(name: string, bytes: string): (true) | (nil, Failure)
+      return self.talk.entry:write_file(name, bytes)
+    end)
   end
 
   --- Puts what the answer used in the log.

@@ -110,6 +110,7 @@ local function test_a_redirect_is_followed_and_a_303_turns_post_to_get()
 end
 
 local function test_a_slow_response_fails_as_a_timeout()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local said = serving(function(_: Server.Request): Server.Reply
     assert(Clock.sleep(Clock.ms(300)))
     return { status = 200 }
@@ -244,6 +245,7 @@ local function test_decompress_asks_for_a_compressed_body()
 end
 
 local function test_a_short_connect_limit_does_not_limit_the_wait_for_the_response()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local said = serving(function(_: Server.Request): Server.Reply
     assert(Clock.sleep(Clock.ms(300)))
     return { status = 200, body = "late" }
@@ -402,6 +404,7 @@ end
 --- with a body that trickles, is caught by the stall guard: any frame it
 --- sends would hold a guard of silence open.
 local function test_a_trickling_server_fails_by_the_stall_guard_with_no_deadline()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local opts: Http.OpenOptions = { timeout_ns = Http.FOREVER, version = "2", low_speed_bytes = 1000, low_speed_ns = Clock.ms(300) }
   local said = "under opts.low_speed_bytes, 1000 a second, for 0.3 s"
   local function unanswered(url: string)
@@ -423,6 +426,7 @@ end
 
 --- The time a caller takes between two reads is no stall of the server's.
 local function test_a_slow_reader_is_not_caught_by_the_stall_guard()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local said = serving(function(_: Server.Request): Server.Reply
     return { status = 200, body = ("x"):rep(3000) }
   end, function(base: string)
@@ -686,6 +690,7 @@ end
 --- The first response is closed, and the third request timed out, before
 --- its stream ended.
 local function test_a_connection_whose_stream_did_not_end_serves_no_later_request()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   assert(connections(function(req: Server.Request): Server.Reply
     if req.path == "/slow" then local _, _ = Clock.sleep(Clock.ms(300)) end
     return { status = 200, body = if req.path == "/large" then ("x"):rep(8 << 20) else "ok" end }
@@ -701,6 +706,7 @@ end
 
 --- A request's timeout ends its stream, not the ones beside it.
 local function test_a_timeout_leaves_the_other_requests_of_its_connection()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   local n = connections(function(_: Server.Request): Server.Reply
     local _, _ = Clock.sleep(Clock.ms(300))
     return { status = 200, body = "ok" }
@@ -914,6 +920,7 @@ end
 --- what it queued to go: a kill, and a close in a coroutine, wait for
 --- nothing.
 local function test_a_stalled_write_over_a_dialed_tls_connection_ends_at_once()
+  local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
   for _, killed in ipairs({ true, false }) do
     local case = if killed then "killed" else "closed in a coroutine" end
     local stacks = NetstackFixture.pair()

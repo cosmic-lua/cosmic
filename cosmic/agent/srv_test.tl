@@ -1,5 +1,6 @@
 --- Conversations as files, answered by an agent service.
 
+local agent_fixture = require("internal.build.agent_fixture")
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -133,10 +134,7 @@ end
 --- What `status` says of a conversation that has no answer to give.
 local IDLE <const> = '{"state":"idle","waiting":0}\n'
 
-local function ask(talk: string, text: string): string
-  assert(Fs.write(talk .. "/cons", text))
-  return assert(Fs.read(talk .. "/cons"))
-end
+local ask = agent_fixture.ask
 
 local function test_a_conversation_is_kept_with_its_calls(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)

@@ -1,11 +1,13 @@
 --- The conversations of `cosmic agent` as files ([`cosmic.agent.srv`]), for `cosmic serve agent` ([`cmd.cosmic.serve`]).
 
 local type Agent = require("cosmic.agent")
+local ClaudeCode = require("cosmic.agent.claude_code.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")
 local Fs = require("cosmic.fs")
+local Program = require("cosmic.agent.program")
 local Service = require("cosmic.service")
 local type Sqlite = require("cosmic.sqlite")
 
@@ -34,13 +36,13 @@ local CONVERSATIONS <const> = "agent"
 local function service_at(name: string): (string) | (nil, Failure)
   local folder <const> = SERVICES .. "/" .. name
   if name == CONVERSATIONS or Fs.stat(folder) == nil then
-    return nil, Failure.new("this computer serves no agent " .. name .. " now. `cosmic serve claude` serves claude")
+    return nil, Failure.new("this computer serves no agent " .. name .. " now" .. (if name == "claude" then ". `cosmic serve claude` serves the conversations that began there" else "" end))
   end
   return folder
 end
 
---- Serves the conversations of `given` at the socket of the service `agent`, until a signal comes. An agent service of this
---- computer, such as `claude`, answers them too while it runs.
+--- Serves the conversations of `given` at the socket of the service `agent`, until a signal comes. The Claude Code of this
+--- computer answers for `claude/opus`. Any other agent service of this computer answers them too while it runs.
 function AgentServe.conversations(given: AgentServe.Conversations): (true) | (nil, Failure)
   local sockets, why = Service.sockets()
   if sockets == nil then return nil, why end
@@ -52,7 +54,7 @@ function AgentServe.conversations(given: AgentServe.Conversations): (true) | (ni
   local set: Files.Set? = nil
   return Service.run(CONVERSATIONS, function(): (Service.At) | (nil, Failure)
     local made, unmade = Files.open({ db = given.db, cwd = given.cwd,
-      service = service_at,
+      service = service_at, runners = { claude = ClaudeCode.runner(Program.here) },
       api = given.api, hold = given.hold })
     if made == nil then return nil, unmade end
     set = made
