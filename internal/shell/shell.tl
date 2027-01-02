@@ -504,6 +504,8 @@ local class Shell is Environment.Variables
     local many = name == "@" or name == "*"
     local bare = op:gsub("^:", "")
     if op ~= ":" and (bare == "-" or bare == "=" or bare == "?" or bare == "+") then
+      -- In quotes, an expansion that gives nothing is an empty word. `"${@+"$@"}"` alone gives no word.
+      if quoted and not (name == "@" and bare == "+") then into:add("", true) end
       local there = value ~= nil and not (op:sub(1, 1) == ":" and value == "")
       if bare == "+" then
         if there then self:walk(part.arg or {}, into, not quoted) end
