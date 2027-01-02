@@ -341,7 +341,8 @@ local function test_programs_commands_and_services_as_files(tmp: string)
   assert(Fs.mkdirs(tmp .. "/home/.local/state/cosmic/srv"))
   assert(Fs.write(tmp .. "/serve.tl", [[
 local Service = require("cosmic.service")
-assert(Service.run("own", function(): Service.At
+-- A program can take a name that the machine itself has in its own place.
+assert(Service.run("keys", function(): Service.At
   return Service.folder({ it = Service.file({ read = function(): string return "its own\n" end }) })
 end))
 ]]))
@@ -362,9 +363,9 @@ end))
       client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl" } } })
       client.said["sh:1"] = ""
       client:ask({ id = "sh", start = { words = { "sh", "-c",
-        "until [ -e /dev/machine/own ]; do sleep 0.05; done; ls /n /mnt/factotum 2>/dev/null; mount /dev/machine/own /o; cat /o/it" } } })
+        "until [ -e /srv/keys ]; do sleep 0.05; done; ls /srv | grep -x keys; ls /n /mnt/factotum 2>/dev/null; mount /srv/keys /o; cat /o/it" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      assert(client.said["sh:1"] == "its own\n", client.said["sh:1"])
+      assert(client.said["sh:1"] == "keys\nits own\n", client.said["sh:1"])
       -- The files of this computer have one name, where its disk is not.
       client.said["sh:1"] = ""
       client:ask({ id = "sh", start = { words = { "sh", "-c",
@@ -373,10 +374,10 @@ end))
       assert(client.said["sh:1"] == "new\nnone\n", client.said["sh:1"])
       -- A machine with no disk has the services of the one around it, and a screen of its own.
       client.said["sh:2"] = ""
-      client:ask({ id = "sh", start = { words = { "sh", "-c", "echo '{\"id\":\"1\",\"start\":{\"words\":[\"sh\",\"-c\",\"echo $(ls /dev/machine | grep -cx -e own -e draw -e cmd) $(ls -d /dev/machine/host/etc)\"]}}' > in; " ..
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "echo '{\"id\":\"1\",\"start\":{\"words\":[\"sh\",\"-c\",\"echo $(ls /srv | grep -x keys) $(ls /dev/machine | grep -cx -e draw -e cmd) $(ls -d /dev/machine/host/etc)\"]}}' > in; " ..
           "{ cat in; sleep 2; } | cosmic machine >&2" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      assert(client.said["sh:2"]!:find(Codec.base64("3 /dev/machine/host/etc\n"), 1, true) ~= nil, client.said["sh:2"])
+      assert(client.said["sh:2"]!:find(Codec.base64("keys 2 /dev/machine/host/etc\n"), 1, true) ~= nil, client.said["sh:2"])
       if words[2] == nil then
         -- A machine with a disk in this one has commands and services of its own.
         client.said["sh:1"] = ""
@@ -403,6 +404,12 @@ local function test_all_files_at_one_socket(tmp: string)
   env["HOME"] = tmp .. "/home"
   env["XDG_STATE_HOME"] = nil
   assert(Fs.mkdirs(tmp .. "/home"))
+  assert(Fs.write(tmp .. "/serve.tl", [[
+local Service = require("cosmic.service")
+assert(Service.run("notes", function(): Service.At
+  return Service.folder({ it = Service.file({ read = function(): string return "a note\n" end }) })
+end))
+]]))
   Poll.run(function()
     for serve, socket in pairs({ ["all"] = tmp .. "/home/.local/state/cosmic/srv/all.sock", ["./own.sock"] = tmp .. "/own.sock" }) do
       local started = Test.cosmic({ "machine", "--serve", serve, "disk.db" }, { cwd = tmp, env = env, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
@@ -421,11 +428,17 @@ local function test_all_files_at_one_socket(tmp: string)
       for _, name in ipairs({ "cmd/clone", "prog/self/status", "unix/clone", "draw/clone", "dump/new", "host/etc" }) do
         assert(Fs.stat(far .. "/dev/machine/" .. name) ~= nil, name)
       end
+      -- The services of its programs are there too.
+      client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl" } } })
+      client.said["sh:1"] = ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "until [ -e /srv/notes ]; do sleep 0.05; done" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      assert(Fs.read(far .. "/srv/notes/it") == "a note\n")
       -- One in this machine, with no disk, has services of its own then.
       client:ask({ id = "in", start = { words = { "machine", "--serve", "inner" } } })
       client.said["sh:1"] = ""
-      client:ask({ id = "sh", start = { words = { "sh", "-c", "until [ -e /dev/machine/inner ]; do sleep 0.05; done; " ..
-          "cosmic -e 'assert(require(\"cosmic.directory\").mount(\"/in\", require(\"cosmic.net\").unix(\"/dev/machine/inner\"), { disk = true })) " ..
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "until [ -e /srv/inner ]; do sleep 0.05; done; " ..
+          "cosmic -e 'assert(require(\"cosmic.directory\").mount(\"/in\", require(\"cosmic.net\").unix(\"/srv/inner\"), { disk = true })) " ..
           "for _, name in ipairs({ \"cmd/clone\", \"prog/self/status\", \"host/etc\" }) do assert(require(\"cosmic.fs\").stat(\"/in/dev/machine/\" .. name)) end print(1)'" } } })
       assert(client:status("sh") == 0 and client.said["sh:1"] == "1\n", client.said["sh:2"])
     end
@@ -499,7 +512,7 @@ return main
 ]]))
   local owner <close> = start({ "--serve", "./all.sock", "--name", "lab" })
   assert(runs(owner, { "sh", "-c", "echo plan > plan; ls /dev/machine" }) == "cmd\ndisk\ndraw\ndump\nhost\nkeys\nprog\ntailnet\nunix\n", owner.said["p:1"])
-  for _, address in ipairs({ "unix:home/.local/state/cosmic/machines/lab/srv/disk", "unix:all.sock" }) do
+  for _, address in ipairs({ "unix:home/.local/state/cosmic/machines/lab/dev/disk", "unix:all.sock" }) do
     local guest <close> = start({ address })
     assert(runs(guest, { "sh", "-c", "pwd; cat plan; ls /dev/machine" }) == "/machine\nplan\ncmd\ndraw\nhost\nkeys\nprog\ntailnet\nunix\n", guest.said["p:1"])
     for _, client in ipairs({ owner, guest }) do
@@ -517,7 +530,7 @@ print(assert(db:one("SELECT count(DISTINCT n) FROM t")):integer(1))
   assert(runs(owner, { tmp .. "/count.tl" }) == "80\n", owner.said["p:1"])
 end
 
---- Two machines with names run a service of one name at the same time. Each has its own at /dev/machine, mounts it itself, and keeps its files and
+--- Two machines with names run a service of one name at the same time. Each has its own at /srv, mounts it itself, and keeps its files and
 --- keys. A program outside has the services of both by the paths of their sockets, and gives a machine one of its own by a link.
 local function test_two_machines_with_names(tmp: string)
   unix_socket.skip_if_refused(tmp)
@@ -553,11 +566,11 @@ return main
     local b <close> = start({ "--name=b" })
     for name, client in pairs({ a = a, b = b }) do
       client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl", name } } })
-      says(client, "until [ -e /dev/machine/notes ]; do sleep 0.05; done; pwd; ls /dev/machine; ls /n /mnt/factotum 2>/dev/null; " ..
-          "mount /dev/machine/notes /n/notes; cat /n/notes/who; echo " .. name .. " > file",
-        "/machine\ncmd\ndisk\ndraw\ndump\nhost\nkeys\nnotes\nprog\ntailnet\nunix\n" .. name .. "\n")
+      says(client, "until [ -e /srv/notes ]; do sleep 0.05; done; pwd; ls /dev/machine; ls /srv | grep -x notes; ls /n /mnt/factotum 2>/dev/null; " ..
+          "mount /srv/notes /n/notes; cat /n/notes/who; echo " .. name .. " > file",
+        "/machine\ncmd\ndisk\ndraw\ndump\nhost\nkeys\nprog\ntailnet\nunix\nnotes\n" .. name .. "\n")
       assert(Fs.symlink(state .. "/srv/host.sock", state .. "/machines/" .. name .. "/srv/linked"))
-      says(client, "mount /dev/machine/linked /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
+      says(client, "mount /srv/linked /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
         "the computer\n" .. name .. "\n" .. name .. "\n")
       says(client, "mount /dev/machine/keys /keys; echo 'key {\"proto\":\"header\",\"host\":\"" .. name .. ".test\",\"!key\":\"0123456789abcdef\"}' > /keys/ctl; cat /keys/ctl; cosmic keys | tail -n 1",
         ('key {"proto":"header","host":"%s.test","!key":null}\n%s.test: kept in /dev/machine/keys\n'):format(name, name))

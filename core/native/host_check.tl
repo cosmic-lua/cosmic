@@ -322,6 +322,10 @@ local function main(words: {string}): integer
       { name = "ends a program", tool = true, prints = "ended\n",
         words = { "machine", "/tmp/ps.db", "sh", "-c", "mount /dev/machine/prog /prog; cosmic sh -c 'echo $$ > pid; sleep 60; :' & while [ ! -s pid ]; do sleep 0.05; done; " ..
           "ps | grep -q \"^ *$(cat pid) .*sleep 60\" && kill $(cat pid); wait $!; [ $? = 143 ] && echo ended" } },
+      -- An app puts the sockets of what it gives beside those of the machine, and those of the computer's services in `host`, before the machine starts.
+      { name = "given by the app", tool = true, prints = "cmd dump host prog tailnet\nnotes\nposted\n",
+        words = { "sh", "-c", "mkdir -p /dev/machine/host /srv; echo > /dev/machine/tailnet; echo > /dev/machine/host/notes; echo > /srv/posted; " ..
+          "cosmic machine /tmp/given.db sh -c 'echo $(ls /dev/machine); ls /dev/machine/host /srv | grep -x -e notes -e posted'" } },
       -- A part of the machine's disk is the new root of a program there: what it starts has that part, with a database in it, and no more.
       { name = "rooted disk", tool = true, closes = '"said"', input = "",
         reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,

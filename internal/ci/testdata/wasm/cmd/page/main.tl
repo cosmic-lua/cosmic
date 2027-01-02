@@ -885,7 +885,7 @@ local function sockets(): integer
   print("written as a file " .. tostring(file:write("more")!))
   print("broken off " .. asks("/run/broken.sock"))
   -- Nothing answers there, so only that the bytes are gone ends the write.
-  local silent <close> = assert(Fs.open_write("/srv/silent"))
+  local silent <close> = assert(Fs.open_write("/dev/machine/host/silent"))
   print("sent " .. tostring(silent:write("word")!))
   return 0
 end
@@ -974,7 +974,7 @@ local function uses_services(): integer
       if path == "" then return { names = function(): {string} return { "body" } end } end
       return if path == "body" then { read = function(): string return ("x"):rep(300000) end } else nil end
     end))
-    local mount <close> = assert(Directory.mount_services("/n", assert(Service.sockets())))
+    local mount <close> = assert(Directory.mount_services("/n", Service.MACHINE .. "/host"))
     print("services " .. table.concat(assert(Fs.list("/n")), ", "))
     print("read " .. table.concat(assert(Fs.list("/n/my notes")), " ") .. " " .. tostring(#assert(Fs.read("/n/my notes/body"))))
     mount:close()

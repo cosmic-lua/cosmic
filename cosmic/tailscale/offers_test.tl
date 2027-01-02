@@ -103,6 +103,11 @@ local function test_a_service_has_the_login_of_its_caller(tmp: string)
     refuses("serve plain " .. tostring(port), "in use")
     assert(assert(asked(tmp, other)) == "ann@example.com\n", "a refused port ended the offer")
     assert(says("serve plain") == "")
+    -- By its path, from another folder.
+    local path = tmp .. "/srv/plain"
+    assert(says("serve " .. path .. " " .. tostring(other)) == "")
+    assert(assert(asked(tmp, other)) == "ann@example.com\n")
+    assert(says("serve " .. path) == "")
     assert(asked(tmp, other) == nil)
     -- It moves.
     assert(says("serve notes " .. tostring(other)) == "")

@@ -74,7 +74,8 @@ Connections are not files: a program dials a machine by its name, as any other.
     logout         leaves, and deletes the keys
     exit NAME      sends what goes to the internet through that machine. `exit` alone no longer does
     serve NAME PORT
-                   offers the service NAME of this machine, which is at /dev/machine/NAME, to the other machines at that port.
+                   offers the service NAME that a program of this machine runs to the other machines at that port. NAME can also
+                   be the path of a socket, such as /dev/machine/disk.
                    The service gets the login name of each caller as the name of its user. `serve NAME` alone ends the
                    offer. So do `down`, `logout` and the end of the program that serves these files. If another program
                    moves this computer to another tailnet, end the offer and make it again. With tailscaled, Linux gives

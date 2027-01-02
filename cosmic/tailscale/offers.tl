@@ -65,8 +65,9 @@ local function complain(name: string, trouble: string)
   local _, _ = Fs.stderr:write(("tailnet: the service %s: %s\n"):format(name, trouble))
 end
 
---- Connects to the service `name`, whose socket is in `folder` with one of the two names of [`Service.socket`].
+--- Connects to the service `name`, whose socket is in `folder` with one of the two names of [`Service.socket`], or at `name` if that is a path.
 local function reach(folder: string, name: string): (Net.Conn) | (nil, Failure)
+  if name:sub(1, 1) == "/" then return Net.connect(Net.unix(name)) end
   local there, why = Net.connect(Net.unix(folder .. "/" .. name .. ".sock"))
   if there ~= nil then return there end
   local plain, _ = Net.connect(Net.unix(folder .. "/" .. name))
@@ -135,11 +136,13 @@ local class Offers
     carry(near, there, who.user.login_name)
   end
 
-  --- Offers the service `name` at `port` of this machine, in a task of [`Poll.run`]. This takes the place of an offer of it at
+  --- Offers the service `name`, or the one whose socket is at the path `name` from the root, at `port` of this machine, in a task of [`Poll.run`]. This takes the place of an offer of it at
   --- another port. The service need not run yet: while it does not, each connection is closed, and standard error says why.
   --- Returns nil and a Failure if this cannot listen there, or if another call changes the offer meanwhile.
   function serve(self, name: string, port: integer): (true) | (nil, Failure)
-    if not FileTree.is_name(name) then return nil, Failure.new("no service can have that name") end
+    if name:sub(1, 1) ~= "/" and not FileTree.is_name(name) then
+      return nil, Failure.new("no service can have that name")
+    end
     if port < 1 or port > 65535 then
       return nil, Failure.new(("a port is a number from 1 to 65535, not %d"):format(port))
     end

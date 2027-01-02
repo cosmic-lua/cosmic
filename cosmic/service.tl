@@ -309,7 +309,8 @@ local record Service
     remove?: function(name: string): (true) | (nil, Failure)
   end
 
-  --- Where a `cosmic machine` has the sockets of its services, and the folder `host` with the files of the computer: `/dev/machine`.
+  --- Where a `cosmic machine` has the sockets of what it gives itself, such as `keys`, and the folder `host` with what the computer has: `/dev/machine`.
+  --- The services that programs of the machine run are in [`Service.sockets`].
   MACHINE: string
 
   --- Where the files of [`Service.files`] are kept.
@@ -324,6 +325,9 @@ local record Service
 end
 
 Service.MACHINE = "/dev/machine"
+
+--- Where the programs of a `cosmic machine`, of a web page and of its app have the sockets of their services.
+local POSTS <const> = "/srv"
 
 --- Returns the part that is the one file `file`.
 function Service.file(file: Directory.File): Service.At
@@ -568,15 +572,13 @@ end
 
 --- Returns the folder with the sockets of the services:
 ---
---- - `/srv` in a web page or its app;
---- - [`Service.MACHINE`] in another `cosmic machine`;
+--- - `/srv` in a `cosmic machine`, a web page or its app;
 --- - else `srv` in the folder `cosmic` of [`Fs.state_dir`], which is `~/.local/state/cosmic`.
 ---
 --- Makes the folder. Returns nil and a Failure if it cannot be made.
 function Service.sockets(): (string) | (nil, Failure)
-  if not Wasm.here and Fs.stat(Service.MACHINE) ~= nil then return Service.MACHINE end
-  local folder = "/srv"
-  if not Wasm.here then
+  local folder = POSTS
+  if not Wasm.here and Fs.stat(Service.MACHINE) == nil then
     local state, why = Fs.state_dir("cosmic")
     if state == nil then return nil, why end
     folder = state .. "/srv"
@@ -591,7 +593,7 @@ end
 function Service.socket(name: string): (string) | (nil, Failure)
   local folder, why = Service.sockets()
   if folder == nil then return nil, why end
-  return folder .. "/" .. name .. (if Wasm.here or folder == Service.MACHINE then "" else ".sock" end)
+  return folder .. "/" .. name .. (if folder == POSTS then "" else ".sock" end)
 end
 
 --- Listens at `address`, or else at [`Service.socket`] of `name`, and serves what `make` returns until SIGHUP, SIGINT or

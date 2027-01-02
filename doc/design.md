@@ -227,7 +227,8 @@ The socket file of a program that listens at a path is a plain file that
 names a port of this loopback, past those of an address. Any other Unix
 socket opens `unix:<path>`, and the path may be a link to it. The page
 puts one at a path (`offer_socket`), where a program finds it as a
-file too. [`core/wasm/services.mjs`] does that in `/srv` with the
+file too. [`core/wasm/services.mjs`] does that in
+`/dev/machine/host` with the
 services of `cosmic machine --page`.
 
 `PrivateFiles` stores files in the browser's private storage.
