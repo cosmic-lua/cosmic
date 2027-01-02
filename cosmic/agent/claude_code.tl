@@ -28,6 +28,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.keys")
+local Map = require("cosmic.map")
 local Program = require("cosmic.agent.program")
 local Provider = require("cosmic.agent.provider")
 local Retold = require("cosmic.agent.retold")
@@ -36,7 +37,7 @@ local Streamed = require("cosmic.agent.stream")
 local String = require("cosmic.string")
 
 local type Object = {string: Json.Value}
-local object, copy, content_of, result_of = Retold.object, Retold.copy, Retold.content_of, Retold.result_of
+local object, content_of, result_of = Retold.object, Retold.content_of, Retold.result_of
 local NONE <const>: Object = {}
 
 local record ClaudeCode
@@ -281,7 +282,7 @@ local class Message is Stream.Reader
       self.stopped = true
       return
     end
-    local out = copy(event)
+    local out = Map.copy(event)
     local given = Json.integer_of(event["index"])
     local index = self.before + (given or 0)
     if given ~= nil then
@@ -291,7 +292,7 @@ local class Message is Stream.Reader
     local block = Json.object_of(event["content_block"])
     if block ~= nil and block["type"] == "tool_use" then
       local name = Json.string_of(block["name"]) or ""
-      local named = copy(block)
+      local named = Map.copy(block)
       named["name"] = if name:sub(1, #TOOL) == TOOL then name:sub(#TOOL + 1) else name end
       out["content_block"] = named
       self.calls[index] = { id = Json.string_of(block["id"]) or "", events = "", input = "", asked = false }
@@ -310,8 +311,8 @@ local class Message is Stream.Reader
   function finish(self)
     self.done = true
     self.live.mark = self.mark
-    local last = copy(object(self.last))
-    local delta = copy(object(last["delta"]))
+    local last = Map.copy(object(self.last))
+    local delta = Map.copy(object(last["delta"]))
     last["type"] = "message_delta"
     local events = ""
     for index = self.before, self.blocks - 1 do

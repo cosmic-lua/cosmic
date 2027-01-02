@@ -100,9 +100,11 @@
 --- A command's process group ends when the command exits, times out, or the turn stops. On Linux, processes started
 --- outside the group end too, and nothing outlives the command in its own root.
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local Map = require("cosmic.map")
 local PlantedLink = require("internal.cosmic.planted_link")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
@@ -350,10 +352,7 @@ local function program_dirs(path: string, user_home: string?, guarded: {string},
     local real, _ = Fs.absolute(user_home)
     home = real
   end
-  local held: mut {string} = {}
-  for _, g in ipairs(guarded) do
-    held[#held + 1] = g
-  end
+  local held = Array.copy(guarded)
   if home ~= nil then held[#held + 1] = home end
   local out_of: mut {string} = {}
   for _, k in ipairs(kept_out) do
@@ -753,10 +752,7 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   local alone = if #Sandbox.loopback(p) > 0 then "none but a loopback of the command's own" else "none" end
   out[#out + 1] = "network: " .. (if #connect > 0 then table.concat(connect, " ") else alone end)
   out[#out + 1] = "grants (r reads, w writes, x runs, c creates and removes):"
-  local grants: mut {Sandbox.Path} = {}
-  for _, g in ipairs(Sandbox.paths(p)) do
-    grants[#grants + 1] = g
-  end
+  local grants = Array.copy(Sandbox.paths(p))
   table.sort(grants, function(a: Sandbox.Path, b: Sandbox.Path): boolean
     return a.path < b.path
   end)
@@ -790,12 +786,7 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
     out[#out + 1] = "open files: at most " .. tostring(limits.open_files) .. " in each process"
   end
   out[#out + 1] = "env passed on: " .. table.concat(Sandbox.env(p), " ")
-  local names: mut {string} = {}
-  for k, _ in pairs(set) do
-    names[#names + 1] = k
-  end
-  table.sort(names)
-  for _, k in ipairs(names) do
+  for _, k in ipairs(Map.sorted_keys(set)) do
     out[#out + 1] = string.format("env set: %s=%s", k, set[k])
   end
   return out

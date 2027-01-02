@@ -6,6 +6,7 @@
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Mcp = require("cosmic.mcp")
 local McpJson = require("cosmic.mcp.json")
 local Shape = require("cosmic.shape")
@@ -744,10 +745,7 @@ function wire.completing(c: Mcp.Completing): ({string: Json.Value}) | (nil, Fail
   local params: mut {string: Json.Value} = { ref = ref, argument = { name = c.argument, value = c.value } }
   local context = c.context
   if context ~= nil then
-    local arguments: mut {string: Json.Value} = {}
-    for k, v in pairs(context) do
-      arguments[k] = v
-    end
+    local arguments = Map.copy(context)
     params["context"] = { arguments = arguments }
   end
   return params

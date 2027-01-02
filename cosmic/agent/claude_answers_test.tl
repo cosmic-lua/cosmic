@@ -1,6 +1,7 @@
 --- [`cosmic.agent.claude_answers`] with a stand-in for the process.
 
 local ClaudeAnswers = require("cosmic.agent.claude_answers")
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")
@@ -136,13 +137,6 @@ local function allow(tmp: string, talk: string, call: string)
   end
 end
 
-local function has(fake: Fake, word: string): boolean
-  for _, one in ipairs(fake.words) do
-    if one == word then return true end
-  end
-  return false
-end
-
 local function test_a_text_a_call_and_a_question(tmp: string)
   served(tmp, function(talk: string, fakes: {Fake})
     assert(Fs.append(talk .. "/cons", "look"))
@@ -157,7 +151,7 @@ local function test_a_text_a_call_and_a_question(tmp: string)
     assert(log:find('"kind":"usage","model":"claude-x","input":4,"output":121,"cache_read":35085,"cache_write":8069,"cost_usd":0.002,"context":1000000,"held":21400}', 1, true) ~= nil, log)
     assert(first.wrote[1]!:find('"text":"look"', 1, true) ~= nil)
     assert(first.wrote[2]!:find('"behavior":"allow"', 1, true) ~= nil and first.wrote[2]!:find('"command":"ls"', 1, true) ~= nil)
-    assert(has(first, "--permission-prompt-tool=stdio") and not has(first, "--tools="))
+    assert(Array.contains(first.words, "--permission-prompt-tool=stdio") and not Array.contains(first.words, "--tools="))
     -- The next text continues the conversation, with the settings of now.
     assert(Fs.append(talk .. "/ctl", "tools none\nmodel claude/opus\neffort low\ndir /tmp\n"))
     assert(Fs.append(talk .. "/cons", "/context"))
@@ -168,7 +162,7 @@ local function test_a_text_a_call_and_a_question(tmp: string)
     if not (both is string) then error("no log") end
     assert(both:find('"model":"claude-x","input":2,"output":4,"cache_read":0,"cache_write":0,"cost_usd":0.0005,', 1, true) ~= nil, both)
     for _, word in ipairs({ "--resume=s1", "--tools=", "--model=opus", "--effort=low", "/tmp" }) do
-      assert(has(fakes[2]!, word), word)
+      assert(Array.contains(fakes[2]!.words, word), word)
     end
   end)
 end
@@ -217,7 +211,7 @@ local function test_the_tools_of_a_machine(tmp: string)
     assert(table.concat(calls) == '{"xs":[1,null,2]}', table.concat(calls))
     local wrote = table.concat(fakes[1]!.wrote)
     assert(wrote:find('"mcp_response":{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"ran","type":"text"}]', 1, true) ~= nil, wrote)
-    assert(has(fakes[1]!, "--tools=") and has(fakes[1]!, "--allowedTools=mcp__machine__*"))
+    assert(Array.contains(fakes[1]!.words, "--tools=") and Array.contains(fakes[1]!.words, "--allowedTools=mcp__machine__*"))
     assert(assert(Fs.read(talk .. "/log")):find('"kind":"call","id":"t1","name":"run"', 1, true) ~= nil)
   end, calls)
 end

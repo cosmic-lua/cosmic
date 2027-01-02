@@ -20,6 +20,7 @@
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
 local Retold = require("cosmic.agent.retold")
@@ -162,7 +163,7 @@ local function pass(turn: Runner.Turn, program: Program.Running, turns: Poll.Loc
   local answer: mut {string: Json.Value} = {}
   local got, why = turn:mcp(message)
   if got ~= nil then
-    answer = Retold.copy(got)
+    answer = Map.copy(got)
   elseif why.kind == "cancelled" then
     return
   elseif message["method"] == "tools/call" then
@@ -216,12 +217,7 @@ end
 --- the start of the conversation, so the answer used what is more than in `before`. A Claude Code that was killed did not
 --- store its counts, and the next one starts lower: these are then the counts of the answer.
 local function tell_usage(turn: Runner.Turn, models: Object, before: Object, last: Last): (true) | (nil, Failure)
-  local names: mut {string} = {}
-  for name in pairs(models) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(models)) do
     local now, old = object(models[name]), object(before[name])
     local since = true
     for _, count in ipairs(COUNTS) do

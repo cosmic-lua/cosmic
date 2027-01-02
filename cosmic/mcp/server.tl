@@ -54,6 +54,7 @@
 --- call reaches only what that policy grants, whatever the client asks.
 --- @public
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
@@ -66,6 +67,7 @@ local Fields = require("cosmic.http.fields")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Map = require("cosmic.map")
 local Ip = require("cosmic.net.ip")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
@@ -752,10 +754,7 @@ end
 
 --- Returns `fields` as a complete result with `resultType` and the server info in `_meta`.
 local function result(self: State, fields: {string: Json.Value}): Json.Value
-  local out: mut {string: Json.Value} = {}
-  for k, v in pairs(fields) do
-    out[k] = v
-  end
+  local out = Map.copy(fields)
   out["resultType"] = "complete"
   out["_meta"] = { [META_SERVER] = McpJson.implementation(self.spec.info) }
   return out
@@ -763,10 +762,7 @@ end
 
 --- Returns `fields` as a result a client may cache for `ttl_ms`.
 local function cacheable(self: State, fields: {string: Json.Value}, scope?: McpServer.CacheScope): Json.Value
-  local out: mut {string: Json.Value} = {}
-  for k, v in pairs(fields) do
-    out[k] = v
-  end
+  local out = Map.copy(fields)
   out["ttlMs"] = self.ttl_ms
   out["cacheScope"] = scope or self.cache_scope
   return result(self, out)
@@ -1332,10 +1328,7 @@ local LISTEN_PARAMS <const>: Shape.Typed<ListenParams> = Shape.record_of("Listen
 
 --- Returns a notification for `method` and `params` for `listener`, with its id in `_meta`.
 local function notice(listener: Listener, method: string, params?: {string: Json.Value}): string
-  local out: mut {string: Json.Value} = {}
-  for k, v in pairs(params or {}) do
-    out[k] = v
-  end
+  local out = Map.copy(params or {})
   out["_meta"] = { [META_SUBSCRIPTION] = listener.id }
   return wire.notification(method, out)
 end
@@ -2085,10 +2078,7 @@ end
 local function holds(oauth: McpServer.OAuth, granted: {string}, needed: string): boolean
   local covers = oauth.covers
   if covers ~= nil then return covers(granted, needed) end
-  for _, g in ipairs(granted) do
-    if g == needed then return true end
-  end
-  return false
+  return Array.contains(granted, needed)
 end
 
 --- The reply that refuses the request `message` with `why`.
@@ -2539,10 +2529,7 @@ end
 ---     }
 function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
   local name = spec.tool.name
-  local argv: mut {string} = {}
-  for _, word in ipairs(spec.argv) do
-    argv[#argv + 1] = word
-  end
+  local argv = Array.copy(spec.argv)
   if argv[1] == nil or argv[1] == "" then
     refuse("command: " .. name .. ": argv names no program")
   end

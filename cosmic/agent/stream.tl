@@ -10,6 +10,7 @@
 ---
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
 
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sse = require("cosmic.http.sse")
@@ -176,10 +177,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
           block[k] = (if had is string then had else "" end) .. v
         elseif k == "citation" then
           local list, _ = Json.to_array(block["citations"])
-          local more: mut {Json.Value} = {}
-          for _, c in ipairs(list or {}) do
-            more[#more + 1] = c
-          end
+          local more = Array.copy(list or {})
           more[#more + 1] = v
           block["citations"] = Json.array(more)
         end

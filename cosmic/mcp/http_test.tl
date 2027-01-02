@@ -2,6 +2,7 @@
 --- [`cosmic.http.server`] on the worker's loopback, asked by
 --- [`cosmic.mcp.client`] and by requests written by hand, in one run.
 
+local Map = require("cosmic.map")
 local Client = require("cosmic.mcp.client")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -388,10 +389,7 @@ local function test_a_tool_asks_for_input_over_http_and_its_state_is_the_callers
     local result = assert(Json.object_of(assert(Json.object_of(first))["result"]))
     local state = result["requestState"]
     assert(state is string)
-    local other: mut {string: string} = {}
-    for k, v in pairs(headers) do
-      other[k] = v
-    end
+    local other = Map.copy(headers)
     other["Authorization"] = "Bearer two"
     local stolen = post(url, '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"connect",' ..
         '"requestState":' .. Json.quote(state) .. ',"inputResponses":{"signin":{"action":"accept"}},' .. caps .. "}}", other)

@@ -283,20 +283,12 @@ local record Issuer
   secret_in_form: boolean
 end
 
---- Whether `list` holds `value`.
-local function holds_text(list: {string}, value: string): boolean
-  for _, each in ipairs(list) do
-    if each == value then return true end
-  end
-  return false
-end
-
 --- Whether the token endpoint in `doc` takes the client secret in the form alone, or a failure if it takes none.
 --- Under RFC 8414, a server that lists no methods accepts Basic credentials.
 local function in_form(doc: {string: Json.Value}, issuer: string): (boolean) | (nil, Failure)
   local methods = strings_of(doc["token_endpoint_auth_methods_supported"])
-  if methods == nil or holds_text(methods, "client_secret_basic") then return false end
-  if holds_text(methods, "client_secret_post") then return true end
+  if methods == nil or Array.contains(methods, "client_secret_basic") then return false end
+  if Array.contains(methods, "client_secret_post") then return true end
   return nil, Failure.new("mcp: oauth: the authorization server " .. issuer ..
       " takes no client secret: leave client_secret out of the oauth options, or register a client there that has one")
 end
@@ -329,7 +321,7 @@ local function issuer_of(issuer: string, opts: McpOAuth.Options, reach: Reach): 
             clip(tostring(doc["issuer"]), 200) .. ", not " .. Json.quote(issuer))
       end
       local methods = strings_of(doc["code_challenge_methods_supported"]) or {}
-      if not holds_text(methods, "S256") then
+      if not Array.contains(methods, "S256") then
         return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " does not say it supports PKCE S256")
       end
       if opts.client_secret == nil and opts.client_id:find("^https://") ~= nil and
@@ -690,7 +682,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     local found, why = resource_of(resource, said.resource_metadata, reach)
     if found == nil then return nil, why end
     local issuer = opts.issuer or assert(found.authorization_servers[1])
-    if not holds_text(found.authorization_servers, issuer) then
+    if not Array.contains(found.authorization_servers, issuer) then
       return nil, Failure.new("mcp: oauth: the endpoint's metadata does not name the authorization server " ..
           Json.quote(issuer) .. " of the oauth options, but " .. clip(found.authorization_servers[1]!, 200))
     end
