@@ -945,6 +945,24 @@ local function test_a_host_program_is_the_core_itself(tmp: string)
   assert(String.ends_with(printed, "/bin/who\n"), printed)
 end
 
+--- The collector takes no step over what a program makes as it starts (patch/lua/96-first-collection.txt): half a
+--- megabyte on, a value that only a weak table holds is still there.
+local function test_a_program_collects_nothing_in_its_first_half_megabyte(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cmd/young"))
+  assert(Fs.write(tmp .. "/cmd/young/main.tl", [[
+return function(_argv: {string}): integer
+  local weak: mut {string: {integer}} = setmetatable({}, { __mode = "v" })
+  weak["held"] = { 1 }
+  for i = 1, 256 do local _ = ("x"):rep(1000) .. tostring(i) end
+  print(weak["held"] ~= nil)
+  return 0
+end
+]))
+  assert(embed.tree(tmp, true))
+  local ran = run_program(support.build_dir(tmp) .. "/bin/young")
+  assert(ran.ok and ran.stdout == "true\n", ran.stdout! .. ran.stderr!)
+end
+
 --- A host program's arguments are its own, a first one that reads as the
 --- core's `--artifact=<path>` or `--artifact <path>` included: without the
 --- private startup contract, the core takes no artifact from its command line.
