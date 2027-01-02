@@ -198,6 +198,8 @@ local function test_two_members_with_one_state()
       local conn, lost = second:router():dialer()(host, 80, Clock.seconds(1))
       assert(conn == nil and lost!.kind == Proxy.outside(host).kind and lost!.code == Proxy.outside(host).code, tostring(lost))
     end
+    done, why = second:logout()
+    assert(done == nil and why.message:find("another program with the same keys", 1, true) ~= nil, tostring(why))
     assert(second:down())
     assert(last(on)["chosen.on"] == "yes" and on.owner ~= nil)
     -- The first leaves for good, so the second one has nothing to join.

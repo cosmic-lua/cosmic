@@ -1021,6 +1021,8 @@ local class Node is WebTailnet.Node
           if url ~= told then
             told = url
             self.auth_url = url
+            -- The admin may have to approve the new key too.
+            self.unapproved = false
             wait = RETRY_FIRST_NS
             self:drop_peers()
             local tell = self.options.on_login_url

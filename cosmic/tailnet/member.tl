@@ -485,21 +485,22 @@ local class Membership is Files.Control
     return true
   end
 
-  --- Ends the join, and has `change` change the state that the next start reads.
-  function leave(self, change: function()): (true) | (nil, Failure)
+  --- Ends the join, and has `change` change the state that the next start reads. While another program is the node, the state cannot
+  --- change: with `quits`, this program then only waits for that one no more.
+  function leave(self, quits: boolean, change: function()): (true) | (nil, Failure)
     local own, ended = self.turn:acquire()
     if own == nil then return nil, ended end
     local _ <close> = Defer.new(function() self.turn:release() end)
     local join = self.now
     local waited = join ~= nil and join.elsewhere
-    self:stop()
     local taken, why = self:take()
     if taken == nil then return nil, why end
     if not taken then
-      -- This one only waited for the other program, which goes on.
-      if waited then return true end
-      return nil, Failure.new(ELSEWHERE)
+      if not (quits and waited) then return nil, Failure.new(ELSEWHERE) end
+      self:stop()
+      return true
     end
+    self:stop()
     change()
     local stored, unstored = self:store()
     self:release()
@@ -509,12 +510,12 @@ local class Membership is Files.Control
 
   --- Leaves the tailnet. The next join is the same machine again.
   function down(self): (true) | (nil, Failure)
-    return self:leave(function() self:choose({ on = "" }) end)
+    return self:leave(true, function() self:choose({ on = "" }) end)
   end
 
   --- Leaves the tailnet, and deletes the keys of this machine and its choices.
   function logout(self): (true) | (nil, Failure)
-    return self:leave(function() self.values = {} end)
+    return self:leave(false, function() self.values = {} end)
   end
 
   --- Sends what goes to the internet through the machine `name`, or no longer does for "".

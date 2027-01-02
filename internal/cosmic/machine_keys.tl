@@ -392,6 +392,7 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
   local options: Proxy.Options = { password = password, timeouts = { idle_ns = IDLE_NS },
     dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
       -- A machine in this one asks for the target of a plain HTTP request as for any other.
+      -- TODO: know them at other ports too, which go to the proxy for https now: that machine could forward the request itself.
       if port == 80 then return plainly(host, port, timeout_ns) end
       return keys:reach(host, port, timeout_ns)
     end,
