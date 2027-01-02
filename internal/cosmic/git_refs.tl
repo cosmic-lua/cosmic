@@ -16,10 +16,6 @@ local GitFiles = require("internal.cosmic.git_files")
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
 local NS <const> = Clock.seconds(1)
---- The modes git uses for a writable file and for a directory or executable, before umask (so under 002 a group
---- shares them).
-local FILE_MODE <const> = 0x1b6
-local DIR_MODE <const> = 0x1ff
 
 --- The refs of one worktree: its own HEAD, and those that all worktrees share.
 local class Refs
@@ -128,7 +124,7 @@ local class Refs
   function lock_ref(self, ref: string, old: string?, new: string): (GitLock.Lock) | (nil, Failure)
     if not GitNames.valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
-    local made, mtrouble = Fs.mkdirs(Fs.dirname(path), DIR_MODE)
+    local made, mtrouble = Fs.mkdirs(Fs.dirname(path), GitFiles.DIR_MODE)
     if not made then return nil, mtrouble end
     local lock, ltrouble = GitLock.take(path, new .. "\n")
     if lock == nil then return nil, ltrouble end
@@ -159,9 +155,9 @@ local class Refs
       local log_path = (if name == "HEAD" then self.gitdir else self.commondir end) .. "/logs/" .. name
       local present, _ = sys.lstat(log_path)
       if log_all or present ~= nil then
-        local dir_ok, dtrouble = Fs.mkdirs(Fs.dirname(log_path), DIR_MODE)
+        local dir_ok, dtrouble = Fs.mkdirs(Fs.dirname(log_path), GitFiles.DIR_MODE)
         if not dir_ok then return nil, dtrouble end
-        local logged, atrouble = Fs.append(log_path, line, FILE_MODE)
+        local logged, atrouble = Fs.append(log_path, line, GitFiles.FILE_MODE)
         if not logged then return nil, atrouble end
       end
     end
@@ -294,7 +290,7 @@ local class Refs
   end
 
   --- Returns the identity for a merge or rebase: `given`, else the configured committer, else a placeholder (like
-  --- `fast_forward`).
+  --- [`Git.Repo.fast_forward`]).
   function actor(self, given?: GitTypes.Person): GitTypes.Person
     if given ~= nil then return given end
     local found, _ = self:identity("committer")

@@ -3,13 +3,11 @@
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
+local GitFiles = require("internal.cosmic.git_files")
 
 --- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
---- The modes git uses for a writable file and for a directory or executable, before umask (so under 002 a group
---- shares them).
-local FILE_MODE <const> = 0x1b6
 
 --- A lock on a file as git takes one: `<path>.lock`, which no other writer may then create, and which becomes the file
 --- once it is committed. Held in a `<close>` local, it is dropped however the block ends.
@@ -22,7 +20,7 @@ local class Lock
 
   --- Writes `data` in place of what the lock holds.
   function write(self, data: string): (true) | (nil, Failure)
-    return Fs.write(self.file, data, FILE_MODE)
+    return Fs.write(self.file, data, GitFiles.FILE_MODE)
   end
 
   --- Replaces the locked file with the lock file on storage. A power loss leaves either the old file or the new one,
@@ -69,7 +67,7 @@ end
 --- Takes the lock on `path`, holding `data`.
 function GitLock.take(path: string, data: string): (GitLock.Lock) | (nil, Failure)
   local file = path .. ".lock"
-  local fd, _, errno = sys.open(file, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
+  local fd, _, errno = sys.open(file, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, GitFiles.FILE_MODE)
   if fd == nil then
     if errno == sys.EEXIST then
       return refuse("another git process holds the lock; remove it if none runs", file)

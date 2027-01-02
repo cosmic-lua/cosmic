@@ -20,7 +20,6 @@ local GitStaging = require("internal.cosmic.git_staging")
 --- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
-local DIR_MODE <const> = 0x1ff
 
 local record GitCheckout
 end
@@ -314,7 +313,7 @@ local function checkout_tree(staging: GitStaging.Staging, old: {string:GitTypes.
         for _, dir in ipairs(missing) do
           local up, leaf = held:parent(dir)
           if up == nil then return unstage(nil, leaf) end
-          local made, mtrouble = up:mkdir(leaf, DIR_MODE)
+          local made, mtrouble = up:mkdir(leaf, GitFiles.DIR_MODE)
           if not made then return unstage(nil, mtrouble) end
           made_dir[dir] = true
           made_dirs[#made_dirs + 1] = dir

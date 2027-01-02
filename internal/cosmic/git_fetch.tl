@@ -12,11 +12,11 @@ local GitRemote = require("internal.cosmic.git_remote")
 local GitPack = require("internal.cosmic.git_pack")
 local GitHistory = require("internal.cosmic.git_history")
 local GitReceive = require("internal.cosmic.git_receive")
+local GitFiles = require("internal.cosmic.git_files")
 
 --- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
-local DIR_MODE <const> = 0x1ff
 --- The most bytes of a pack `fetch` reads.
 local MAX_FETCH <const> = 1 << 30
 
@@ -274,7 +274,7 @@ local function bring(history: GitHistory.History, asking: Asking, opts: GitTypes
     request[#request + 1] = v
   end
   local packs = history.store.object_dirs[1]! .. "/pack"
-  local made, mtrouble = Fs.mkdirs(packs, DIR_MODE)
+  local made, mtrouble = Fs.mkdirs(packs, GitFiles.DIR_MODE)
   if not made then return nil, mtrouble end
   local asked = table.concat(request)
   local function answer(): (GitRemote.RemoteReply) | (nil, Failure)

@@ -8,15 +8,12 @@ local sys = require("cosmic.sys")
 local GitGlob = require("internal.cosmic.git_glob")
 local GitLock = require("internal.cosmic.git_lock")
 local type GitTypes = require("internal.cosmic.git_types")
+local GitFiles = require("internal.cosmic.git_files")
 
 local NS <const> = Clock.seconds(1)
 --- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
-
---- The modes git uses for a writable file and for a directory or executable, before umask (so under 002 a group
---- shares them).
-local FILE_MODE <const> = 0x1b6
 
 local record GitConfig
   --- A config: every value of each `section.key` (or
@@ -347,7 +344,7 @@ function GitConfig.change(path: string, change: function(text: string): string):
   if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
   local old, _ = sys.stat(file)
   local mode = if old ~= nil then old.mode & 0x1FF else nil end
-  local wrote, wtrouble = Fs.write(lock.file, change(text), mode or FILE_MODE)
+  local wrote, wtrouble = Fs.write(lock.file, change(text), mode or GitFiles.FILE_MODE)
   if not wrote then return nil, wtrouble end
   local new, _ = sys.lstat(lock.file)
   if mode ~= nil and new ~= nil and (new.mode & 0x1FF) ~= mode then

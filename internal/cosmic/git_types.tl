@@ -1,9 +1,9 @@
---- The records of [`cosmic.git`], which re-exports each of them ([`Git.Commit`] is this module's [`Commit`]). They are
---- declared here so its parts share them.
+--- The records of [`cosmic.git`], which re-exports each of them under the same name. They are declared here so that its
+--- parts share them, in a record named [`Git`] too, as an error message names a type by it.
 
 local type Failure = require("cosmic.failure")
 
-local record Types
+local record Git
   --- What an object is.
   enum Kind
     "commit"
@@ -523,4 +523,4 @@ local record Types
   end
 end
 
-return Types
+return Git

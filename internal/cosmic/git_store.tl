@@ -11,14 +11,12 @@ local GitTypes = require("internal.cosmic.git_types")
 local GitNames = require("internal.cosmic.git_names")
 local GitObjects = require("internal.cosmic.git_objects")
 local GitLock = require("internal.cosmic.git_lock")
-local GitIndex = require("internal.cosmic.git_index")
 local GitFiles = require("internal.cosmic.git_files")
 local GitPack = require("internal.cosmic.git_pack")
 
 --- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
-local DIR_MODE <const> = 0x1ff
 --- The most bytes of resolved pack objects kept for delta bases.
 local CACHE_BYTES <const> = 1 << 26
 
@@ -119,7 +117,7 @@ local class Store
   end
 
   --- Clears the cached pack list if the store's pack indexes have changed (for example, when another program or
-  --- [`Git.Repo`] adds a pack). Returns whether it cleared the list.
+  --- [`cosmic.git.Repo`] adds a pack). Returns whether it cleared the list.
   function forget_moved_packs(self): boolean
     if self.packs == nil then return false end
     -- An index that failed to load may now be a new file with the same name.
@@ -394,7 +392,7 @@ local class Store
   --- Writes an object that is not yet in the store as a loose file.
   function write_loose(self, oid: string, kind: GitTypes.Kind, data: string): (true) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/" .. oid:sub(1, 2)
-    local made, mtrouble = Fs.mkdirs(dir, DIR_MODE)
+    local made, mtrouble = Fs.mkdirs(dir, GitFiles.DIR_MODE)
     if not made then return nil, mtrouble end
     local packed, ctrouble = Compress.encode("zlib", kind .. " " .. tostring(#data) .. "\0" .. data)
     if packed == nil then return nil, ctrouble end
@@ -488,8 +486,8 @@ local class Store
   function flatten(self, tree_oid: string, prefix: string, into: mut {string:GitFiles.Recorded},
                    depth?: integer): (true) | (nil, Failure)
     local above = depth or 0
-    if above > GitIndex.MAX_TREE_DEPTH then
-      return refuse("a tree is more than " .. tostring(GitIndex.MAX_TREE_DEPTH) .. " directories deep")
+    if above > GitObjects.MAX_TREE_DEPTH then
+      return refuse("a tree is more than " .. tostring(GitObjects.MAX_TREE_DEPTH) .. " directories deep")
     end
     -- Reads the tree bytes directly instead of through parse_tree. Oids stay raw and only subtrees are encoded in
     -- hex, avoiding a hex round trip per file in large trees.
@@ -524,7 +522,7 @@ local class Store
   function store_pack(self, checksum: string, objects: {PackIndex.Object},
                       fill: function(Fs.Staged): (true) | (nil, Failure)): (boolean) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/pack"
-    local made, mtrouble = Fs.mkdirs(dir, DIR_MODE)
+    local made, mtrouble = Fs.mkdirs(dir, GitFiles.DIR_MODE)
     if not made then return nil, mtrouble end
     -- Invalidates the pack list because another process may have added a pack since the last scan.
     self:forget_packs()

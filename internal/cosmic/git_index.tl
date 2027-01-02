@@ -8,6 +8,7 @@ local sys = require("cosmic.sys")
 local GitNames = require("internal.cosmic.git_names")
 local GitLock = require("internal.cosmic.git_lock")
 local type GitTypes = require("internal.cosmic.git_types")
+local GitObjects = require("internal.cosmic.git_objects")
 
 local U32 <const> = 0xFFFFFFFF
 --- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
@@ -15,17 +16,6 @@ local U32 <const> = 0xFFFFFFFF
 local refuse <const> = Failure.refuser("git")
 
 local record GitIndex
-  --- The most directories deep a tree or an index's cache tree may go: a
-  --- path of 4096 bytes, the longest a system takes, has no more.
-  MAX_TREE_DEPTH: integer
-
-  --- A number that [`offset_varint`] read.
-  record Varint
-    value: integer
-    --- The position after it.
-    after: integer
-  end
-
   record Entry
     ctime: integer
     ctime_ns: integer
@@ -67,23 +57,6 @@ local record GitIndex
     resolve_undo?: string
     untracked_cache?: string
   end
-end
-
-GitIndex.MAX_TREE_DEPTH = 2048
-
---- Reads a Git offset varint (OFS_DELTA, index v4 prefixes) and returns it with the position after it. The
---- format is big-endian base 128, where each continuation adds one. It clamps the value to 2^48 before each shift so
---- a long varint stays larger than any file size.
-function GitIndex.offset_varint(s: string, at: integer): GitIndex.Varint
-  local c = s:byte(at) or 0
-  local value = c & 0x7F
-  at = at + 1
-  while (c & 0x80) ~= 0 do
-    c = s:byte(at) or 0
-    at = at + 1
-    value = ((math.min(value, 1 << 48) + 1) << 7) | (c & 0x7F)
-  end
-  return { value = value, after = at }
 end
 
 local FLAG_EXTENDED <const> = 0x4000
@@ -158,7 +131,7 @@ local function parse_index(data: string, path: string): (IndexFile) | (nil, Fail
     local entry_path: string
     if version == 4 then
       local strip: integer
-      local read = GitIndex.offset_varint(body, at)
+      local read = GitObjects.offset_varint(body, at)
       strip, at = read.value, read.after
       local nul = body:find("\0", at, true)
       if nul == nil or strip > #previous then return refuse("index entry is malformed", path) end
@@ -380,7 +353,7 @@ function GitIndex.cache_tree_without(tree: string, changed: {string:boolean}): s
   -- Returns the updated bytes for the node at `at` under `above`, or "" if the node is removed.
   local function node(above: string, depth: integer): string?
     local nul = tree:find("\0", at, true)
-    if nul == nil or depth > GitIndex.MAX_TREE_DEPTH then return nil end
+    if nul == nil or depth > GitObjects.MAX_TREE_DEPTH then return nil end
     local name = tree:sub(at, nul - 1)
     local dir = if above == "" then name else above .. "/" .. name end
     local count, subtrees, after = tree:match("^(%-?%d+) (%d+)\n()", nul + 1)
@@ -404,7 +377,7 @@ function GitIndex.cache_tree_without(tree: string, changed: {string:boolean}): s
   return top
 end
 
---- The offset varint of `n`: what [`GitIndex.offset_varint`] reads.
+--- The offset varint of `n`: what [`GitObjects.offset_varint`] reads.
 local function offset_varint_bytes(n: integer): string
   local out: mut {string} = { string.char(n & 0x7F) }
   n = n >> 7

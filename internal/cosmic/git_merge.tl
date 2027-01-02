@@ -5,12 +5,11 @@ local Diff = require("cosmic.diff")
 local GitTypes = require("internal.cosmic.git_types")
 local GitIndex = require("internal.cosmic.git_index")
 local GitStore = require("internal.cosmic.git_store")
+local GitObjects = require("internal.cosmic.git_objects")
 
 --- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
---- The empty blob, which git's merge pairs with nothing.
-local EMPTY_BLOB <const> = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 --- The most dropped/added path pairs a merge compares by line to find a rename, and the most bytes of a blob it reads
 --- for that. Past either limit, only exact-blob renames are found.
 local RENAME_PAIRS <const> = 10000
@@ -68,7 +67,9 @@ local function renamed(store: GitStore.Store, base: {string:GitTypes.TreeEntry},
     end
     for _, path in ipairs(added) do
       local e = side[path]!
-      if by_oid[key_of(e)] == nil and e.oid ~= EMPTY_BLOB then by_oid[key_of(e)] = path end
+      if by_oid[key_of(e)] == nil and e.oid ~= GitObjects.EMPTY_BLOB then
+        by_oid[key_of(e)] = path
+      end
     end
     local left: mut {string} = {}
     for _, path in ipairs(gone) do
@@ -83,7 +84,7 @@ local function renamed(store: GitStore.Store, base: {string:GitTypes.TreeEntry},
     -- Then match similar text, within the pair limit.
     local fresh: mut {string} = {}
     for _, path in ipairs(added) do
-      if taken[path] == nil and side[path]!.mode ~= "120000" and side[path]!.oid ~= EMPTY_BLOB then
+      if taken[path] == nil and side[path]!.mode ~= "120000" and side[path]!.oid ~= GitObjects.EMPTY_BLOB then
         fresh[#fresh + 1] = path
       end
     end
@@ -127,7 +128,7 @@ local function renamed(store: GitStore.Store, base: {string:GitTypes.TreeEntry},
     -- best first.
     local pairs_found: mut {RenamePair} = {}
     for _, path in ipairs(left) do
-      if base[path]!.mode ~= "120000" and base[path]!.oid ~= EMPTY_BLOB then
+      if base[path]!.mode ~= "120000" and base[path]!.oid ~= GitObjects.EMPTY_BLOB then
         local counts, n = lines_of(base[path]!.oid)
         if counts == nil then return nil, n end
         local shared: mut {integer:integer} = {}

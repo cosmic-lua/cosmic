@@ -17,8 +17,6 @@ local GitFiles = require("internal.cosmic.git_files")
 --- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
 local U32 <const> = 0xFFFFFFFF
---- The empty blob, which git's merge pairs with nothing.
-local EMPTY_BLOB <const> = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
 --- Refuses the file at `path`, which is larger than the largest object this module reads.
 local function too_large(path: string): (nil, Failure)
@@ -232,7 +230,7 @@ local class Worktree
     local racy = GitIndex.racy_in(e, index)
     -- A size of 0 for a non-empty blob is a smudge ([`GitIndex.carried_racy`]). git ignores its stat data, since a file
     -- truncated to 0 bytes would otherwise match it.
-    local smudged = e.size == 0 and Codec.hex(e.oid) ~= EMPTY_BLOB
+    local smudged = e.size == 0 and Codec.hex(e.oid) ~= GitObjects.EMPTY_BLOB
     local same_stat = not smudged and e.mtime == (st.mtime & U32) and e.mtime_ns == (st.mtime_ns & U32) and
       e.size == (st.size & U32) and e.ino == (st.ino & U32) and e.ctime == (st.ctime & U32)
     if same_stat and not racy then return false end

@@ -38,33 +38,60 @@ local GitSend = require("internal.cosmic.git_send")
 local GitFetch = require("internal.cosmic.git_fetch")
 local GitMerge = require("internal.cosmic.git_merge")
 local GitCheckout = require("internal.cosmic.git_checkout")
+local GitFiles = require("internal.cosmic.git_files")
 
 local record Git
+  --- What an object is.
   type Kind = GitTypes.Kind
+  --- One object of the store, as its bytes: what `git cat-file -p` shows for a blob.
   type Object = GitTypes.Object
+  --- Who wrote or committed a change, and when.
   type Person = GitTypes.Person
+  --- A commit, parsed.
   type Commit = GitTypes.Commit
+  --- One entry of a tree.
   type TreeEntry = GitTypes.TreeEntry
+  --- How a path differs between two sides.
   type ChangeKind = GitTypes.ChangeKind
+  --- One path that differs.
   type Change = GitTypes.Change
+  --- What `git status -uall` reports.
   type Status = GitTypes.Status
+  --- What [`Git.open`] takes beside the path.
   type OpenOptions = GitTypes.OpenOptions
+  --- What [`Repo.worktree_remove`] takes beside the path.
   type RemoveOptions = GitTypes.RemoveOptions
+  --- What [`Repo.add`] takes beside the paths.
   type AddOptions = GitTypes.AddOptions
+  --- What [`Repo.commit`] records.
   type CommitOptions = GitTypes.CommitOptions
+  --- Which commits [`Repo.log`] lists.
   type LogOptions = GitTypes.LogOptions
+  --- One ref [`Repo.push`] sets on the remote.
   type Update = GitTypes.Update
+  --- What a remote holds, as a [`Carrier`] tells it.
   type RemoteRefs = GitTypes.RemoteRefs
+  --- What [`Repo.fetch`] asks a [`Carrier`] for.
   type Wanted = GitTypes.Wanted
+  --- What a [`Carrier`] brought beside the objects it handed to [`Wanted.take`].
   type Carried = GitTypes.Carried
+  --- Carries objects and refs to and from a remote in place of smart HTTP.
   type Carrier = GitTypes.Carrier
+  --- How [`Repo.push`] reaches a remote.
   type PushOptions = GitTypes.PushOptions
+  --- Which tags [`Repo.fetch`] brings: see [`FetchOptions.tags`].
   type FetchTags = GitTypes.FetchTags
+  --- How [`Repo.fetch`] reaches a remote, and how much it brings.
   type FetchOptions = GitTypes.FetchOptions
+  --- What [`Git.clone`] takes beyond where from and where to.
   type CloneOptions = GitTypes.CloneOptions
+  --- Lower pack bounds for [`Repo.index_pack`] when a caller expects less.
   type PackLimits = GitTypes.PackLimits
+  --- What [`Repo.fetch`] brought.
   type Fetched = GitTypes.Fetched
+  --- An open repository, whose methods `cosmic docs Git.Repo` lists.
   type Repo = GitTypes.Repo
+  --- A linked worktree, as [`Repo.worktrees`] lists it.
   type Worktree = GitTypes.Worktree
 end
 
@@ -78,11 +105,6 @@ local KNOWN_EXTENSIONS: {string:boolean} = {
   noop = true, preciousobjects = true, partialclone = true,
   worktreeconfig = true, objectformat = true, refstorage = true,
 }
-
---- The modes git uses for a writable file and for a directory or executable, before umask (so under 002 a group
---- shares them).
-local FILE_MODE <const> = 0x1b6
-local DIR_MODE <const> = 0x1ff
 
 --- Returns the full ref name for branch `name`, or fails if `name` is not a valid branch name.
 local function branch_ref(name: string): (string) | (nil, Failure)
@@ -272,10 +294,10 @@ local class Repository is Git.Repo
       if not set then return nil, strouble end
     end
     local was = if from ~= false then from:gsub("^refs/heads/", "") else head end
-    local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", DIR_MODE)
+    local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", GitFiles.DIR_MODE)
     if not logs then return nil, log_trouble end
     local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", head .. " " .. target .. " " .. GitObjects.format_person(who) ..
-        "\tcheckout: moving from " .. was .. " to " .. ref:gsub("^refs/heads/", "") .. "\n", FILE_MODE)
+        "\tcheckout: moving from " .. was .. " to " .. ref:gsub("^refs/heads/", "") .. "\n", GitFiles.FILE_MODE)
     if not logged then return nil, atrouble end
     return head_lock:commit()
   end
@@ -624,8 +646,8 @@ local class Repository is Git.Repo
     if common == nil then return nil, trouble end
     local main: string? = nil
     if common:match("/%.git$") ~= nil then main = Fs.dirname(common) end
-    -- Read here, not taken from `local_config`: a linked worktree does not
-    -- read the main one's config.worktree.
+    -- Read here, not taken from `self.staging.local_config`: a linked
+    -- worktree does not read the main one's config.worktree.
     local config: GitConfig.Values = {}
     for _, name in ipairs({ "config", "config.worktree" }) do
       local file = common .. "/" .. name
@@ -729,9 +751,9 @@ local class Repository is Git.Repo
     local there, _ = sys.lstat(top)
     local made_top = false
     if there == nil then
-      local parents, ptrouble2 = Fs.mkdirs(Fs.dirname(top), DIR_MODE)
+      local parents, ptrouble2 = Fs.mkdirs(Fs.dirname(top), GitFiles.DIR_MODE)
       if not parents then return nil, ptrouble2 end
-      local made, _, errno = sys.mkdir(top, DIR_MODE)
+      local made, _, errno = sys.mkdir(top, GitFiles.DIR_MODE)
       if not made then return nil, Failure.system(errno, top) end
       made_top = true
     else
@@ -746,7 +768,7 @@ local class Repository is Git.Repo
       :gsub("%.lock$", ""):gsub("%.+$", "")
     if base == "" then base = "worktree" end
     local admins = common .. "/worktrees"
-    local made_admins, matrouble = Fs.mkdirs(admins, DIR_MODE)
+    local made_admins, matrouble = Fs.mkdirs(admins, GitFiles.DIR_MODE)
     if not made_admins then
       if made_top then local _, _ = sys.rmdir(top) end
       return nil, matrouble
@@ -755,7 +777,7 @@ local class Repository is Git.Repo
     local admin = admins .. "/" .. name
     local n = 1
     while true do
-      local made, _, errno = sys.mkdir(admin, DIR_MODE)
+      local made, _, errno = sys.mkdir(admin, GitFiles.DIR_MODE)
       if made then break end
       if errno ~= sys.EEXIST then
         if made_top then local _, _ = sys.rmdir(top) end
@@ -773,11 +795,11 @@ local class Repository is Git.Repo
       return nil, trouble
     end
     -- Lock the worktree while creating it, as git does, so a concurrent prune does not remove it.
-    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n", FILE_MODE)
+    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n", GitFiles.FILE_MODE)
     if not locked then return undo(nil, ltrouble) end
     for _, f in ipairs({ { top .. "/.git", "gitdir: " .. admin .. "\n" }, { admin .. "/gitdir", top .. "/.git\n" },
         { admin .. "/commondir", "../..\n" }, { admin .. "/HEAD", oid .. "\n" } }) do
-      local wrote, trouble = Fs.write(f[1]!, f[2]!, FILE_MODE)
+      local wrote, trouble = Fs.write(f[1]!, f[2]!, GitFiles.FILE_MODE)
       if not wrote then return undo(nil, trouble) end
     end
     local wt, otrouble = Late.open(top, { plain = true })
@@ -1051,7 +1073,7 @@ function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
   if not dirs then return nil, dtrouble end
   local gitdir = (if top == "/" then "" else top end) .. "/.git"
   -- Create the directory here; if another program creates it concurrently, fail.
-  local made, _, errno = sys.mkdir(gitdir, DIR_MODE)
+  local made, _, errno = sys.mkdir(gitdir, GitFiles.DIR_MODE)
   if not made then
     if errno == sys.EEXIST then return refuse(top .. " holds a repository already") end
     return nil, Failure.system(errno, gitdir)
@@ -1066,10 +1088,10 @@ function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
   end
   -- Probe whether the file system preserves file modes, as git does; a browser's file system does not.
   local file = gitdir .. "/config"
-  local wrote, wtrouble = Fs.write(file, "", FILE_MODE)
+  local wrote, wtrouble = Fs.write(file, "", GitFiles.FILE_MODE)
   if not wrote then return undo(nil, wtrouble) end
   local before, _ = sys.lstat(file)
-  local mode = if before ~= nil then before.mode & 0x1FF else FILE_MODE end
+  local mode = if before ~= nil then before.mode & 0x1FF else GitFiles.FILE_MODE end
   local set, _ = sys.chmod(file, mode ~ 0x40)
   local after, _ = sys.lstat(file)
   local modes = set == true and after ~= nil and (after.mode & 0x1FF) == (mode ~ 0x40)
@@ -1088,10 +1110,10 @@ function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
   -- A file system that folds case finds the file by another spelling.
   local folded, _ = sys.lstat(gitdir .. "/CoNfIg")
   if folded ~= nil then config = config .. "\tignorecase = true\n" end
-  wrote, wtrouble = Fs.write(file, config, FILE_MODE)
+  wrote, wtrouble = Fs.write(file, config, GitFiles.FILE_MODE)
   if not wrote then return undo(nil, wtrouble!) end
   -- HEAD last: a directory without one is no repository yet.
-  wrote, wtrouble = Fs.write(gitdir .. "/HEAD", "ref: " .. ref .. "\n", FILE_MODE)
+  wrote, wtrouble = Fs.write(gitdir .. "/HEAD", "ref: " .. ref .. "\n", GitFiles.FILE_MODE)
   if not wrote then return undo(nil, wtrouble!) end
   local repo, otrouble = Late.open(top, { plain = true })
   if repo == nil then return undo(nil, otrouble) end
@@ -1173,10 +1195,10 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   -- Write origin/HEAD only when that branch was fetched; a shallow clone of another branch does not fetch it.
   if got.head ~= nil and (opts.depth == nil or got.head == ref) then
     local marked, mtrouble = Fs.write(empty.gitdir .. "/refs/remotes/origin/HEAD",
-      "ref: refs/remotes/origin/" .. got.head:sub(#"refs/heads/" + 1) .. "\n", FILE_MODE)
+      "ref: refs/remotes/origin/" .. got.head:sub(#"refs/heads/" + 1) .. "\n", GitFiles.FILE_MODE)
     if not marked then return undo(nil, mtrouble) end
   end
-  local wrote, wtrouble = Fs.write(empty.gitdir .. "/HEAD", "ref: " .. ref .. "\n", FILE_MODE)
+  local wrote, wtrouble = Fs.write(empty.gitdir .. "/HEAD", "ref: " .. ref .. "\n", GitFiles.FILE_MODE)
   if not wrote then return undo(nil, wtrouble) end
   local repo, otrouble = Late.open(top, { plain = true })
   if repo == nil then return undo(nil, otrouble) end

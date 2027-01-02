@@ -5,12 +5,11 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Mounts = require("internal.cosmic.mounts")
 
-local DIR_MODE <const> = 0x1ff
---- The modes git uses for a writable file and for a directory or executable, before umask (so under 002 a group
---- shares them).
-local FILE_MODE <const> = 0x1b6
-
 local record GitFiles
+  --- The modes git uses for a writable file and for a directory or executable, before umask (so under 002 a group
+  --- shares them).
+  FILE_MODE: integer
+  DIR_MODE: integer
   --- A path and what is recorded for it: the mode and raw oid.
   record Recorded
     mode: integer
@@ -44,6 +43,9 @@ local record GitFiles
     st?: sys.Stat
   end
 end
+
+GitFiles.FILE_MODE = 0x1b6
+GitFiles.DIR_MODE = 0x1ff
 
 --- Returns the directory holding `path` (beneath worktree `top`) and its last name. Each directory on the way is
 --- opened from its parent ([`Fs.Dir`]). That way, a link swapped in after a check fails, and reads by that name stay
@@ -125,7 +127,7 @@ local links_placed = 0
 function GitFiles.write_entry(d: Fs.Dir, name: string, mode: string, data: string): (true) | (nil, Failure)
   if mode ~= "120000" then
     local fd, _, errno = sys.openat(d.fd, name, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
-      if mode == "100755" then DIR_MODE else FILE_MODE end)
+      if mode == "100755" then GitFiles.DIR_MODE else GitFiles.FILE_MODE end)
     if fd == nil then return nil, Failure.system(errno, d.path .. "/" .. name) end
     local file = Fs.from_fd(fd)
     local wrote, wtrouble = file:write(data)

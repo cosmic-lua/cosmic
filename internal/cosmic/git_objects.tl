@@ -13,13 +13,42 @@ local record GitObjects
   --- The most bytes one object may expand to: a small zlib stream or
   --- delta can claim far more than it holds.
   MAX_OBJECT: integer
+  --- The empty blob's name. git's merge pairs it with nothing.
+  EMPTY_BLOB: string
+  --- The most directories deep a tree or an index's cache tree may go: a
+  --- path of 4096 bytes, the longest a system takes, has no more.
+  MAX_TREE_DEPTH: integer
   KINDS: {integer:GitTypes.Kind}
   KIND_NAMES: {string:GitTypes.Kind}
+
+  --- A number that [`offset_varint`] read.
+  record Varint
+    value: integer
+    --- The position after it.
+    after: integer
+  end
 end
 
 GitObjects.MAX_OBJECT = 1 << 28
+GitObjects.EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+GitObjects.MAX_TREE_DEPTH = 2048
 GitObjects.KINDS = { [1] = "commit", [2] = "tree", [3] = "blob", [4] = "tag" }
 GitObjects.KIND_NAMES = { commit = "commit", tree = "tree", blob = "blob", tag = "tag" }
+
+--- Reads a Git offset varint (OFS_DELTA, index v4 prefixes) and returns it with the position after it. The
+--- format is big-endian base 128, where each continuation adds one. It clamps the value to 2^48 before each shift so
+--- a long varint stays larger than any file size.
+function GitObjects.offset_varint(s: string, at: integer): GitObjects.Varint
+  local c = s:byte(at) or 0
+  local value = c & 0x7F
+  at = at + 1
+  while (c & 0x80) ~= 0 do
+    c = s:byte(at) or 0
+    at = at + 1
+    value = ((math.min(value, 1 << 48) + 1) << 7) | (c & 0x7F)
+  end
+  return { value = value, after = at }
+end
 
 local function parse_person(line: string): GitTypes.Person?
   local name, email, time, tz = line:match("^(.-) <(.-)> (%-?%d+) ([%+%-]%d%d%d%d)$")

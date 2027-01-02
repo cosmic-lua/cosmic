@@ -10,7 +10,6 @@ local sys = require("cosmic.sys")
 local deltas = require("internal.cosmic.delta")
 local PackIndex = require("internal.cosmic.git_pack_index")
 local GitObjects = require("internal.cosmic.git_objects")
-local GitIndex = require("internal.cosmic.git_index")
 local GitRemote = require("internal.cosmic.git_remote")
 local type GitTypes = require("internal.cosmic.git_types")
 
@@ -235,7 +234,7 @@ function GitPack.entry_head(raw: string, offset: integer, path?: string): (GitPa
   local base_oid: string? = nil
   if code == 6 then
     local back: integer
-    local read = GitIndex.offset_varint(raw, at)
+    local read = GitObjects.offset_varint(raw, at)
     back, at = read.value, read.after
     if back <= 0 or back > offset then return refuse("delta base outside the pack", path) end
     base_offset = offset - back
