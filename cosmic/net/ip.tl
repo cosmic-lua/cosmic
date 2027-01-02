@@ -15,6 +15,7 @@
 ---     assert(#Ip.address("::ffff:192.0.2.7")! == 16)
 --- @computes
 
+local Array = require("cosmic.array")
 local record Ip
   --- An IP prefix consisting of a 4- or 16-byte address string (the format [`cosmic.netstack.packet`] uses) and a bit
   --- length. Every bit past `bits` is zero.
@@ -95,10 +96,7 @@ local function parse6(text: string): {integer}?
   local first = groups(head, not elided)
   local second = groups(tail, true)
   if first == nil or second == nil then return nil end
-  local all: mut {integer} = {}
-  for _, g in ipairs(first) do
-    all[#all + 1] = g
-  end
+  local all = Array.copy(first)
   local gap = 8 - #first - #second
   if elided then
     if gap < 1 then return nil end

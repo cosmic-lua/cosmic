@@ -58,6 +58,7 @@ local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Multipart = require("cosmic.http.multipart")
+local Map = require("cosmic.map")
 local Rand = require("cosmic.rand")
 local Request = require("cosmic.web.request")
 local Shape = require("cosmic.shape")
@@ -811,16 +812,6 @@ local function scalar(w: Walk, field: string, spec: Shape.Node, text: string?): 
   return coerce(w, field, spec, text)
 end
 
---- The names of `fields` in byte order, which is the order a record's fields are bound and checked in.
-local function sorted_names(fields: {string: Shape.Node}): {string}
-  local names: mut {string} = {}
-  for name in pairs(fields) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
-end
-
 --- The binders of a record's fields, each of which may call the other.
 local record Bind
 end
@@ -883,7 +874,7 @@ end
 
 function Bind.record(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string: Json.Value}
   local fields = assert(spec.fields)
-  local names = sorted_names(fields)
+  local names = Map.sorted_keys(fields)
   if spec.strict == true then
     local unknown: mut {string} = {}
     local seen: mut {string:boolean} = {}
@@ -932,7 +923,7 @@ local function check_node(spec: Shape.Node, field: string, source: string, depth
       return ("input: %s of a %s nests records deeper than %d"):format(at, source, MAX_DEPTH)
     end
     local fields = assert(spec.fields)
-    for _, name in ipairs(sorted_names(fields)) do
+    for _, name in ipairs(Map.sorted_keys(fields)) do
       local child = assert(fields[name], "a record spec's names are all in its fields")
       local trouble = check_node(child, if field == "" then name else field .. "." .. name end, source, depth + 1)
       if trouble ~= "" then return trouble end

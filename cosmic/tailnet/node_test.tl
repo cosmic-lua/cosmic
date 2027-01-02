@@ -7,6 +7,7 @@
 --- whois, the store) is the node's own.
 
 local Acme = require("cosmic.acme")
+local Array = require("cosmic.array")
 local Bench = require("cosmic.bench")
 local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
@@ -336,10 +337,7 @@ local function new_world(): World
 end
 
 local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean, unapproved?: boolean): string
-  local tags: mut {Json.Value} = {}
-  for _, t in ipairs(n.tags) do
-    tags[#tags + 1] = t
-  end
+  local tags = Array.copy(n.tags)
   local fields: mut {string: Json.Value} = {
     ID = n.id, StableID = "n" .. tostring(n.id), Name = n.name or (n.hostname .. ".example.ts.net."), User = n.user,
     Key = TailKey.public_text("node", n.key),
@@ -352,10 +350,7 @@ local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean, u
   if n.expired then fields["Expired"] = true end
   if n.key_expiry ~= "" and hide_expiry ~= true then fields["KeyExpiry"] = n.key_expiry end
   if #n.endpoints > 0 then
-    local endpoints: mut {Json.Value} = {}
-    for _, e in ipairs(n.endpoints) do
-      endpoints[#endpoints + 1] = e
-    end
+    local endpoints = Array.copy(n.endpoints)
     fields["Endpoints"] = endpoints
   end
   if n.disco ~= "" then fields["DiscoKey"] = TailKey.public_text("disco", n.disco) end

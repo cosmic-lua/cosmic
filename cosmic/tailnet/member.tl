@@ -26,6 +26,7 @@
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local type Files = require("cosmic.tailscale.srv")
 local HostName = require("cosmic.net.host_name")
 local Ip = require("cosmic.net.ip")
@@ -227,10 +228,7 @@ local class Membership is Files.Control
     local own, ended = self.writes:acquire()
     if own == nil then return nil, ended end
     local _ <close> = Defer.new(function() self.writes:release() end)
-    local out: mut {string: Json.Value} = {}
-    for name, value in pairs(self.values) do
-      out[name] = value
-    end
+    local out = Map.copy(self.values)
     local stored, why = self.how.state:write(assert(Json.encode(out)))
     if stored == nil then
       return nil, Failure.within(why, "the state of the tailnet is not stored")

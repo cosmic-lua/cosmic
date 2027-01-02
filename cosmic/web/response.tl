@@ -2,10 +2,12 @@
 --- that read and add its headers. A constructor builds the table the
 --- server expects and touches no connection.
 
+local Array = require("cosmic.array")
 local Fields = require("cosmic.http.fields")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Server = require("cosmic.http.server")
+local Map = require("cosmic.map")
 local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
@@ -49,10 +51,7 @@ local function put(res: Types.Response, name: string, value: string | {string})
   if value is string then
     headers[name] = value
   else
-    local copy: mut {string} = {}
-    for i, line in ipairs(value) do
-      copy[i] = line
-    end
+    local copy = Array.copy(value)
     headers[name] = copy
   end
 end
@@ -84,10 +83,7 @@ function Response.copy(res: Types.Response): Types.Response
     if value is string then
       headers[name] = value
     else
-      local lines: mut {string} = {}
-      for i, line in ipairs(value) do
-        lines[i] = line
-      end
+      local lines = Array.copy(value)
       headers[name] = lines
     end
   end
@@ -97,10 +93,7 @@ end
 
 --- See [`Web.add_header`].
 function Response.add_header(res: Types.Response, name: string, value: string)
-  local headers: mut {string: string | {string}} = {}
-  for each, held in pairs(res.headers or {}) do
-    headers[each] = held
-  end
+  local headers = Map.copy(res.headers or {})
   res.headers = headers
   local key = key_of(headers, name)
   if name:lower() == "vary" then

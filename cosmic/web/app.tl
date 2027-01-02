@@ -2,6 +2,7 @@
 --- handler that responds to a server's request, and [`Web.serve`], which
 --- runs it over [`cosmic.http.server`] with its lifespan and graceful stop.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Errors = require("cosmic.web.errors")
 local Failure = require("cosmic.failure")
@@ -207,10 +208,7 @@ function App.new(spec: Types.AppSpec): Types.App
   local proxies: Types.Proxies? = if found == false then nil else found end
   local proxy_entries: {string}? = nil
   if proxies ~= nil then
-    local entries: mut {string} = {}
-    for i, entry in ipairs(assert(spec.trusted_proxy)) do
-      entries[i] = entry
-    end
+    local entries = Array.copy(assert(spec.trusted_proxy))
     proxy_entries = entries
   end
   local kept: Types.AppSpec = {
@@ -345,10 +343,7 @@ local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " .
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
   local given: Server.Options = opts.server or {}
   local sink = assert(app.spec.sink)
-  local listeners: mut {Net.Address} = {}
-  for _, address in ipairs(given.listeners or {}) do
-    listeners[#listeners + 1] = address
-  end
+  local listeners = Array.copy(given.listeners or {})
   local tls = given.tls
   local clear = given.clear
   local handle = app.handle

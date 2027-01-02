@@ -50,6 +50,7 @@
 --- The keys are in an SQLite database, which only its owner can read. It is encrypted only if [`Factotum.open`] gets a key for it.
 
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local type Config = require("internal.cosmic.relay_config")
 local configuration = require("internal.cosmic.configuration")
 local Credential = require("internal.cosmic.relay_credential")
@@ -245,14 +246,6 @@ local function database(path: string, key?: string): (Sqlite.Handle) | (nil, Fai
     return nil, unusable
   end
   return db
-end
-
-local function copied(headers: {string: string}): mut {string: string}
-  local out: mut {string: string} = {}
-  for name, value in pairs(headers) do
-    out[name] = value
-  end
-  return out
 end
 
 --- Puts `value` into `headers`, at the places that hold a name of the key for one of `names`, and returns whether there is one.
@@ -805,7 +798,7 @@ local class Keys
   function signed_by(self, name: string, method: string, headers: {string: string}): ({string: string}) | (nil, Failure)
     local service = service_of(name)
     local all: {string} = if service ~= nil then service.hosts else { name } end
-    local bare = copied(headers)
+    local bare = Map.copy(headers)
     if not put_in(bare, all, "") then return headers end
     while true do
       local found, why = self:found_for(name)
@@ -813,7 +806,7 @@ local class Keys
       if found ~= false then
         local unfit = found.unfit or (if found.value:find("[^!-~]") ~= nil then "not of visible ASCII alone, as a header carries it" else nil end)
         if unfit ~= nil then return nil, Failure.new("the key for " .. name .. " is " .. unfit) end
-        local out = copied(headers)
+        local out = Map.copy(headers)
         local _ = put_in(out, found.names, found.value)
         return out
       end

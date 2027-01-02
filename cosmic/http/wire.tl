@@ -11,6 +11,7 @@
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
+local Map = require("cosmic.map")
 local Ip = require("cosmic.net.ip")
 local Number = require("cosmic.number")
 local Stream = require("cosmic.stream")
@@ -1130,11 +1131,7 @@ local function first_line(p: StepParser, text: string): wire.Event?
     p.first, p.second, p.third = method, target, name
   end
   if p.g.accepted[protocol] ~= true then
-    local names: mut {string} = {}
-    for accepted in pairs(p.g.accepted) do
-      names[#names + 1] = accepted
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(p.g.accepted)
     -- A server rejects another HTTP version with 505. Anything else is not a valid request.
     local code = if protocol:find("^HTTP/%d%.%d$") then 505 else 400 end
     return refuse(p, code, "the protocol is not " .. table.concat(names, " or "))

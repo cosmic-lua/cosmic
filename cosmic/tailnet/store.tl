@@ -14,6 +14,7 @@
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 
 --- Directory store filename and permissions (0600 for the file, 0700 for the directory) because the file holds secret
@@ -119,10 +120,7 @@ local class Dir is Store.State
     local made, why2 = Fs.mkdirs(self.path, DIR_MODE)
     if made ~= nil then made, why2 = Fs.private_dir(self.path) end
     if made == nil then return nil, Failure.within(why2!, "tailnet: the state's directory") end
-    local copy: mut {string: Json.Value} = {}
-    for k, v in pairs(values) do
-      copy[k] = v
-    end
+    local copy = Map.copy(values)
     copy[name] = value
     local text = assert(Json.encode(copy))
     -- Owner-only from creation because the file holds secret keys. Save durably so a power loss never leaves a

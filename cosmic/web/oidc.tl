@@ -81,6 +81,8 @@
 --- itself, and a hostname could resolve anywhere.
 --- @public
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Attempts = require("cosmic.web.attempts")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -369,10 +371,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     if scope ~= "openid" then scopes[#scopes + 1] = scope end
   end
   local scope = table.concat(scopes, " ")
-  local keep: mut {string} = {}
-  for _, name in ipairs(STANDARD) do
-    keep[#keep + 1] = name
-  end
+  local keep = Array.copy(STANDARD)
   for _, name in ipairs(opts.keep_claims or {}) do
     keep[#keep + 1] = name
   end
@@ -561,12 +560,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       { name = "code_challenge", value = pkce.challenge },
       { name = "code_challenge_method", value = "S256" },
     }
-    local extra: mut {string} = {}
-    for name in pairs(opts.params or {}) do
-      extra[#extra + 1] = name
-    end
-    table.sort(extra)
-    for _, name in ipairs(extra) do
+    for _, name in ipairs(Map.sorted_keys(opts.params or {})) do
       params[#params + 1] = { name = name, value = assert((opts.params or {})[name]) }
     end
     return Response.redirect_external(Url.with_query(p.authorization_endpoint, Url.encode_query(params)), { status = 302 })

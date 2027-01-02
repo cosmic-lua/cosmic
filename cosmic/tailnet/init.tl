@@ -104,6 +104,8 @@
 -- on a program that dials such names.
 
 local Acme = require("cosmic.acme")
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Address = require("cosmic.relay.address")
 local Cert = require("cosmic.tailnet.cert")
 local Clock = require("cosmic.clock")
@@ -787,20 +789,14 @@ local class Node is WebTailnet.Node
 
   --- Internal: returns the Hostinfo fields sent beside the host name.
   function hostinfo(self): mut {string: Json.Value}
-    local out: mut {string: Json.Value} = {}
-    for k, v in pairs(self.options.hostinfo or {}) do
-      out[k] = v
-    end
+    local out = Map.copy(self.options.hostinfo or {})
     if self.home_derp > 0 then out["NetInfo"] = { PreferredDERP = self.home_derp } end
     local _, hash = services_json(self:advertised())
     if hash ~= "" then out["ServicesHash"] = hash end
     local peerapi = self.peerapi
     if peerapi ~= nil then
       out["IngressEnabled"] = true
-      local listed: mut {Json.Value} = {}
-      for _, v in ipairs(Json.array_of(out["Services"]) or {}) do
-        listed[#listed + 1] = v
-      end
+      local listed = Array.copy(Json.array_of(out["Services"]) or {})
       for length, proto in pairs({ [4] = "peerapi4", [16] = "peerapi6" }) do
         if self:own_address(length) ~= nil then
           listed[#listed + 1] = { Proto = proto, Port = peerapi.port }

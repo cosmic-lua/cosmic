@@ -9,6 +9,7 @@
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
+local Map = require("cosmic.map")
 local Stream = require("cosmic.stream")
 local wire = require("cosmic.http.wire")
 local type Failure = require("cosmic.failure")
@@ -199,11 +200,7 @@ local function transcript(data: string, sizes: {integer}): string
     end
     Fuzz.label("head")
     if count == 2 then Fuzz.label("second pipelined request") end
-    local names: mut {string} = {}
-    for name in pairs(head.headers) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(head.headers)
     local fields: mut {string} = { head.method, head.target, head.path, head.query, head.version,
       tostring(head.length), tostring(head.chunked), tostring(head.close), tostring(head.continue) }
     for _, name in ipairs(names) do

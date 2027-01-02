@@ -1,7 +1,9 @@
 --- Test clients for an app. [`Web.test_client`] calls the app's handler in-process with a cookie jar and the server's
 --- reply checks. [`Web.with_server`] serves the app on loopback for a client that speaks HTTP/1.1 over a socket.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local Cookies = require("cosmic.web.cookies")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
@@ -32,20 +34,10 @@ local type Reply = Types.Response
 local type Options = Types.TestOptions
 local type Response = Types.TestResponse
 
---- Returns every name of `table`, sorted.
-local function sorted_names<V>(table_: {string:V}): {string}
-  local names: mut {string} = {}
-  for name in pairs(table_) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
-end
-
 --- Returns the pairs of `values` (each name mapped to a string or list) in name order.
 local function pairs_of(values: {string: string | {string}}): {Url.Pair}
   local out: mut {Url.Pair} = {}
-  for _, name in ipairs(sorted_names(values)) do
+  for _, name in ipairs(Map.sorted_keys(values)) do
     local value = values[name]
     if value is string then
       out[#out + 1] = { name = name, value = value }
@@ -127,11 +119,7 @@ local REDIRECT <const>: {integer:boolean} = {
 --- What [`response_of`] makes.
 local class Answered is Types.TestResponse
   function header_list(self, name: string): {string}
-    local out: mut {string} = {}
-    for i, line in ipairs(self.lines[name:lower()] or {}) do
-      out[i] = line
-    end
-    return out
+    return Array.copy(self.lines[name:lower()] or {})
   end
 
   function text(self): string
@@ -185,7 +173,7 @@ end
 local function lines_of(reply: Reply): mut {HeaderLine}
   local out: mut {HeaderLine} = {}
   local headers = reply.headers or {}
-  for _, name in ipairs(sorted_names(headers)) do
+  for _, name in ipairs(Map.sorted_keys(headers)) do
     local value = headers[name]
     if value is string then
       out[#out + 1] = { name = name, value = value }
@@ -363,7 +351,7 @@ local class Client
     end
     if next(cookies) ~= nil then
       local list: mut {string} = {}
-      for _, name in ipairs(sorted_names(cookies)) do
+      for _, name in ipairs(Map.sorted_keys(cookies)) do
         local value = cookies[name]
         if value ~= nil then list[#list + 1] = name .. "=" .. value end
       end

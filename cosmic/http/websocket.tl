@@ -33,6 +33,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
 local Message = require("cosmic.http.message")
+local Map = require("cosmic.map")
 local MessageDeflate = require("internal.cosmic.message_deflate")
 local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
@@ -1000,10 +1001,7 @@ function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: A
       if protocol == "" and asked == served then protocol = served end
     end
   end
-  local out: mut {string: string | {string}} = {}
-  for name, value in pairs(opts.headers or {}) do
-    out[name] = value
-  end
+  local out = Map.copy(opts.headers or {})
   out["Upgrade"] = "websocket"
   out["Sec-WebSocket-Accept"] = accept_value(key)
   if protocol ~= "" then out["Sec-WebSocket-Protocol"] = protocol end
