@@ -1795,7 +1795,8 @@ it:
   modules: their `.d.tl`, or their own record, class, interface and enum
   declarations. [`lang/relation.tl`] says when one type stands for
   another, and [`lang/generics.tl`] binds a generic's parameters.
-- [`lang/check/init.tl`] types each expression and statement.
+- [`lang/check/init.tl`] types each expression and statement, with the
+  other files of `lang/check/`.
   [`lang/flow.tl`] decides reachability: which statements end their
   block, and so which narrowings survive an `if`.
   [`lang/check_codes.tl`] lists every code an error can carry.

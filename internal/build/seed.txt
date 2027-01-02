@@ -21,13 +21,17 @@ lang/ast.tl
 lang/boundaries.tl
 lang/boundary_checks.tl
 lang/ceilings.tl
+lang/check/assignments.tl
 lang/check/calls.tl
 lang/check/context.tl
 lang/check/entry.tl
+lang/check/expressions.tl
 lang/check/fields.tl
 lang/check/functions.tl
 lang/check/generic_calls.tl
 lang/check/init.tl
+lang/check/locals.tl
+lang/check/loops.tl
 lang/check/members.tl
 lang/check/names.tl
 lang/check/naming.tl
@@ -37,6 +41,7 @@ lang/check/operators.tl
 lang/check/places.tl
 lang/check/refusals.tl
 lang/check/returned.tl
+lang/check/returns.tl
 lang/check/table_literals.tl
 lang/check/tests.tl
 lang/check/unfilled.tl
