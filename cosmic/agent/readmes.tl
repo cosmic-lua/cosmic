@@ -131,7 +131,7 @@ Conversations with agents: start one, send it texts, and read what it answers an
                  characters
     ID/          its time is when the last text came, or when the conversation began
     clone        the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
-                 at once. If it has no text, it is gone when this service starts again
+                 at once. If no agent got a text from it, it is gone when this service starts again
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `turn` is the

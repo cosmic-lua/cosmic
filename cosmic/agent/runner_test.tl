@@ -500,10 +500,29 @@ local function test_each_name_has_its_own_answer(tmp: string)
     assert(log:find('"text":"from as/ann","by":"ann"}\n', 1, true) ~= nil and log:find('"text":"from cons"}\n', 1, true) ~= nil, log)
     m.again()
     assert(has(talk .. "/status", '"turn":3'))
-    -- The transcript has the last answer alone.
+    -- Only the last answer is still there.
     same(assert(Fs.read(talk .. "/as/bob")), "To Bob.")
     same(assert(Fs.read(talk .. "/cons")), "")
     same(table.concat(assert(Fs.list(talk .. "/as")), " "), "bob")
+  end)
+end
+
+--- A text that the agent never got has none of the words before it, also after a new start.
+local function test_a_dropped_text_has_no_words_of_another(tmp: string)
+  each(tmp, { { words = "To Ann.", calls = "", waits = true } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    assert(Fs.write(talk .. "/as/ann", "first"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    assert(Fs.write(talk .. "/as/bob", "second ![](files/no.png)"))
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    waits(function(): boolean return has(talk .. "/status", '"idle","turn":2,') end)
+    for _ = 1, 2 do
+      local fd = assert(sys.open(talk .. "/as/bob", sys.O_RDONLY))
+      local got, why = sys.read(fd, 100)
+      assert(got == nil and tostring(why) ~= "", tostring(got))
+      assert(sys.close(fd))
+      m.again()
+    end
   end)
 end
 

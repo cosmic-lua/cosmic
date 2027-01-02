@@ -500,14 +500,34 @@ local class Talk
     end)
   end
 
+  --- Returns an answer with the words that the agent said so far to the last text. Those of a module are in the log: the transcript
+  --- of an API lacks a text that the model never got, and ends with the answer to the one before.
+  function said_last(self): Service.Log
+    local answer = Service.log()
+    if not self:is_here() then
+      local loaded, _ = Sessions.load(self.options.db, self.id)
+      if loaded ~= nil then answer:append(last_answer(loaded.messages)) end
+      return answer
+    end
+    local words: mut {string} = {}
+    local _, _ = Sessions.log_back(self.options.db, self.id, function(bytes: string): boolean
+      -- Each piece of this log is a line.
+      local line = assert(Json.decode_object(bytes))
+      if line["kind"] == "reply" then
+        table.insert(words, 1, Json.string_of(line["text"]) or "")
+      end
+      return line["kind"] ~= "ask"
+    end)
+    answer:append(table.concat(words))
+    return answer
+  end
+
   --- Reads the state of the conversation from the database, for the first program that asks for it.
   function recall(self)
     local kept = self.kept
     if self.recalled or kept == nil then return end
     self.recalled = true
-    local answer = Service.log()
-    local loaded, _ = Sessions.load(self.options.db, self.id)
-    if loaded ~= nil then answer:append(last_answer(loaded.messages)) end
+    local answer = self:said_last()
     self.last[self.by] = answer
     if kept.open then
       self.current = answer
@@ -959,6 +979,7 @@ local class Talk
         self.current = table.remove(self.asked, 1)!.answer
       else
         -- Another program sent it.
+        self.used = at
         local answer = Service.log()
         self.current = answer
         if not self:awaits(by) then self.last[by] = answer end
@@ -1659,11 +1680,9 @@ local class Talk
     return self:forget()
   end
 
-  --- Makes the last answer again from the transcript, which has got more lines of the log since [`Talk.recall`].
+  --- Makes the last answer again: [`Talk.take`] has added words to it that it had since [`Talk.recall`].
   function answer_again(self)
-    local kept, _ = Sessions.since(self.options.db, self.id, 0)
-    local answer = Service.log()
-    answer:append(last_answer(messages_of(self:with_blocks(kept or {}))))
+    local answer = self:said_last()
     if not self:awaits(self.by) then self.last[self.by] = answer end
     if self.current ~= nil then
       self.current = answer

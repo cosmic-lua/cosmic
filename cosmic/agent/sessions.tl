@@ -641,6 +641,18 @@ function Sessions.log_last(db: Sqlite.Handle, id: string): (string) | (nil, Fail
   return if row ~= nil then row:bytes(1) else "" end
 end
 
+--- Calls `each` with what each [`Sessions.log`] added to the log of session `id`, the last one first, until it returns false.
+function Sessions.log_back(db: Sqlite.Handle, id: string, each: function(bytes: string): boolean): (true) | (nil, Failure)
+  local query_opened, unasked = db:query("SELECT bytes FROM logs WHERE session = ?1 ORDER BY at DESC", { { text = id } })
+  if query_opened == nil then return nil, unasked end
+  local query <close> = query_opened
+  while true do
+    local row, why = query:next()
+    if row == nil then return nil, why end
+    if row == false or not each(row:bytes(1)) then return true end
+  end
+end
+
 --- Returns at most `count` bytes of the log of session `id` from the offset `at`, "" at the end.
 function Sessions.log_part(db: Sqlite.Handle, id: string, at: integer, count: integer): (string) | (nil, Failure)
   local query_opened, unasked = db:query([[SELECT at, bytes FROM logs WHERE session = ?1
