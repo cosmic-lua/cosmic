@@ -6,9 +6,13 @@ local Directory = require("cosmic.directory")
 local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local type Http = require("cosmic.http")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Env = require("cosmic.env")
+local Net = require("cosmic.net")
+local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -546,4 +550,33 @@ local function test_a_renewal_is_kept_when_the_one_who_asked_is_killed(tmp: stri
     assert(again:find("github.com") == "ghu_2")
     assert(again:close())
   end)
+end
+
+--- A network that the program is in by itself gets the connections to its hosts, also by plain HTTP. Another host goes to the network of this computer,
+--- and a server of this computer is reached without the proxy.
+local function test_a_network_of_the_program_takes_its_hosts(tmp: string)
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    return { status = 200, body = req.headers["host"] or "" }
+  end }, function(server: Net.Address)
+    local keys = assert(Factotum.open(tmp .. "/keys.db"))
+    local asked: mut {string} = {}
+    local env = assert(keys:proxy(function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      asked[#asked + 1] = host .. ":" .. tostring(port)
+      if host ~= "mack" then return nil, NetProxy.outside(host) end
+      return Net.connect(server, { timeout_ns = timeout_ns })
+    end))
+    assert(Env.with("http_proxy", env["http_proxy"], function()
+      assert(Env.with("no_proxy", env["no_proxy"], function()
+        assert(assert(Http.get("http://mack:8000/", { timeout_ns = Clock.seconds(10) })).body == "mack:8000")
+        assert(table.concat(asked, " ") == "mack:8000", table.concat(asked, " "))
+        local here = ("127.0.0.1:%d"):format(assert(server.port))
+        assert(assert(Http.get("http://" .. here .. "/", { timeout_ns = Clock.seconds(10) })).body == here)
+        assert(#asked == 1, asked[2])
+        assert(assert(Http.get("http://nobody.invalid/", { timeout_ns = Clock.seconds(10) })).status == 502)
+        assert(asked[2] == "nobody.invalid:80", asked[2])
+      end))
+    end))
+    assert(keys:close())
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end

@@ -60,9 +60,24 @@
 --- - `cmd`: starts commands ([`cosmic.child.srv`]). Its usual place is `/cmd`.
 --- - `draw`: draws on the screen of the client ([`cosmic.draw.srv`]), with `--screen` or without a first program. Its usual place is `/dev/draw`.
 --- - `unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page or an app. Its usual place is `/net/unix`.
---- - `tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]), but not in a page or an app:
----   `mount /dev/machine/tailnet /net/tailnet; cat /net/tailnet/status` tells its state, and `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service
----   in `/srv` to its other machines. NAME can also be the path of a socket. With `/dev/machine/cmd`, they can run programs as you.
+--- - `tailnet`: joins a tailnet and controls that ([`cosmic.tailscale.srv`]), but not in a page or an app. The next paragraphs tell more.
+--- - `net`: the network of the machine as files ([`cosmic.net.srv`]), its tailnet included, but not in a page or an app. Programs need it only to dial by files.
+---
+--- A machine can be in a tailnet, as a node of its own ([`cosmic.tailnet.member`]). It needs no Tailscale on this computer, and does not use one that is there:
+---
+---     mount /dev/machine/tailnet /net/tailnet
+---     echo 'up name=desk' > /net/tailnet/ctl
+---     cat /net/tailnet/login                      where you approve the machine, if it has no auth key
+---     cosmic fetch http://mack:8000/
+---     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service /srv/notes to the other machines
+---
+--- - All programs then reach the other machines by their names, with http, https and `mount tcp://mack:5640 /n/mack`. A program that cosmic did not make reaches them
+---   if it uses the proxy in `https_proxy` and `http_proxy`. If this computer has a proxy for plain HTTP, such a program reaches them only by https.
+--- - What is not in the tailnet goes by the network of this computer, or by the machine that `exit` chose.
+--- - The next start joins again by itself. The keys of the node are beside the other keys of the machine, in `keys.db`. `logout` deletes them.
+--- - The machines with no `--name` have the same keys, so one of them at a time is the node. The others join when it ends, and `status` says so.
+---   A machine with a name is a node of its own, and asks for that name.
+--- - `serve` takes the name of a service in `/srv` or the path of a socket. With `/dev/machine/cmd`, the other machines can run programs as you.
 ---
 --- A program has a service of this computer by its path: `mount ~ann/.local/state/cosmic/srv/notes.sock /n/notes`. In a machine with a
 --- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one, but for `draw`. With `--serve` it
@@ -88,8 +103,8 @@
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
 --- On a computer, the programs of a machine with no `--name` can also use your own keys in the same way, and add one for a host that has none
---- ([`cosmic.factotum.srv`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The https requests of all
---- programs go through the proxy that puts the keys in. If this computer has a proxy for plain HTTP too, a host in `no_proxy`
+--- ([`cosmic.factotum.srv`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The requests of all
+--- programs go through the proxy that puts the keys in, but for those to this computer itself. If this computer has a proxy for plain HTTP, only the https requests do, and a host in `no_proxy`
 --- gets no key.
 ---
 --- `mount /dev/machine/keys /mnt/factotum; echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin` signs you in to GitHub: it shows a code to enter at

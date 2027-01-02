@@ -8,6 +8,7 @@ local Directory = require("cosmic.directory")
 local Draw = require("cosmic.draw.srv")
 local type Dump = require("cosmic.volume.srv")
 local Env = require("cosmic.env")
+local type Member = require("cosmic.tailnet.member")
 local type Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.tailscale.srv")
@@ -23,7 +24,6 @@ local Programs = require("cosmic.proc.srv")
 local Service = require("cosmic.service")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
-local Tailscale = require("cosmic.tailscale")
 local Verb = require("cmd.cosmic.help.machine")
 local Volume = require("cosmic.volume")
 local Wasm = require("internal.cosmic.wasm")
@@ -284,6 +284,55 @@ local function joins_posts(): (true) | (nil, Failure)
   return Directory.bind(posted, POSTS, { order = "after" })
 end
 
+--- The name of the tailnet's state beside the keys.
+local TAILNET <const> = "tailnet"
+
+--- The state of this machine on a tailnet, beside its keys. Without keys it is in memory alone.
+local class TailnetState is Member.State
+  --- Returns the keys, or nil if they are not open.
+  keys: function(): Factotum.Keys?
+  --- The path of the file whose lock shows which machine is the node, or nil if there are no keys.
+  lock?: string
+  mut text: string | false
+  --- The open file of the lock, or -1.
+  mut fd: integer
+
+  function read(self): (string | false) | (nil, Failure)
+    local keys = self.keys()
+    if keys == nil then return self.text end
+    return keys:state(TAILNET)
+  end
+
+  function write(self, text: string): (true) | (nil, Failure)
+    local keys = self.keys()
+    if keys ~= nil then return keys:keep(TAILNET, text) end
+    self.text = text
+    return true
+  end
+
+  function take(self): (true) | (nil, Failure)
+    local path = self.lock
+    if path == nil or self.keys() == nil then return true end
+    local fd, why, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x180)
+    if fd == nil then return nil, Failure.of_errno(errno, why, path) end
+    local held, unheld, lock_errno = sys.flock(fd, "exclusive", 0)
+    if held then
+      self.fd = fd
+      return true
+    end
+    local _, _ = sys.close(fd)
+    if lock_errno == sys.ETIMEDOUT then
+      return nil, Failure.new("another `cosmic machine` with the same keys is on the tailnet now. A machine with a --name has a node of its own")
+    end
+    return nil, Failure.of_errno(lock_errno, unheld, path)
+  end
+
+  function release(self)
+    if self.fd >= 0 then local _, _ = sys.close(self.fd) end
+    self.fd = -1
+  end
+end
+
 --- What the programs of this machine have as files.
 local class Offered
   mut served: mut {Directory.Served}
@@ -301,13 +350,17 @@ local class Offered
   mut temporary: boolean
   --- Whether the machine has a name.
   named: boolean
+  --- The name that it asks for on a tailnet, or nil for the usual one.
+  tailnet_name?: string
   --- The database of the person's keys.
   keys_at?: string
   --- The key of that database if the client gave both; nil for the keys of this computer.
   keys_key?: string
   --- The person's keys, once they are open.
   mut keys?: Factotum.Keys
-  --- The services that this computer offers on its tailnet.
+  --- This machine as a member of a tailnet.
+  mut member?: Member.Membership
+  --- The services that this machine offers on its tailnet.
   mut offers?: Offers
   --- The path of the socket where other programs have all files of this machine; nil if none was asked for.
   all_at?: string
@@ -345,7 +398,8 @@ local class Offered
       if there == nil then return nil, unmade end
       local joined, unjoined = joins_posts()
       if joined == nil then return nil, unjoined end
-      local offers = Offers.new(Offers.daemon(Tailscale.connect), posted, function(path: string): string
+      local member = self:joins_tailnet()
+      local offers = Offers.new(member:offers(), posted, function(path: string): string
         -- With `--serve`, this process has files there and no sockets.
         local folder, name = path:match("^(.*)/([^/]+)$")
         -- The computer's own files are first in `/srv`.
@@ -357,11 +411,8 @@ local class Offered
       end)
       self.offers = offers
       services["unix"] = Unix.open()
-      services["tailnet"] = Files.tree(Files.daemon(Tailscale.connect, function(server: string): (string | false) | (nil, Failure)
-        local keys = self.keys
-        if keys == nil then return false end
-        return keys:auth_key(server)
-      end), offers)
+      services["tailnet"] = Files.tree(member, offers)
+      services["net"] = require("cosmic.net.srv").tree(member:router())
     end
     if self.disk_served ~= nil then
       -- No other computer connects to a page.
@@ -392,7 +443,32 @@ local class Offered
       local offered, unoffered = self:offers_as(name, at)
       if offered == nil then return nil, unoffered end
     end
+    if self.member ~= nil then self.member!:start() end
     return true
+  end
+
+  --- Returns this machine as a member of a tailnet, which it is not yet.
+  function joins_tailnet(self): Member.Membership
+    local state: TailnetState = { keys = function(): Factotum.Keys? return self.keys end, text = false, fd = -1,
+      lock = if self.keys_at ~= nil then self.keys_at .. "-tailnet" else nil end }
+    -- The machine in a page loads each module over the network.
+    local member = require("cosmic.tailnet.member").new({
+      state = state,
+      name = self.tailnet_name,
+      stored = function(server: string): (string | false) | (nil, Failure)
+        local keys = self.keys
+        if keys == nil then return false end
+        return keys:auth_key(server)
+      end,
+      log = function(line: string)
+        -- A program can draw on that terminal.
+        if not sys.isatty(2) then
+          bare.err("cosmic: machine: tailnet: " .. bare.escape(line, { strict_utf8 = true }))
+        end
+      end,
+    })
+    self.member = member
+    return member
   end
 
   --- Makes a directory for this run alone.
@@ -426,7 +502,8 @@ local class Offered
     local keys, why = require("cosmic.factotum.srv").open(path, { key = self.keys_key })
     if keys == nil then return nil, why end
     self.keys = keys
-    local env, unproxied = keys:proxy()
+    local member = self.member
+    local env, unproxied = keys:proxy(if member ~= nil then member:router():dialer() else nil end)
     if env == nil then return nil, unproxied end
     local tokens, unread = keys:tokens()
     if tokens == nil then return nil, unread end
@@ -505,10 +582,12 @@ local class Offered
     for _, served in ipairs(self.served) do
       served:close()
     end
-    local keys = self.keys
-    if keys ~= nil then local _, _ = keys:close() end
     local offers = self.offers
     if offers ~= nil then offers:close() end
+    -- Its state is beside the keys.
+    if self.member ~= nil then self.member!:close() end
+    local keys = self.keys
+    if keys ~= nil then local _, _ = keys:close() end
     if self.dump ~= nil then self.dump!.close() end
     if self.disk_served ~= nil then self.disk_served!:close() end
     if self.far ~= nil then self.far!:close() end
@@ -656,7 +735,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, directory = directory, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, far_at = if far_at ~= nil and far_at ~= false then far_at else nil end, far = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
+  local shares: Offered = { served = {}, directory = directory, temporary = temporary, named = name ~= nil, tailnet_name = name, member = nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, far_at = if far_at ~= nil and far_at ~= false then far_at else nil end, far = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
   if not Wasm.here and (temporary or name ~= nil) then
     -- Before the disk is there. In a machine they are not the files of that machine.
     local outer = MACHINE .. "/host"

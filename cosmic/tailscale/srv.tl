@@ -7,8 +7,8 @@
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet
 ---     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service notes of this machine to the others
 ---
---- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
---- of this computer:
+--- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]). [`cosmic.tailnet.member`] is that for a node of the
+--- program's own, as `cosmic machine` has it, and [`Files.daemon`] for the tailscaled of this computer:
 ---
 ---     Poll.run(function()
 ---       local net <close> = assert(Directory.serve("/tmp/tailnet", Files.tree(Files.daemon(Tailscale.connect))))
@@ -34,7 +34,7 @@ local Types = require("cosmic.tailscale.node")
 
 --- The file `README`.
 local README <const> = [[
-The tailnet of this computer: its state, its machines and services, and the commands to join and leave.
+The tailnet of this machine: its state, its machines and services, and the commands to join and leave.
 
 # Files
 

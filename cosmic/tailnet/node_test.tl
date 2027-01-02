@@ -23,6 +23,7 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Magicsock = require("cosmic.tailnet.magicsock")
+local Member = require("cosmic.tailnet.member")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
@@ -970,6 +971,79 @@ local function test_a_node_offers_a_service(tmp: string)
       assert(Clock.sleep(Clock.ms(5)))
     end
     alice:close()
+  end)
+end
+
+--- The state of a member in memory.
+local class Kept is Member.State
+  mut text: string | false
+
+  function read(self): (string | false) | (nil, Failure) return self.text end
+  function write(self, text: string): (true) | (nil, Failure)
+    self.text = text
+    return true
+  end
+  function take(self): (true) | (nil, Failure) return true end
+  function release(self) end
+end
+
+--- A member joins by its `up`. Its router reaches a peer and leaves every other host to the program, its network for offers takes the calls of a
+--- peer, and the next start is the same machine without an `up`. After `logout` nothing is left of it.
+local function test_a_member_joins_and_joins_again()
+  local world = new_world()
+  local kept: Kept = { text = false }
+  local function member(): Member.Membership
+    return Member.new({ state = kept, adapt = function(how: Tailnet.Options): Tailnet.Options
+      local fake = options(world, how.hostname!, 1)
+      return { ...how, control_url = "https://control.test", control = fake.control, sock = fake.sock }
+    end })
+  end
+  local peer = Tailnet.new(options(world, "wiki", 2))
+  Poll.run(function()
+    assert(peer:up(WAIT))
+    local listener = assert(peer:listen(80))
+    local _serves = Poll.spawn(function()
+      while true do
+        local conn <close> = assert(listener:accept())
+        local _, _ = conn:write("hello")
+      end
+    end)
+    local function hears(one: Member.Membership, host: string): string
+      local conn <close> = assert(one:router():dialer()(host, 80, WAIT))
+      return assert(Stream.read_exact(conn, 5))
+    end
+    local address = ""
+    do
+      local one <close> = member()
+      local lost, outside = one:router():dialer()("wiki", 80, WAIT)
+      assert(lost == nil and outside!.kind == NetProxy.outside("wiki").kind, tostring(outside))
+      assert(one:up({ name = "desk", authkey = GOOD_KEY }))
+      local now = assert(one:status())
+      assert(now.backend_state == "Running" and now.self!.dns_name == "desk.example.ts.net", now.backend_state .. " " .. now.self!.dns_name)
+      address = now.addresses[1]!
+      assert(hears(one, "wiki") == "hello" and hears(one, "wiki.example.ts.net") == "hello")
+      lost, outside = one:router():dialer()("example.com", 80, WAIT)
+      assert(lost == nil and outside!.kind == NetProxy.outside("example.com").kind, tostring(outside))
+      local heard = assert(one:offers().listen(81))[1]!
+      local conn <close> = assert(peer:dial("desk", 81, { timeout_ns = WAIT }))
+      local near <close> = assert(heard:accept())
+      assert(conn:write("x"))
+      local who, _ = one:offers().whois(near:peer()!.host!)
+      assert(who is Tailscale.WhoIs and who.user.login_name == "bob@example.com", tostring(who))
+      local _, _ = heard:close()
+    end
+    do
+      local again <close> = member()
+      again:start()
+      -- A dial waits for the join that just began.
+      assert(hears(again, "wiki") == "hello")
+      assert(assert(again:status()).addresses[1] == address)
+      assert(again:logout())
+      assert(assert(again:status()).backend_state == "Stopped" and kept.text == "{}", tostring(kept.text))
+    end
+    local _, _ = listener:close()
+    _serves:kill()
+    peer:close()
   end)
 end
 
