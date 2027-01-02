@@ -215,7 +215,7 @@ end
 
 --- Returns `item` as a conversation content block: an image as `{type = "image", source = {type = "base64", ...}}`
 --- (Messages API form), or audio as `{type = "input_audio", input_audio = {data, format}}`.
-function Attachment.block(item: Attachment.Item): Json.Value
+function Attachment.block(item: Attachment.Item): {string: Json.Value}
   if item.kind == "audio" then
     return { type = "input_audio", input_audio = { data = Codec.base64(item.data), format = FORMATS[item.media_type] or "" } }
   end
