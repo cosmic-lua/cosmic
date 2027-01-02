@@ -259,7 +259,7 @@ end
 
 --- Builds the tree at `options.root` and runs every discovered test chosen by its selectors
 --- ([`internal.build.test_selection`]'s `matching`). Prints the summary and returns the exit code (0 when every test
---- passed). Each phase above does one part, in order, and the first to return an exit code ends the run. Appends
+--- passed). Each phase does one part, in order, and the first to return an exit code ends the run. Appends
 --- tests that only the checked core can run to `on_checked`.
 local function run(options: test.Options, on_checked: mut {string}, held?: logger.Held): integer
   -- Captured once, up front, and threaded through everything below as

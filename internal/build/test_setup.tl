@@ -54,9 +54,8 @@ local record BenchAsk
   json: boolean
 end
 
---- What one run of the verb carries from phase to phase: each of
---- internal/build/test.tl's `run`'s phases fills the fields it owns, and reads only fields the
---- driver or an earlier phase has set.
+--- What one run of the verb carries from phase to phase: each phase of `run`
+--- (internal/build/test.tl) fills the fields it owns, and reads only fields the driver or an earlier phase has set.
 local record Run
   run_at_ns: integer
   --- Where the run's time went, shown in its `time` line ([`test_report.time`]).

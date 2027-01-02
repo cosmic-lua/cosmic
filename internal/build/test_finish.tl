@@ -154,9 +154,8 @@ end
 
 --- Query that shows every test's time: how long each test took when it last ran, or for a standing verdict, the time
 --- of the run that earned it.
-local times_query <const> = "cosmic sql --build \"select path, test, elapsed_ns/1000000 as ms " ..
+TestFinish.times_query = "cosmic sql --build \"select path, test, elapsed_ns/1000000 as ms " ..
   "from runs order by elapsed_ns desc limit 20\""
-TestFinish.times_query = times_query
 
 --- Returns the `count` slowest tests from `ran_ns` (id to nanoseconds), slowest first, formatted with seconds: "a.tl
 --- t 12.3 s, b.tl u 9.0 s".
@@ -186,7 +185,7 @@ end
 --- because it is long and the line appears every half minute.
 function TestFinish.longest_detail(longest: string, said: boolean): string
   if said then return "longest running: " .. longest end
-  return "longest running: " .. longest .. "; every test's time: " .. times_query
+  return "longest running: " .. longest .. "; every test's time: " .. TestFinish.times_query
 end
 
 --- Duration a test runs before its completion is printed on its own line.

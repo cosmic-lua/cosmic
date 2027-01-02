@@ -169,7 +169,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
   -- Records which program modules each passing test read, keyed by the test key without the program's modules
   -- ([`internal.build.test_key`]'s `observed_lookup`), along with when it passed and how long it took. A later run
   -- reuses this pass if those modules have not changed. `test` and `run_at_ns` identify its row in `hits_by_test`,
-  -- which is kept as long as this row ([`internal.build.test`]'s `prune_history`).
+  -- which is kept as long as this row ([`internal.build.test_history`]'s `prune_history`).
   [[CREATE TABLE IF NOT EXISTS observed_passes (rest_key TEXT PRIMARY KEY,
                                                 test TEXT NOT NULL,
                                                 names TEXT NOT NULL,
@@ -371,12 +371,12 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- `runs` always reports how long the test takes even when most tests are cached.
 ---
 --- `failures` is the history `runs` does not keep: one row for each failure a run recorded, with its `runs` `key` and
---- `message`, keeping the newest `kept_failures` per test ([`internal.build.test`]'s `prune_history`). A failure
+--- `message`, keeping the newest `kept_failures` per test ([`internal.build.test_history`]'s `prune_history`). A failure
 --- whose nonempty `key` matches a later pass is a flake: the same inputs gave both.
 ---
 --- `verdicts` holds one row per key ever seen, with its verdict, the invocation that produced it, and `seen`, the
 --- last run that relied on it. While a key stands and its verdict passed, the test does not run again, and undoing an
---- edit finds its old key again. A verdict that no run has relied on in the last ten runs ([`internal.build.test`]'s
+--- edit finds its old key again. A verdict that no run has relied on in the last ten runs ([`internal.build.test_history`]'s
 --- `kept_runs`) is dropped, along with any `hits_by_test` rows that neither a verdict nor a row of `observed_passes`
 --- names. `elapsed_ns` holds the duration of the run that reached this verdict, which `runs` reports for a test
 --- settled from it.
@@ -390,7 +390,7 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- `test_runs`, `coverage_modules` and `hits_by_test` keep real history instead: one snapshot per `cosmic test`
 --- invocation, except when all tests stood and the newest snapshot already holds what the run would write. Each run
 --- is identified by its start time in nanoseconds (`ran_at_ns`), the same convention `runs.ran_at_ns` uses. This
---- database never ships, but its growth is still bounded. [`internal.build.test`]'s `prune_history` runs in the same
+--- database never ships, but its growth is still bounded. [`internal.build.test_history`]'s `prune_history` runs in the same
 --- transaction as every write here. It limits `coverage_modules` to the newest `kept_snapshots` runs, `hits_by_test`
 --- to what a standing verdict or a row of `observed_passes` still credits, and `test_runs` to what either of those
 --- still references.
@@ -412,7 +412,7 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- produce millions of rows per run, and writing them and deleting the previous run's rows would take most of a full
 --- run's time.
 ---
---- `type_violations` holds what the last `cosmic test --check-types` run reported ([`internal.build.test`]'s
+--- `type_violations` holds what the last `cosmic test --check-types` run reported ([`internal.build.test_settle`]'s
 --- `keep_violations`), replacing the previous run's rows. It has one row per distinct violation, recording where it
 --- occurred and the first test that hit it. `type_violation_tests` holds one row per test that hit each violation,
 --- along with the count, so the tests that hit any violation can be counted.

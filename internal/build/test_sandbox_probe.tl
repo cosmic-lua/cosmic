@@ -1,5 +1,5 @@
 --- Checks whether this host can run a test worker sandboxed (`available`). `cosmic test` asks once per run, before
---- starting a worker ([`internal.build.test`]'s `sandbox_here`).
+--- starting a worker ([`internal.build.test_setup`]'s `sandbox_here`).
 ---
 --- `available` distinguishes two kinds of failure. A host limit (no sandbox on this platform, a root that cannot map
 --- a user, a kernel that refuses a user namespace or lacks Landlock) lets the run continue unsandboxed. Any other

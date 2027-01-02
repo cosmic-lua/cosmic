@@ -752,7 +752,7 @@ end
 local suite_timeout_ns <const> = Clock.seconds(1520)
 
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
---- tests at (COSMIC_TEST_DEADLINE, internal/build/test.tl): `margin_ns` before
+--- tests at (COSMIC_TEST_DEADLINE, internal/build/test_pool.tl): `margin_ns` before
 --- `timeout_ns`, the bound the driver ends it at. The tests running then
 --- finish and the run keeps the verdicts it reached, so a suite of main's
 --- that runs out of time (every key moved, and nothing stood) leaves the
@@ -1229,7 +1229,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- where musl's units still name one, are no part of the key
   -- (internal/build/core_image.tl). It keeps its verdicts in checked.db
   -- ([`suite_verdicts`]), and says which key parts a run that stands on
-  -- none reached (`--census`, internal/build/test.tl).
+  -- none reached (`--census`, internal/build/test_lookup.tl).
   -- --all where it stands on no verdict (`stands`): CI is responsible for
   -- every test then, whatever its build directory holds.
   local checked_argv: mut {string} = { cosmic }

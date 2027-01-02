@@ -32,6 +32,8 @@ local type State = require("internal.build.test_state")
 local logger = require("internal.build.logger")
 local log = logger.log
 local bind = require("internal.build.bind")
+-- A checkout's id and the census's digests are hashed through internal.build.digest,
+-- as internal.build.declared_key's key material is.
 local hex_sha256 = hashing.hex_sha256
 local type Recording = State.Recording
 local text = bind.text
@@ -142,8 +144,8 @@ function TestSettle.cancel_records(ctx: Run)
   end
 end
 
---- Returns the violation named by `key` in `rec.violation_order`. internal/build/test_finish.tl's `take_violations` records a key in
---- `violation_order` and `violation_tests` only when it records the violation itself.
+--- Returns the violation named by `key` in `rec.violation_order`. internal/build/test_finish.tl's `take_violations`
+--- records a key in `violation_order` and `violation_tests` only when it records the violation itself.
 local function violation_of(rec: Recording, key: string): worker.Violation
   return (assert(rec.violations[key], "a key of violation_order has a violation"))
 end
@@ -331,9 +333,9 @@ end
 --- Saves coverage, history and digests from the finished tests, closes the working database and settles the shared
 --- cache. Appends any error it encounters to `errors` instead of exiting.
 function TestSettle.settle(ctx: Run)
-  -- TODO: hold off a signal until the run's records are committed. The guard of internal/build/test.tl's `execute` closed as the last test
-  -- ended, so a signal here ends the process before the commit, and what a failed test read when it last passed
-  -- stays kept.
+  -- TODO: hold off a signal until the run's records are committed. The guard of internal/build/test.tl's `execute`
+  -- closed as the last test ended, so a signal here ends the process before the commit, and what a failed test read
+  -- when it last passed stays kept.
   local rec, records, tally = assert(ctx.rec), assert(ctx.records), assert(ctx.tally)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local hits, handle = assert(ctx.hits), assert(ctx.handle)
