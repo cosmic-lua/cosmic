@@ -303,7 +303,7 @@ function Commands.open(): Service.At
         data = keeps({ mode = 0x180, open = function(how: Directory.How): Directory.Open
           if how.writes then command.writers = command.writers + 1 end
           return {
-            read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
+            next = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
               return command:started(function(): shared_stream.SharedStream? return command.data end, "exec starts the command first")
             end),
             write = function(bytes: string): (true) | (nil, Failure) return command:feed(bytes) end,
@@ -320,7 +320,7 @@ function Commands.open(): Service.At
         stderr = keeps({ mode = 0x100, open = function(_: Directory.How): Directory.Open
           command.listeners = command.listeners + 1
           return {
-            read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
+            next = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
               return command:started(function(): shared_stream.SharedStream?
                 return command.stderr
               end,

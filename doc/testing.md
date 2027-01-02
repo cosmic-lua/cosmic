@@ -1775,9 +1775,10 @@ Other rules:
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's
   own tests ([`internal.build.sandboxed_verdicts_test`]). The one
-  exception is a pull request running its changed tests as macOS would:
-  it sets `COSMIC_TEST_PLATFORM=other` so modules requiring Linux-only
-  features report n/a.
+  exception is a pull request, or `bin/cosmic cmd/ci hand-over`, running
+  the changed tests as macOS would: it sets
+  `COSMIC_TEST_PLATFORM=other` so modules requiring Linux-only features
+  report n/a.
 - A tool's database stores stamps for the key identities derived from
   the tool's own rows ([`internal.build.stamps`]). Setting
   `COSMIC_STAMPS=0` computes those identities from scratch instead and

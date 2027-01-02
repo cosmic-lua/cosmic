@@ -223,8 +223,8 @@ local class Worktree
     if (e.xflags & GitIndex.XFLAG_INTENT_TO_ADD) ~= 0 then return "added" end
     local as_text = is_link and st.kind == "file" and not GitConfig.bool(self.config, "core.symlinks", true)
     if submodule or ((st.kind == "link") ~= is_link and not as_text) then return "typechange" end
-    if not is_link and GitConfig.bool(self.config, "core.filemode", true) and
-        ((st.mode & 0x40) ~= 0) ~= (e.mode == 0x81ED) then
+    if not is_link and ((st.mode & 0x40) ~= 0) ~= (e.mode == 0x81ED) and
+        GitConfig.bool(self.config, "core.filemode", true) then
       return "modified"
     end
     local racy = GitIndex.racy_in(e, index)
@@ -280,12 +280,11 @@ local class Worktree
       local epath = key(e.path)
       tracked[epath] = true
       if e.mode == 0xE000 then gitlinks[epath] = true end
-      local at = 0
-      while true do
-        local slash = epath:find("/", at + 1, true)
-        if slash == nil then break end
-        tracked_dirs[epath:sub(1, slash - 1)] = true
-        at = slash
+      -- A directory marked has those above it marked too.
+      local dir = epath:match("^(.*)/")
+      while dir ~= nil and tracked_dirs[dir] == nil do
+        tracked_dirs[dir] = true
+        dir = dir:match("^(.*)/")
       end
     end
     local found: mut {string} = {}
