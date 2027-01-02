@@ -9,6 +9,8 @@ local Defer = require("cosmic.defer")
 local Front = require("internal.cosmic.proxy_front")
 local type Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 local type Wire = require("internal.cosmic.relay_wire")
 
 --- How many bytes are read at a time.
@@ -61,7 +63,7 @@ end
 --- Carries bytes both ways between `a` and `b` until both have ended what
 --- they send, one fails, a filter ends it, or no byte moves either way for
 --- `idle_ns`; closes both and returns why. A side that ends is passed on
---- as a half-close. Bytes a filter holds have moved: its deadline bounds
+--- as a half-close, or in a page or an app ends the tunnel if the other cannot hear one. Bytes a filter holds have moved: its deadline bounds
 --- how long they keep a tunnel open. A cancelled task closes both too. In a task of
 --- [`Poll.run`].
 function Tunnel.run(a: Tunnel.Side, b: Tunnel.Side, idle_ns: integer): string
@@ -115,7 +117,11 @@ function Tunnel.run(a: Tunnel.Side, b: Tunnel.Side, idle_ns: integer): string
       if why_ended ~= "" then return end
       if data == false then
         if filter ~= nil and filter.ended ~= nil and not pass(filter.ended()) then return end
-        local _, _ = to.conn:shutdown("write")
+        local told, untold = to.conn:shutdown("write")
+        -- A connection within a page or an app has no half-close: one that ends is closed, and only a close tells the other.
+        if Wasm.here and told == nil and untold.errno == sys.ENOSYS then
+          end_with(from.name .. ": it ended")
+        end
         return
       end
       if data == nil then

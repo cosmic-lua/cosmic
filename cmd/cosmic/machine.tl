@@ -390,7 +390,6 @@ local class Offered
     -- A machine that was killed can leave one, and this one can have no screen.
     local _, _ = Fs.remove(sockets .. "/draw")
     local services: mut {string: Service.At} = { cmd = Commands.open(), prog = Programs.open() }
-    -- The machine in a page has no keys here, and does not load their module. The host has the tailnet of the page, and its files are all of the page.
     if not Wasm.here then
       local hosted, unhosted = Directory.bind(HOST, MACHINE .. "/host")
       if hosted == nil then return nil, unhosted end
@@ -398,25 +397,31 @@ local class Offered
       if there == nil then return nil, unmade end
       local joined, unjoined = joins_posts()
       if joined == nil then return nil, unjoined end
+    end
+    -- The machine in a page that gets no keys does not load their module, and has no node, whose state is beside them.
+    local keyed = not Wasm.here or self.keys_key ~= nil
+    if keyed then
       local member = self:joins_tailnet()
-      local offers = Offers.new(member:offers(), posted, function(path: string): string
+      local offers = Offers.new(member:offers(), if Wasm.here then POSTS else posted end, function(path: string): string
         -- With `--serve`, this process has files there and no sockets.
         local folder, name = path:match("^(.*)/([^/]+)$")
         -- The computer's own files are first in `/srv`.
-        if folder == MACHINE .. POSTED_SOCKETS or (folder == POSTS and Fs.stat(MACHINE .. "/host" .. path) == nil) then
+        if not Wasm.here and (folder == MACHINE .. POSTED_SOCKETS or (folder == POSTS and Fs.stat(MACHINE .. "/host" .. path) == nil)) then
           return posted .. "/" .. name!
         end
-        if folder == MACHINE then return sockets .. "/" .. name! end
+        if folder == MACHINE and Fs.stat(sockets .. "/" .. name!) ~= nil then
+          return sockets .. "/" .. name!
+        end
         return path
       end)
       self.offers = offers
-      services["unix"] = Unix.open()
+      if not Wasm.here then services["unix"] = Unix.open() end
       services["tailnet"] = Files.tree(member, offers)
       services["net"] = require("cosmic.net.srv").tree(member:router())
     end
     if self.disk_served ~= nil then
-      -- No other computer connects to a page.
-      if not Wasm.here then
+      -- Without a node, no other computer connects to a page.
+      if keyed then
         local given, ungiven = self.disk_served!:listen(Net.unix(sockets .. "/disk"), { stale = "replace" })
         if given == nil then return nil, ungiven end
       end
@@ -428,7 +433,7 @@ local class Offered
         services["dump"] = dump.at
       end
     end
-    if not Wasm.here or self.keys_key ~= nil then
+    if keyed then
       local at, unopened = self:opens_keys()
       if at ~= nil then
         services["keys"] = at

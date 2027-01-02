@@ -272,7 +272,7 @@ local function main(words: {string}): integer
     local secure = "https://localhost:" .. tostring(address.port) .. "/over"
     local cases: {Case} = {
       { name = "works", input = "late" }, { name = "keeps", after = { name = "keeps again", words = { "keeps" } } }, { name = "family", input = "late" },
-      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" }, { name = "waits held" },
+      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "tunnel" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" }, { name = "waits held" },
       { name = "held", options = { "--url", "tcp:echo.example:7" .. echoes, "--url", "tcp:ECHO.example:7" .. echoes } },
       { name = "linked", prints = "a link leads there, none ENOENT, in no folder ENOENT\n", options = { "--url", "unix:/run/far/my build.sock" .. echoes } },
       { name = "goes on while the app asks", tool = true, words = { "-e", ASKS }, prints = "goes on\nconnected\n", options = { "--url", "tcp:slow.example:7=127.0.0.1:" .. tostring(full.address.port) },
@@ -357,14 +357,14 @@ local function main(words: {string}): integer
         words = { "machine", "--screen", "/tmp/machine.db", "sh", "-c", "mount /dev/machine/draw /dev/draw; echo one > file; { read id; echo '{\"said\":\"before\"}' > /dev/draw/$id/data; sleep 2; " ..
           "echo two >> file; cosmic -e 'print((assert(require(\"cosmic.fs\").read(\"file\")):gsub(\"\\n\", \" \")))' > said; echo \"{\\\"after\\\":\\\"$(cat said)\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
         prints = '{"id":"ID","draw":{"said":"before"}}\n{"id":"ID","draw":{"after":"one two "}}\n{"id":"ID","eof":true}\n' },
-      -- An app's machine, whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
+      -- An app's machine, which has the services of a tailnet node, and whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
       { name = "keys", tool = true, closes = '"gone"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
         words = { "machine", "--screen", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
           "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
-            "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; said=$(cosmic agent ask --sandbox off hi 2>/dev/null); " ..
+            "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; mount /dev/machine/tailnet /tmp/net; said=\"$(cosmic agent ask --sandbox off hi 2>/dev/null) $(cosmic json -r '$.state' /tmp/net/status) $(cd /dev/machine; echo *)\"; " ..
             "mount /dev/machine/draw /dev/draw; { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
             "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; cat /mnt/factotum/ctl && echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/clone" },
-        prints = '{"id":"ID","draw":{"said":"done"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
+        prints = '{"id":"ID","draw":{"said":"done Stopped cmd disk draw dump host keys net prog tailnet"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
         beside = function(run: Running)
           until_said(run, '"said"')

@@ -633,6 +633,7 @@ async function parts() {
     await passes('log');
     await passes('watches');
     await passes('pipes');
+    await passes('tunnel');
     // A program serves files, which another uses.
     await passes('directories');
     // One under a new root reaches what it has mounted, and no more.
