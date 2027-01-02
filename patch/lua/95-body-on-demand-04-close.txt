@@ -1,0 +1,8 @@
+file: src/lfunc.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The body of a closing method is read once its variable is marked, so the method also runs where memory is out. A read that is refused raises, and the variable is closed. A function that the method is the first to call is read at that call.
+--- find
+  L->tbclist.p = level;
+--- replace
+  L->tbclist.p = level;
+  luaU_loadmethod(L, luaT_gettmbyobj(L, s2v(level), TM_CLOSE));
+--- end

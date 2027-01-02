@@ -1,0 +1,11 @@
+file: src/ldo.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). Here at a tail call.
+--- find
+      p = clLvalue(s2v(func))->p;
+      fsize = p->maxstacksize;  /* frame size */
+--- replace
+      p = clLvalue(s2v(func))->p;
+      if (l_unlikely(p->code == NULL))  /* body still unread? */
+        luaU_loadbody(L, p);
+      fsize = p->maxstacksize;  /* frame size */
+--- end

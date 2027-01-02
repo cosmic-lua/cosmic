@@ -1,0 +1,40 @@
+file: src/ldump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). A dump passes over the functions twice: once to find the strings and the size of each body, and once to write.
+--- find
+#include "lobject.h"
+#include "lstate.h"
+#include "ltable.h"
+#include "lundump.h"
+
+
+typedef struct {
+  lua_State *L;
+  lua_Writer writer;
+  void *data;
+  size_t offset;  /* current position relative to beginning of dump */
+  int strip;
+  int status;
+  Table *h;  /* table to track saved strings */
+  lua_Unsigned nstr;  /* counter for counting saved strings */
+--- replace
+#include "lmem.h"
+#include "lobject.h"
+#include "lstate.h"
+#include "ltable.h"
+#include "lundump.h"
+
+
+typedef struct {
+  lua_State *L;
+  lua_Writer writer;
+  void *data;
+  size_t offset;  /* current position relative to beginning of dump */
+  int strip;
+  int status;
+  Table *h;  /* the strings' places, the strings by place, and, by the
+                negated places of the functions, the sizes of their bodies */
+  unsigned int nstr;  /* number of strings */
+  size_t textsize;  /* size of their text */
+  lua_Integer nfunc;  /* number of functions met */
+  int measuring;  /* true in the first pass, which writes nothing */
+--- end

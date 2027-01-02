@@ -1,0 +1,11 @@
+file: src/ldo.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). Here at any other call. Nothing is pushed for the load, so `func` holds.
+--- find
+      p = clLvalue(s2v(func))->p;
+      narg = cast_int(L->top.p - func) - 1;  /* number of real arguments */
+--- replace
+      p = clLvalue(s2v(func))->p;
+      if (l_unlikely(p->code == NULL))  /* body still unread? */
+        luaU_loadbody(L, p);
+      narg = cast_int(L->top.p - func) - 1;  /* number of real arguments */
+--- end

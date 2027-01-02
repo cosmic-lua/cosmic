@@ -115,6 +115,8 @@ end
 local function test_a_refused_allocation_keeps_no_part_of_the_roots()
   local roots = TlsFixture.read("ca.pem") .. TlsFixture.read("client-ca.pem") .. TlsFixture.read("a.pem")
   local after = 0
+  -- Reads the functions, so each refusal below is of the roots.
+  assert(testing.chosen_store("before\n" .. roots) == 3)
   while true do
     local pem = ("walk %d\n"):format(after) .. roots
     testing.fail_allocations(after)

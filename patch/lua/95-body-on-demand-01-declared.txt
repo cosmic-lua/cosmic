@@ -1,0 +1,21 @@
+file: src/lundump.h
+note: Most functions of a program are never called, and to read them all was over half the instructions of a start. So a chunk gives the size of each function's body, and luaU_undump passes by it; luaU_loadbody reads it, at the function's first call (patch/lua/95-body-on-demand-21-tail.txt and 95-body-on-demand-22-call.txt) as an object is given it as its closing method or finalizer (patch/lua/95-body-on-demand-04-close.txt and 95-body-on-demand-08-gc.txt), or as something asks for its lines or names (patch/lua/95-body-on-demand-25-getlocal.txt and those after it). The strings of a chunk come before its functions, so a body can be read alone. The header names the format, so a core of another format fails a load at the header.
+--- find
+#define LUAC_FORMAT	1	/* 0 is the official format; 1 adds OP_SETCLASS and OP_CLASSOF */
+
+
+/* load one chunk; from lundump.c */
+LUAI_FUNC LClosure* luaU_undump (lua_State* L, ZIO* Z, Table *anchor,
+                                 const char* name, int fixed);
+--- replace
+#define LUAC_FORMAT	2	/* 0 is the official format; 1 added OP_SETCLASS and OP_CLASSOF; 2 opens with the strings and gives the size of each function's body */
+
+
+/* load one chunk; from lundump.c */
+LUAI_FUNC LClosure* luaU_undump (lua_State* L, ZIO* Z, Table *anchor,
+                                 const char* name);
+
+/* read the body of a function that 'luaU_undump' left unread */
+LUAI_FUNC void luaU_loadbody (lua_State *L, Proto *f);
+LUAI_FUNC void luaU_loadmethod (lua_State *L, const TValue *tm);
+--- end

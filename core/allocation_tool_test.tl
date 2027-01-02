@@ -36,18 +36,22 @@ local function test_waitpid_never_loses_a_status_to_a_failed_allocation()
   -- A chunk that exits 7: a real status to reap.
   local pid = spawn_again("return 7")
   local received: raw_process.ChildStatus? = nil
-  local reaped: raw_process.ChildStatus? = nil
-  AllocationFixture.under_every_failure(function()
-    if reaped == nil then received = process.waitpid(pid, false) end
+  local reaped = false
+  local ended = AllocationFixture.under_every_failure(function()
+    received = process.waitpid(pid, false)
   end, function()
-    local value = received
-    if value ~= nil then
-      reaped = value
+    local status = received
+    reaped = status ~= nil
+    if status ~= nil then
+      assert(status.pid == pid and status.code == 7 and status.signal == -1)
       received = nil
+      -- Each run has a child to wait for.
+      pid = spawn_again("return 7")
     end
   end)
-  local status = assert(reaped, "the child's status was lost to a refused allocation")
-  assert(status.pid == pid and status.code == 7 and status.signal == -1)
+  assert(ended > 0, "a wait allocates")
+  assert(reaped, "the child's status was lost to a refused allocation")
+  assert(process.waitpid(pid, false))
 end
 
 --- An exit watch owns its descriptor from the call that opens it: a

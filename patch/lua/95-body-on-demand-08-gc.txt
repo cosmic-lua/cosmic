@@ -1,0 +1,8 @@
+file: src/lgc.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The body of a finalizer is read once an object is given it, for the reason of patch/lua/95-body-on-demand-04-close.txt. One that an object is given in place of another, or that is put in the metatable later, is read at its call.
+--- find
+    l_setbit(o->marked, FINALIZEDBIT);  /* mark it as such */
+--- replace
+    l_setbit(o->marked, FINALIZEDBIT);  /* mark it as such */
+    luaU_loadmethod(L, gfasttm(g, mt, TM_GC));
+--- end

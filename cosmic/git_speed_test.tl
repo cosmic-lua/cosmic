@@ -74,7 +74,7 @@ local function test_a_merge_of_many_replaced_directories(tmp: string)
     local wt = assert(repo:worktree_add(root .. "-wt", before))
     return function() assert(wt:merge(after)) end
   end
-  local ok, why = Speed.within(merges(200), merges(1600), 10)
+  local ok, why = Speed.within(merges(200), merges(1600), 10, merges(1))
   assert(ok, why)
 end
 
@@ -111,6 +111,6 @@ local function test_a_merge_of_many_renamed_files(tmp: string)
     assert(wt:commit({ message = "c", author = WHO, committer = WHO }))
     return function() assert(wt:merge(theirs)) end
   end
-  local ok, why = Speed.within(merges(12), merges(96), 14)
+  local ok, why = Speed.within(merges(12), merges(96), 14, merges(1))
   assert(ok, why)
 end
