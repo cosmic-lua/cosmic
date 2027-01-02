@@ -23,8 +23,6 @@ local type Entry = Declared.Entry
 local record DeclarationMembers
 end
 
--- Declarations' bodies ----------------------------------------------------------------------
-
 --- Lowers the types of a function's parameters and returns, and records its type when every parameter has one.
 function DeclarationMembers.lower_fn(ctx: Ctx, fn: Ast.Fn, tparams: {Types.TParam}, typeparams: {Ast.TypeParam})
   local before = #ctx.errors
