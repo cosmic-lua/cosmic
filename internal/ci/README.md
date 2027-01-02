@@ -124,6 +124,9 @@ listed below. Any new one is the residual described after the list:
   counted, and each file must be in the list.
 - `internal/build/seeded_boot.tl` restarts the release to compile the
   seed (`Proc.relaunch`).
+- `internal/build/stage_wuffs_parsers.tl` runs
+  `internal/build/write_wuffs_parsers.tl` in a project that it writes
+  outside the checkout (`Proc.relaunch_command`).
 - `check-islands` ([`Islands.complaint`]) checks the listed files.
 - [`BuildPaths.directory`] in [`internal/ci/build_paths.tl`] runs
   `internal/build/paths.tl` that way to resolve the build directory

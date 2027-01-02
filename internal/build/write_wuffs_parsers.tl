@@ -3,8 +3,9 @@
 ---
 ---     bin/wuffs-parsers
 ---
---- That script runs this file on the pinned release in a project built from this file, its required modules,
---- core/*.wuffs and the pin. List any new module that this file requires in that script. None of those modules may
+--- That runs this file on the pinned release in a project of its own, which holds this file, the modules it requires,
+--- core/*.wuffs and the pin. List any new module that this file requires in
+--- internal/build/stage_wuffs_parsers.tl, which makes that project. None of those modules may
 --- use features that the pinned release lacks. Paths are relative to that project. It needs Go, which fetches the
 --- compiler version in vendor/wuffs/PIN and verifies it against Go's checksum database.
 
