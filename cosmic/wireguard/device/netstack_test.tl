@@ -6,6 +6,7 @@
 
 local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Key = require("cosmic.key")
 local Netstack = require("cosmic.netstack")
 local NetstackFixture = require("internal.build.netstack_fixture")
@@ -74,6 +75,7 @@ local function test_a_tcp_connection_runs_through_the_tunnel()
 end
 
 local function test_a_stack_speaking_from_an_address_not_allowed_reaches_nothing()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local p = pair("100.64.0.9")
   local failed: string? = nil
   Poll.run(function()

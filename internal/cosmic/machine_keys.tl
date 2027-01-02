@@ -2,7 +2,7 @@
 --- through a proxy of the machine, on this computer's loopback ([`cosmic.net.proxy`]). A connection to a host that has a key
 --- ends here: the request is made again with the key in it, as a sandbox's relay does for a `credential` grant
 --- ([`internal.cosmic.relay_credential`]). Any other connection passes through as it is, to where this process would have
---- connected.
+--- connected, or to a network that the machine is in by itself, such as a tailnet.
 ---
 --- The services that a person signs in to ([`Machine.Service`] of [`cosmic.machine`]) go the same way: their tokens become keys
 --- ([`internal.cosmic.machine_sign_ins`]).
@@ -49,12 +49,18 @@ local PROXY <const>: {string} = { "https_proxy", "HTTPS_PROXY" }
 --- The variables with the hosts that a program reaches without a proxy. The machine's proxy heeds those of its own environment.
 local PAST <const>: {string} = { "no_proxy", "NO_PROXY" }
 
---- The variables that name a proxy for plain HTTP, which the machine does not replace.
+--- What those have for the programs of a machine: the names of this computer, whose servers need no proxy and have no key.
+local OWN <const> = "localhost,127.0.0.1,::1"
+
+--- The variables that name a proxy for plain HTTP. The machine replaces only that of another machine.
 local PLAIN <const>: {string} = { "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY" }
 
---- Connects to `host` as a program with the environment `env` does for https: through the proxy that it names, if it names one.
-local function direct(env: {string: string}, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-  local proxy, unread = Environment.of("https", host, function(name: string): string?
+--- The address of the proxy of a machine, as its programs have it.
+local MACHINES <const> = "^http://machine:%x+@127%.0%.0%.1:%d+$"
+
+--- Connects to `host` as a program with the environment `env` does for `scheme`, "https" or "http": through the proxy that it names, if it names one.
+local function direct(env: {string: string}, scheme: string, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+  local proxy, unread = Environment.of(scheme, host, function(name: string): string?
     return env[name]
   end)
   if proxy == nil then
@@ -67,6 +73,13 @@ local function direct(env: {string: string}, host: string, port: integer, timeou
   if conn == nil then return nil, why end
   conn:set_timeout(nil)
   return conn
+end
+
+--- Returns what connects by `network`, and by [`direct`] to each host that `network` does not take.
+local function onward(env: {string: string}, network: Proxy.Dial, scheme: string): Proxy.Dial
+  return Proxy.or_direct(network, function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    return direct(env, scheme, host, port, timeout_ns)
+  end)
 end
 
 --- Returns the two ends of a connection within this process, or nil twice and a [`Failure`].
@@ -107,6 +120,8 @@ local record Way
   listener: Net.Listener
   --- The environment that says how to reach the network.
   env: {string: string}
+  --- Connects to a host by a network of the machine's own, or fails with [`Proxy.outside`] if that does not take the host.
+  network: Proxy.Dial
   --- Connects to a host. It does not go through this proxy, whose variables this process can have by then.
   dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
 end
@@ -269,7 +284,7 @@ local class Keys
       end
     end
     local to = if port == 443 then self.hosts[lower] else nil end
-    if to == nil then return direct(way.env, host, port, timeout_ns) end
+    if to == nil then return onward(way.env, way.network, "https")(host, port, timeout_ns) end
     local near, far, why = joined()
     if near == nil or far == nil then return nil, why end
     self:runs(function()
@@ -315,9 +330,10 @@ end
 --- Starts the proxy, with no key of a client yet. `tell` receives what the client stores of a sign-in. Each
 --- connection to a host asks `find` for the key of the host, if `find` is given: it returns false if there is none. `beside` is
 --- the proxy whose variables this process has, if it has them: this one then reaches the network as that one does, past it. In
---- a task of [`Poll.run`].
+--- a task of [`Poll.run`]. `network` is a network that the machine is in by itself: it connects to the hosts that it takes, and fails with
+--- [`Proxy.outside`] for the others. It is that of `beside` if nil.
 function MachineKeys.open(tell: function(host: string, state: string, key?: string),
-                          find?: function(host: string): (Found | false) | (nil, Failure), beside?: Keys): (Keys) | (nil, Failure)
+                          find?: function(host: string): (Found | false) | (nil, Failure), beside?: Keys, network?: Proxy.Dial): (Keys) | (nil, Failure)
   local finds = find or function(_: string): Found | false return false end
   local outside = if beside ~= nil then beside.way else nil end
   local trust, untrusted: string?, string = nil, ""
@@ -340,34 +356,47 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
     return nil, Failure.new(unwritten)
   end
   local own = if outside ~= nil then outside.env else Env.all() end
+  local inside: Proxy.Dial = network or (if outside ~= nil then outside.network else nil end) or function(host: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+    return nil, Proxy.outside(host)
+  end
   local function dial(host: string, port: integer): (Net.Conn) | (nil, Failure)
-    return direct(own, host, port, CONNECT_NS)
+    return onward(own, inside, "https")(host, port, CONNECT_NS)
   end
   local env: mut {string: string} = {}
+  local address = ("http://machine:%s@127.0.0.1:%d"):format(password, assert(listener.address.port))
   for _, name in ipairs(PROXY) do
-    env[name] = ("http://machine:%s@127.0.0.1:%d"):format(password, assert(listener.address.port))
+    env[name] = address
   end
   local plain = false
   for _, name in ipairs(PLAIN) do
-    plain = plain or (own[name] or "") ~= ""
+    local value = own[name] or ""
+    plain = plain or (value ~= "" and value:find(MACHINES) == nil)
   end
   -- A host in these would get the name in place of its key.
   -- TODO: do this beside a proxy for plain HTTP too, once the machine's proxy stands in for that one.
   if not plain then
+    -- Programs then reach the machine's own network by plain HTTP too. Few of them heed the name in capitals, and curl does not.
+    env["http_proxy"], env["HTTP_PROXY"] = address, address
     for _, name in ipairs(PAST) do
-      env[name] = ""
+      env[name] = OWN
     end
   end
   for _, name in ipairs(Certificate.VARIABLES) do
     env[name] = dir .. "/" .. RelayStart.TRUSTED
   end
-  local keys: Keys = { env = env, way = { authority = authority, trust = trust, dir = dir, listener = listener, env = own, dial = dial }, values = {},
+  local keys: Keys = { env = env, way = { authority = authority, trust = trust, dir = dir, listener = listener, env = own, network = inside, dial = dial }, values = {},
     find = finds, found = {}, sign_ins = {}, tell = tell,
     hosts = {}, tasks = {} }
+  -- The computer can have a proxy for https alone.
+  local plainly = onward(own, inside, "http")
   local options: Proxy.Options = { password = password, timeouts = { idle_ns = IDLE_NS },
     dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      -- A machine in this one asks for the target of a plain HTTP request as for any other.
+      -- TODO: know them at other ports too, which go to the proxy for https now: that machine could forward the request itself.
+      if port == 80 then return plainly(host, port, timeout_ns) end
       return keys:reach(host, port, timeout_ns)
-    end }
+    end,
+    dial_plain = plainly }
   keys:runs(function()
     while true do
       local conn, none = listener:accept()

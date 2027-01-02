@@ -80,6 +80,19 @@ local function test_a_close_gives_the_host_its_clock_back()
   assert(Clock.monotonic_ns() - host_ns() < Clock.minutes(1))
 end
 
+local function test_a_hold_that_passes_more_than_its_most_raises_as_it_closes()
+  local function slept(ns: integer, why?: string)
+    local _time <close> = Testing.hold({ most_ns = Clock.seconds(10) })
+    assert(Clock.sleep(ns))
+    if why ~= nil then error(why, 0) end
+  end
+  slept(Clock.seconds(10))
+  Test.raises(function() slept(Clock.ms(10500)) end, "10.5 s passed on the held clock, more than its 10 s")
+  -- What failed the test is what it says.
+  Test.raises(function() slept(Clock.seconds(11), "the test's own") end, "the test's own")
+  assert(Clock.monotonic_ns() - host_ns() < Clock.seconds(5), "the host has its clock back")
+end
+
 --- A hold costs a program that takes none nothing: what it puts in the system calls' place is gone with it.
 local function test_a_close_puts_the_system_calls_back()
   local clock, sleep, poll, epoll_wait = sys.clock_gettime, sys.nanosleep, sys.poll, sys.epoll_wait

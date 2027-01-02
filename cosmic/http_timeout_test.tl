@@ -4,6 +4,7 @@
 --- time given, whatever the unit the core reads it in.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local type Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
@@ -53,6 +54,7 @@ end
 --- A transfer that stays under the rate for `low_speed_ns` is ended: the
 --- core counts it in seconds.
 local function test_a_stalled_transfer_ends_after_the_low_speed_time()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local server <close>, url = silent()
   local began = Clock.monotonic_ns()
   local response, why = Http.open(url, { timeout_ns = Clock.seconds(60), low_speed_bytes = 1000, low_speed_ns = Clock.seconds(1) })

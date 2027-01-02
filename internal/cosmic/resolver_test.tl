@@ -2,6 +2,7 @@
 --- response. cosmic/net_resolve_tool_test.tl and cosmic/net_lookup_test.tl have what it returns.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Dns = require("cosmic.dns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -188,6 +189,7 @@ end
 
 --- A server that cuts its response short and is then silent over TCP has no more than its share of the time.
 local function test_a_server_silent_over_tcp_gives_way_to_the_next()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   -- Its backlog takes the connection, and nobody reads the query.
   local both = SocketFixture.at_one_port()
   local mute, cutting = both.tcp, both.udp
@@ -223,6 +225,7 @@ end
 
 --- A server that cannot be asked at all costs the next no wait, though one asked before it is still silent.
 local function test_a_server_that_cannot_be_reached_gives_way_at_once()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   with_silence(function(silent: Net.Endpoint)
     with_server(function(query: Dns.Message, _: boolean): {string}
       return { reply(query, "192.0.2.1") }
@@ -258,6 +261,7 @@ end
 
 --- A silent server has a while before the next is asked, and what it says late still counts.
 local function test_a_late_answer_of_a_silent_server_counts()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local queries: mut {integer: integer} = {}
   Poll.run(function()

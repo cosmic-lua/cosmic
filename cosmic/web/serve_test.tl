@@ -2,6 +2,7 @@
 --- worker's own loopback.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Compress = require("cosmic.compress")
 local Csrf = require("cosmic.web.csrf")
 local Fs = require("cosmic.fs")
@@ -462,6 +463,7 @@ end
 
 --- A server that takes a body late and then says nothing fails the request one limit after the body, not two.
 local function test_the_loopback_client_waits_once_for_a_server_silent_after_a_body()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local app = Web.app{ routes = {} }
   Web.with_server(app, function(client: Web.LoopbackClient)
     local peer <close> = lone_peer(client)
@@ -483,6 +485,7 @@ end
 
 --- A reply that keeps the connection is no answer where the server then takes none of the body.
 local function test_the_loopback_client_fails_when_the_body_is_never_taken()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local app = Web.app{ routes = {} }
   Web.with_server(app, function(client: Web.LoopbackClient)
     local peer <close> = lone_peer(client)

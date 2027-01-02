@@ -7,6 +7,7 @@ local unix_socket = require("internal.build.unix_socket")
 local sys = require("cosmic.sys")
 local raw = require("internal.cosmic.socket")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 
 --- Each listener here is on the worker's own loopback, and 127.0.0.2 is
 --- where [`unanswered_or_skip`] looks for an address nothing responds at.
@@ -215,6 +216,7 @@ end
 --- other tasks go on while one waits on a connection nothing replies
 --- to, until its time runs out. One that is refused says so.
 local function test_in_a_run_a_tcp_connect_waits_through_the_run()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local held: mut {function()} = {}
   local silent = unanswered_or_skip(held)
   local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))

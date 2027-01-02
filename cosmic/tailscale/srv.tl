@@ -7,8 +7,8 @@
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet
 ---     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service notes of this machine to the others
 ---
---- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
---- of this computer:
+--- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]). [`cosmic.tailnet.member`] is that for a node of the
+--- program's own, as `cosmic machine` has it, and [`Files.daemon`] for the tailscaled of this computer:
 ---
 ---     Poll.run(function()
 ---       local net <close> = assert(Directory.serve("/tmp/tailnet", Files.tree(Files.daemon(Tailscale.connect))))
@@ -34,7 +34,7 @@ local Types = require("cosmic.tailscale.node")
 
 --- The file `README`.
 local README <const> = [[
-The tailnet of this computer: its state, its machines and services, and the commands to join and leave.
+The tailnet of this machine: its state, its machines and services, and the commands to join and leave.
 
 # Files
 
@@ -77,7 +77,8 @@ Connections are not files: a program dials a machine by its name, as any other.
                    offers the service NAME that a program of this machine runs to the other machines at that port. NAME can also
                    be the path of a socket, such as /dev/machine/disk.
                    The service gets the login name of each caller as the name of its user. `serve NAME` alone ends the
-                   offer. So do `down`, `logout` and the end of the program that serves these files. If another program
+                   offer. So do `down`, `logout` and the end of the program that serves these files, and an `up` that changes
+                   something in a node of the machine itself. If another program
                    moves this computer to another tailnet, end the offer and make it again. With tailscaled, Linux gives
                    only root's programs a port below 1024. A page cannot offer services
 

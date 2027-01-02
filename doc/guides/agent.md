@@ -172,9 +172,12 @@ With `tools own machine`, the agent can also use the computer that you
 are at. A program there gives it the tools, such as the window that shows
 the conversation ([`cosmic.agent.loop`]).
 
-While `cosmic serve claude` runs too, `model claude/opus` has Claude Code
-answer. The sandbox does not hold that one. MCP servers and GitHub are not
-there.
+`model claude/opus` has the Claude Code of the computer that serves
+answer, with its own tools. It uses its own sign-in, or what
+`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` has in the environment of
+`cosmic serve agent`. It does not get a key that `cosmic keys` keeps. The sandbox does not hold that
+one. When it asks before a call, `confirm` has the question. MCP
+servers and GitHub are not there.
 
 A computer without cosmic or a tailnet can offer its Claude Code over ssh:
 see [claude.md](claude.md).

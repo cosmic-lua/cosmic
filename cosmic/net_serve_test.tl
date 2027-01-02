@@ -2,6 +2,7 @@ local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
 local unix_socket = require("internal.build.unix_socket")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -228,11 +229,13 @@ local function stop_drains_then_kills_after_grace_ns_at(path: string?)
 end
 
 local function test_stop_drains_then_kills_after_grace_ns()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   stop_drains_then_kills_after_grace_ns_at(nil)
 end
 
 --- As the case above, on a socket file, which the stop removes.
 local function test_stop_drains_then_kills_after_grace_ns_on_a_socket_file(tmp: string)
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   unix_socket.skip_if_refused(tmp)
   stop_drains_then_kills_after_grace_ns_at(tmp .. "/s.sock")
 end
@@ -861,6 +864,7 @@ end
 --- after on_stop's wait, within the grace from there, is not killed,
 --- though it outlasts the grace counted from the stop.
 local function test_the_grace_begins_once_on_stop_returns()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local answer: string = ""
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },

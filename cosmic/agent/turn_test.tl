@@ -4,6 +4,7 @@
 local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local type Failure = require("cosmic.failure")
 local type Http = require("cosmic.http")
 local Inbox = require("cosmic.agent.inbox")
@@ -231,6 +232,7 @@ end
 --- A stop ends a reply while the API sends nothing more, and what came of it stays in the conversation, before the
 --- request's own event; the next prompt goes on from there.
 local function test_a_stop_ends_a_reply_as_it_streams_and_keeps_its_words()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local wire = 'data: {"type":"message_start","message":{"role":"assistant"}}\n\n' ..
     'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' ..
     'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"half a "}}\n\n' ..
@@ -270,6 +272,7 @@ end
 
 --- What a request or `stopping` raises comes to the caller, and in a run of its own tasks too, which goes on after.
 local function test_an_error_while_a_request_waits_is_the_callers()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   local function raises(set: function(s: Agent.Session), check?: function())
     for _, inside in ipairs({ false, true }) do
       local s = kept({ text_reply("more") })

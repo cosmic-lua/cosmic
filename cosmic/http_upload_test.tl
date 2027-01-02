@@ -3,6 +3,7 @@
 --- length or chunked, and the ways such a body fails the request.
 
 local Clock = require("cosmic.clock")
+local HeldClock = require("cosmic.clock.testing")
 local Fs = require("cosmic.fs")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
@@ -230,6 +231,7 @@ end
 
 --- Each read waits, so there is nothing to send between chunks.
 local function test_a_slow_body_arrives_whole()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   for _, version in ipairs(VERSIONS) do
     for _, length in ipairs({ 500, -1 }) do
       local body = made(5, 100)
@@ -305,6 +307,7 @@ end
 --- What ends the request while its body's Reader waits is the request's end, and not the Reader, which that end cancels:
 --- a timeout is a timeout, and a 303 is followed.
 local function test_a_waiting_body_does_not_hide_how_the_request_ended()
+  local _time <close> = HeldClock.hold({ most_ns = Clock.seconds(10) })
   for _, version in ipairs(VERSIONS) do
     local troubles = assert(Server.serving({
       handle = function(req: Server.Request): Server.Reply
