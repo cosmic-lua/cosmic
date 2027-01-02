@@ -637,12 +637,14 @@ async function serves() {
   const {port1, port2} = new MessageChannel();
   port1.on('message', () => { if (!Atomics.load(shared.flags, 1)) shared.serve(); port2.postMessage(0); });
   port2.postMessage(0);
-  await new Promise(done => setTimeout(done, 200));
+  // By the time this thread had a processor: on a machine with other work, 200 ms of a clock had 4 turns.
+  const began = process.threadCpuUsage(), used = () => { const {user, system} = process.threadCpuUsage(began); return (user + system) / 1000; };
+  while (used() < 200) await new Promise(done => setTimeout(done, 10));
   port1.close();
   clearInterval(ticks);
   shared.seats.clear();
   assert.equal(woken, 100);
-  // One for each 4 ms, on a machine that does nothing else.
+  // About one for each 4 ms.
   assert(asked > 1000 && turns > 5, `${asked} calls and ${turns} turns`);
 }
 
