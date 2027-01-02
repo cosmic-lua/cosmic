@@ -116,6 +116,24 @@ local function test_a_body_is_found_by_name_not_by_its_first_instruction()
   assert(c_functions.tally(functions, { ["core/a.c"] = { [9] = true } }, sources).entered == 1)
 end
 
+--- A function that only forwards to another one, which the compiler inlined there, has no line of its own: the line
+--- of its first instruction enters it. A function with a line of its own needs that line.
+local function test_a_function_with_no_line_of_its_own_is_entered_by_its_first_instruction()
+  local sources = { ["core/a.c"] = source(20, {
+    [2] = "bool stopped (void *db) {", [5] = "}",
+    [8] = "static bool forward (void *db) {", [10] = "}",
+    [12] = "static bool asks (void *db) {", [15] = "}",
+  }) }
+  local functions = { fn("core/a.c", 2, "stopped"), fn("core/a.c", 2, "forward"), fn("core/a.c", 2, "asks") }
+  local lines: Coverage.Hits = { ["core/a.c"] = { [2] = true, [4] = true, [14] = true } }
+  local function unentered(hits: Coverage.Hits): string
+    return table.concat(c_functions.tally(functions, hits, sources, nil, nil, lines).unentered, " ")
+  end
+  assert(unentered({ ["core/a.c"] = { [2] = true } }) == "core/a.c:asks")
+  assert(unentered({ ["core/a.c"] = { [4] = true } }) == "core/a.c:asks core/a.c:forward")
+  assert(unentered({}) == "core/a.c:asks core/a.c:forward core/a.c:stopped")
+end
+
 --- A function that opens and closes on its first line is that line.
 local function test_a_one_line_function_is_its_line()
   local lines = source(12, {
