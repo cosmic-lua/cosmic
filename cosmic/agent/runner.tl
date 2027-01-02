@@ -53,9 +53,11 @@ local record Runner
     text: string
     --- The conversation's id.
     id: string
-    --- The settings by their names: `model`, `effort`, `tools` and `dir`. One that nobody set is nil or has the value
-    --- of [`Runner.settings`].
+    --- The settings by their names: `model`, `effort`, `tools`, `dir` and those of [`Runner.takes`], as the answer began. One that
+    --- nobody set is nil or has the value of [`Runner.settings`].
     settings: {string: string}
+    --- Returns what the setting `name` has now, or nil if nobody set it, for an agent that follows a change while it works.
+    setting: function(self: Turn, name: string): string?
     --- The folder of a conversation with no setting `dir` ([`Files.Options.cwd`]).
     cwd: string
     --- What [`remember`] kept before this turn, "" at first and after `clear`.
@@ -101,6 +103,9 @@ local record Runner
   answers: function(turn: Turn): (true) | (nil, Failure)
   --- The values of the settings that nobody set.
   settings?: {string: string}
+  --- The settings that this agent takes besides `model`, `effort`, `tools` and `dir`, by their names. Each function returns nil and a
+  --- Failure for a value that it cannot be.
+  takes?: {string: function(value: string): (true) | (nil, Failure)}
   --- The kinds of tools that the agent can use: "own", "machine", both or none. None if nil.
   tools?: {string}
   --- True if the module looks at [`Turn.stopped`], and ends its answer itself. If not, `stop` cancels the task of the answer, so

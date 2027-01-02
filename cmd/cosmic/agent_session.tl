@@ -55,50 +55,6 @@ local record AgentSession
   type Stop = Stop
 end
 
--- Seconds per time unit for --budget.
-local SECONDS_OF <const>: {string: number} = { [""] = 1, s = 1, m = 60, h = 3600 }
-
---- Parses a `--budget` value from `text`: comma-separated limits of the form tokens=N, cost=USD, turns=N or time=N
---- (seconds, or with s, m or h), such as `cost=0.50,time=10m`. Returns nil and an error if `text` names no limit,
---- repeats a limit, or gives a value that is not a positive number.
-local function budget_of(text: string): Agent.Budget?, string
-  local most_tokens, turns: integer?, integer? = nil, nil
-  local cost, seconds: number?, number? = nil, nil
-  local named: mut {string: boolean} = {}
-  local usage = "--budget takes limits joined by commas: tokens=N, cost=USD, turns=N, time=N[s|m|h]"
-  for part in text:gmatch("[^,]+") do
-    local key, value = part:match("^%s*(%a+)=(.-)%s*$")
-    if key == nil or value == nil then return nil, usage .. "; not one: " .. part end
-    if named[key] == true then return nil, "--budget names " .. key .. " twice" end
-    named[key] = true
-    if key == "tokens" or key == "turns" then
-      local n = if value:match("^[1-9]%d*$") then math.tointeger(tonumber(value)) else nil end
-      if n == nil then
-        return nil, "--budget " .. key .. " takes a positive whole number: " .. value
-      end
-      if key == "tokens" then most_tokens = n else turns = n end
-    elseif key == "cost" then
-      local n = if value:match("^%d*%.?%d+$") then tonumber(value) else nil end
-      if n == nil or n <= 0 then
-        return nil, "--budget cost takes a positive number of USD: " .. value
-      end
-      cost = n
-    elseif key == "time" then
-      local amount, unit = value:match("^(%d*%.?%d+)([smh]?)$")
-      local n = if amount ~= nil then tonumber(amount) else nil end
-      local per = if unit ~= nil then SECONDS_OF[unit] else nil end
-      if n == nil or per == nil or n <= 0 then
-        return nil, "--budget time takes a positive number of seconds, or a number with s, m or h: " .. value
-      end
-      seconds = n * per
-    else
-      return nil, usage .. "; not a limit: " .. key
-    end
-  end
-  if next(named) == nil then return nil, usage end
-  return { tokens = most_tokens, cost = cost, turns = turns, seconds = seconds }, ""
-end
-
 --- Returns the providers that have a credential or a Unix socket with their name, in selection order: those set in the
 --- environment first, then those whose key `cosmic keys` keeps (cmd/cosmic/agent.tl's `with_kept`).
 function AgentSession.signed_in(r: Run): {string}
@@ -276,13 +232,10 @@ local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Choi
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
     return talk_in(r, s, on)
   end, function(note: Auto.Note) told(r, note) end, nil, own)
-  s.before = function(call: Agent.Call): string?
+  s.auto = function(): boolean return AgentRun.auto_on(r, got) end
+  s.judge = function(call: Agent.Call): string?
     if call.caller ~= "code" then return nil end
     local forge = s.github
-    if not AgentRun.auto_on(r, got) then
-      if forge ~= nil then forge.judged = nil end
-      return nil
-    end
     -- A push is allowed only if it was judged, and only as judged.
     if call.name == "git.push" and forge ~= nil then forge.judged = {} end
     local act = act_of(s, call)
@@ -335,8 +288,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local budget: Agent.Budget? = nil
   local limits = got.values["--budget"]
   if limits ~= nil then
-    local b, budget_why = budget_of(limits)
-    if b == nil then return nil, { why = budget_why, code = bare.refused } end
+    local b, budget_why = Agent.budget(limits)
+    if b == nil then return nil, { why = "--" .. tostring(budget_why), code = bare.refused } end
     budget = b
   end
   local forge, forge_why = AgentGithub.from(r.io.env)

@@ -182,6 +182,19 @@ local record Agent
     ended?: boolean
     --- The most each turn may spend; nil for no limit.
     budget?: Budget
+    --- Asked before each call ([`Agent.Before`]); nil lets each run.
+    before?: Before
+    --- Asked after each call that ran ([`Agent.After`]); nil keeps each result.
+    after?: After
+    --- Asked before each call while `auto` returns true ([`Agent.Judge`]); nil judges none.
+    judge?: Judge
+    --- Returns whether auto mode is on, for `judge`. This is asked at each call, so that it can change in a turn. Nil for off. While
+    --- it is on and `judge` is nil, each call is blocked.
+    auto?: function(): boolean
+    --- Asks to open a path to the tools ([`Tools.Context`] `request`); nil if nobody can.
+    request?: function(path: string, letters: string): string?
+    --- Called after each reply's tool results are stored ([`Agent.Session`] `pausing`); nil pauses no turn.
+    pausing?: function(): boolean
   end
 
   --- The kind of a [`Agent.TextEvent`].
@@ -324,6 +337,11 @@ local record Agent
   --- a snippet's tasks while its time runs.
   type Before = function(call: Call): string?
 
+  --- Decides in the user's place whether the agent may do what it is about to do, as a [`Before`] of auto mode: it gets the
+  --- same calls after that one let them run, and its answer has the same meaning. `session` has the conversation, which shows
+  --- what the user asked for. cosmic.agent.judge asks a model.
+  type Judge = function(call: Call, session: Session): string?
+
   --- Runs after each call that executed, before its result is stored and returned to the model or snippet (snippet
   --- results are not stored). Returning nil keeps the original result. Returning a result replaces it, for example to
   --- redact a secret or shorten it.
@@ -407,6 +425,10 @@ local record Agent
     mut before?: Before
     --- Asked after each call that ran ([`Agent.After`]); nil keeps each result.
     mut after?: After
+    --- Asked before each call while `auto` returns true ([`Agent.Judge`]); nil judges none.
+    mut judge?: Judge
+    --- Returns whether auto mode is on; nil for off.
+    mut auto?: function(): boolean
     --- The first error `on` raised; nil where it raised none. Set it to
     --- nil to hear of the next.
     mut on_failed?: string
@@ -517,6 +539,10 @@ local record Agent
   --- Returns the default effort for `model` (given as an API model name). Returns low for Haiku, which costs a
   --- quarter more at medium on the same evals with no extra passes, and [`Agent.EFFORT`] for all other models.
   effort: function(model: string): string
+  --- Returns the budget that `text` says: limits joined by commas, each tokens=N, cost=USD, turns=N or time=N (seconds, or with s,
+  --- m or h), such as `cost=0.50,time=10m`. Returns nil and a Failure, which begins with the word `budget`, if `text` names no limit,
+  --- repeats one, or gives one that is not a positive number.
+  budget: function(text: string): (Budget) | (nil, Failure)
   --- Error prefix when a turn spends its budget, followed by a colon and the limit reached.
   BUDGET_SPENT: string
 end
@@ -649,12 +675,25 @@ local function code_paths(s: Agent.Session, name: string, input: Tools.Object): 
   return found
 end
 
---- Returns nil if `before` on `s` allows `call`, or the reason to block it.
+--- Returns nil if `before` on `s` and its judge allow `call`, or the reason to block it.
 local function blocked(s: Agent.Session, call: Agent.Call): string?
-  local before = s.before
-  if before == nil then return nil end
-  local ran, reason = pcall(before, call)
-  if not ran then return "the agent's before hook failed: " .. told(reason) end
+  local before, judge, auto = s.before, s.judge, s.auto
+  if before ~= nil then
+    local ran, reason = pcall(before, call)
+    if not ran then return "the agent's before hook failed: " .. told(reason) end
+    if reason ~= nil then return told(reason) end
+  end
+  if auto == nil then return nil end
+  local ran, reason = pcall(function(): string?
+    if auto() then
+      return if judge ~= nil then judge(call, s) else "auto mode is on, and there is no judge here" end
+    end
+    -- A push is held to what was judged only while auto mode is on.
+    local forge = s.github
+    if forge ~= nil then forge.judged = nil end
+    return nil
+  end)
+  if not ran then return "the agent's judge failed: " .. told(reason) end
   if reason == nil then return nil end
   return told(reason)
 end
@@ -1519,6 +1558,48 @@ local function stop(s: Agent.Session): (nil, Failure)
   return fail(s, STOPPED)
 end
 
+--- Seconds for each unit of time in a budget.
+local SECONDS_OF <const>: {string: number} = { [""] = 1, s = 1, m = 60, h = 3600 }
+
+--- Returns the budget that `text` says, as the value of `--budget` and of `budget` in `ctl`.
+function Agent.budget(text: string): (Agent.Budget) | (nil, Failure)
+  local most_tokens, turns: integer?, integer? = nil, nil
+  local cost, seconds: number?, number? = nil, nil
+  local named: mut {string: boolean} = {}
+  local usage = "budget takes limits joined by commas: tokens=N, cost=USD, turns=N, time=N[s|m|h]"
+  for part in text:gmatch("[^,]+") do
+    local key, value = part:match("^%s*(%a+)=(.-)%s*$")
+    if key == nil or value == nil then return nil, Failure.new(usage .. "; not one: " .. part) end
+    if named[key] == true then return nil, Failure.new("budget names " .. key .. " twice") end
+    named[key] = true
+    if key == "tokens" or key == "turns" then
+      local n = if value:match("^[1-9]%d*$") then math.tointeger(tonumber(value)) else nil end
+      if n == nil then
+        return nil, Failure.new("budget " .. key .. " takes a positive whole number: " .. value)
+      end
+      if key == "tokens" then most_tokens = n else turns = n end
+    elseif key == "cost" then
+      local n = if value:match("^%d*%.?%d+$") then tonumber(value) else nil end
+      if n == nil or n <= 0 then
+        return nil, Failure.new("budget cost takes a positive number of USD: " .. value)
+      end
+      cost = n
+    elseif key == "time" then
+      local amount, unit = value:match("^(%d*%.?%d+)([smh]?)$")
+      local n = if amount ~= nil then tonumber(amount) else nil end
+      local per = if unit ~= nil then SECONDS_OF[unit] else nil end
+      if n == nil or per == nil or n <= 0 then
+        return nil, Failure.new("budget time takes a positive number of seconds, or a number with s, m or h: " .. value)
+      end
+      seconds = n * per
+    else
+      return nil, Failure.new(usage .. "; not a limit: " .. key)
+    end
+  end
+  if next(named) == nil then return nil, Failure.new(usage) end
+  return { tokens = most_tokens, cost = cost, turns = turns, seconds = seconds }
+end
+
 --- Totals spent by a turn so far, tracked against [`Agent.Budget`].
 local record Spent
   mut tokens: integer
@@ -2311,7 +2392,8 @@ function Agent.new(options: Agent.Options): Agent.Session
     worker = options.worker, mcp = options.mcp, github = github,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
-    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = if replied then nil else "" end,
+    on = nil, before = options.before, after = options.after, judge = options.judge, auto = options.auto, on_failed = nil, steering = nil, stopping = nil, request = options.request,
+    pausing = options.pausing, paused = false, last_reply = if replied then nil else "" end,
     sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, no_images = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = sounds, summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,

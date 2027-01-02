@@ -83,7 +83,7 @@ local record Files
     loop?: function(id: string): (true) | (nil, Failure)
     --- Returns what [`Agent.new`] takes for the model `model` of the conversation `id`, which works in the folder `dir`: the
     --- key, the sandbox and the instructions, say. This is asked for each text, and a Failure ends the answer. Its `tools` are
-    --- those of `own`, in place of [`Files.Options.tools`]. If nil, the key is that of the environment ([`Choice.backend`]).
+    --- those of `own`, in place of [`Files.Options.tools`]. Its `judge` decides while the setting `auto` is on. If nil, the key is that of the environment ([`Choice.backend`]).
     api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
     --- What an agent can use in this program: [`Tools.all`] if nil. They can do all that this program can.
     tools?: {Tools.Tool}
@@ -96,6 +96,7 @@ end
 
 --- The commands of `ctl`, which take no words, and its settings.
 local COMMANDS <const>: {string} = { "stop", "clear", "archive" }
+--- Those of each agent. See [`Runner.takes`] for others.
 local SETTINGS <const>: {string} = { "model", "effort", "tools", "dir" }
 
 --- Why an answer ended that `stop` ended.
@@ -1450,6 +1451,13 @@ local class Talk
           return nil, Failure.new("tools: there are no tools '" .. one .. "'. Use none, or one or more of: " .. table.concat(kinds, ", "))
         end
       end
+    elseif name ~= "model" and name ~= "effort" and name ~= "tools" and name ~= "dir" and value ~= "" then
+      local runner = self.runners[module]
+      local takes = if runner ~= nil and runner.takes ~= nil then runner.takes![name] else nil end
+      if takes == nil then
+        return nil, Failure.new(name .. ": the agent of this conversation has no such setting")
+      end
+      return takes(value)
     elseif name == "dir" and value ~= "" and value:sub(1, 1) ~= "/" then
       return nil, Failure.new("dir: '" .. value .. "' is not an absolute path")
     end
@@ -1507,6 +1515,10 @@ local class Turn is Runner.Turn
   talk: Talk
   --- [`Talk.cleared`] as the turn began.
   cleared: integer
+
+  function setting(self, name: string): string?
+    return self.talk.settings[name]
+  end
 
   function remember(self, memory: string): (true) | (nil, Failure)
     local done, why: true?, Failure? = nil, nil
@@ -1628,7 +1640,16 @@ local function files_of(one: Talk): {string: Service.At}
       return one:command(command)
     end)
   end
+  local settings: mut {string: boolean} = {}
   for _, name in ipairs(SETTINGS) do
+    settings[name] = true
+  end
+  for _, runner in pairs(one.runners) do
+    for name in pairs(runner.takes or {}) do
+      settings[name] = true
+    end
+  end
+  for name in pairs(settings) do
     takes[name] = function(value: string, setting: string): (true) | (nil, Failure)
       return one:set(setting, value)
     end

@@ -504,7 +504,7 @@ end
 local function test_ctl_refuses_words_after_a_command(tmp: string)
   machine(tmp, function(_: Runner.Turn): (true) | (nil, Failure) return true end, function(m: Machine)
     local talk = begin(m.at, "echo")
-    for line, words in pairs({ ["sing"] = "no such command. Use archive, clear, ", ["stop it"] = "stop takes nothing after it",
+    for line, words in pairs({ ["sing"] = "no such command. Use archive, auto, budget, clear, ", ["stop it"] = "stop takes nothing after it",
         ["clear the notes"] = "clear takes nothing after it", ["archive it"] = "archive takes nothing after it" }) do
       local taken, why = Fs.write(talk .. "/ctl", line .. "\n")
       assert(taken == nil and tostring(why):find(words, 1, true) ~= nil, tostring(why))

@@ -338,6 +338,59 @@ local function test_a_clear_has_the_agent_forget(tmp: string)
   end)
 end
 
+--- Writes `line` to the `ctl` of `talk`, which refuses it with `words`.
+local function refuses(talk: string, line: string, words: string)
+  local done, why = Fs.write(talk .. "/ctl", line .. "\n")
+  assert(done == nil and tostring(why):find(words, 1, true) ~= nil, tostring(why))
+end
+
+local function test_a_judge_decides_while_auto_mode_is_on(tmp: string)
+  local kind = api({ { words = "Hi." }, { calls = "one", last = "Well." }, { calls = "two", last = "Good." } })
+  local judged: mut {string} = {}
+  local judges = false
+  local plain = assert(kind.api)
+  with(tmp, { ...kind, api = function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+    local made, why = plain(id, model, dir)
+    if made == nil then return nil, why end
+    return { ...made, judge = if judges then function(call: Agent.Call, session: Agent.Session): string?
+      judged[#judged + 1] = call.name .. " " .. tostring(#session.messages)
+      return "not that"
+    end else nil end }
+  end }, function(m: Machine)
+    local talk = begin(m.at, "opus", "tools machine\nauto on\n")
+    assert(Fs.write(talk .. "/cons", "hi"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("no judge is here", 1, true) ~= nil, tostring(why))
+    judges = true
+    same(ask(talk, "hi"), "Hi.")
+    refuses(talk, "auto maybe", "auto takes on or off")
+    assert(ask(talk, "first"):find("Well.", 1, true) ~= nil)
+    assert(has(talk .. "/log", "Blocked: not that"))
+    assert(Fs.write(talk .. "/ctl", "auto off\n"))
+    assert(ask(talk, "second"):find("Good.", 1, true) ~= nil)
+    same(table.concat(judged, ", "), "say 4")
+  end)
+end
+
+local function test_a_budget_ends_an_answer(tmp: string)
+  for _, name in ipairs({ "api", "claude" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. name))
+  end
+  with(tmp .. "/api", api({ { calls = "one", last = "never" }, { words = "Yes." } }), function(m: Machine)
+    local talk = begin(m.at, "opus", "tools machine\nbudget turns=1\n")
+    assert(Fs.write(talk .. "/cons", "first"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("budget is spent", 1, true) ~= nil, tostring(why))
+    refuses(talk, "budget turns=few", "budget turns takes a positive whole number: few")
+    assert(has(talk .. "/ctl", "\nbudget turns=1\n"))
+  end)
+  with(tmp .. "/claude", claude({ { words = "Yes." } }), function(m: Machine)
+    local talk = begin(m.at, "claude/opus", "")
+    same(ask(talk, "hi"), "Yes.")
+    refuses(talk, "budget turns=1", "the agent of this conversation has no such setting")
+  end)
+end
+
 --- This program can be killed when the log has the end and the transcript does not have the last words.
 local function test_an_answer_whose_end_is_only_in_the_log(tmp: string)
   with(tmp, claude({ { words = "One." }, { words = "Two." } }), function(m: Machine)

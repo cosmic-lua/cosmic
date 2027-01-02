@@ -144,6 +144,22 @@ local function test_a_hook_that_raises_fails_closed()
   assert(not ran and odd_answer:find("Blocked: the tool's paths failed: ", 1, true) ~= nil, odd_answer)
 end
 
+local function test_a_judge_is_asked_while_auto_mode_is_on()
+  local dir = assert(Fs.absolute(scratch()))
+  assert(Fs.write(dir .. "/a.txt", "fine"))
+  local reads = calling({ { name = "read", input = { path = "a.txt" } } })
+  local a = agent_fixture.api({ reads, reads, DONE })
+  local auto = false
+  local s = Agent.new({ sign = keyed("k"), cwd = dir, base_url = "https://api.test", send = a.send, system = "", tools = { READ },
+    auto = function(): boolean return auto end, after = function(_: Agent.Call, _: Tools.Result): Tools.Result?
+      auto = true
+      return nil
+    end })
+  assert(s:prompt("go"))
+  assert(said(a, 2):find("fine", 1, true) ~= nil and said(a, 2):find("Blocked", 1, true) == nil, said(a, 2))
+  assert(said(a, 3):find("Blocked: auto mode is on, and there is no judge here", 1, true) ~= nil, said(a, 3))
+end
+
 local function test_paths_are_checked_as_granted()
   local check = Check.paths({ grants = { { path = "/a/b", letters = "r" } } })
   local function asked(path: string): string?
