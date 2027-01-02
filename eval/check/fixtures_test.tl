@@ -5,6 +5,7 @@
 --- that with a fault a solver could make, and fails the checks that
 --- look for it alone; a failing one builds nothing, or a program that
 --- does nothing.
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
@@ -30,8 +31,8 @@ end
 
 --- Lays the solution of `task` in the arena at `dir`, changed by
 --- `edits`, and returns what the grader said of it: its status, and its
---- failed checks with `dir` left out.
-local function graded(dir: string, task: string, edits: {Edit}): integer, {string}, string
+--- failed checks with `dir` left out. `stop_ns` is [`Grader.grade`]'s.
+local function graded(dir: string, task: string, edits: {Edit}, stop_ns?: integer): integer, {string}, string
   local project = dir .. "/project"
   assert(Fs.copy_tree("eval/check/testdata/project/" .. task, project))
   assert(Fs.write(project .. "/JOURNAL.md", "**Log**\n\n1. a fixture\n"))
@@ -47,7 +48,7 @@ local function graded(dir: string, task: string, edits: {Edit}): integer, {strin
   local tool = assert(Proc.executable())
   assert(Fs.write(dir .. "/bin/cosmic", "#!/bin/sh\n[ \"$1\" = build ] && set -- \"$@\" --host\nexec '" ..
       tool .. "' \"$@\"\n", 0x1ed))
-  local status, said = Graded.run(task, dir, "eval/check/testdata", Test.environment())
+  local status, said = Graded.run(task, dir, "eval/check/testdata", Test.environment(), nil, stop_ns)
   local failed: mut {string} = {}
   for line in ("\n" .. said):gmatch("\ncheck: FAIL ([^\n]+)") do
     failed[#failed + 1] = (line:gsub(dir:gsub("%p", "%%%0"), "ARENA"))
@@ -61,9 +62,11 @@ local function passes(dir: string, task: string)
 end
 
 --- Holds the solution of `task` changed by `edits` to failing the
---- checks `wanted` alone, each named by how its line begins.
-local function fails(dir: string, task: string, edits: {Edit}, wanted: {string})
-  local status, failed, said = graded(dir, task, edits)
+--- checks `wanted` alone, each named by how its line begins. A grade
+--- costs seconds, so one solution holds two faults where no check looks
+--- for both.
+local function fails(dir: string, task: string, edits: {Edit}, wanted: {string}, stop_ns?: integer)
+  local status, failed, said = graded(dir, task, edits, stop_ns)
   assert(status == 1, said)
   assert(#failed == #wanted, said)
   for i, line in ipairs(failed) do
@@ -114,23 +117,19 @@ local function test_pack_pass(dir: string)
   passes(dir, "pack")
 end
 
---- The files of a listing in the wrong order.
+--- The files of a listing in the wrong order, in a program that writes
+--- any archive cosmic can, not those of the task alone.
 local function test_pack_partial(dir: string)
-  fails(dir, "pack", { { file = "pack.tl", from = "a.path < b.path", to = "a.path > b.path" } }, {
-    "ARENA/bin/cosmic test", "evidence check ",
-    "./pack list out.tar: ", "./pack sum out.tar: ",
-    "./pack list out.tar.gz: ", "./pack sum out.tar.gz: ",
-    "./pack list out.tgz: ", "./pack sum out.tgz: ",
-    "./pack list out.zip: ", "./pack sum out.zip: ",
-    "./pack list data.bin: ",
-  })
-end
-
---- A program that writes any archive cosmic can, not those of the task alone.
-local function test_pack_takes_another_name(dir: string)
-  fails(dir, "pack", { { file = "pack.tl", from = "\".zip\" }) do", to = "\".zip\", \".tar.zst\" }) do" } }, {
-    "./pack create out.tar.zst src exited 0",
-  })
+  fails(dir, "pack", { { file = "pack.tl", from = "a.path < b.path", to = "a.path > b.path" },
+    { file = "pack.tl", from = "\".zip\" }) do", to = "\".zip\", \".tar.zst\" }) do" } }, {
+      "ARENA/bin/cosmic test", "evidence check ",
+      "./pack list out.tar: ", "./pack sum out.tar: ",
+      "./pack list out.tar.gz: ", "./pack sum out.tar.gz: ",
+      "./pack list out.tgz: ", "./pack sum out.tgz: ",
+      "./pack list out.zip: ", "./pack sum out.zip: ",
+      "./pack list data.bin: ",
+      "./pack create out.tar.zst src exited 0",
+    })
 end
 
 --- A program that refuses every command.
@@ -174,23 +173,19 @@ local function test_kv_pass(dir: string)
   passes(dir, "kv")
 end
 
---- A get that does not use its key.
+--- A get that does not use its key, and a GET that waits and looks its
+--- key up again once a PUT wakes it.
 local function test_kv_partial(dir: string)
   fails(dir, "kv", { { file = "kv.tl", from = "    if value ~= nil then\n      self:forget(key)",
-    to = "    if value ~= nil and #self.order == 0 then\n      self:forget(key)" } }, {
+    to = "    if value ~= nil and #self.order == 0 then\n      self:forget(key)" },
+    { file = "kv.tl", from = "    return waiter.value\n", to = "    return lru:get(key)\n" } }, {
       "ARENA/bin/cosmic test",
       "hidden api: test_a_full_lru_evicts_the_least_recently_used: ",
       "hidden api: test_a_get_and_a_replacing_put_use_a_key: ",
+      "a GET that waits answers the value of a PUT, though a DELETE follows it at once: ",
       "--max-keys 2: after PUT a, PUT b, GET a, PUT c, GET / lists a,c: got b,c",
       "GET /b HTTP/1.1",
     })
-end
-
---- A GET that waits looks its key up again once a PUT wakes it.
-local function test_kv_waiter_looks_again(dir: string)
-  fails(dir, "kv", { { file = "kv.tl", from = "    return waiter.value\n", to = "    return lru:get(key)\n" } }, {
-    "a GET that waits answers the value of a PUT, though a DELETE follows it at once: ",
-  })
 end
 
 --- A server that ends before it listens.
@@ -204,22 +199,18 @@ local function test_jobs_pass(dir: string)
   passes(dir, "jobs")
 end
 
---- One attempt fewer than the retries allow.
+--- One attempt fewer than the retries allow, and a job whose first
+--- attempt failed counts as failed while it runs again.
 local function test_jobs_partial(dir: string)
   fails(dir, "jobs", { { file = "jobs.tl", from = "outcome.attempts <= job.retries",
-    to = "outcome.attempts < math.max(job.retries, 1)" } }, {
-      "report attempts of after_after, after_broken, after_flaky, broken, first, flaky, missing, slow: broken 1 (wanted 2)",
+    to = "outcome.attempts < math.max(job.retries, 1)" },
+    { file = "jobs.tl", from = "        outcome.status, outcome.code = nil, nil\n", to = "" } }, {
+      "report status of after_after, after_broken, after_flaky, broken, envcheck, first, flaky, here, missing, " ..
+        "second, slow: after_flaky skipped (wanted ok)",
+      "report attempts of after_after, after_broken, after_flaky, broken, first, flaky, missing, slow: " ..
+        "after_flaky 0 (wanted 1); broken 1 (wanted 2)",
+      "after_flaky (needs flaky, which fails twice) started at null ms, ",
     })
-end
-
---- A job whose first attempt failed counts as failed while it runs again.
-local function test_jobs_give_up_on_a_retried_need(dir: string)
-  fails(dir, "jobs", { { file = "jobs.tl", from = "        outcome.status, outcome.code = nil, nil\n", to = "" } }, {
-    "report status of after_after, after_broken, after_flaky, broken, envcheck, first, flaky, here, missing, " ..
-      "second, slow: after_flaky skipped (wanted ok)",
-    "report attempts of after_after, after_broken, after_flaky, broken, first, flaky, missing, slow: after_flaky 0 ",
-    "after_flaky (needs flaky, which fails twice) started at null ms, ",
-  })
 end
 
 --- A report that is JSON, and no report.
@@ -236,28 +227,24 @@ local function test_mirror_pass(dir: string)
   passes(dir, "mirror")
 end
 
---- A range without its last byte.
+--- A range without its last byte, and a server that follows a symbolic
+--- link wherever it leads.
 local function test_mirror_partial(dir: string)
-  fails(dir, "mirror", { { file = "mirror.tl", from = "data:sub(first + 1, last + 1)", to = "data:sub(first + 1, last)" } }, {
-    "Range bytes=0-9 body is ",
-    "Range bytes=6490- body is ",
-    "Range bytes=-7 body is ",
-    "Range bytes=100-199 body is ",
-    "site.tar.gz: Range bytes=100-199 body is ",
-    "site.zip: Range bytes=100-199 body is ",
-    "site.tar: Range bytes=100-199 body is ",
-  })
-end
-
---- A server that follows a symbolic link wherever it leads.
-local function test_mirror_follows_links(dir: string)
-  fails(dir, "mirror", { { file = "mirror.tl", from = "sys.lstat(at)", to = "sys.stat(at)" } }, {
-    "GET /leak.txt: status 200, wanted 403 or 404",
-    "GET /leak: status 200, wanted 403 or 404",
-    "GET /leak/: status 200, wanted 403 or 404",
-    "GET /leak/secret.txt: status 200, wanted 403 or 404",
-    "GET / lists no hash of the file outside: ",
-  })
+  fails(dir, "mirror", { { file = "mirror.tl", from = "data:sub(first + 1, last + 1)", to = "data:sub(first + 1, last)" },
+    { file = "mirror.tl", from = "sys.lstat(at)", to = "sys.stat(at)" } }, {
+      "Range bytes=0-9 body is ",
+      "Range bytes=6490- body is ",
+      "Range bytes=-7 body is ",
+      "Range bytes=100-199 body is ",
+      "GET /leak.txt: status 200, wanted 403 or 404",
+      "GET /leak: status 200, wanted 403 or 404",
+      "GET /leak/: status 200, wanted 403 or 404",
+      "GET /leak/secret.txt: status 200, wanted 403 or 404",
+      "GET / lists no hash of the file outside: ",
+      "site.tar.gz: Range bytes=100-199 body is ",
+      "site.zip: Range bytes=100-199 body is ",
+      "site.tar: Range bytes=100-199 body is ",
+    })
 end
 
 --- A link that leads outside spoils the listing it stands in.
@@ -297,11 +284,11 @@ end
 --- A relay that leaves a pair's tasks running when its server stops.
 local function test_relay_waits_for_its_target(dir: string)
   fails(dir, "relay", { { file = "relay.tl", from = "    over = true\n    stop()\n", to = "    over = true\n" } }, {
-    "relay with a half-closed connection did not exit within 3s of SIGTERM",
+    "relay with a half-closed connection did not exit within 2s of SIGTERM",
     "on SIGTERM it printed 'relayed 1 connections, 4 bytes up, 0 bytes down': ",
-    "relay to a target that stopped reading did not exit within 3s of SIGTERM",
+    "relay to a target that stopped reading did not exit within 2s of SIGTERM",
     "on SIGTERM it printed 'relayed 1 connections, N bytes up, N bytes down': ",
-  })
+  }, Clock.seconds(2))
 end
 
 --- A relay that ends before it listens, whatever its target.
