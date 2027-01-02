@@ -296,9 +296,8 @@ local class Talk
   mut tools?: integer
   mut server?: Poll.Task
   opening: Poll.Lock
-  --- What [`first`] found, or "".
-  mut began_at: string
-  mut began_with: string
+  --- What [`first`] found.
+  mut first_text?: AgentService.First
   --- When the first of these came.
   mut began?: Time.Instant
   --- The size of its own log in bytes, and how much of that was taken.
@@ -793,22 +792,13 @@ local class Talk
     return Sessions.log_part(self.options.db, self.id, at, count)
   end
 
-  --- Returns when the first text came, and its first 200 characters. Returns "" and "" before that.
-  function first(self): string, string
-    if self.began_at ~= "" then return self.began_at, self.began_with end
-    local start, _ = self:part(0, 65536)
-    while start ~= nil and start:find("\n", 1, true) == nil do
-      local more, _ = self:part(#start, 1048576)
-      if more == nil or more == "" then break end
-      start = start .. more
-    end
-    local at = (start or ""):match('"at":"([^"]+)"')
-    if start == nil or at == nil then return "", "" end
-    local line = Json.decode_object(start:match("^[^\n]*")!)
-    local text = if line ~= nil then Json.string_of(line["text"]) or "" else "" end
-    local ends = utf8.offset(text, 201)
-    self.began_at, self.began_with = at, if ends ~= nil then text:sub(1, ends - 1) else text end
-    return self.began_at, self.began_with
+  --- Returns the first text, or nil before there is one.
+  function first(self): AgentService.First?
+    local first = self.first_text or AgentService.first(function(at: integer, count: integer): (string) | (nil, Failure)
+      return self:part(at, count)
+    end)
+    self.first_text = first
+    return first
   end
 
   --- Returns what a program that opens `event` now knows.
@@ -1929,7 +1919,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), told = "", told_state = "", touches = 0, touched = {}, changes = changes, readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      drafts = {}, answering = false, halted = nil, clears = false, steering = false, learned = {}, coming = nil, began_at = "", began_with = "", ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
+      drafts = {}, answering = false, halted = nil, clears = false, steering = false, learned = {}, coming = nil, first_text = nil, ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     made.told, made.told_state = made:status_text()
     talks[id] = made
@@ -2010,8 +2000,8 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
         local state, reason = talk:status()
         local line: mut {string: Json.Value} = { id = id, model = talk.settings["model"] or "", dir = talk.settings["dir"] or "", state = state }
         if reason ~= nil then line["why"] = reason end
-        local at, text = talk:first()
-        if at ~= "" then line["began"], line["text"] = at, text end
+        local first = talk:first()
+        if first ~= nil then line["began"], line["text"] = first.at, first.text end
         lines[i] = assert(Json.encode(line)) .. "\n"
       end
       return table.concat(lines)
