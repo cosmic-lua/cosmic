@@ -9,6 +9,7 @@
 
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Map = require("cosmic.map")
 local Disk = require("internal.build.disk_fixture")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
@@ -452,11 +453,7 @@ local CONFIG_LINES <const> = {
 
 local function fuzz_every_call_is_total_over_a_damaged_repository(tmp: string): Fuzz.Target
   local sample = samples(tmp .. "/template")
-  local paths: mut {string} = {}
-  for path in pairs(sample) do
-    paths[#paths + 1] = path
-  end
-  table.sort(paths)
+  local paths = Map.sorted_keys(sample)
   local case = 0
   return Fuzz.target({
     name = "git damaged",

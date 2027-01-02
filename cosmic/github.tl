@@ -38,6 +38,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local JsonApi = require("internal.cosmic.json_api")
 local Key = require("cosmic.key")
 local Url = require("cosmic.url")
@@ -457,10 +458,7 @@ function Github.installation_token(app: Github.App, repo: Github.Repository, per
   if id == nil then
     return refuse("the installation of " .. repo.owner .. "/" .. repo.name .. " has no id")
   end
-  local grant: mut {string: Json.Value} = {}
-  for k, v in pairs(permissions or { contents = "write", pull_requests = "write" }) do
-    grant[k] = v
-  end
+  local grant = Map.copy(permissions or { contents = "write", pull_requests = "write" })
   local made, mtrouble = call("POST", "/app/installations/" .. tostring(id) .. "/access_tokens", jwt, {
     repositories = Json.array({ repo.name }), permissions = grant,
   }, 201, opts)

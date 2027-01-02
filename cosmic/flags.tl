@@ -26,6 +26,8 @@
 --- A test of such a program requires [`cosmic.flags.testing`]. It runs `main` with its output captured and checks
 --- each command against the help rules.
 
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Distance = require("internal.cosmic.distance")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -435,10 +437,7 @@ end
 
 --- Returns a sorted copy of `names`.
 local function sorted(names: {string}): {string}
-  local out: mut {string} = {}
-  for _, name in ipairs(names) do
-    out[#out + 1] = name
-  end
+  local out = Array.copy(names)
   table.sort(out)
   return out
 end
@@ -903,10 +902,7 @@ local function option_rows(spec: {string:boolean | Flags.Option}): {Row}
     local entry = spec[name]
     local head = name
     if entry is Flags.Option and entry.aliases ~= nil and #entry.aliases > 0 then
-      local spellings: mut {string} = {}
-      for _, alias in ipairs(entry.aliases) do
-        spellings[#spellings + 1] = alias
-      end
+      local spellings = Array.copy(entry.aliases)
       spellings[#spellings + 1] = name
       table.sort(spellings, function(a: string, b: string): boolean
         local long_a, long_b = a:sub(2, 2) == "-", b:sub(2, 2) == "-"
@@ -1074,10 +1070,7 @@ function Flags.help(command: Flags.Command, name: string, width?: integer): stri
   end
   if command.moved ~= nil then return name .. " is gone: " .. command.moved end
   -- A subcommand typed by no word runs when the line names none, so its options are shown with the command's own.
-  local spec: mut {string: boolean | Flags.Option} = {}
-  for option_name, option in pairs(command.spec or {}) do
-    spec[option_name] = option
-  end
+  local spec = Map.copy(command.spec or {})
   for _, sub in pairs(command.subcommands or {}) do
     if sub.typed == "" then
       for option_name, option in pairs(sub.spec or {}) do
@@ -1473,10 +1466,7 @@ local function docs_answer(argv: {string}, from: integer, program: string, comma
   if not answer.found then
     return nil, Failure.new("docs: " .. answer.said)
   end
-  local lines: mut {string} = {}
-  for _, line in ipairs(answer.lines) do
-    lines[#lines + 1] = line
-  end
+  local lines = Array.copy(answer.lines)
   while lines[#lines] == "" do lines[#lines] = nil end
   return { code = 0, help = table.concat(lines, "\n") }
 end

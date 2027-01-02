@@ -12,6 +12,7 @@ local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Key = require("cosmic.key")
+local Map = require("cosmic.map")
 local Test = require("cosmic.test")
 local Json = require("cosmic.json")
 local acme_fixture = require("internal.build.acme_fixture")
@@ -255,10 +256,7 @@ end
 
 local function test_the_thumbprint_is_the_digest_of_the_canonical_jwk()
   local key = Key.generate("p256")
-  local jwk: mut {string: Json.Value} = {}
-  for k, v in pairs(key.public:jwk()) do
-    jwk[k] = v
-  end
+  local jwk = Map.copy(key.public:jwk())
   local encoded = assert(Json.encode(jwk))
   local canonical = assert(Json.canonical(encoded))
   assert(canonical:sub(1, 22) == '{"crv":"P-256","kty":"', canonical)

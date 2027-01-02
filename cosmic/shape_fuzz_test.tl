@@ -8,6 +8,7 @@
 local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Shape = require("cosmic.shape")
 local Untyped = require("internal.build.untyped_fixture")
 
@@ -25,12 +26,7 @@ end
 
 --- The names of a record node's fields in byte order.
 local function names_of(node: Shape.Node): {string}
-  local names: mut {string} = {}
-  for name in pairs(assert(node.fields)) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
+  return Map.sorted_keys(assert(node.fields))
 end
 
 local KEYS <const> = { "a", "b", "id", "a key", "", "é", "\n", "1" }

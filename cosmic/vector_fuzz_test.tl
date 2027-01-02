@@ -11,6 +11,7 @@
 --- is a wrong result and not a different rounding; sums of other numbers
 --- are compared within a tolerance.
 
+local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 local Sqlite = require("cosmic.sqlite")
 local Vector = require("cosmic.vector")
@@ -1215,10 +1216,7 @@ local function key_of(metric: string, row: {number}, query: {number}): number
 end
 
 local function ranked(pool: {Scored}): {Scored}
-  local copy: mut {Scored} = {}
-  for _, s in ipairs(pool) do
-    copy[#copy + 1] = s
-  end
+  local copy = Array.copy(pool)
   table.sort(copy, function(a: Scored, b: Scored): boolean
     if a.key ~= b.key then return a.key > b.key end
     return a.id < b.id

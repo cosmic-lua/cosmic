@@ -65,6 +65,7 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
@@ -361,11 +362,7 @@ end
 ---
 ---     Service.folder({ version = Service.file({ read = function(): string return "1\n" end }) })
 function Service.folder(entries: {string: Service.At}, others?: Service.Others): Service.At
-  local fixed: mut {string} = {}
-  for name in pairs(entries) do
-    fixed[#fixed + 1] = name
-  end
-  table.sort(fixed)
+  local fixed = Map.sorted_keys(entries)
   local remove = if others ~= nil then others.remove else nil end
   local folder: Directory.File = { remove = if remove ~= nil then function(name: string): (true) | (nil, Failure)
     if entries[name] ~= nil then return nil, Failure.system(sys.EPERM, name) end
@@ -464,11 +461,7 @@ end
 --- Returns why a file of commands that takes those in `takes` refuses a line. It names the ones that it takes. It does not
 --- have the word that was written, which can be a secret, such as a key, that nobody else should read.
 local function no_such(takes: {string: Service.Take}): Failure
-  local names: mut {string} = {}
-  for name in pairs(takes) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(takes)
   local last = table.remove(names) or "no command"
   return Failure.new("no such command. Use " .. (if #names > 0 then table.concat(names, ", ") .. " or " else "" end) .. last)
 end

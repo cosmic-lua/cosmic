@@ -4,6 +4,7 @@
 --- siblings that hold on every platform, so they run on all of them. What a
 --- sandbox does to a live child is in those modules, which `requires` one.
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
@@ -121,11 +122,7 @@ local function test_a_policy_that_is_not_met_fails_naming_the_field(tmp: string)
   local probe = fake_of(tmp)
   local base = itself(probe)
   local function grants(): mut {Sandbox.Grant}
-    local copy: mut {Sandbox.Grant} = {}
-    for i, grant in ipairs(base) do
-      copy[i] = grant
-    end
-    return copy
+    return Array.copy(base)
   end
   local record Unmet
     policy: Sandbox.Policy

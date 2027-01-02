@@ -2,6 +2,7 @@
 --- module is separate only to keep it smaller.
 
 local type Failure = require("cosmic.failure")
+local Array = require("cosmic.array")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Distance = require("internal.cosmic.distance")
@@ -46,10 +47,7 @@ end
 --- `entries` as a lookup's result, with the entries of `ahead` standing before them.
 function Resolve.lookup(entries: {Entry}, exact: boolean, count: integer,
                         partial?: boolean, ahead?: {Entry}): Lookup
-  local items: mut {Entry} = {}
-  for _, entry in ipairs(ahead or {}) do
-    items[#items + 1] = entry
-  end
+  local items = Array.copy(ahead or {})
   for _, entry in ipairs(entries) do
     items[#items + 1] = entry
   end

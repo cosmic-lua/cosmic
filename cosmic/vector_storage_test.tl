@@ -5,6 +5,7 @@
 --- (metrics, ties, `allow`, `candidates`), growth, k-means and
 --- interruption behave alike in each.
 
+local Array = require("cosmic.array")
 local testing = require("internal.cosmic.testing")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -39,10 +40,7 @@ local function overlap(a: {integer}, b: {integer}): integer
 end
 
 local function sorted(ids: {integer}): string
-  local copy: mut {integer} = {}
-  for _, id in ipairs(ids) do
-    copy[#copy + 1] = id
-  end
+  local copy = Array.copy(ids)
   table.sort(copy)
   return table.concat(copy, ",")
 end

@@ -7,6 +7,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Failure = require("cosmic.failure")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
@@ -271,10 +272,7 @@ end
 --- makes start this same program, with the caller's environment and the relaunch's.
 local function test_relaunch_command_starts_this_same_program(tmp: string)
   local _ = Test.relaunch()
-  local given: mut {string:string} = {}
-  for name, value in pairs(Test.environment()) do
-    given[name] = value
-  end
+  local given = Map.copy(Test.environment())
   given["RELAUNCH_WORD"] = "again"
   local chunk = 'local Proc = require("cosmic.proc") local Env = require("cosmic.env") ' ..
     'print(assert(Env.get("RELAUNCH_WORD")), (assert(Proc.executable())))'

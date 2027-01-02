@@ -57,6 +57,7 @@
 -- the public surface.
 local type raw_xml = require("internal.cosmic.xml")
 
+local Array = require("cosmic.array")
 local raw = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")
 
@@ -312,10 +313,7 @@ function Xml.events(text: string, opts?: Xml.Options): ({Xml.Event}) | (nil, Fai
   if events == nil then return nil, placed(feed_trouble) end
   local last, finish_trouble = p:finish()
   if last == nil then return nil, placed(finish_trouble) end
-  local all: mut {Xml.Event} = {}
-  for _, e in ipairs(events) do
-    all[#all + 1] = e
-  end
+  local all = Array.copy(events)
   for _, e in ipairs(last) do
     all[#all + 1] = e
   end
