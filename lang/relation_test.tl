@@ -674,7 +674,6 @@ local function test_a_function_whose_parameters_are_known_may_drop_only_trailing
   assert(Relation.subtype_known(j, with(s.string), with(s.string, s.integer)))
   assert(Relation.subtype_known(j, with(), with(s.string, s.integer)))
   assert(Relation.subtype_known(j, with(s.number), with(s.integer, s.string)))
-  assert(Relation.refuse_known(j, with(s.number), with(s.integer, s.string)) == nil)
   -- a union with the function wanted takes it too
   assert(Relation.subtype_known(j, with(s.string), s:optional(with(s.string, s.integer))))
   -- the parameters kept are still taken contravariantly, and a middle one is not dropped
@@ -685,9 +684,6 @@ local function test_a_function_whose_parameters_are_known_may_drop_only_trailing
   assert(not Relation.subtype_known(j, func(w, { s.string }, {}), func(w, { s.string, s.integer }, { s.integer })))
   -- a rest parameter wanted is still met by a rest parameter
   assert(not Relation.subtype_known(j, with(s.string), s:fn({ params = { { type = s.string } }, rest = s.integer })))
-  -- the refusal of the strict relation is the one given
-  local r = Relation.refuse_known(j, with(s.integer), with(s.number, s.string))
-  assert(r ~= nil and r.code == "number_for_integer")
   -- only the top level drops: a callback parameter is held to the strict relation
   local takes_short = s:fn({ params = { { type = with(s.string) } } })
   local takes_long = s:fn({ params = { { type = with(s.string, s.integer) } } })

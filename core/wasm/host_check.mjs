@@ -766,6 +766,13 @@ async function keysOfPage() {
     const [headers, redirect] = await sent(keys, {...both, 'x-api-key': 'key:github.com'}, 'https://api.github.com/user');
     assert.deepEqual([headers['x-api-key'], redirect], ['ghu-secret', 'manual'], 'a redirect to another host would take that header along');
   }
+  for (const [policies, redirect] of [[undefined, 'follow'], [[new Policy(JSON.stringify({connect: ['api.github.com:443']}))], 'manual']]) {
+    reached.length = 0;
+    const stream = new Host({policies, schemes: {tls: fetching(keys.signed(reach))}}).openUrl('tls:api.github.com:443');
+    stream.write(Buffer.from('GET /user HTTP/1.1\r\nAuthorization: Bearer key:github.com\r\n\r\n'));
+    while (!stream.ended) await new Promise(done => setTimeout(done, 1));
+    assert.deepEqual(reached, [[{authorization: 'Bearer ghu-secret'}, redirect]], 'a program that is held is not led on');
+  }
   await keys.delete('github.com');
   assert.deepEqual(await keys.hosts(), [HOST, 'typed.example']);
   assert.deepEqual((await sent(keys, {authorization: 'Bearer key:github.com'}, 'https://api.github.com/user'))[0], {}, 'a read of what is public goes with no key');

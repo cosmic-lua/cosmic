@@ -30,6 +30,7 @@
 --- line comments and the space between them. What it stops at is read here: each form that is long, that may be refused or
 --- that depends on the token before it.
 local raw = require("internal.cosmic.lexer")
+local reserved_words = require("internal.cosmic.reserved_words")
 local SyntaxCodes = require("lang.syntax_codes")
 
 local find, sub, concat = string.find, string.sub, table.concat
@@ -245,23 +246,9 @@ local record Lexer
   --- the other words the grammar adds to Lua (`continue`, `mut`, `is`, `as`, `asserts`, `userdata`), which the parser
   --- reads by their place.
   declaration_words: {string}
-  --- The words Lua 5.5 reserves, which cannot be names in Lua.
-  lua_words: {string}
-
 end
 
 local type Tokens = Lexer.Tokens
-
-local lua_words: {string} = {
-  "and", "break", "do", "else", "elseif", "end", "false", "for", "function",
-  "global", "goto", "if", "in", "local", "nil", "not", "or", "repeat",
-  "return", "then", "true", "until", "while",
-}
-
-local reserved_set: mut {string: boolean} = {}
-for _, w in ipairs(lua_words) do
-  reserved_set[w] = true
-end
 
 --- The character each escape of one letter stands for, by the byte after its backslash.
 local simple_escape: {integer: string} = {
@@ -604,7 +591,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
   -- last byte, and the foot of the loop makes the token. What only some tokens carry is entered here, under the number of
   -- the token to come.
   while true do
-    pos, line, line_start = raw.run(source, tokens, reserved_set, pos, line, line_start)
+    pos, line, line_start = raw.run(source, tokens, reserved_words, pos, line, line_start)
     if pos > len then
       break
     end
@@ -952,13 +939,12 @@ function Lexer.token(tokens: Lexer.Tokens, i: integer): Lexer.Token
   }
 end
 
-Lexer.reserved = reserved_set
+Lexer.reserved = reserved_words
 local codes: mut {Lexer.Code} = {}
 for i, r in ipairs(SyntaxCodes.lexer) do
   codes[i] = r.code
 end
 Lexer.codes = codes
-Lexer.lua_words = lua_words
 Lexer.declaration_words = { "record", "interface", "class", "enum", "type" }
 
 return Lexer

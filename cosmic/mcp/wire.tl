@@ -460,7 +460,7 @@ local PROGRESS_PARAMS <const>: Shape.Typed<ProgressParams> = Shape.record_of("Pr
 
 --- Returns `token` (a request id or progress token) encoded as JSON (`1`, `"a"`), matching [`wire.Message.id`], or
 --- nil if it is neither a string nor an integer.
-local function encoded_id(token: any): string?
+function wire.encoded_id(token: any): string?
   if token is string then return Json.quote(token) end
   if math.type(token) == "integer" then return tostring(token) end
   return nil
@@ -471,7 +471,7 @@ end
 function wire.progress_of(params: any): (Mcp.Progress, string) | (nil)
   local p, _ = PROGRESS_PARAMS:into(params)
   if p == nil then return nil end
-  local encoded = encoded_id(p.progressToken)
+  local encoded = wire.encoded_id(p.progressToken)
   if encoded == nil then return nil end
   return { progress = p.progress, total = p.total, message = p.message }, encoded
 end
@@ -484,7 +484,7 @@ function wire.subscription_id(params: any): string?
   if p == nil then return nil end
   local meta = Json.object_of(p["_meta"])
   if meta == nil then return nil end
-  return encoded_id(meta[wire.META_SUBSCRIPTION])
+  return wire.encoded_id(meta[wire.META_SUBSCRIPTION])
 end
 
 -- Values read back as records.

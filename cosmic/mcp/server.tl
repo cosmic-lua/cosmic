@@ -1600,14 +1600,6 @@ end
 
 local CANCEL_PARAMS <const>: Shape.Typed<CancelParams> = Shape.record_of("CancelParams")
 
---- Returns the JSON text for a `requestId` as [`wire.Message`] holds it, or nil if the value is not a string or an
---- integer.
-local function id_text(id: any): string?
-  if id is string then return Json.quote(id) end
-  if math.type(id) == "integer" then return tostring(id) end
-  return nil
-end
-
 --- The most lines read ahead of the requests they start; past it, reading waits.
 local MAX_INBOX <const> = 64
 
@@ -1667,7 +1659,7 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
   local function cancel(params: any)
     local p, _ = CANCEL_PARAMS:into(params)
     if p == nil then return end
-    local key = id_text(p.requestId)
+    local key = wire.encoded_id(p.requestId)
     if key == nil then return end
     local entry = running[key]
     if entry == nil then return end
@@ -2636,10 +2628,7 @@ local function scopes_of(claims: {string: Json.Value}): {string}
     end
     return out
   end
-  for _, each in ipairs(Json.array_of(claims["scp"]) or {}) do
-    if each is string then out[#out + 1] = each end
-  end
-  return out
+  return Json.strings_of(claims["scp"])
 end
 
 --- Returns an [`OAuth.verify`] for RFC 9068 JWT access tokens. A valid token is signed by one of `spec.keys` and has

@@ -60,7 +60,7 @@ local record stamp
   ---
   --- Use this only to tell whether the tool must be rewritten ([`internal.build.fresh_tool`]) or to find the last
   --- good run of a file ([`internal.build.run_stamp`]'s `tool_as_written`), where a stamp from other rows reflects
-  --- the tool it came from. Code that keys a result uses [`stamp.read`].
+  --- the tool it came from, or after [`stamp.carried`] has returned true. Code that keys a result uses [`stamp.read`].
   written: function(key: string): string?
 end
 

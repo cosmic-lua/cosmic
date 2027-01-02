@@ -172,23 +172,6 @@ end
 --- Words reserved by Lua 5.5 that earlier versions allowed as names. Using one as a name is refused with a rename.
 local RESERVED_NAME <const>: {string: boolean} = { ["goto"] = true, ["global"] = true }
 
---- Words Lua reserves and does not allow as names. A field with such a name is written as `t["end"]` in the generated
---- Lua.
-local LUA_WORD <const>: mut {string: boolean} = {}
-for _, word in ipairs(Lexer.lua_words) do
-  LUA_WORD[word] = true
-end
-
---- Reserved words allowed as field names. All reserved words are included, because a field name follows `.` or `:`,
---- or begins a field in a declaration or table literal, where no keyword means anything else.
-local FIELD_WORD <const>: mut {string: boolean} = {}
-for word in pairs(RESERVED_NAME) do
-  FIELD_WORD[word] = true
-end
-for word in pairs(LUA_WORD) do
-  FIELD_WORD[word] = true
-end
-
 --- The tokens that end a block. `$EOF$` has the text "".
 local TERMINATOR <const>: {string: boolean} = { ["end"] = true, ["else"] = true, ["elseif"] = true, ["until"] = true, [""] = true }
 
@@ -563,10 +546,10 @@ local function binding(what: string): Ast.Binding
   return { kind = "Binding", id = 0, first = first, last = first - 1, name = "" }
 end
 
---- Returns true if the current token is a name allowed after `.` or `:`, including reserved words that can stand
---- there.
+--- Returns true if the current token is a name allowed after `.` or `:`. Every reserved word is one, because no keyword
+--- means anything else there.
 local function is_field_word(): boolean
-  return S.kind == "identifier" or (S.kind == "keyword" and FIELD_WORD[S.text] == true)
+  return S.kind == "identifier" or S.kind == "keyword"
 end
 
 local function field_name(): string
@@ -1506,7 +1489,7 @@ local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.
       advance()
       local name_at = S.pos
       local name = field_name()
-      if LUA_WORD[name] == true then
+      if Lexer.reserved[name] == true then
         report("reserved_method", name_at, "`" .. name .. "` is a reserved word in Lua 5.5 and cannot be called as a method",
           "call it as a field of the object: `obj[\"" .. name .. "\"](obj, ...)`, or rename the method")
       end
@@ -2469,7 +2452,7 @@ local function parse_function_statement(): Ast.Stat
   if colon then
     local method = (path[#path] and path[#path].text) or "m"
     local fix = "declare it inside its class as `function " .. method .. "(self, ...)`"
-    if LUA_WORD[method] == true then
+    if Lexer.reserved[method] == true then
       fix = "declare it inside its class under a name that is not a keyword, as `function name(self, ...)`"
     end
     report("method_in_record", first, "`" .. quoted_text(first, S.pos - 1) .. "` is not in the grammar: a method is declared in its class",

@@ -49,14 +49,6 @@ local MAX_NUMBER <const> = 536870911
 --- stand for one that is missing, and a Lua function holds 200.
 local MOST_REQUIRED_MESSAGES <const> = 150
 
---- The words a field cannot be named by in the code written for it.
-local KEYWORDS <const>: {string: boolean} = {
-  ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true, ["end"] = true,
-  ["false"] = true, ["for"] = true, ["function"] = true, ["goto"] = true, ["if"] = true, ["in"] = true,
-  ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true, ["repeat"] = true, ["return"] = true,
-  ["then"] = true, ["true"] = true, ["until"] = true, ["while"] = true,
-}
-
 --- How a field is encoded.
 local enum Kind
   "int"
@@ -626,7 +618,7 @@ local function gen_message(chunk: Ast.Chunk, schema: string, spelled: string, de
   local shapes: mut {string: Shape} = {}
   for _, field in ipairs(body.fields) do
     declared[field.name] = field
-    if field.name:match("^[%a_][%w_]*$") == nil or KEYWORDS[field.name] == true then
+    if field.name:match("^[%a_][%w_]*$") == nil or Lexer.reserved[field.name] == true then
       return nil, ("%s: this field name cannot be used in generated code: rename it"):format(
         field.name)
     end

@@ -299,6 +299,8 @@ end
 local function test_a_field_the_written_code_cannot_name_is_refused()
   refused('local record R\n  ["end"]: integer\nend', 'Schema.message_of("R", { ["end"] = 1 })',
     "end: this field name cannot be used in generated code")
+  refused('local record R\n  ["global"]: integer\nend', 'Schema.message_of("R", { ["global"] = 1 })',
+    "global: this field name cannot be used in generated code")
 end
 
 local function test_a_codec_is_named_and_not_made_in_the_entry()

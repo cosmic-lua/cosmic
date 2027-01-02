@@ -3,6 +3,7 @@
 
 local Compaction = require("cosmic.agent.compaction")
 local Json = require("cosmic.json")
+local Stream = require("cosmic.agent.stream")
 
 local type Object = {string: Json.Value}
 
@@ -23,13 +24,6 @@ function Retold.copy(from: Object): mut {string: Json.Value}
     out[k] = v
   end
   return out
-end
-
---- Returns the content of `message` as a list of blocks.
-function Retold.blocks_of(message: Object): {Json.Value}
-  local content = message["content"]
-  if content is string then return { { type = "text", text = content } } end
-  return Json.array_of(content) or {}
 end
 
 --- Returns `block` as words, for a model that did not see it.
@@ -62,7 +56,7 @@ function Retold.content_of(messages: {Json.Value}): {Json.Value}
   local told: mut {string} = {}
   for i, item in ipairs(messages) do
     local message = Retold.object(item)
-    local blocks = Retold.blocks_of(message)
+    local blocks = Stream.blocks(message["content"])
     local answers = false
     for _, block in ipairs(blocks) do
       if Retold.object(block)["type"] == "tool_result" then answers = true end
@@ -92,7 +86,7 @@ end
 --- Returns the result of a tool in the form of MCP, from a block `tool_result`.
 function Retold.result_of(block: Object): Object
   local out: mut {Json.Value} = {}
-  for _, item in ipairs(Retold.blocks_of(block)) do
+  for _, item in ipairs(Stream.blocks(block["content"])) do
     local one = Retold.object(item)
     local source = Retold.object(one["source"])
     out[#out + 1] = if one["type"] == "image" then { type = "image", data = Json.string_of(source["data"]) or "", mimeType = Json.string_of(source["media_type"]) or "" }

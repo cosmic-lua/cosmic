@@ -638,12 +638,12 @@ end
 local MOUNT_NS <const> = Clock.seconds(30)
 
 --- Mounts the files that a program serves, as [`Directory.mount`] does, but for the shell and in place of what is mounted there.
---- It fails if that program does not answer.
+--- It fails if that program does not answer. With `-l` it does not ask, and each program connects at its first use of a file.
 local function mount(shell: Shell, command: Command): integer
-  local options = command:options("")
+  local options = command:options("l")
   local from, to, part = options.words[1], options.words[2], options.words[3]
   if from == nil or to == nil or #options.words > 3 then
-    command:misused("mount ADDRESS PATH [PART]")
+    command:misused("mount [-l] ADDRESS PATH [PART]")
   end
   for name in (part or ""):gmatch("[^/]+") do
     if not FileTree.is_name(name) then
@@ -661,7 +661,7 @@ local function mount(shell: Shell, command: Command): integer
     local path = from:match("^unix:(.+)") or from
     address = { kind = "unix", path = Mounts.first_name(shell:place(path)) }
   end
-  if not shell.beginning then
+  if not shell.beginning and not options:has("l") then
     -- A connection of its own, as nothing ends that of the files with the shell.
     local asked = ninep_client.new(address, 0, part)
     local reached, unreached = ninep_client.reach(asked, MOUNT_NS, from)
