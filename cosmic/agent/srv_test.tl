@@ -131,6 +131,13 @@ local function comes(path: string, want: string)
   end
 end
 
+--- Returns whether the file at `path` has the line `want`.
+local function has_line(path: string, want: string): boolean
+  return ("\n" .. assert(Fs.read(path))):find("\n" .. want .. "\n", 1, true) ~= nil
+end
+
+--- What `status` says of a conversation that has no text yet.
+local NEW <const> = '{"state":"idle","turn":0,"waiting":0}\n'
 --- What `status` says of a conversation that has no answer to give.
 local IDLE <const> = '{"state":"idle","waiting":0}\n'
 
@@ -145,7 +152,7 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     return turn:reply("Two files, says " .. (turn.settings["model"] or "nobody"))
   end, function(m: Machine)
     local talk = begin(m.at, "echo/tiny")
-    has(talk .. "/status", IDLE)
+    has(talk .. "/status", NEW)
     assert(Fs.read(talk .. "/body") == "")
     assert(ask(talk, "What is\nhere?") == "Let me look.Two files, says tiny")
     local body = "> What is\n> here?\n\nLet me look.\n\n```call\nrun {\"code\":\"What is\\nhere?\"}\n```\n\n```result\ntwo\nfiles\n```\n\nTwo files, says tiny\n"
@@ -164,9 +171,12 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     local names: mut {string} = { talk:sub(-8), "clone", "confirm", "event", "index", "README" }
     names[#names + 1] = "archive"
     table.sort(names)
-    -- To read clone leaves nothing in the listing, but the id is good.
+    -- A new one is in the listing at once, and only until the next start if it gets no text.
     local id = assert(assert(Fs.read(m.at .. "/clone")):match("^(%w+)\n$"))
-    has(m.at .. "/" .. id .. "/status", IDLE)
+    has(m.at .. "/" .. id .. "/status", NEW)
+    assert(has_line(m.at .. "/index", '{"dir":"","id":"' .. id .. '","model":"","state":"idle"}'))
+    assert(Fs.stat(m.at .. "/" .. id) ~= nil and #assert(Fs.list(m.at)) == #names + 1)
+    m.again(function() end)
     assert(table.concat(assert(Fs.list(m.at)), " ") == table.concat(names, " "))
     local readme = assert(Fs.read(m.at .. "/README"))
     for _, name in ipairs({ "index", "clone", "archive/", "confirm", "event" }) do
@@ -608,7 +618,7 @@ local function test_a_text_that_was_never_sent(tmp: string)
     local function lose()
       m.again(function()
         local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
-        assert(Sessions.serve(db, { ...assert(Sessions.served(db))[1]!, asked = { "lost" } }))
+        assert(Sessions.serve(db, { ...assert(Sessions.served(db))[1]!, asked = { { text = "lost", by = "" } } }))
       end)
     end
     lose()
@@ -1186,5 +1196,20 @@ local function test_archive_as_the_first_command(tmp: string)
     end
     assert(told == ('{"id":"%s","op":"new"}\n{"id":"%s","op":"closed"}\n'):format(id, id), told)
     assert(table.concat(assert(Fs.list(m.at .. "/archive"))) == id)
+  end)
+end
+
+--- A name goes to the service with its text, and comes back in the log.
+local function test_a_name_is_passed_on(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply("said " .. turn.text)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/as/ann", "one"))
+    has(talk .. "/as/ann", "said one")
+    assert(ask(talk, "two") == "said two")
+    has(talk .. "/as/ann", "said one")
+    local log = assert(Fs.read(talk .. "/log"))
+    assert(log:find('"text":"one","by":"ann"}', 1, true) ~= nil, log)
   end)
 end

@@ -88,6 +88,15 @@ local record testing
   --- sync, truncation and removal as a broken one would.
   fail_at: function(point?: string, skip?: integer): boolean
 
+  --- Arms the fault point `point` as [`fail_at`] does, to swap the files that the paths `one` and `other` name
+  --- (RENAME_EXCHANGE), once, rather than to fail: the call it guards then goes on. It stands for a program that
+  --- writes beside this one at the worst moment. [`fail_at()`] disarms it, and returns whether it was left unfired. A swap
+  --- the kernel refuses leaves both names as they were. Two points fail nothing, and are for this alone, each passed
+  --- once per path of an unveiled start: "grant_walked", as this process has walked the path to its file
+  --- (core/spawn.c), in the order the paths were given, and "bind_opened", as the child holds that file and has made
+  --- no place for it (core/sandbox_root.c), in the order they are placed, a shorter place first. Raises off Linux.
+  exchange_at: function(point: string, one: string, other: string, skip?: integer)
+
   --- The most bytes the Lua allocator and the core's own C heap
   --- (core/memory.h and AWS-LC's blocks; not sqlite's or libc's
   --- own) gained together since the mark was reset, and what they have

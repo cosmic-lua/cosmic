@@ -10,6 +10,7 @@ local Sqlite = require("cosmic.sqlite")
 local analysis_schema = require("lang.analysis_schema")
 local closure_store = require("internal.build.closure_store")
 local declared_key = require("internal.build.declared_key")
+local Disk = require("internal.build.disk_fixture")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local identity = require("internal.build.identity")
@@ -305,6 +306,8 @@ end
 --- module it names by type alone (`other`), and holds one that declares it reads the text of a walk
 --- ([`internal.build.code_walk`]), so a store keeps [`internal.build.link_files`] for its source.
 local function every_fourth_row(tmp: string, first: integer)
+  -- Each edit writes a database and up to three stores. Their syncs alone could pass the limit on a busy disk.
+  local _unsynced <close> = Disk.unsynced()
   local root = tmp .. "/a"
   assert(Fs.mkdirs(root .. "/internal/build/reads"))
   local empty <const> = "local record R\n  a: integer\nend\nreturn R\n"
@@ -400,7 +403,7 @@ local function every_fourth_row(tmp: string, first: integer)
   for index = first, #edits, 4 do
     local edit = assert(edits[index])
     assert(Fs.write(changed, original))
-    local changing = assert(Sqlite.open(changed, { writable = true }))
+    local changing = assert(Sqlite.open(changed, { writable = true, synchronous = "off" }))
     assert(changing:exec(edit))
     assert(changing:close())
     local after = assert(closure_store.basis(changed, true))

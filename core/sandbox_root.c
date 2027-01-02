@@ -749,6 +749,9 @@ static int build_root (const char *root, char *const *paths, char *const *names,
       close(source);
       return ESTALE;
     }
+    /* Passed once per path, as its file is held: a test moves a directory
+     * on its way here, before its place in the root is made. */
+    (void)COSMIC_FAULT("bind_opened");
     int length = snprintf(target, sizeof target, "%s%s", root, placed);
     if (length < 0 || (size_t)length >= sizeof target) {
       close(source);

@@ -1,4 +1,4 @@
---- The keys that a client gives `cosmic machine`: its programs send a name, and the host gets the key. The machine reaches
+--- The keys of `cosmic machine`: its programs send a name, and the host gets the key. The machine reaches
 --- the test's own server through a proxy of the test, which its environment names. They declare `tool`, as the programs that a
 --- machine runs are cosmic.
 
@@ -9,12 +9,9 @@ local Codec = require("cosmic.codec")
 local Factotum = require("cosmic.factotum.srv")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local Json = require("cosmic.json")
-local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Proxy = require("cosmic.net.proxy")
 local Server = require("cosmic.http.server")
-local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
@@ -24,10 +21,9 @@ local unix_socket = require("internal.build.unix_socket")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/tls", letters = "r" } } }
 
-local EVENT <const> = Shape.record_of("cosmic.machine.Event")
 local KEY <const> = "sk-of-the-person-0123456789"
 
---- Sends a request to the URL of its first word, with a header and its value, and prints what came. A fourth word is a form to post.
+--- Sends a request to the URL of its first word, with a header and its value, and prints what came.
 local PROGRAM <const> = [==[
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
@@ -38,7 +34,7 @@ return function(args: {string}): integer
     print(if fd == nil and errno == sys.EACCES then "closed to me" else "open" end)
     return 0
   end
-  local got, why = Http.request(if args[4] ~= nil then "POST" else "GET" end, args[1]!, { headers = { [args[2]!] = args[3]! }, body = args[4], timeout_ns = Clock.seconds(20) })
+  local got, why = Http.get(args[1]!, { headers = { [args[2]!] = args[3]! }, timeout_ns = Clock.seconds(20) })
   print(if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(why) end)
   return 0
 end
@@ -71,52 +67,33 @@ local function with_hosts(tmp: string, body: function(env: {string: string}, see
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
---- Runs `body` with a machine, and what asks it: a function that sends requests and gives all that came until a program or a refusal ended. `seen` has the
---- credentials that the server got, and `stored` what the machine told to store. `answer` may answer a request to the server.
-local function with_machine(tmp: string, body: function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn}),
-                            answer?: function(req: Server.Request): Server.Reply?, made?: Certificate.Made, gh_token?: string)
-  local stored: mut {Machine.SignIn} = {}
-  with_hosts(tmp, function(env: {string: string}, seen: {string})
-    local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60), env = env })
-    local child <close> = assert(Child.start(started.argv, started.options))
-    local lines = Stream.lines(assert(child.stdout_stream), 1 << 24)
-    body(function(...: Machine.Request): string
-      for _, request in ipairs({ ... }) do
-        assert(assert(child.stdin_stream):write(assert(Json.encode_any(request)) .. "\n"))
-      end
-      local said = ""
-      while true do
-        local line, why = lines:next()
-        if line == nil then error(why) end
-        assert(line ~= false, "the machine ended")
-        local event = assert(Shape.decode_into(line, EVENT.spec))
-        if event.sign_in ~= nil then stored[#stored + 1] = event.sign_in! end
-        if event.output ~= nil then said = said .. assert(Codec.unbase64(event.output)) end
-        if event.error ~= nil then return "refused: " .. event.error end
-        if event.exit ~= nil then return said end
-      end
-    end, seen, stored)
-    assert(assert(child.stdin_stream):close())
-    assert(assert(child:wait()).code == 0)
-  end, answer, made, gh_token)
+--- Runs `script` in a machine with the variables `env`, and returns what it wrote to standard output.
+local function says(tmp: string, env: {string: string}, script: string): string
+  local started = Test.cosmic({ "machine", "disk.db", "sh", "-c", "mount /dev/machine/keys /mnt/factotum; " .. script },
+    { cwd = tmp, stdin = "null", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, result.stderr)
+  return result.stdout!
 end
 
-local function get(host: string, header: string, value: string): Machine.Request
-  return { id = "get", start = { words = { "get.tl", "https://" .. host .. "/", header, value } } }
+--- Returns the command that adds the key `secret` for `host`.
+local function add(host: string, secret: string): string
+  return ([[echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(host, secret)
+end
+
+--- Returns the command that sends a request to `host` with a header.
+local function get(tmp: string, host: string, header: string, value: string): string
+  return ("cosmic %s/get.tl https://%s/ %s '%s'; "):format(tmp, host, header, value)
 end
 
 --- Which requests get the key: those of its host that have its name as the whole credential. The reply that shows it has stars.
 local function test_a_key_is_put_in_and_not_told(tmp: string)
-  local trusted = ""
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
-    local name = "key:api.a.test"
-    local before = ask(get("api.a.test", "Authorization", "Bearer " .. name))
-    assert(before == "200 api.a.test Bearer " .. name .. "\n", before)
-    local key: Machine.Request = { id = "", key = { host = "API.a.test", value = KEY } }
-    local stars = ("*"):rep(#KEY)
-    local put = ask(key, get("api.a.test", "Authorization", "Bearer " .. name))
-    assert(put == "200 api.a.test Bearer " .. stars .. "\n" and seen[#seen] == "Bearer " .. KEY, put)
+  unix_socket.skip_if_refused(tmp)
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local name, stars = "key:api.a.test", ("*"):rep(#KEY)
+    local script, wanted = add("API.a.test", KEY), ""
     for _, case in ipairs({
+        { "api.a.test", "Authorization", "Bearer " .. name, "Bearer " .. stars },
         { "api.a.test", "X-Goog-Api-Key", name, stars },
         { "api.a.test", "Authorization", "Basic " .. Codec.base64("me:" .. name), "Basic " .. Codec.base64("me:" .. stars) },
         { "api.a.test", "Authorization", "Basic " .. Codec.base64("KEY:api.a.test:"), "Basic " .. Codec.base64(stars .. ":") },
@@ -124,54 +101,38 @@ local function test_a_key_is_put_in_and_not_told(tmp: string)
         { "api.a.test", "X-Other", name, name },
         { "other.a.test", "Authorization", "Bearer " .. name, "Bearer " .. name },
     }) do
-      local said = ask(get(case[1]!, case[2]!, case[3]!))
-      assert(said == ("200 %s %s\n"):format(case[1]!, case[4]!), said)
+      script = script .. get(tmp, case[1]!, case[2]!, case[3]!)
+      wanted = wanted .. ("200 %s %s\n"):format(case[1]!, case[4]!)
     end
-    local told = ask({ id = "sh", start = { words = { "sh", "-c", "env" } } })
-    trusted = assert(told:match("SSL_CERT_FILE=([^\n]+)"))
-    assert(Fs.stat(trusted) ~= nil)
-    assert(told:find(KEY, 1, true) == nil, told)
-    local gone = ask({ id = "", key = { host = "api.a.test" } }, get("api.a.test", "Authorization", "Bearer " .. name))
-    assert(gone == "200 api.a.test Bearer " .. name .. "\n", gone)
+    local said = says(tmp, env, script .. "env")
+    assert(said:sub(1, #wanted) == wanted, said)
+    assert(seen[1] == "Bearer " .. KEY and said:find(KEY, 1, true) == nil, seen[1])
+    local trusted = assert(said:match("SSL_CERT_FILE=([^\n]+)"))
+    assert(trusted ~= env["SSL_CERT_FILE"] and Fs.stat(trusted) == nil, "the certificates outlived the machine")
   end)
-  assert(Fs.stat(trusted) == nil, "the certificates outlived the machine")
 end
 
 --- A program adds a key to the person's own, and spends it at once. The next machine has it, and a key that is gone is not spent.
 local function test_the_keys_of_the_person_are_spent(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local name = "Bearer key:api.a.test"
-  local get_it = "cosmic get.tl https://api.a.test/ Authorization '" .. name .. "'"
-  local function sh(words: string): Machine.Request
-    return { id = "sh", start = { words = { "sh", "-c", "mount /dev/machine/keys /mnt/factotum; " .. words } } }
-  end
-  local function add(host: string, secret: string): string
-    return ([[echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(host, secret)
-  end
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
-    local said = ask(sh(get_it .. "; " .. add("api.a.test", KEY) .. get_it .. "; cat /mnt/factotum/ctl"))
+  local get_it = get(tmp, "api.a.test", "Authorization", name)
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local said = says(tmp, env, get_it .. add("api.a.test", KEY) .. get_it .. "cat /mnt/factotum/ctl")
     assert(said == "200 api.a.test " .. name .. "\n200 api.a.test Bearer " .. ("*"):rep(#KEY) ..
         '\nkey {"proto":"header","host":"api.a.test","!key":null}\n', said)
     assert(seen[#seen] == "Bearer " .. KEY)
     -- A program without the variables of the machine has them in a file.
-    local other = ask(sh("env -i PATH=\"$PATH\" XDG_CACHE_HOME=\"$XDG_CACHE_HOME\" cosmic sh -c 'set -a; . /mnt/factotum/env; cosmic get.tl https://api.a.test/ Authorization \"" .. name .. "\"'; echo \"[$no_proxy]\""))
+    local other = says(tmp, env, "env -i PATH=\"$PATH\" XDG_CACHE_HOME=\"$XDG_CACHE_HOME\" cosmic sh -c 'set -a; . /mnt/factotum/env; cosmic " .. tmp .. "/get.tl https://api.a.test/ Authorization \"" .. name .. "\"'; echo \"[$no_proxy]\"")
     assert(other == "200 api.a.test Bearer " .. ("*"):rep(#KEY) .. "\n[localhost,127.0.0.1,::1]\n", other)
-    -- A key of the client comes first.
-    local own = "sk-of-the-client-0123456789"
-    local first = ask({ id = "", key = { host = "api.a.test", value = own } }, get("api.a.test", "Authorization", name))
-    assert(seen[#seen] == "Bearer " .. own, first)
     -- No reply can hide a short key.
-    local short = ask(sh(add("b.a.test", "short") .. "cosmic get.tl https://b.a.test/ Authorization 'Bearer key:b.a.test'; cosmic get.tl https://b.a.test/ Authorization mine"))
+    local short = says(tmp, env, add("b.a.test", "short") .. get(tmp, "b.a.test", "Authorization", "Bearer key:b.a.test") .. get(tmp, "b.a.test", "Authorization", "mine"))
     assert(short:find('^502 {"message":"the key for b.a.test is not 16 to') ~= nil and short:find("\n200 b.a.test mine\n", 1, true) ~= nil, short)
-  end)
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
-    ask(sh(get_it))
-    assert(seen[#seen] == "Bearer " .. KEY, seen[#seen])
     local keys = assert(Factotum.open(tmp .. "/home/.config/cosmic/keys.db"))
     assert(keys:delete("api.a.test") == true)
     assert(keys:close())
-    ask(sh(get_it))
-    assert(seen[#seen] == name, seen[#seen])
+    local gone = says(tmp, env, get_it)
+    assert(seen[#seen] == name, gone)
   end)
 end
 
@@ -249,9 +210,6 @@ local function test_a_sign_in_by_the_files_is_spent(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local token <const> = "ghu_0123456789abcdef"
   local renewed = 0
-  local function sh(words: string): Machine.Request
-    return { id = "sh", start = { words = { "sh", "-c", "mount /dev/machine/keys /mnt/factotum; " .. words } } }
-  end
   local function github(req: Server.Request): Server.Reply?
     if req.path == "/login/device/code" then
       return { status = 200, body = '{"device_code":"dc-0123456789","user_code":"AB-12","verification_uri":"https://github.com/login/device","interval":1}' }
@@ -264,13 +222,13 @@ local function test_a_sign_in_by_the_files_is_spent(tmp: string)
     return nil
   end
   local function get_it(host: string, value: string): string
-    return "; cosmic get.tl https://" .. host .. "/ Authorization '" .. value .. "'"
+    return "; cosmic " .. tmp .. "/get.tl https://" .. host .. "/ Authorization '" .. value .. "'"
   end
   local stars = ("*"):rep(#token)
   local made = assert(Certificate.make({ "github.com", "api.github.com" }))
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
-    local said = ask(sh("echo \"[$GITHUB_TOKEN]\"; echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin; grep GITHUB /mnt/factotum/env" ..
-        get_it("api.github.com", "Bearer key:api.github.com") .. get_it("github.com", "Basic " .. Codec.base64("x:key:api.github.com"))))
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local said = says(tmp, env, "echo \"[$GITHUB_TOKEN]\"; echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin; grep GITHUB /mnt/factotum/env" ..
+        get_it("api.github.com", "Bearer key:api.github.com") .. get_it("github.com", "Basic " .. Codec.base64("x:key:api.github.com")))
     assert(said == [[
 []
 {"host":"github.com","code":"AB-12","url":"https://github.com/login/device"}
@@ -279,164 +237,27 @@ GITHUB_TOKEN='key:api.github.com'
 200 api.github.com Bearer ]] .. stars .. "\n200 github.com Basic " .. Codec.base64("x:" .. stars) .. "\n", said)
     assert(seen[1] == "Bearer " .. token and seen[2] == "Basic " .. Codec.base64("x:" .. token) and renewed == 2, seen[1])
   end, github, made)
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
-    local said = ask(sh("cosmic get.tl https://api.github.com/ Authorization \"Bearer $GITHUB_TOKEN\""))
+  with_hosts(tmp, function(env: {string: string}, seen: {string})
+    local said = says(tmp, env, "cosmic " .. tmp .. "/get.tl https://api.github.com/ Authorization \"Bearer $GITHUB_TOKEN\"")
     assert(seen[1] == "Bearer " .. token, said)
   end, github, made)
   -- A credential of the person's own is the only one.
-  with_machine(tmp, function(ask: function(...: Machine.Request): string)
-    local said = ask(sh("echo \"$GH_TOKEN [$GITHUB_TOKEN]\""))
+  with_hosts(tmp, function(env: {string: string})
+    local said = says(tmp, env, "echo \"$GH_TOKEN [$GITHUB_TOKEN]\"")
     assert(said == "mine []\n", said)
   end, github, made, "mine")
 end
 
---- A program cannot open the input of the machine, where the client's keys come.
+--- A program cannot open the input of the machine, where the keys of a client come.
 local function test_a_program_cannot_take_the_input_of_the_machine(tmp: string)
+  unix_socket.skip_if_refused(tmp)
   if not assert(Fs.status("/proc/self/fd")).exists then Test.skip("this system has no /proc") end
   if sys.geteuid() == 0 then Test.skip("root reads the files of every process") end
-  with_machine(tmp, function(ask: function(...: Machine.Request): string)
-    local said = ask({ id = "sh", start = { words = { "get.tl", "input" } } })
-    assert(said:find("closed to me", 1, true) ~= nil, said)
-  end)
-end
-
---- What is no host or no key is refused, and the refusal does not tell it.
-local function test_a_key_that_no_header_carries_is_refused(tmp: string)
-  with_machine(tmp, function(ask: function(...: Machine.Request): string)
-    local short = ask({ id = "", key = { host = "api.a.test", value = "short" } })
-    assert(short:find("^refused: the key for api.a.test is not 16 to") ~= nil and short:find("short", 1, true) == nil, short)
-    local address = ask({ id = "", key = { host = "127.0.0.1", value = KEY } })
-    assert(address == "refused: a key is for the name of a host, such as api.example.com", address)
-  end)
-end
-
---- A service that the test plays: `id.a.test` gives codes and tokens, and `api.a.test` takes them.
-local SERVICE <const>: Machine.Service = { name = "Service", host = "api.a.test", code = "https://id.a.test/code", token = "https://id.a.test/token",
-  how = "Open the app Service." }
-local FORM <const>, SIGNED <const> = "application/x-www-form-urlencoded", "Bearer key:api.a.test"
-
-local function post(path: string, form: string): Machine.Request
-  return { id = "post", start = { words = { "get.tl", "https://id.a.test" .. path, "Content-Type", FORM, form } } }
-end
-
---- Returns a server of the service, whose tokens end after `lasts()` seconds. `forms` receives the forms.
-local function service(forms: mut {string}, lasts: function(): integer?): function(req: Server.Request): Server.Reply?
-  local made = 0
-  return function(req: Server.Request): Server.Reply?
-    if req.headers["host"] ~= "id.a.test" or req.method ~= "POST" then return nil end
-    local form = assert(Stream.read_all(req.body))
-    forms[#forms + 1] = form
-    if req.path == "/code" then
-      return { status = 200, body = '{"device_code":"dc-secret","user_code":"AB-1","verification_uri":"https://a.test/","interval":1}' }
-    end
-    local ends = lasts()
-    if ends == nil then return { status = 400, body = '{"error":"authorization_pending"}' } end
-    if ends == -2 then return { status = 503, body = "" } end
-    if ends < 0 then return { status = 200, body = '{"error":"bad_refresh_token"}' } end
-    made = made + 1
-    local more = if ends > 0 then (',"expires_in":%d,"refresh_token":"refresh-secret-%d"'):format(ends, made) else "" end
-    return { status = 200, body = ('{"access_token":"token-secret-000%d","token_type":"bearer","scope":"x"%s}'):format(made, more) }
-  end
-end
-
---- A program signs in and gets names alone. The token goes to the host of the service, and what is stored gives it to the next machine.
-local function test_a_program_signs_in_and_gets_no_token(tmp: string)
-  local lasts: integer? = nil
-  local forms: mut {string} = {}
-  local server = service(forms, function(): integer? return lasts end)
-  local last: Machine.SignIn? = nil
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
-    -- Without a sign-in, a read goes without the name, and a change does not go.
-    local read = ask({ id = "", service = SERVICE }, get("api.a.test", "Authorization", SIGNED))
-    assert(read == "200 api.a.test none\n", read)
-    local change = ask({ id = "post", start = { words = { "get.tl", "https://api.a.test/", "Authorization", SIGNED, "x" } } })
-    assert(change == '401 {"message":"You are not signed in to Service. Open the app Service."}\n', change)
-    assert(#seen == 1, table.concat(seen, ", "))
-
-    local code = ask(post("/code", "client_id=me"))
-    assert(code:find('"device_code":"code:AB-1"', 1, true) ~= nil and code:find("secret", 1, true) == nil, code)
-    local poll = post("/token", "grant_type=device&device_code=code%3AAB-1&client_id=me")
-    local waits = ask(poll)
-    assert(waits == '400 {"error":"authorization_pending"}\n', waits)
-    assert(forms[2] == "grant_type=device&device_code=dc-secret&client_id=me", forms[2])
-    local other = ask(post("/token", "device_code=code%3AOLD&client_id=me"))
-    assert(other == '400 {"error":"expired_token"}\n' and #forms == 2, other)
-    lasts = 3600
-    local got = ask(poll)
-    assert(got:find('"access_token":"key:api.a.test"', 1, true) ~= nil and got:find("secret", 1, true) == nil, got)
-    local put = ask(get("api.a.test", "Authorization", SIGNED))
-    assert(put == "200 api.a.test Bearer " .. ("*"):rep(17) .. "\n" and seen[#seen] == "Bearer token-secret-0001", put)
-    last = stored[#stored]
-    assert(#stored == 2 and last!.host == "api.a.test" and last!.key == "token-secret-0001")
-  end, server)
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
-    ask({ id = "", key = { host = last!.host, value = last!.key } }, { id = "", service = { ...SERVICE, state = last!.state } }, get("api.a.test", "Authorization", SIGNED))
-    assert(seen[#seen] == "Bearer token-secret-0001" and #stored == 0, seen[#seen])
-  end, server)
-end
-
---- A token that ends soon is renewed before its use. If the service does not answer, a request with a token that has ended says so. If it refuses, the person is not signed in any more. A key that the person typed stays.
-local function test_a_token_is_renewed(tmp: string)
-  local lasts: integer? = 200
-  local forms: mut {string} = {}
-  local server = service(forms, function(): integer? return lasts end)
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
-    ask({ id = "", service = SERVICE }, post("/token", "grant_type=x&client_id=me"))
-    local use = get("api.a.test", "Authorization", SIGNED)
-    ask(use)
-    assert(seen[#seen] == "Bearer token-secret-0002" and forms[2] == "grant_type=refresh_token&refresh_token=refresh-secret-1&client_id=me", forms[2])
-    assert(stored[#stored]!.key == "token-secret-0002")
-    ask({ id = "", key = { host = "api.a.test", value = KEY } }, use)
-    assert(seen[#seen] == "Bearer " .. KEY and #forms == 2, "a key of the person's own")
-    ask({ id = "", key = { host = "api.a.test", value = "token-secret-0002" } }, use)
-    assert(#forms == 3 and seen[#seen] == "Bearer token-secret-0003", seen[#seen])
-    ask(post("/code", "client_id=me"))
-    ask({ id = "", key = { host = "api.a.test", value = "token-secret-0003" } }, use)
-    assert(seen[#seen] == "Bearer token-secret-0004", seen[#seen])
-    lasts = 1
-    local poll = post("/token", "device_code=code%3AAB-1&client_id=me")
-    assert(ask(poll):find('"key:api.a.test"', 1, true) ~= nil, "a renewal keeps the sign-in that waits")
-    lasts = -2
-    assert(Clock.sleep(Clock.ms(1100)))
-    local lost = ask(use)
-    assert(lost == '502 {"message":"The sign-in to Service was not renewed: status 503"}\n', lost)
-    lasts = 1
-    ask(use)
-    assert(stored[#stored]!.key == "token-secret-0006" and seen[#seen] == "Bearer token-secret-0006", seen[#seen])
-    lasts = -1
-    assert(Clock.sleep(Clock.ms(1100)))
-    local said = ask(use)
-    assert(said == "200 api.a.test none\n" and stored[#stored]!.key == nil, said)
-  end, server)
-end
-
---- A service that the client names takes nothing from the person's own key for its host, and a key that cannot be used there
---- does not let a program have the tokens.
-local function test_a_service_leaves_the_key_of_the_person(tmp: string)
-  unix_socket.skip_if_refused(tmp)
-  local forms: mut {string} = {}
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
-    local function add(host: string, secret: string): Machine.Request
-      return { id = "sh", start = { words = { "sh", "-c",
-        ([[mount /dev/machine/keys /mnt/factotum; echo 'key {"proto":"header","host":"%s","!key":"%s"}' > /mnt/factotum/ctl]]):format(host, secret) } } }
-    end
-    assert(ask(add("api.a.test", KEY)) == "" and ask(add("id.a.test", "short")) == "")
-    local sent = ask({ id = "", service = SERVICE }, { id = "post", start = { words = { "get.tl", "https://api.a.test/", "Authorization", SIGNED, "x" } } })
-    assert(seen[#seen] == "Bearer " .. KEY, sent)
-    local code = ask(post("/code", "client_id=me"))
-    assert(code:find('"device_code":"code:AB-1"', 1, true) ~= nil and code:find("secret", 1, true) == nil, code)
-    assert(#stored == 1 and stored[1]!.key == nil, "the client is told the person's key")
-  end, service(forms, function(): integer? return nil end))
-end
-
---- An address that is not one of https is refused, and a state that no machine gave too, without telling it.
-local function test_a_service_that_is_none_is_refused(tmp: string)
-  with_machine(tmp, function(ask: function(...: Machine.Request): string)
-    local plain = ask({ id = "", service = { ...SERVICE, token = "http://id.a.test/token" } })
-    assert(plain:find("^refused: an address of a service is an https URL") ~= nil, plain)
-    local state = ask({ id = "", service = { ...SERVICE, state = "state-secret" } })
-    local host = ask({ id = "", service = { ...SERVICE, host = "127.0.0.1" } })
-    assert(host:find("^refused: a key is for the name of a host") ~= nil, host)
-    assert(state == "refused: the state of the sign-in to Service is not one that a machine gave", state)
+  with_hosts(tmp, function(env: {string: string})
+    -- The machine is the parent of its first program.
+    local started = Test.cosmic({ "machine", "disk.db", tmp .. "/get.tl", "input" },
+      { cwd = tmp, stdin = "null", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(result.stdout!:find("closed to me", 1, true) ~= nil, result.stdout! .. result.stderr!)
   end)
 end

@@ -8,13 +8,11 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
-local type Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
@@ -53,8 +51,6 @@ Poll.run(function()
   assert(dials:join())
   print("connected")
 end)]]
-
-local EVENT <const> = Shape.record_of("cosmic.machine.Event")
 
 --- One run of the program, while it lasts.
 local record Running
@@ -97,27 +93,6 @@ local function database_of(program: string): string
     -- The core has these words too, with no header after them.
     if page == 4096 and pages > 0 and at + page * pages - 1 <= #bytes then return bytes:sub(at, at + page * pages - 1) end
   end
-end
-
---- Returns `requests` as the machine reads them, after the key of its disk.
-local function asked(requests: {Machine.Request}): string
-  local text = DISK_KEY
-  for _, request in ipairs(requests) do
-    text = text .. assert(Json.encode_any(request)) .. "\n"
-  end
-  return text
-end
-
---- Returns what the programs of a machine wrote and how they ended, from the events that it printed.
-local function told(events: string): string
-  local text = ""
-  for line in events:gmatch("[^\n]+") do
-    local event = assert(Shape.decode_into(line, EVENT.spec))
-    if event.output ~= nil then text = text .. assert(Codec.unbase64(event.output)) end
-    if event.error ~= nil then text = text .. "refused: " .. event.error .. "\n" end
-    if event.exit ~= nil then text = text .. "exit " .. tostring(event.exit) .. "\n" end
-  end
-  return text
 end
 
 --- Waits until the program has printed `text`. It never returns if it does not, and ends with the case.
@@ -230,7 +205,7 @@ local function main(words: {string}): integer
     local secure = "https://localhost:" .. tostring(address.port) .. "/over"
     local cases: {Case} = {
       { name = "works", input = "late" }, { name = "keeps", after = { name = "keeps again", words = { "keeps" } } }, { name = "family", input = "late" },
-      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" }, { name = "waits held" },
+      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "tunnel" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" }, { name = "waits held" },
       { name = "held", options = { "--url", "tcp:echo.example:7" .. echoes, "--url", "tcp:ECHO.example:7" .. echoes } },
       { name = "linked", prints = "a link leads there, none ENOENT, in no folder ENOENT\n", options = { "--url", "unix:/run/far/my build.sock" .. echoes } },
       { name = "goes on while the app asks", tool = true, words = { "-e", ASKS }, prints = "goes on\nconnected\n", options = { "--url", "tcp:slow.example:7=127.0.0.1:" .. tostring(full.address.port) },
@@ -262,13 +237,13 @@ local function main(words: {string}): integer
         assert(reply.body == "GET /page from 127.0.0.1", reply.body)
       end },
       -- The agent runs in the machine, over the person's key; then another machine has what it wrote, on the encrypted disk.
-      { name = "machine", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
-        prints = "done\nby the agent\nexit 0\n",
+      { name = "machine", tool = true, words = { "machine", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
+          "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
+            "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" },
+        prints = "done\nby the agent\n", input = DISK_KEY .. KEYS_KEY, closes = "by the agent",
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
-        input = asked({ { id = "", key = { host = "api.a.test", value = KEY } }, { id = "agent", start = { words = { "sh", "-c",
-          "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" } } } }),
-        after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
-          prints = "by the agent\nexit 0\n", input = asked({ { id = "cat", start = { words = { "sh", "-c", "cat work/made.txt" } } } }) } },
+        after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db", "sh", "-c", "cat work/made.txt" },
+          prints = "by the agent\n", input = DISK_KEY } },
       { name = "ends a program", tool = true, prints = "ended\n",
         words = { "machine", "/tmp/ps.db", "sh", "-c", "mount /dev/machine/prog /prog; cosmic sh -c 'echo $$ > pid; sleep 60; :' & while [ ! -s pid ]; do sleep 0.05; done; " ..
           "ps | grep -q \"^ *$(cat pid) .*sleep 60\" && kill $(cat pid); wait $!; [ $? = 143 ] && echo ended" } },
@@ -290,14 +265,14 @@ local function main(words: {string}): integer
           'local ran = assert(Child.run({ assert(Proc.executable()), "/app/looks.tl" }, { stdout = "inherit", stderr = "inherit", timeout_ns = 20000000000 })) print(ran.code)' ..
           "' | tr '\\n' ' '); { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; } < /dev/draw/clone" },
         prints = '{"id":"ID","draw":{"said":"kept 7 false false false 0 "}}\n{"id":"ID","eof":true}\n' },
-      -- An app's machine, whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
+      -- An app's machine, which has the services of a tailnet node, and whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
       { name = "keys", tool = true, closes = '"gone"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
         words = { "machine", "--screen", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
           "mount /dev/machine/keys /mnt/factotum; echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
-            "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; said=$(cosmic agent ask --sandbox off hi 2>/dev/null); " ..
+            "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; mount /dev/machine/tailnet /tmp/net; said=\"$(cosmic agent ask --sandbox off hi 2>/dev/null) $(cosmic json -r '$.state' /tmp/net/status) $(cd /dev/machine; echo *)\"; " ..
             "mount /dev/machine/draw /dev/draw; { read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
             "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; cat /mnt/factotum/ctl && echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/clone" },
-        prints = '{"id":"ID","draw":{"said":"done"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
+        prints = '{"id":"ID","draw":{"said":"done Stopped cmd disk draw dump host keys net prog tailnet"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
         options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
         beside = function(run: Running)
           until_said(run, '"said"')

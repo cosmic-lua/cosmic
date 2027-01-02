@@ -13,6 +13,7 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local KeysPage = require("cosmic.factotum.page")
 local Net = require("cosmic.net")
+local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Programs = require("cosmic.proc.srv")
@@ -460,6 +461,41 @@ local function pipes(): integer
     end
   end)
   print("pipes of " .. tostring(made))
+  return 0
+end
+
+--- Reads through a proxy of its own until the server ends. A page has no half-close to tell that by.
+local function tunnel(): integer
+  Poll.run(function()
+    local server = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local proxy = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local serves = Poll.spawn(function()
+      local conn <close> = assert(server:accept())
+      assert(conn:write(("x"):rep(300000)))
+    end)
+    local leads = Poll.spawn(function()
+      local conn <close> = assert(proxy:accept())
+      NetProxy.serve(conn, { dial = function(_: string, _: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+        return Net.connect(server.address, { timeout_ns = timeout_ns })
+      end })
+    end)
+    local dial = NetProxy.through(proxy.address)
+    local conn <close> = assert(dial("mack", 80, Clock.seconds(10)))
+    conn:set_timeout(Clock.seconds(5))
+    local size = 0
+    while true do
+      local got, why = conn:read(65536)
+      if got == nil then
+        print("the end did not come: " .. tostring(why))
+        break
+      elseif got == false then
+        break
+      end
+      size = size + #got
+    end
+    print("through a proxy " .. tostring(size))
+    assert(serves:join() and leads:join())
+  end)
   return 0
 end
 
@@ -1484,6 +1520,7 @@ local function main(words: {string}): integer
   if word == "sockets" then return sockets() end
   if word == "linked" then return linked() end
   if word == "pipes" then return pipes() end
+  if word == "tunnel" then return tunnel() end
   if word == "watches" then return watches() end
   if word == "watches others" then return watches_others() end
   if word == "directories" then return serves_directory() end
