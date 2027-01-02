@@ -367,12 +367,17 @@ local class Carrier is Git.Carrier
     local new: mut {string:boolean} = {}
     local whole: mut {string:boolean} = {}
     local lacks = 0
-    local base: string? = nil
+    -- The commit that the want before was joined to, which the next one most likely goes on from too.
+    local last: string? = nil
     for _, want in ipairs(wanted.wants) do
       local joined = false
       -- GitHub answers 404 for a commit it does not hold, and for two that share no history. The likeliest come first.
-      for i, have in ipairs(if base ~= nil then { base } else wanted.haves end) do
-        if joined or i > HAVES_MOST then break end
+      local haves: mut {string} = {}
+      if last ~= nil then haves[1] = last end
+      for _, have in ipairs(wanted.haves) do
+        if have ~= last and #haves < HAVES_MOST then haves[#haves + 1] = have end
+      end
+      for _, have in ipairs(haves) do
         local page, total = 1, 0
         while page == 1 or (page - 1) * 100 < total do
           local got, why = self:get("compare/" .. have .. "..." .. want .. "?per_page=100&page=" .. tostring(page))
@@ -380,7 +385,7 @@ local class Carrier is Git.Carrier
             if why.code == 404 and page == 1 then break end
             return nil, why
           end
-          base, joined = have, true
+          joined = true
           local reply = Json.object_of(got) or {}
           total = Json.integer_of(reply["total_commits"]) or 0
           for _, oid in ipairs(self:keep(Json.array_of(reply["commits"]) or {})) do
@@ -389,6 +394,10 @@ local class Carrier is Git.Carrier
           end
           if lacks > GithubCarrier.MOST_COMMITS then return too_many() end
           page = page + 1
+        end
+        if joined then
+          last = have
+          break
         end
       end
       if not joined then whole[want] = true end
