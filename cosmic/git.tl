@@ -205,6 +205,9 @@ local record Git
     depth?: integer
     --- The commits the store's history is cut at: their parents are not wanted, unless `depth` reaches past them.
     cuts: {string:boolean}
+    --- Commits that the store holds, and the remote may hold too. Where the store's history is cut, only the remote
+    --- can tell which commits came after one of these and which are older than the cut.
+    haves: {string}
     --- Whether the store holds a commit with all it reaches, so its history is not wanted.
     has_history: function(oid: string): boolean
     --- Whether the store holds an object, so it is not wanted again.
@@ -216,7 +219,7 @@ local record Git
 
   --- What a [`Carrier`] brought beside the objects it handed to [`Wanted.take`].
   record Carried
-    --- With a `depth`: the commits the history is now cut at.
+    --- With a `depth`, or where the store's history was cut before: the commits the history is now cut at.
     cut: {string}
     --- With a `depth`: the commits it was cut at, whose parents came now.
     uncut: {string}
@@ -230,6 +233,9 @@ local record Git
     refs: function(Carrier): (RemoteRefs) | (nil, Failure)
     --- Brings the objects `wanted` asks for.
     bring: function(Carrier, wanted: Wanted): (Carried) | (nil, Failure)
+    --- Returns whether the remote holds the commit `oid`, with all that it reaches. [`Repo.push`] asks this for each
+    --- commit that no ref of the remote is known to reach, so that it sends only what the remote lacks.
+    holds: function(Carrier, oid: string): (boolean) | (nil, Failure)
     --- Reads the objects listed in `oids` from `repo` and puts them on the remote. It then sets `update.ref` from
     --- `update.old` to `update.new`, only if the remote ref can still make that move. `oids` lists each commit after
     --- its parents, and each tree and blob after the first commit that contains it.
@@ -5368,6 +5374,39 @@ local class Repository is Git.Repo
     return parts, #oids
   end
 
+  --- Returns `haves` and each commit at which `carrier`'s remote already holds the history of `tips`. Its refs alone do
+  --- not tell this: when the remote's branch has moved on to commits that this repository lacks, no ref names the commit
+  --- that the work here began at.
+  function held_by(self, carrier: Git.Carrier, tips: {string}, haves: {string}): ({string}) | (nil, Failure)
+    local commits, why = self:new_commits(tips, haves)
+    if commits == nil then return nil, why end
+    local new: mut {string: Git.Commit} = {}
+    for _, c in ipairs(commits) do
+      new[c.oid] = c
+    end
+    local held: mut {string} = { table.unpack(haves) }
+    local queue: mut {string} = { table.unpack(tips) }
+    local at = 1
+    while at <= #queue do
+      local oid = queue[at]!
+      at = at + 1
+      local c = new[oid]
+      if c ~= nil then
+        new[oid] = nil
+        local there, trouble = carrier:holds(oid)
+        if there == nil then return nil, trouble end
+        if there then
+          held[#held + 1] = oid
+        else
+          for _, parent in ipairs(c.parents) do
+            queue[#queue + 1] = parent
+          end
+        end
+      end
+    end
+    return held
+  end
+
   function push(self, url: string, updates: {Git.Update}, opts: Git.PushOptions): (true) | (nil, Failure)
     local named: mut {Git.Update} = {}
     for _, u in ipairs(updates) do
@@ -5391,7 +5430,9 @@ local class Repository is Git.Repo
     end
     local carrier = settled.remote.carrier
     if carrier ~= nil then
-      local oids, otrouble = self:pack_oids(settled.tips, haves)
+      local held, htrouble = self:held_by(carrier, settled.tips, haves)
+      if held == nil then return nil, htrouble end
+      local oids, otrouble = self:pack_oids(settled.tips, held)
       if oids == nil then return nil, otrouble end
       local update = settled.moved[1]!
       return carrier:send(self, oids, update)
@@ -6032,9 +6073,8 @@ local class Repository is Git.Repo
       if again ~= true then return self:bring(asking, opts, true) end
       return nil, wtrouble
     end
-    -- What the store has that the remote may share: HEAD, the tracking
-    -- and local branches of each ref asked for, and each ref the remote
-    -- has that the store holds too.
+    -- What the store has that the remote may share, the likeliest first: the tracking and local branches of each ref
+    -- asked for, HEAD, and each ref the remote has that the store holds too.
     local haves: mut {string} = {}
     local had: mut {string:boolean} = {}
     local function have(oid: string?)
@@ -6047,17 +6087,17 @@ local class Repository is Git.Repo
       had[peeled] = true
       haves[#haves + 1] = peeled
     end
-    local mine, _ = self:head()
-    if mine ~= nil and mine ~= false then have(mine) end
     for _, ref in ipairs(order) do
       local branch = (if ref == "HEAD" then asking.head or "" else ref end):match("^refs/heads/(.+)$")
       if branch ~= nil then
-        for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (remote or "origin") .. "/" .. branch }) do
+        for _, local_ref in ipairs({ "refs/remotes/" .. (remote or "origin") .. "/" .. branch, "refs/heads/" .. branch }) do
           local oid, _ = self:resolve_ref(local_ref)
           if oid is string then have(oid) end
         end
       end
     end
+    local mine, _ = self:head()
+    if mine ~= nil and mine ~= false then have(mine) end
     for _, name in ipairs(asking.names) do
       if #haves >= 256 then break end
       local oid = ad.refs[name]!
@@ -6109,7 +6149,7 @@ local class Repository is Git.Repo
       end
       local entries: mut {string} = {}
       local unpacked: Failure? = nil
-      local carried, ctrouble = carrier:bring({ wants = wants, depth = depth, cuts = shallow,
+      local carried, ctrouble = carrier:bring({ wants = wants, depth = depth, cuts = shallow, haves = haves,
         has_history = function(oid: string): boolean
           return self:holds(oid) and (reached == nil or reached[oid] == true)
         end,
@@ -6170,8 +6210,8 @@ local class Repository is Git.Repo
         end
         local word, oid = line:match("^(%a+) (%x+)\n?$")
         if word == "shallow" or word == "unshallow" then
-          -- A server cuts a history only where it was asked to.
-          if depth == nil or oid == nil or not is_oid(oid) then
+          -- A server cuts a history only where it was asked to. A carrier also cuts beside a cut that the store has.
+          if (depth == nil and r.carrier == nil) or oid == nil or not is_oid(oid) then
             return refuse(url .. " sent a " .. word .. " line the fetch did not ask for")
           end
           if word == "shallow" then

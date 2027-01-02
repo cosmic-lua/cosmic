@@ -170,6 +170,21 @@ local class Host
       if #refs == 0 then return said(409, "Git Repository is empty.") end
       return json(200, Json.array(refs))
     end
+    local base, tip, page = path:match("^compare/(%x+)%.%.%.(%x+)%?per_page=100&page=(%d+)$")
+    if base ~= nil then
+      if not self:repo():has(base) or not self:repo():has(tip!) then
+        return said(404, "Not Found")
+      end
+      local since = assert(self:repo():log({ from = tip!, without = { base } }))
+      local some: mut {Json.Value} = {}
+      -- The oldest come first.
+      local last = #since - (math.tointeger(tonumber(page!))! - 1) * PAGE
+      for i = last, math.max(1, last - PAGE + 1), -1 do
+        local all = self:told(since[i]!.oid)
+        some[#some + 1] = { sha = since[i]!.oid, commit = all, parents = all["parents"]! }
+      end
+      return json(200, { total_commits = #since, commits = Json.array(some) })
+    end
     local from = path:match("^commits%?per_page=100&sha=(%x+)$")
     local oid = from or path:match("^git/%a+/(%x+)")
     if oid == nil or not self:repo():has(oid) then return said(404, "Not Found") end

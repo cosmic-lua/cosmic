@@ -6,6 +6,9 @@
 --- [`cosmic.github_carrier`] uses the API. The token (`GITHUB_TOKEN`, or `GH_TOKEN`) is sent only to GitHub and never
 --- appears in any message.
 ---
+--- Before each step that waits for the remote, `push` and `pr` name it on standard error, so that a run which is cut
+--- off tells how far it came.
+---
 --- Names, messages and changes are untrusted text. On a terminal, bytes the terminal would act on are escaped. To a
 --- pipe, a diff goes as is.
 ---
@@ -45,8 +48,8 @@ local record verb
     api: boolean
     --- Whether standard output is a terminal.
     terminal: boolean
-    --- Shows how many of a clone's files have come.
-    progress: function(done: integer, of: integer)
+    --- Shows how many parts of a fetch or push over GitHub's API are done ([`GithubCarrier.Options.progress`]).
+    progress: function(done: integer, of: integer, part: GithubCarrier.Part)
     --- Sends a request to GitHub's API: [`Http.request`].
     request: Github.Request
     --- The file `config --global` writes: `~/.gitconfig`.
@@ -56,6 +59,8 @@ end
 
 --- How long one request may take.
 local TIMEOUT <const> = Clock.minutes(5)
+--- The least time between two lines of progress where standard error is no terminal.
+local TOLD_EVERY <const> = Clock.seconds(5)
 
 local type Say = function(line: string)
 
@@ -91,6 +96,11 @@ local function undone(run: Run, why: Failure): integer
     end
   end
   return bare.undone
+end
+
+--- Tells on standard error that `step` begins.
+local function begins(run: Run, step: string)
+  run.to.err("git: " .. plain(step))
 end
 
 local function say(run: Run, line: string): integer
@@ -139,8 +149,8 @@ local function remote_at(to: verb.Io, url: string): Remote
       headers = if to.token ~= "" then Github.push_headers(to.token) else nil end }
   end
   return { url = github.url, github = github, carrier = GithubCarrier.new(to.token, github, {
-    timeout_ns = TIMEOUT, request = to.request, progress = function(done: integer, of: integer)
-      if done % math.max(1, of // 20) == 0 or done == of then to.progress(done, of) end
+    timeout_ns = TIMEOUT, request = to.request, progress = function(done: integer, of: integer, part: GithubCarrier.Part)
+      if done % math.max(1, of // 20) == 0 or done == of then to.progress(done, of, part) end
     end,
   }) }
 end
@@ -579,6 +589,7 @@ local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): b
     return nil
   end
   local opts = push_options(remote)
+  begins(run, "asking " .. remote.url .. " for its branches")
   local there, twhy = Git.remote_refs(remote.url, opts)
   if there == nil then
     local _ = undone(run, twhy)
@@ -590,6 +601,7 @@ local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): b
     return nil
   end
   if old ~= new then
+    begins(run, "sending the commits of " .. branch)
     local sent, why = repo:push(remote.url, { { ref = ref, new = new, old = old } }, opts)
     if not sent then
       local _ = undone(run, why)
@@ -597,6 +609,7 @@ local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): b
     end
   end
   -- Updates the tracking ref, as git does after the remote accepts the push.
+  begins(run, "updating origin/" .. branch .. " here")
   local kept, kwhy = repo:fetch(remote.url, { ref }, { headers = remote.headers, timeout_ns = TIMEOUT, remote = "origin",
     carrier = remote.carrier, classical = remote.github ~= nil })
   if kept == nil then
@@ -640,6 +653,7 @@ local function pr(run: Run): integer
   local base = run.line.values["--base"] or
     (if default ~= nil and default ~= false then default:match("^ref: refs/remotes/origin/(.+)$") else nil end)
   if base == nil then
+    begins(run, "asking GitHub for the default branch")
     local about, awhy = Github.get(run.to.token, github, "", { timeout_ns = TIMEOUT, request = run.to.request })
     if about == nil then return undone(run, awhy) end
     base = Json.string_of((Json.object_of(about) or {})["default_branch"])
@@ -658,6 +672,7 @@ local function pr(run: Run): integer
   if head == nil then return undone(run, hwhy) end
   local subject, rest = head.message:match("^([^\n]*)\n*(.-)%s*$")
   if send(run, repo, remote, branch) == nil then return bare.undone end
+  begins(run, "opening the pull request")
   local made, why = Github.create_pull(run.to.token, github, { title = run.line.values["--title"] or subject or branch,
     body = run.line.values["--body"] or rest or "", head = branch, base = base, draft = run.line.set["--draft"] == true },
     { timeout_ns = TIMEOUT, request = run.to.request })
@@ -706,14 +721,19 @@ end
 local function standard(): verb.Io
   local home = Env.get("HOME")
   local noisy = Proc.tty(2)
+  local told = Clock.monotonic_ns()
   local cwd, _ = Fs.absolute(".")
   return {
     out = bare.out, err = bare.err, cwd = cwd or ".",
     token = Env.get("GITHUB_TOKEN") or Env.get("GH_TOKEN") or "",
     api = Wasm.here, terminal = Proc.tty(1),
-    progress = function(done: integer, of: integer)
+    progress = function(done: integer, of: integer, part: GithubCarrier.Part)
+      local line = ("%d of %d %ss"):format(done, of, part)
       if noisy then
-        local _, _ = Fs.stderr:write(("\r%d of %d files"):format(done, of) .. (if done == of then "\n" else "" end))
+        local _, _ = Fs.stderr:write("\r" .. line .. (if done == of then "\n" else "" end))
+      elseif Clock.monotonic_ns() - told >= TOLD_EVERY then
+        told = Clock.monotonic_ns()
+        local _, _ = Fs.stderr:write("git: " .. line .. "\n")
       end
     end,
     request = Http.request, global_config = if home ~= nil and home ~= "" then home .. "/.gitconfig" else "" end,
