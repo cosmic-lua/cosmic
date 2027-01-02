@@ -183,7 +183,7 @@ static int compare_numbers (lua_State *L, int a, int b) {
  * keys or with a metatable of its own, or nesting past MAX_DEPTH), for the walk in Teal to judge and
  * refuse as it does. */
 static int same_values (lua_State *L, int a, int b, int level) {
-  /* same_kind_of's scan and array_mark, and a member of each side. */
+  /* same_kind_of's scan and cosmic_json_array_mark, and a member of each side. */
   luaL_checkstack(L, 8, "JSON nests too deeply");
   lua_Integer a_count = 0, a_last = 0, b_count = 0, b_last = 0;
   enum same_kind ka = same_kind_of(L, a, &a_count, &a_last);

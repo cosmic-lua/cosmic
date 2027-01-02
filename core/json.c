@@ -1478,7 +1478,7 @@ static lua_Integer first_hole (lua_State *L, int idx, lua_Integer top) {
  * times the memory of the array it came from. */
 #define MAX_HOLES 1048576
 
-/* As array_mark, with the marks that `e` holds in place of two lookups by
+/* As cosmic_json_array_mark, with the marks that `e` holds in place of two lookups by
  * name for each table. */
 static int encoded_mark (struct encoding *e, int idx) {
   if (!lua_getmetatable(e->L, idx)) return 0;
@@ -1982,7 +1982,7 @@ static int json_format (lua_State *L) {
   e.guard = cosmic_guard_push(L, cosmic_free);
   /* The text written again is about as long as the text read, so its
    * room is made once rather than grown by doubling. A failed allocation
-   * leaves the room to `grow`, which makes it or refuses for want of
+   * leaves the room to `cosmic_json_grow`, which makes it or refuses for want of
    * memory. */
   e.p = cosmic_malloc(r.len + SCALAR_ROOM);
   if (e.p != NULL) {

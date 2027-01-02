@@ -2,10 +2,7 @@
 
 #include "json_text.h"
 
-#include <limits.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 #include "lauxlib.h"
 #include "memory.h"
@@ -819,9 +816,6 @@ static int fj_write (struct fractured *f, size_t node, int depth,
   return comma ? PUT_LITERAL(f->out, ",") : 0;
 }
 
-/* Lays out `e`'s text, compact JSON, as FracturedJson does, in lines of
- * `width` characters where its values allow, and puts the laid-out text
- * in `e` in its place. Pushes three guards. */
 int cosmic_json_lay_fractured (struct encoding *e, long long width) {
   lua_State *L = e->L;
   struct encoding out;

@@ -7,12 +7,6 @@
 #include "lauxlib.h"
 #include "memory.h"
 
-int cosmic_json_refuse_memory (struct encoding *e) {
-  e->out_of_memory = 1;
-  return cosmic_json_refuse(e, "out of memory");
-}
-
-/* The text's room made larger, for `n` bytes more. */
 int cosmic_json_grow (struct encoding *e, size_t n) {
   size_t room = e->cap == 0 ? 256 : e->cap;
   while (room - e->len < n) {
@@ -27,8 +21,6 @@ int cosmic_json_grow (struct encoding *e, size_t n) {
   return 0;
 }
 
-/* The array mark the table at `idx` carries: 1 for the array mark, 2 for
- * that of an array that may have holes, 0 for neither. */
 int cosmic_json_array_mark (lua_State *L, int idx) {
   int mark = 0;
   if (lua_getmetatable(L, idx)) {

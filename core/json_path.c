@@ -19,7 +19,6 @@ static char *path_room (struct path *p, size_t n) {
   return p->text;
 }
 
-/* `/i`: an array's index, counted from 0. */
 void cosmic_json_prepend_index (struct path *p, size_t i) {
   char segment[32];
   int n = snprintf(segment, sizeof segment, "/%zu", i);

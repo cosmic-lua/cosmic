@@ -86,7 +86,10 @@ static inline int cosmic_json_refuse (struct encoding *e, const char *why) {
 }
 
 /* Records that there was no memory for the text, and returns -1. */
-int cosmic_json_refuse_memory (struct encoding *e);
+static inline int cosmic_json_refuse_memory (struct encoding *e) {
+  e->out_of_memory = 1;
+  return cosmic_json_refuse(e, "out of memory");
+}
 
 /* The text's room made larger, for `n` bytes more. */
 int cosmic_json_grow (struct encoding *e, size_t n);
