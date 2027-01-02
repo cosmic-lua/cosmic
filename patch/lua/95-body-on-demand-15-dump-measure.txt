@@ -1,0 +1,34 @@
+file: src/ldump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The first pass writes nothing. The chunk has no padding.
+--- find
+  if (D->status == 0) {  /* do not write anything after an error */
+    lua_unlock(D->L);
+    D->status = (*D->writer)(D->L, b, size, D->data);
+    lua_lock(D->L);
+    D->offset += size;
+  }
+}
+
+
+/*
+** Dump enough zeros to ensure that current position is a multiple of
+** 'align'.
+*/
+static void dumpAlign (DumpState *D, unsigned align) {
+  unsigned padding = align - cast_uint(D->offset % align);
+  if (padding < align) {  /* padding == align means no padding */
+    static lua_Integer paddingContent = 0;
+    lua_assert(align <= sizeof(lua_Integer));
+    dumpBlock(D, &paddingContent, padding);
+  }
+  lua_assert(D->offset % align == 0);
+--- replace
+  if (D->measuring)
+    D->offset += size;
+  else if (D->status == 0) {  /* do not write anything after an error */
+    lua_unlock(D->L);
+    D->status = (*D->writer)(D->L, b, size, D->data);
+    lua_lock(D->L);
+    D->offset += size;
+  }
+--- end

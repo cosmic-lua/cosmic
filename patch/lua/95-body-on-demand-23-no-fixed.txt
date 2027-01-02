@@ -1,0 +1,13 @@
+file: src/ldo.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The mode letter B, which had the chunk stay in the caller's buffer, goes with it.
+--- find
+    int fixed = 0;
+    if (strchr(mode, 'B') != NULL)
+      fixed = 1;
+    else
+      checkmode(L, mode, "binary");
+    cl = luaU_undump(L, p->z, anchor, p->name, fixed);
+--- replace
+    checkmode(L, mode, "binary");
+    cl = luaU_undump(L, p->z, anchor, p->name);
+--- end

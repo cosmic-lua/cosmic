@@ -504,6 +504,7 @@ local function test_the_c_heap_counts_its_blocks_and_refusals()
     if made == nil then return trouble.message end
     return ""
   end
+  assert(decoder_said() == "", "a run with all its memory also reads the function")
   for after = 0, 100 do
     testing.fail_allocations(after, true)
     local ok, said = pcall(decoder_said)
@@ -906,17 +907,20 @@ end
 --- allocation is granted again, and a later add and search work.
 local function test_a_corpus_is_intact_after_a_refused_allocation()
   for _, storage in ipairs(corpus_storages) do
-    local corpus = Vector.corpus(4, { storage = storage })
-    -- Exactly the first capacity, so the next add must grow every buffer.
-    for i = 1, 64 do
-      corpus:add(i, corpus_vector(i))
+    local function full(): Vector.Corpus
+      local corpus = Vector.corpus(4, { storage = storage })
+      -- Exactly the first capacity, so the next add must grow every buffer.
+      for i = 1, 64 do
+        corpus:add(i, corpus_vector(i))
+      end
+      return corpus
     end
+    local corpus, added = full(), false
     local blob = corpus_vector(1000)
     local query = corpus_vector(3)
     local want = assert(corpus:search(query, 64, { metric = "l2" }))
     local ended = AllocationFixture.under_every_failure(function()
-      -- Once the add has landed, a later pass only searches.
-      if corpus:count() == 64 then local _, _ = pcall(corpus.add, corpus, 1000, blob) end
+      local _, _ = pcall(corpus.add, corpus, 1000, blob)
       local _, _ = pcall(function() local _, _ = corpus:search(query, 3, { candidates = 10 }) end)
     end, function()
       local n = corpus:count()
@@ -938,9 +942,11 @@ local function test_a_corpus_is_intact_after_a_refused_allocation()
       -- The first pass reads the bit vectors, which a refused growth
       -- must leave as they were.
       assert(#assert(corpus:search(query, 3, { candidates = 10 })).ids == 3)
+      added = n == 65
+      if added then corpus = full() end
     end)
     assert(ended > 0, "growing a corpus allocates")
-    assert(corpus:count() == 65)
+    assert(added, "the last run adds")
   end
 end
 
@@ -1006,14 +1012,18 @@ local function test_a_corpus_is_intact_after_a_refused_block()
   local query = corpus_vector(3)
   for _, from in ipairs(corpus_storages) do
     for _, into in ipairs(corpus_storages) do
-      local corpus = Vector.corpus(4, { storage = into })
-      -- Exactly the first capacity, so the block must grow every buffer.
-      for i = 1, 64 do
-        corpus:add(i, corpus_vector(i))
+      local function full(): Vector.Corpus
+        local corpus = Vector.corpus(4, { storage = into })
+        -- Exactly the first capacity, so the block must grow every buffer.
+        for i = 1, 64 do
+          corpus:add(i, corpus_vector(i))
+        end
+        return corpus
       end
+      local corpus, added = full(), false
       local block = assert(made[from])
       local ended = AllocationFixture.under_every_failure(function()
-        if corpus:count() == 64 then local _, _ = pcall(corpus.add_block, corpus, block) end
+        local _, _ = pcall(corpus.add_block, corpus, block)
       end, function()
         local n = corpus:count()
         assert(n == 64 or n == 104, "the count became " .. tostring(n))
@@ -1025,9 +1035,11 @@ local function test_a_corpus_is_intact_after_a_refused_block()
         end
         assert(sum == 2080 + (if n == 104 then 4820 else 0 end), "the ids changed")
         assert(#assert(corpus:search(query, 3, { candidates = 10 })).ids == 3)
+        added = n == 104
+        if added then corpus = full() end
       end)
       assert(ended > 0, "adding a block allocates")
-      assert(corpus:count() == 104, from .. " into " .. into)
+      assert(added, from .. " into " .. into)
     end
   end
   assert(db:close())

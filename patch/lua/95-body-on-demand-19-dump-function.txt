@@ -1,0 +1,58 @@
+file: src/ldump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). A body still unread is read to be dumped.
+--- find
+static void dumpFunction (DumpState *D, const Proto *f) {
+  dumpInt(D, f->linedefined);
+  dumpInt(D, f->lastlinedefined);
+  dumpByte(D, f->numparams);
+  dumpByte(D, f->flag);
+  dumpByte(D, f->maxstacksize);
+  dumpCode(D, f);
+  dumpConstants(D, f);
+  dumpUpvalues(D, f);
+  dumpProtos(D, f);
+  dumpString(D, D->strip ? NULL : f->source);
+  dumpDebug(D, f);
+--- replace
+static void dumpBody (DumpState *D, const Proto *f) {
+  dumpConstants(D, f);
+  dumpProtos(D, f);
+  dumpDebug(D, f);
+  dumpCode(D, f);
+}
+
+
+/* Dump a function: see lundump.c for what it is in a chunk. */
+static void dumpFunction (DumpState *D, const Proto *f) {
+  lua_Integer place = --D->nfunc;
+  TValue size;
+  if (f->code == NULL)  /* a body still unread? */
+    luaU_loadbody(D->L, cast(Proto *, f));
+  dumpInt(D, f->linedefined);
+  dumpInt(D, f->lastlinedefined);
+  dumpByte(D, f->numparams);
+  dumpByte(D, f->flag);
+  dumpByte(D, f->maxstacksize);
+  dumpUpvalues(D, f);
+  if (D->measuring) {
+    size_t start;
+    dumpUnsigned(D, 0);
+    start = D->offset;
+    dumpBody(D, f);
+    setivalue(&size, cast(lua_Integer, D->offset - start));
+    luaH_setint(D->L, D->h, place, &size);
+  }
+  else {
+    luaH_getint(D->h, place, &size);
+    dumpUnsigned(D, cast_sizet(ivalue(&size)));
+    dumpBody(D, f);
+  }
+}
+
+
+/* Dump the source of the functions, which is one for all, and the main one */
+static void dumpMain (DumpState *D, const Proto *f) {
+  D->nfunc = 0;
+  dumpString(D, D->strip ? NULL : f->source);
+  dumpFunction(D, f);
+--- end

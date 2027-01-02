@@ -1,0 +1,12 @@
+file: src/ldump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The chunk has no padding.
+--- find
+  if (n > 0) {
+    /* 'abslineinfo' is an array of structures of int's */
+    dumpAlign(D, sizeof(int));
+    dumpVector(D, f->abslineinfo, cast_uint(n));
+  }
+--- replace
+  if (n > 0)
+    dumpVector(D, f->abslineinfo, cast_uint(n));
+--- end

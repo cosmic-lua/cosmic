@@ -16,15 +16,16 @@ local function test_a_raise_inside_update_leaves_the_stream_finished()
   local input = string.rep("the quick brown fox ", 5000)
   local enc = assert(Compress.encoder("gzip"))
   local packed = assert(enc:update(input)) .. assert(enc:finish())
+  local function feed(dec: Compress.Stream)
+    local _, _ = dec:update(packed, 1 << 20)
+  end
+  -- Lua reads a function at its first call, and a refusal there is before the call.
+  feed(gzip_decoder())
   local raised = 0
   for after = 0, 100000 do
     local dec = gzip_decoder()
-    -- Made before allocations are refused: the closure is an allocation too.
-    local function feed()
-      local _, _ = dec:update(packed, 1 << 20)
-    end
     testing.fail_allocations(after)
-    local ok, _ = pcall(feed)
+    local ok, _ = pcall(feed, dec)
     local refused = testing.allow_allocations()
     if refused == 0 then
       assert(ok)
@@ -71,6 +72,8 @@ local function test_xz_and_bzip2_decoders_refuse_and_free_on_the_core_heap()
       if value == nil then why = assert(failure).message end
       return value
     end
+    -- Reads the functions, so each refusal below is of the decode.
+    assert(attempt() == plain, format)
     for after = 0, 100000 do
       why = ""
       -- Once: a walk refuses every allocation after the first too, so the

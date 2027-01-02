@@ -15,6 +15,7 @@ local Program = require("cosmic.agent.program")
 local Sessions = require("cosmic.agent.sessions")
 local Test = require("cosmic.test")
 local type Tools = require("cosmic.agent.tools")
+local Volume = require("cosmic.volume")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -107,7 +108,7 @@ end
 local type Calls = mut {string}
 
 --- Runs `body` with a conversation at the path that it is given, and the processes that it starts.
-local function served(tmp: string, body: function(string, {Fake}), calls?: Calls)
+local function served(tmp: string, body: function(string, {Fake}), calls?: Calls, cwd?: string)
   local fakes: mut {Fake} = {}
   local claude = ClaudeAnswers.runner(function(words: {string}): (Program.Running) | (nil, Failure)
     local fake: Fake = { words = words, wrote = {}, out = "", closed = false, writing = false, skip = nil }
@@ -121,7 +122,7 @@ local function served(tmp: string, body: function(string, {Fake}), calls?: Calls
       return { text = "ran", is_error = false }
     end }
   Poll.run(function()
-    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { run }, runners = { claude = claude } }))
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = cwd or "/", tools = { run }, runners = { claude = claude } }))
     local files <close> = assert(Directory.serve(tmp .. "/n", agents.at))
     local id = assert(Fs.read(tmp .. "/n/clone")):match("^(%w+)")!
     assert(Fs.append(tmp .. "/n/" .. id .. "/ctl", "model claude\n"))
@@ -165,6 +166,25 @@ local function test_a_text_a_call_and_a_question(tmp: string)
       assert(Array.contains(fakes[2]!.words, word), word)
     end
   end)
+end
+
+--- Without a setting `dir`, Claude Code starts in the `cwd` of the conversations. It cannot start on the disk of a machine.
+local function test_the_folder(tmp: string)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount("/disk"))
+  for cwd, folder in pairs({ [tmp] = tmp, ["/disk"] = "" }) do
+    local at = tmp .. "/" .. (if folder == "" then "disk" else "own" end)
+    assert(Fs.mkdirs(at))
+    served(at, function(talk: string, fakes: {Fake})
+      assert(Fs.append(talk .. "/cons", "/context"))
+      assert(Fs.read(talk .. "/cons") == "3 tokens")
+      assert(fakes[1]!.words[5] == folder, fakes[1]!.words[5])
+      assert(Fs.append(talk .. "/ctl", "dir /tmp\n"))
+      assert(Fs.append(talk .. "/cons", "/context"))
+      assert(Fs.read(talk .. "/cons") == "3 tokens")
+      assert(fakes[2]!.words[5] == "/tmp", fakes[2]!.words[5])
+    end, nil, cwd)
+  end
 end
 
 local function test_an_error_and_a_stop(tmp: string)
