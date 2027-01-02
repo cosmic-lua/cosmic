@@ -22,7 +22,6 @@
 #include "fail.h"
 #include "hook.h"
 #include "lauxlib.h"
-#include "leases.h"
 #include "namespace_calls.h"
 #include "process.h"
 #include "profile.h"
@@ -217,7 +216,6 @@ pid_t waitpid (pid_t pid, int *status, int options) {
  * locks. The numbers are the ones SQLite makes up where WASI's headers have
  * none. */
 enum { SQLITE_GETLK = 12, SQLITE_SETLK = 13, SQLITE_SETLKW = 14 };
-int cosmic_wasm_locked_fd = -1;
 int cosmic_wasm_fcntl (int fd, int operation, ...);
 int cosmic_wasm_fcntl (int fd, int operation, ...) {
   va_list rest;
@@ -227,7 +225,6 @@ int cosmic_wasm_fcntl (int fd, int operation, ...) {
     struct flock *lock = va_arg(rest, struct flock *);
     char kind = operation == SQLITE_GETLK ? 'q' : lock->l_type == F_UNLCK ? 'u' : lock->l_type == F_RDLCK ? 'r' : 'w';
     result = cosmic_wasm_lock(fd, kind, 0, lock->l_start, lock->l_len);
-    cosmic_wasm_locked_fd = fd;
     if (kind == 'q' && (result == 0 || errno == EAGAIN)) {
       if (result == 0) lock->l_type = F_UNLCK;
       result = 0;

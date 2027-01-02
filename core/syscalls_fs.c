@@ -61,9 +61,6 @@
 #include "sqlite.h"
 #include "store.h"
 #include "syscalls.h"
-#if defined(__wasi__)
-#include "wasm/leases.h"
-#endif
 
 /* The one place the two systems name the same field differently: macOS
  * has the timespec fields as st_mtimespec once _DARWIN_C_SOURCE asks for
@@ -473,10 +470,6 @@ int cosmic_close_file (int fd) {
   /* The close of an O_PATH descriptor ends no lock. */
   int flags = fcntl(fd, F_GETFL);
   if (flags >= 0 && (flags & O_PATH) != 0) return close(fd);
-#endif
-#if defined(__wasi__)
-  /* A lock that is only kept for the next read keeps no descriptor open. */
-  cosmic_wasm_end_lease(fd);
 #endif
   int kept = cosmic_unix_keep_fd(fd, again);
   if (kept == 0) return close(fd);

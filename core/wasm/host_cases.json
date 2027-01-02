@@ -213,8 +213,7 @@
     "only read refused refused refused",
     "read 0",
     "by the same name 0 0 0",
-    "the same descriptor true",
-    "many"
+    "the same descriptor true"
   ],
   "log": [
     "beside it refused refused",
