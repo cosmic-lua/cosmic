@@ -52,8 +52,9 @@ local ROOM <const> = 4096
 --- How many reads for the parts of one long read are sent together.
 local TOGETHER <const> = 8
 
---- The most that one read takes from the connection.
-local CHUNK <const> = 256 * 1024
+--- The most that one read takes from the connection. [`sys.read`] gives no more of one at once: for a larger count it only
+--- asks first whether the descriptor is a file.
+local CHUNK <const> = 64 * 1024
 
 local function refused(errno: integer): string, integer
   return sys.errno_message(errno), errno
