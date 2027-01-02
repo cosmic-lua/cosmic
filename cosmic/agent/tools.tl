@@ -391,7 +391,7 @@ local function ran_cosmic(context: Tools.Context, _: string, given: {string: Jso
   end
   local set = context.worker
   if set == nil then return nil, Failure.new("no worker runs snippets here") end
-  local res, why = Worker.program(set, words, context.cwd, context.policy, budget.left())
+  local res, why = Worker.program(set, words, context.cwd, context.policy, budget.program_left())
   if res == nil then return nil, Failure.new("cosmic " .. verb .. ": " .. tostring(why)) end
   local out: mut {string: Json.Value} = { output = String.as_utf8(res.stdout or ""), cut = res.truncated, ok = res.ok,
     timed_out = res.timed_out }
@@ -662,8 +662,8 @@ end
 
 --- Returns a handler for calls a snippet of `context` makes to the agent: those in `SERVED` and use (a tool call via
 --- [`Host.use`]). Each call goes to the guard first and to the amend after, whether it fails or not; use passes the
---- tool's own name. An answer or a shown image changes nothing and is only kept. Any other call name is refused
---- before either hook runs.
+--- tool's own name. An answer or a shown image changes nothing and is only kept, and program_left only tells a time,
+--- so neither hook runs for them. Any other call name is refused before either hook runs.
 local function served(context: Tools.Context): Worker.Serve
   return function(name: string, args: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
     if name == "use" then return used(context, args, budget) end
@@ -677,6 +677,7 @@ local function served(context: Tools.Context): Worker.Serve
       return true
     end
     if name == "show" then return showing(context, args) end
+    if name == "program_left" then return budget.program_left() or Json.null end
     local serve = SERVED[name]
     if serve == nil then
       local names: mut {string} = {}
@@ -876,7 +877,7 @@ local ALL <const>: {Tools.Tool} = {
       title = string_field("What this program does, in 3 to 8 words (\"Count the open orders\"): give it always, " ..
           "since the person reads it in place of the code"),
       timeout = integer_field("Seconds, " .. tostring(RUN_SECONDS) .. " by default, 0 for none; past it the " ..
-          "worker ends"),
+          "snippet is ended"),
       output_bytes = integer_field("About the most bytes of output to show, " .. tostring(RUN_BYTES) ..
           " by default, 1024 to " .. tostring(RUN_MOST)),
     }, { "code" }),
