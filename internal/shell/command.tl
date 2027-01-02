@@ -434,7 +434,8 @@ local class Command
       if one.users > 0 then one:drop() end
       local lost = one.lost
       if lost ~= nil then
-        self:say(lost.message)
+        -- Nothing is said of what Ctrl-C ended.
+        if lost.errno ~= sys.EINTR then self:say(lost.message) end
         kept = false
       end
     end
