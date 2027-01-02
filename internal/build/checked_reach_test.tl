@@ -1,9 +1,9 @@
 --- [`internal.build.checked_reach`]: the modules a checked run compiles with its checks are those its tests may load.
 
-local Fs = require("cosmic.fs")
 local type Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local checked_reach = require("internal.build.checked_reach")
+local files_fixture = require("internal.build.files_fixture")
 local importer = require("internal.build.importer")
 local work = require("internal.build.work")
 
@@ -12,10 +12,7 @@ Test.policy{ store_text = true, grants = { { path = "core", letters = "r" } } }
 --- What [`checked_reach.of`] says of the test modules `chosen` of the project of `files`, sorted and joined by a space;
 --- "every module" where it says nil.
 local function reach(root: string, files: {string:string}, chosen: {string:boolean}): string
-  for name, content in pairs(files) do
-    assert(Fs.mkdirs((root .. "/" .. name):match("^(.*)/")!))
-    assert(Fs.write(root .. "/" .. name, content))
-  end
+  files_fixture.write(root, files)
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
   local said = ""

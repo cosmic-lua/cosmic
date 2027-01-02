@@ -25,6 +25,7 @@ local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
 local await = require("internal.build.await_fixture").await
+local files_fixture = require("internal.build.files_fixture")
 local nested = require("internal.build.nested_test_fixture")
 local SandboxedFixture = require("internal.build.sandboxed_fixture")
 
@@ -932,9 +933,7 @@ local function run_held_to_the_processor_check(tmp: string, modules: {string:str
   assert(Fs.mkdirs(root .. "/core"))
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.write(root .. "/core/vector.c", (assert(Fs.read("core/vector.c")))))
-  for path, source in pairs(modules) do
-    assert(Fs.write(root .. "/suite/" .. path, source))
-  end
+  files_fixture.write(root .. "/suite", modules)
   local env: mut {string:string} = {}
   for name, value in pairs(environment(tmp .. "/cache/verdicts.db")) do
     env[name] = value

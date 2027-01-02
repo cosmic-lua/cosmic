@@ -10,6 +10,7 @@ local Hash = require("cosmic.hash")
 local sys = require("cosmic.sys")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local identity = require("internal.build.identity")
 local work = require("internal.build.work")
 local work_schema = require("internal.build.work_schema")
@@ -782,10 +783,7 @@ local function test_a_carried_module_outside_the_tool_trees_moves_boot_hash(tmp:
     ["lab/page.tmpl"] = "{{type Page from lab.summarize}}{{mode text}}one",
     ["lab/testdata/page.tmpl"] = "{{broken",
   }
-  for path, data in pairs(files) do
-    assert(Fs.mkdirs(root .. "/" .. assert(path:match("^(.*)/"), path .. " is in a directory")))
-    assert(Fs.write(root .. "/" .. path, data))
-  end
+  files_fixture.write(root, files)
   local before = boot_of(root)
   assert(boot_of(root) == before, "an unchanged tree keeps its boot_hash")
   for _, path in ipairs({ "test/portable/tool_test.tl", "lab/testdata/case.tl",
@@ -1042,11 +1040,7 @@ end
 --- Stages a project of just `files` (path to bytes) and returns the
 --- stage's result and trouble.
 local function stage_files(root: string, files: {string:string}): work.Staged?, string
-  for path, data in pairs(files) do
-    local slash = path:match("^(.*)/[^/]*$")
-    if slash ~= nil then assert(Fs.mkdirs(root .. "/" .. slash)) end
-    assert(Fs.write(root .. "/" .. path, data))
-  end
+  files_fixture.write(root, files)
   local handle = assert(work.open(root))
   local staged, trouble = work.stage(handle, { own = false })
   assert(work.close(handle))

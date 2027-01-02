@@ -4,6 +4,7 @@ local CodeHash = require("internal.build.code_hash")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
 local support = require("internal.build.test_support_fixture")
@@ -132,10 +133,7 @@ local function test_the_staged_code_is_the_code_the_binary_carries(tmp: string)
       "local process = require(\"internal.cosmic.process\")\nlocal raw = require(\"internal.build.raw\")\n" ..
       "local record writer\nend\nlocal _, _, _ = page, process, raw\nreturn writer\n",
   }
-  for path, text in pairs(files) do
-    assert(Fs.mkdirs(root .. "/" .. (assert(Fs.dirname(path)))))
-    assert(Fs.write(root .. "/" .. path, text))
-  end
+  files_fixture.write(root, files)
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   assert(importer.derive(handle))

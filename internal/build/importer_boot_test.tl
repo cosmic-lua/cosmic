@@ -12,6 +12,7 @@ local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
 local CodeText = require("internal.build.code_text")
 local CodeWalk = require("internal.build.code_walk")
+local files_fixture = require("internal.build.files_fixture")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
 local build_paths = require("internal.build.paths")
@@ -64,9 +65,7 @@ local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
     -- The checker of the tree, which no analyzer module requires.
     ["internal/build/pipeline.tl"] = module_of("pipeline", { "helper" }),
   }
-  for name, source in pairs(files) do
-    assert(Fs.write(root .. "/" .. name, source))
-  end
+  files_fixture.write(root, files)
   -- A tree that is cosmic's own is checked against the declarations of the standard library it holds.
   assert(Fs.mkdirs(root .. "/lang"))
   assert(Fs.write(root .. "/lang/prelude.d.tl", (assert(Fs.read("lang/prelude.d.tl")))))

@@ -4,8 +4,8 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 
 --- The program itself, which builds the tree around the file it runs.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -15,11 +15,7 @@ local MODULE <const> = "local record M\n  n: integer\nend\nlocal m: M = { n = 7 
 --- Runs `file` in the project `files` (by name) makes under `tmp`, as this program.
 local function run_in(tmp: string, name: string, files: {string:string}, file: string): Child.Result
   local root = tmp .. "/" .. name
-  assert(Fs.mkdirs(root))
-  for each, source in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. each)))
-    assert(Fs.write(root .. "/" .. each, source))
-  end
+  files_fixture.write(root, files)
   local env = Test.environment()
   env["COSMIC_BUILD_CACHE"] = "0"
   local started = Test.cosmic({ file }, { cwd = root, env = env, stdout = "capture", stderr = "capture",
