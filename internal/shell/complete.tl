@@ -1,5 +1,6 @@
 --- How the word before the cursor may go on: the shell's commands, its variables, and the files.
 
+local Map = require("cosmic.map")
 local Applets = require("internal.shell.applets")
 local Fs = require("cosmic.fs")
 local type Shells = require("internal.shell.shell")
@@ -201,11 +202,7 @@ function Complete.words(shell: Shells.Shell, line: string, names?: Complete.Name
       end
     end
   end
-  local words: mut {string} = {}
-  for word in pairs(found) do
-    words[#words + 1] = word
-  end
-  table.sort(words)
+  local words = Map.sorted_keys(found)
   return { kept = start - 1, words = words }
 end
 

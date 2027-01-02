@@ -38,6 +38,7 @@
 ---       head_ns = Clock.seconds(10), idle_ns = Clock.minutes(5),
 ---     })
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -424,10 +425,7 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
   input.buf = first
   local method, version = "GET", "HTTP/1.1"
   -- What to hide of the reply: the secrets, and the encoded forms they are sent in.
-  local secrets: mut {Config.Credential} = {}
-  for _, one in ipairs(to.held) do
-    secrets[#secrets + 1] = one
-  end
+  local secrets = Array.copy(to.held)
   local function answered(status: integer, kind: string, text: string)
     client:set_timeout(to.head_ns)
     local _ = wire.send(client, { status = status, headers = { ["Content-Type"] = kind }, body = text, close = true,

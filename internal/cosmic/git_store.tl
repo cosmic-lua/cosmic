@@ -4,6 +4,7 @@ local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
 local PackIndex = require("internal.cosmic.git_pack_index")
@@ -581,11 +582,7 @@ local class Store
     for _, oid in ipairs(removed) do
       set[oid] = nil
     end
-    local cuts: mut {string} = {}
-    for oid in pairs(set) do
-      cuts[#cuts + 1] = oid
-    end
-    table.sort(cuts)
+    local cuts = Map.sorted_keys(set)
     if #cuts == 0 then return lock end
     local wrote, wtrouble = lock:write(table.concat(cuts, "\n") .. "\n")
     if not wrote then

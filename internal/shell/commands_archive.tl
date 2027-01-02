@@ -1,6 +1,7 @@
 --- Commands that pack and unpack.
 
 local Archive = require("cosmic.archive")
+local Array = require("cosmic.array")
 local Codes = require("cosmic.compress")
 local Commands = require("internal.shell.command")
 local Failure = require("cosmic.failure")
@@ -306,10 +307,7 @@ local function tar(command: Command): integer
   for line in (if options:has("T") then command:read(options.values["T"] or "-") or "" else "" end):gmatch("[^\n]+") do
     names[#names + 1] = line
   end
-  local left_out: mut {string} = {}
-  for _, one in ipairs(options.every["\1"] or {}) do
-    left_out[#left_out + 1] = one
-  end
+  local left_out = Array.copy(options.every["\1"] or {})
   for line in (if options:has("X") then command:read(options.values["X"] or "-") or "" else "" end):gmatch("[^\n]+") do
     left_out[#left_out + 1] = line
   end

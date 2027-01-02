@@ -507,10 +507,7 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
     end
     local names = command:names(from)
     if names == nil then return false end
-    local inner: mut {sys.Stat} = {}
-    for _, one in ipairs(within) do
-      inner[#inner + 1] = one
-    end
+    local inner = Array.copy(within)
     inner[#inner + 1] = at
     local all = true
     for _, name in ipairs(names) do
@@ -575,10 +572,7 @@ end
 
 --- The sources and the target of `cp`, `mv`, `ln` and `install`, and whether the target is a directory to put them in.
 local function targets(command: Command, options: Options): {string}, string, boolean
-  local words: mut {string} = {}
-  for _, word in ipairs(options.words) do
-    words[#words + 1] = word
-  end
+  local words = Array.copy(options.words)
   local dir = options.values["t"]
   if dir ~= nil then
     if #words == 0 then command:misused("name what to put in " .. dir) end

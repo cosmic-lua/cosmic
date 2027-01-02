@@ -5,6 +5,7 @@ local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Diff = require("cosmic.diff")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local GitTypes = require("internal.cosmic.git_types")
 local GitNames = require("internal.cosmic.git_names")
@@ -207,11 +208,7 @@ local class Staging
         end
       end
     end
-    local ordered: mut {string} = {}
-    for path in pairs(wanted) do
-      ordered[#ordered + 1] = path
-    end
-    table.sort(ordered)
+    local ordered = Map.sorted_keys(wanted)
     local head, htrouble = self.refs:head()
     if head == nil then return nil, htrouble end
     local recorded, ctrouble = self.store:recorded_at(head)

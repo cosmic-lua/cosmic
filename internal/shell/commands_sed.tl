@@ -1,5 +1,6 @@
 --- `sed`, the stream editor.
 
+local Array = require("cosmic.array")
 local Commands = require("internal.shell.command")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
@@ -692,10 +693,7 @@ local function sed(command: Command): integer
   local line = Commands.with(command, args)
   local options = line:options("nErisuze:f:", { quiet = "n", silent = "n", ["regexp-extended"] = "E", ["in-place"] = "i", expression = "e", file = "f", separate = "s", ["null-data"] = "z" })
   local names: mut {string} = Commands.after(options.words, 0)
-  local parts: mut {string} = {}
-  for _, text in ipairs(options.every["e"] or {}) do
-    parts[#parts + 1] = text
-  end
+  local parts = Array.copy(options.every["e"] or {})
   for _, name in ipairs(options.every["f"] or {}) do
     local text = command:read(name)
     if text == nil then return 1 end
