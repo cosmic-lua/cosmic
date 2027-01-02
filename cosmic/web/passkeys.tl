@@ -510,15 +510,10 @@ local COLUMNS <const> = "id, user_handle, public_key, alg, sign_count, backup_el
 
 local function credential_of(r: Sqlite.Row): Webauthn.Credential
   local transports, _ = Json.decode(r:text(8))
-  local list, _ = Json.to_array(transports)
-  local names: mut {string} = {}
-  for _, name in ipairs(list or {}) do
-    if name is string then names[#names + 1] = name end
-  end
   return {
     id = r:blob(1), user_handle = r:blob(2), public_key = r:blob(3), alg = r:integer(4),
     sign_count = r:integer(5), backup_eligible = r:integer(6) ~= 0, backed_up = r:integer(7) ~= 0,
-    transports = names, user_verified = r:integer(9) ~= 0, aaguid = r:blob(10),
+    transports = Json.strings_of(transports), user_verified = r:integer(9) ~= 0, aaguid = r:blob(10),
   }
 end
 
