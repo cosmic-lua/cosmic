@@ -1,4 +1,5 @@
 {
   "private": true,
-  "dependencies": {"wrangler": "4.177.0"}
+  "dependencies": {"wrangler": "4.177.0"},
+  "overrides": {"ws": "8.23.4"}
 }
