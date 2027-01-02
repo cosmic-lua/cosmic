@@ -35,7 +35,7 @@ function clones.folder(readme: string, make: function(id: string, keeps: clones.
         local its, unopened = open(how)
         if its == nil then return nil, unopened end
         users = users + 1
-        return { read = its.read, write = its.write, close = function(whole: boolean): (true) | (nil, Failure)
+        return { read = its.read, next = its.next, write = its.write, close = function(whole: boolean): (true) | (nil, Failure)
           local close = its.close
           local trouble: Failure? = nil
           if close ~= nil then
