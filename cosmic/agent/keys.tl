@@ -37,17 +37,23 @@ local record Keys
   PROVIDERS: {string}
   --- Name of the GitHub sign-in ([`Factotum.GITHUB`]); not a model provider.
   GITHUB: string
+  --- Name of the token for a Claude subscription, which Claude Code uses ([`Keys.claude`]); not a model provider.
+  CLAUDE: string
   --- Where the functions here mount the service `keys` of a `cosmic machine`: `/mnt/factotum`. They use what is there already.
   FILES: string
 end
 
 Keys.PROVIDERS = { "anthropic", "openai", "gemini", "openrouter" }
 Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", gemini = "GEMINI_API_KEY",
-  openrouter = "OPENROUTER_API_KEY", github = "GITHUB_TOKEN" }
+  openrouter = "OPENROUTER_API_KEY", github = "GITHUB_TOKEN", claude = Factotum.CLAUDE_VARIABLE }
 Keys.HOSTS = { anthropic = "api.anthropic.com", openai = "api.openai.com", gemini = "generativelanguage.googleapis.com",
-  openrouter = "openrouter.ai", github = "github.com" }
+  openrouter = "openrouter.ai", github = "github.com", claude = Factotum.CLAUDE }
 Keys.GITHUB = "github"
+Keys.CLAUDE = "claude"
 Keys.FILES = "/mnt/factotum"
+
+--- What a token of `claude setup-token` begins with.
+local SUBSCRIPTION <const> = "sk-ant-oat"
 
 --- Returns whether this program has the keys as files.
 local function has_files(): boolean
@@ -131,7 +137,10 @@ function Keys.fault(provider: string, key: string): string?
     end
     return if #key < 16 or #key > 1000 or key:find("[^%w_.%-]") ~= nil then "it is not a whole key" else nil end
   end
-  local begins = if provider == "anthropic" then "sk-ant-" elseif provider == "openrouter" then "sk-or-" else "sk-" end
+  if provider == "anthropic" and key:sub(1, #SUBSCRIPTION) == SUBSCRIPTION then
+    return "this is a token for a Claude subscription, which cosmic keys add claude takes"
+  end
+  local begins = if provider == "anthropic" then "sk-ant-" elseif provider == Keys.CLAUDE then SUBSCRIPTION elseif provider == "openrouter" then "sk-or-" else "sk-" end
   local others = provider == "openai" and (key:sub(1, 7) == "sk-ant-" or key:sub(1, 6) == "sk-or-")
   if key:sub(1, #begins) ~= begins or others then
     return "a key of " .. provider .. " begins with " .. begins
@@ -234,6 +243,32 @@ function Keys.github(path: string): (string | false) | (nil, Failure)
   end)
   if done == nil then return nil, undone end
   return token
+end
+
+--- Returns the variables with which Claude Code uses the token for a Claude subscription in the database `path` or [`Keys.FILES`], and what
+--- to call once it has ended. Claude Code is not told the token: it sends a name to a proxy of this process. Runs in a task of [`Poll.run`]. There are no
+--- variables if there is no token, or if `env` has a credential for Claude Code or another address of the API. Returns nil
+--- and a Failure if the keys cannot be read, or if the proxy cannot start.
+function Keys.claude(path: string, env: function(string): string?): ({string: string}, function()) | (nil, Failure)
+  local function nothing() end
+  local variable, host = Factotum.CLAUDE_VARIABLE, Factotum.CLAUDE
+  if (env(variable) or "") ~= "" or Auth.from(env, "") ~= nil or not goes_home("anthropic", env) then
+    return {}, nothing
+  end
+  local listed, unread = Keys.listed(path)
+  if listed == nil then return nil, unread end
+  if listed[host] == nil then return {}, nothing end
+  -- A program of a machine has the proxy.
+  if has_files() then return { [variable] = "key:" .. host }, nothing end
+  local keys, why = Factotum.open(path)
+  if keys == nil then return nil, why end
+  local function ended() local _, _ = keys:close() end
+  local proxied, unproxied = keys:proxy()
+  if proxied == nil then
+    ended()
+    return nil, unproxied
+  end
+  return { ...proxied, [variable] = "key:" .. host }, ended
 end
 
 --- Returns environment variables for the kept keys whose provider has no credential in `env`. In a program that has

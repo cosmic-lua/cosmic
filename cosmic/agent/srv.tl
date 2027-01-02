@@ -3,7 +3,7 @@
 --- agents:
 ---
 ---     local db = assert(Sessions.open("/home/agents.db"))
----     local agents <close> = assert(Files.open({ db = db, cwd = "/home", runners = { claude = ClaudeAnswers.runner(Program.here) } }))
+---     local agents <close> = assert(Files.open({ db = db, cwd = "/home", runners = { claude = ClaudeAnswers.runner(ClaudeCode.start()) } }))
 ---     local served <close> = assert(Directory.serve("/mnt/agent", agents.at))
 ---
 --- `README` there says what each file is, and which models can answer ([`Service.readme`]). Who has `confirm` can say yes to

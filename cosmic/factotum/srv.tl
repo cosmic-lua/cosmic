@@ -37,6 +37,9 @@
 --- auth key, with which a node joins a tailnet without a person. Its host is the control server, and only a node asks for
 --- it ([`Keys.auth_key`]).
 ---
+--- The key of the host `claude.ai` is a token for a Claude subscription, which `claude setup-token` prints. Claude Code sends it to
+--- `api.anthropic.com`, which can have an API key too. So `key:claude.ai` stands for the token at that host also.
+---
 --- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. Its
 --- programs have it as the service `keys` at [`Service.MACHINE`]: `mount /dev/machine/keys /mnt/factotum`. With `--name`, the machine has keys of
 --- its own instead, and an app gives it a database with `--keys`.
@@ -105,6 +108,12 @@ On a computer or in an app, a program that cosmic machine started has the variab
 A key with the proto "oauth" is a sign-in. The names key:github.com and key:api.github.com both stand for
 that of GitHub, at both hosts. It is renewed when it is used. GITHUB_TOKEN is in env after the sign-in.
 
+To have Claude Code use your Claude subscription, run claude setup-token, and add the token that it prints:
+
+  echo 'key {"proto":"header","host":"claude.ai","!key":"sk-ant-oat01-..."}' > ctl
+
+The name key:claude.ai then stands for it at api.anthropic.com too, and CLAUDE_CODE_OAUTH_TOKEN is in env.
+
 In a web page, a program needs no variables, and env is empty. A request that needs a missing key waits
 while a program has needkey open. It goes on when the key is added, and fails when the last program
 closes needkey. Without a sign-in to GitHub, a GET or HEAD request goes there without the name of the key.
@@ -145,6 +154,9 @@ local GITHUB <const>: SignsIn = {
 }
 
 local SERVICES <const>: {SignsIn} = { GITHUB }
+
+--- The host whose key is a token for a Claude subscription, where that token is used, and the variable in which Claude Code looks for it.
+local CLAUDE <const>, CLAUDE_AT <const>, CLAUDE_VARIABLE <const> = "claude.ai", "api.anthropic.com", "CLAUDE_CODE_OAUTH_TOKEN"
 
 --- Returns the service that `host` belongs to, if the person can sign in there.
 local function service_of(host: string): SignsIn?
@@ -644,7 +656,7 @@ local class Keys
     return false
   end
 
-  --- Returns the variables of the services that the person is signed in to, with the names that stand for the tokens.
+  --- Returns the variables of the services that the person is signed in to, and of a Claude subscription, with the names that stand for the tokens.
   --- Returns nil and a Failure if the database fails.
   function tokens(self): ({string: string}) | (nil, Failure)
     local out: mut {string: string} = {}
@@ -654,12 +666,27 @@ local class Keys
       if kept == nil then return nil, unread end
       if kept ~= false then out[service.variable] = service.value end
     end
+    local claude, unread = self:find(CLAUDE)
+    if claude == nil then return nil, unread end
+    if claude ~= false then out[CLAUDE_VARIABLE] = "key:" .. CLAUDE end
     return out
   end
 
-  --- Returns what a proxy puts into a request to `host` ([`find`]), or false if the host has no key. At each host of a service,
-  --- the names of all its hosts stand for the token. Returns nil and a Failure if the database fails.
-  function found(self, host: string): (MachineKeys.Found | false) | (nil, Failure)
+  --- Returns what a proxy puts into a request to `host`: the key for it ([`find`]), and at `api.anthropic.com` also the token for a Claude
+  --- subscription. The list is empty if there is none. Returns nil and a Failure if the database fails.
+  function found(self, host: string): ({MachineKeys.Found}) | (nil, Failure)
+    local out: mut {MachineKeys.Found} = {}
+    for _, name in ipairs(if host == CLAUDE_AT then { host, CLAUDE } else { host } end) do
+      local one, why = self:found_for(name)
+      if one == nil then return nil, why end
+      if one ~= false then out[#out + 1] = one end
+    end
+    return out
+  end
+
+  --- Returns the key for `host` with the names that stand for it, or false if the host has none. At each host of a service,
+  --- the names of all its hosts stand for the token. Returns nil and a Failure if the database fails. Leave it to the functions here.
+  function found_for(self, host: string): (MachineKeys.Found | false) | (nil, Failure)
     local value, why = self:find(host)
     if value == false then return false end
     if self.closed then return nil, Failure.new(CLOSED) end
@@ -670,7 +697,7 @@ local class Keys
       if kept == nil then return nil, unread end
       if kept ~= false then names = service.hosts end
     end
-    if value ~= nil then return { value = value, names = names, unfit = nil } end
+    if value ~= nil then return { value = value, names = names or { host }, unfit = nil } end
     if names == nil then return nil, why end
     -- The request gets the reason, and not the refusal that GitHub has for a name.
     return { value = "", names = names, unfit = "out of reach: " .. why.message }
@@ -688,7 +715,7 @@ local class Keys
   function proxy(self, network?: NetProxy.Dial): ({string: string}) | (nil, Failure)
     if self.puts ~= nil then return self.env end
     if self.closed then return nil, Failure.new(CLOSED) end
-    local made, unmade = require("internal.cosmic.machine_keys").open(function(host: string): (MachineKeys.Found | false) | (nil, Failure)
+    local made, unmade = require("internal.cosmic.machine_keys").open(function(host: string): ({MachineKeys.Found}) | (nil, Failure)
       return self:found(host)
     end, network)
     if made == nil then return nil, unmade end
@@ -768,18 +795,26 @@ local class Keys
   function signed(self, host: string, method: string, headers: {string: string}): ({string: string}) | (nil, Failure)
     local name, _ = name_of(host)
     if name == nil then return headers end
+    if name ~= CLAUDE_AT then return self:signed_by(name, method, headers) end
+    local out, unsigned = self:signed_by(CLAUDE, method, headers)
+    if out == nil then return nil, unsigned end
+    return self:signed_by(name, method, out)
+  end
+
+  --- Returns `headers` as [`signed`] does, with the key for `name` alone. Leave it to the functions here.
+  function signed_by(self, name: string, method: string, headers: {string: string}): ({string: string}) | (nil, Failure)
     local service = service_of(name)
     local all: {string} = if service ~= nil then service.hosts else { name } end
     local bare = copied(headers)
     if not put_in(bare, all, "") then return headers end
     while true do
-      local found, why = self:found(name)
+      local found, why = self:found_for(name)
       if found == nil then return nil, why end
       if found ~= false then
         local unfit = found.unfit or (if found.value:find("[^!-~]") ~= nil then "not of visible ASCII alone, as a header carries it" else nil end)
         if unfit ~= nil then return nil, Failure.new("the key for " .. name .. " is " .. unfit) end
         local out = copied(headers)
-        local _ = put_in(out, found.names or { name }, found.value)
+        local _ = put_in(out, found.names, found.value)
         return out
       end
       if service ~= nil and (method == "GET" or method == "HEAD") then
@@ -888,6 +923,10 @@ local record Factotum
   type Kept = Kept
   --- The sign-in to GitHub, by cosmic's own App. That may read and write contents and pull requests where it is installed.
   GITHUB: SignsIn
+  --- The host `claude.ai`, whose key is a token for a Claude subscription ([`cosmic.factotum.srv`]).
+  CLAUDE: string
+  --- The variable in which Claude Code looks for that token.
+  CLAUDE_VARIABLE: string
   --- The host of Tailscale's control server. Its key is an auth key, with the proto `tailnet`.
   TAILSCALE: string
   --- A host that has a key, as [`Keys.hosts`] gives it.
@@ -898,6 +937,8 @@ end
 
 Factotum.name_of = name_of
 Factotum.GITHUB = GITHUB
+Factotum.CLAUDE = CLAUDE
+Factotum.CLAUDE_VARIABLE = CLAUDE_VARIABLE
 Factotum.TAILSCALE = TAILSCALE
 
 --- Returns the path of the person's own keys, `cosmic/keys.db` in the configuration directory that `env` names, or nil if it

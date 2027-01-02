@@ -2940,10 +2940,8 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
       if held_code ~= nil then return held_code end
     end
     local go = assert(SUBCOMMANDS[sub])
-    if SESSIONS[sub] ~= true or not answers(r, parsed) then
-      return go(r, parsed)
-    end
-    -- Run on its own so the relay for the session's commands stays served until their worker ends.
+    if SESSIONS[sub] ~= true then return go(r, parsed) end
+    -- One run for the whole session: its tasks serve the relay for the commands until their worker ends, and the proxy for Claude Code until that ends.
     local ended: integer = bare.undone
     Poll.run(function() ended = go(r, parsed) end)
     return ended

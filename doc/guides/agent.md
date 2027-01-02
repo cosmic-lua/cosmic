@@ -58,7 +58,8 @@ asks for the key without showing it. It keeps the key in
 sandboxed tools cannot. `cosmic keys` lists which keys are set, and
 `cosmic keys delete anthropic` deletes one. A new key does not
 replace the one that is there, so delete that one first.
-`cosmic keys add` also takes `openai`, `gemini` and `openrouter`, and
+`cosmic keys add` also takes `openai`, `gemini` and `openrouter`,
+`claude` for a subscription (below), and
 the name of a host, such as `api.example.com`. The programs of
 `cosmic machine` can use all of these keys without seeing them
 ([`cosmic.factotum.srv`]). A machine with a name (`--name`) has keys of its
@@ -116,6 +117,17 @@ signed in to and no key, write `claude/` before the name of the model:
 cosmic agent ask --model claude/opus 'hi'
 ```
 
+Claude Code can also get the sign-in from `cosmic keys`, beside your other
+keys. Run `claude setup-token`, which needs a subscription, and give the
+token that it prints to this command:
+
+```text
+cosmic keys add claude
+```
+
+The token lasts a year. Claude Code then uses it and not its own
+sign-in, and is not told it: `cosmic agent` puts it into the requests.
+
 Claude Code answers, and `cosmic agent` still runs the tools and keeps
 the session. The session itself then runs without a sandbox, because
 Claude Code needs its own files; the tools keep theirs.
@@ -158,9 +170,10 @@ are at. A program there gives it the tools, such as the window that shows
 the conversation ([`cosmic.agent.loop`]).
 
 `model claude/opus` has the Claude Code of the computer that serves
-answer, with its own tools. It uses its own sign-in, or what
-`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` has in the environment of
-`cosmic serve agent`. It does not get a key that `cosmic keys` keeps. The sandbox does not hold that
+answer, with its own tools. It uses what `ANTHROPIC_API_KEY` or
+`ANTHROPIC_AUTH_TOKEN` has in the environment of `cosmic serve agent`.
+Without these, it uses the token of `cosmic keys add claude`, and then
+its own sign-in. It does not use the key of `cosmic keys add anthropic`. The sandbox does not hold that
 one. When it asks before a call, `confirm` has the question. MCP
 servers and GitHub are not there.
 
