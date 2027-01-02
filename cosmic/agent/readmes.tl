@@ -19,9 +19,9 @@ local FILES <const> = [[
                  the agent is here too, and `log` has such a link to it
     ID/log       all that happened, a JSON object on each line. It only grows, and ends as any file does
     ID/event     a read waits until `log` has grown to N bytes, and gives {"file":"log","size":N} on a line. It ends if
-                 the conversation is deleted
+                 the conversation is deleted%s
     event        a read waits for the next change of a conversation, and gives {"id":ID,"op":"new"} on a line. An `op` is
-                 `new`, `del`, `closed` after `archive`, and `open` once a text has brought it back
+                 `new`, `del`, `closed` after `archive`, and `open` once a text has brought it back%s
     confirm      the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on each
                  line, where `talk` is the conversation. A read then waits for the next call. Takes `allow ID CALL` and
                  `deny ID CALL WORDS`. The first answer counts. After a write, a read gives the calls that still wait
@@ -84,6 +84,12 @@ Follow a conversation without polling: open `event`, read `log` to its end, and 
 `event`.
 ]]
 
+--- What `ID/event` and `event` of [`cosmic.agent.srv`] tell besides.
+local MORE <const> = [[. It tells of other files too: {"file":"status"} once that says
+                 something new, and {"file":"files/NAME"} after a write of that file]]
+local STATE <const> = [[, or `state` when the state is
+                 another one. That line has `state` as `status` has it]]
+
 --- Who can answer in [`cosmic.agent.srv`].
 local MODELS <const> = [[
 
@@ -119,12 +125,13 @@ Conversations with agents: start one, send it texts, and read what it answers an
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `waiting` is how
-                 many texts wait for their turn. `why` is there if the last answer failed or was `stopped`
+                 many texts wait for their turn. `loop` is there while a program has `ID/loop`, and `why` if the
+                 last answer failed or was `stopped`
     ID/loop      for the program that runs the tools of `machine`, such as the window that shows the conversation. One
                  program has it at a time. If none has it when the agent needs them, this service starts one if it can.
                  `cosmic docs cosmic.agent.loop` describes the messages
     ID/body      the transcript, as Markdown. The time stands before each text for the agent and before each answer
-]] .. FILES:format("the last text") .. REST:format(", or go to a model that works: see below", " that has a value",
+]] .. FILES:format("the last text", MORE, STATE) .. REST:format(", or go to a model that works: see below", " that has a value",
   "who answers, such as `opus` or `claude/opus`: see below. Set it before the first text", "program that has `ID/loop`",
   "\nAn `end` that this service writes itself, because the agent has the conversation no more, has no `line` and no `turn`.\n" ..
     MODELS,
@@ -149,7 +156,7 @@ An agent that answers texts: each conversation with it is a folder.
                  object on each line, the requests in what it reads, and its answers in what it writes. A read waits.
                  A second program that opens the file takes its place, and the first one then reads the end. Without
                  such a program, a call fails, and says why
-]] .. FILES:format("the last text that came by `cons` since the service started") .. REST:format("", ", with no VALUE if it has none",
+]] .. FILES:format("the last text that came by `cons` since the service started", "", "") .. REST:format("", ", with no VALUE if it has none",
   "the model that answers, in the agent's own words. The agent chooses if it is empty", "program that has `ID/mcp` open", "", "effort high")
 
 return Readmes

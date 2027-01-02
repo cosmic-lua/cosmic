@@ -4,7 +4,7 @@
 ---
 --- [`Show.text`] formats events for a terminal. It sends the turn's answer to one writer, and sends each tool call,
 --- the first lines of what run (or an older session's bash) printed, each failed call, and what the model says along
---- the way to another. [`Show.json`] formats `--json` and rpc output as one line of JSON per event.
+--- the way to another. [`Show.json`] formats `--json` output as one line of JSON per event.
 ---
 ---     local agent = Agent.new({ sign = sign, cwd = cwd })
 ---     local text = Show.text(function(line: string) print(line) end,

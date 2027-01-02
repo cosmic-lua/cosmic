@@ -31,6 +31,7 @@
 --- - [`Service.readme`] is the file `README`, which says what a service is for and how to use it.
 --- - [`Service.log`] is a text that only grows. Its file ends as any file does.
 --- - [`Service.event`] is the file that waits until such a text has grown. No other file of a log waits.
+--- - [`Service.lines`] is a file whose reads wait for the next line of any kind.
 --- - [`Service.changes`] has the file that waits for the next change of the entries in a folder.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.posts`] is a file to which each program adds one text, such as a comment.
@@ -73,27 +74,46 @@ local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
 
---- The file of [`Service.event`].
-local function growth(file: string, size: function(): integer, more: function(at: integer): (boolean) | (nil, Failure)): Directory.File
+--- The file of [`Service.lines`].
+local function lines_of(opens: function(): (function(): (string) | (nil, Failure))): Directory.File
   return { mode = 0x124, open = function(_: Directory.How): Directory.Open
-    -- The size that this reader knows, and what is left of the line that says so.
-    local known, rest = size(), ""
-    return { read = function(_: integer, count: integer): (string) | (nil, Failure)
-      if rest == "" then
-        local grown, why = more(known)
-        if grown == nil then return nil, why end
-        if not grown then return "" end
-        -- Another read of the same open can have left a part of its line.
-        if rest == "" then
-          known = size()
-          rest = assert(Json.encode({ file = file, size = known })) .. "\n"
-        end
+    local waits = opens()
+    -- What is still to be given, and what the last read gave, at which offset.
+    local left, gave, gave_at = "", "", -1
+    -- One read waits for the next line, and another one of the same open for what that leaves of it.
+    local turn = Poll.lock("a file whose reads wait is read outside a task")
+    return { read = function(at: integer, count: integer): (string) | (nil, Failure)
+      -- A read that was cancelled as the reply came did not get it, and its offset did not move.
+      if at == gave_at then left = gave .. left end
+      gave, gave_at = "", -1
+      local mine, cancelled = turn:acquire()
+      if mine == nil then return nil, cancelled end
+      local _ <close> = Defer.new(function() turn:release() end)
+      if left == "" then
+        local line, why = waits()
+        if line == nil then return nil, why end
+        left = line
       end
-      local given = rest:sub(1, count)
-      rest = rest:sub(count + 1)
-      return given
+      gave, gave_at = left:sub(1, count), at
+      left = left:sub(count + 1)
+      return gave
     end }
   end }
+end
+
+--- The file of [`Service.event`].
+local function growth(file: string, size: function(): integer, more: function(at: integer): (boolean) | (nil, Failure)): Directory.File
+  return lines_of(function(): (function(): (string) | (nil, Failure))
+    -- The size that this reader knows.
+    local known = size()
+    return function(): (string) | (nil, Failure)
+      local grown, why = more(known)
+      if grown == nil then return nil, why end
+      if not grown then return "" end
+      known = size()
+      return assert(Json.encode({ file = file, size = known })) .. "\n"
+    end
+  end)
 end
 
 --- A text that only grows. Many can read it at the same time, each at its own pace.
@@ -256,28 +276,20 @@ local class Changes
 
   --- Returns the file `event`. Each program that opens it gets the changes from then on, and a read waits for the next one.
   function event(self): Directory.File
-    return { mode = 0x124, open = function(_: Directory.How): Directory.Open
+    return lines_of(function(): (function(): (string) | (nil, Failure))
       local seen = self.last
-      -- What is still to be given, and what the last read gave, at which offset.
-      local left, gave, gave_at = "", "", -1
-      return { read = function(at: integer, count: integer): (string) | (nil, Failure)
-        -- A read that was cancelled as the reply came did not get it, and its offset did not move.
-        if at == gave_at then left = gave .. left end
-        gave, gave_at = "", -1
-        while left == "" do
+      return function(): (string) | (nil, Failure)
+        while true do
           local after = seen.next
           if after ~= nil then
-            seen, left = after, after.line
-          else
-            local woken, why = self.happened:wait()
-            if woken == nil then return nil, why end
+            seen = after
+            return after.line
           end
+          local woken, why = self.happened:wait()
+          if woken == nil then return nil, why end
         end
-        gave, gave_at = left:sub(1, count), at
-        left = left:sub(count + 1)
-        return gave
-      end }
-    end }
+      end
+    end)
   end
 end
 
@@ -415,13 +427,19 @@ end
 --- Returns the file `event` that says when the file `file` beside it has grown. That file only grows, and never waits. A
 --- read of `event` waits until the file is larger than it was when `event` was opened, or than the line before said. It then
 --- gives a JSON object {file, size} on a line. So a reader opens `event`, reads the file to its end, and reads it on from there
---- after each line of `event`. It misses nothing, and a line can be about bytes that it has. A read of `event` that was
---- cancelled can lose its line, so read the file to its end again after that.
+--- after each line of `event`. It misses nothing, and a line can be about bytes that it has.
 ---
 --- `size` returns the number of bytes now. `more` waits until there are more than `at`, and returns true, or false if no
 --- more will come, where `event` ends.
 function Service.event(file: string, size: function(): integer, more: function(at: integer): (boolean) | (nil, Failure)): Directory.File
   return growth(file, size, more)
+end
+
+--- Returns a file whose reads wait for the next line, for an `event` that tells more than the growth of one file. `opens` is
+--- called for each open, and returns what waits for the next line of that reader. That returns the line with its end, or
+--- "" where the file ends.
+function Service.lines(opens: function(): (function(): (string) | (nil, Failure))): Directory.File
+  return lines_of(opens)
 end
 
 --- Returns what reads the text of `says`, which it asks for once, and what makes the next read ask again.

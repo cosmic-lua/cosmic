@@ -646,7 +646,8 @@ These flags change it:
   16 paths. After a no, the same request is not asked again until you
   write, and after three refusals no request is asked until you write.
   The path closes when the run ends. The session must run in its own
-  sandbox, so this does not work on macOS yet or under `rpc`.
+  sandbox, so this does not work on macOS yet. It also does not work in
+  a `chat` whose input is not a terminal.
 - `--sandbox off`: disables the sandbox. The tools get your user's
   rights and environment, including any keys set in it, and can read the
   stored keys file.
@@ -806,7 +807,7 @@ b4t1zk8w  2026-12-23 05:47:49  claude-haiku-5-5      8     8.5k   $0.001  docume
 k3x9a7bq  2026-12-23 05:47:26  claude-haiku-5-5     24    13.7k   $0.004  what does this repository do? keep it short
 ```
 
-- `ask`, `chat` and `rpc` start a fresh session. `--continue`
+- `ask` and `chat` start a fresh session. `--continue`
   continues the newest session in the directory, `--session <id>`
   continues any session, and `--fork` continues in a copy.
 - `cosmic agent show` prints the newest session as Markdown, and
@@ -835,10 +836,8 @@ k3x9a7bq  2026-12-23 05:47:26  claude-haiku-5-5     24    13.7k   $0.004  what d
   typed while the model works steers it.
 - `cosmic agent ask --json` prints each event as a line of JSON, with
   the tokens and cost of each request, for scripts.
-- `cosmic agent rpc` runs a session for another program, with JSON
-  commands on standard input and events on standard output. A prompt's
-  `attachments` are images and sounds, each a file's bytes in base64.
-  `{"type":"history"}` returns what was said so far.
+- `cosmic serve agent` gives other programs conversations with
+  `cosmic agent` as files (`cosmic help serve`).
 - [`cosmic.agent`] runs the loop in your own program, with its own tools
   and `before` and `after` hooks. [`cosmic.agent.show`] formats its
   events as the verb does, given a layout for run's code.
