@@ -286,9 +286,13 @@ end
 --- Opens the volume at `path` once, for this process alone if `alone`. Returns nil and a Failure if it cannot, and then has nothing
 --- open.
 local function opened_once(path: string, key: string?, alone: boolean): (Open) | (nil, Failure)
+  -- A new database gets its tables in the log, as each later change. Before that switch they would take a journal and two
+  -- more rounds of syncs. Another database stays as it is until it is known to be a volume.
+  local found, _, _ = sys.stat(path)
+  local logs = (found == nil or found.size == 0) and (alone or not Wasm.here)
   local function open(): (volume_files.Files) | (nil, Failure)
     return Sqlite.open(path, {
-      writable = true, exclusive = alone, schema = volume_files.Files, key = key, checksums = true, busy_timeout_ns = if alone then 0 else nil end,
+      writable = true, wal = logs, synchronous = if logs then "normal" else nil end, exclusive = alone, schema = volume_files.Files, key = key, checksums = true, busy_timeout_ns = if alone then 0 else nil end,
     })
   end
   local opened, why = open()
