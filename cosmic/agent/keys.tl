@@ -52,7 +52,7 @@ Keys.GITHUB = "github"
 Keys.CLAUDE = "claude"
 Keys.FILES = "/mnt/factotum"
 
---- What a token of `claude setup-token` begins with.
+--- The start of each token of `claude setup-token`.
 local SUBSCRIPTION <const> = "sk-ant-oat"
 
 --- Returns whether this program has the keys as files.
@@ -246,20 +246,25 @@ function Keys.github(path: string): (string | false) | (nil, Failure)
 end
 
 --- Returns the variables with which Claude Code uses the token for a Claude subscription in the database `path` or [`Keys.FILES`], and what
---- to call once it has ended. Claude Code is not told the token: it sends a name to a proxy of this process. Runs in a task of [`Poll.run`]. There are no
+--- to call once it has ended. Claude Code is not told the token: it sends a name to a proxy of this process, where the names of the other kept keys work too. Runs in a task of [`Poll.run`]. There are no
 --- variables if there is no token, or if `env` has a credential for Claude Code or another address of the API. Returns nil
 --- and a Failure if the keys cannot be read, or if the proxy cannot start.
 function Keys.claude(path: string, env: function(string): string?): ({string: string}, function()) | (nil, Failure)
   local function nothing() end
   local variable, host = Factotum.CLAUDE_VARIABLE, Factotum.CLAUDE
-  if (env(variable) or "") ~= "" or Auth.from(env, "") ~= nil or not goes_home("anthropic", env) then
+  local given, name = env(variable) or "", "key:" .. host
+  if (given ~= "" and given ~= name) or Auth.from(env, "") ~= nil or not goes_home("anthropic", env) then
     return {}, nothing
   end
   local listed, unread = Keys.listed(path)
   if listed == nil then return nil, unread end
-  if listed[host] == nil then return {}, nothing end
+  if listed[host] == nil then
+    -- The machine that gave the name at its start can have lost the token since.
+    if given == name then return { [variable] = "" }, nothing end
+    return {}, nothing
+  end
   -- A program of a machine has the proxy.
-  if has_files() then return { [variable] = "key:" .. host }, nothing end
+  if has_files() then return { [variable] = name }, nothing end
   local keys, why = Factotum.open(path)
   if keys == nil then return nil, why end
   local function ended() local _, _ = keys:close() end
@@ -268,7 +273,7 @@ function Keys.claude(path: string, env: function(string): string?): ({string: st
     ended()
     return nil, unproxied
   end
-  return { ...proxied, [variable] = "key:" .. host }, ended
+  return { ...proxied, [variable] = name }, ended
 end
 
 --- Returns environment variables for the kept keys whose provider has no credential in `env`. In a program that has

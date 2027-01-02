@@ -152,7 +152,7 @@ local function held_as(host: string, names: {string}, value: string, placeholder
   return out
 end
 
---- Whether a store gave the same keys in `a` and `b`.
+--- Returns true if a store gave the same keys in `a` and `b`.
 local function same(a: {Found}, b: {Found}): boolean
   if #a ~= #b then return false end
   for i, one in ipairs(a) do

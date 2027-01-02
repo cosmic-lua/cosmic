@@ -58,15 +58,20 @@ local function test_claude_code_gets_the_name_of_its_token(tmp: string)
     local function given(env: {string: string}): {string: string}
       local more, ended = Keys.claude(path, environment(env))
       assert(more ~= nil)
+      local trusted = more["NODE_EXTRA_CA_CERTS"]
+      assert(trusted == nil or Fs.stat(trusted) ~= nil)
       ended()
+      assert(trusted == nil or Fs.stat(trusted) == nil, "the certificates of the proxy stay")
       return more
     end
     assert(next(given({})) == nil and Fs.stat(path) == nil)
+    assert(given({ CLAUDE_CODE_OAUTH_TOKEN = "key:claude.ai" })["CLAUDE_CODE_OAUTH_TOKEN"] == "", "the name of a token that is gone")
     assert(Keys.add(path, "api.anthropic.com", CLAUDE))
     assert(next(given({})) == nil, "the key of the API is not for Claude Code")
     assert(Keys.add(path, "claude.ai", "sk-ant-oat01-0123456789"))
     local more = given({})
     assert(more["CLAUDE_CODE_OAUTH_TOKEN"] == "key:claude.ai" and more["https_proxy"] ~= nil and more["NODE_EXTRA_CA_CERTS"] ~= nil)
+    assert(given({ CLAUDE_CODE_OAUTH_TOKEN = "key:claude.ai" })["CLAUDE_CODE_OAUTH_TOKEN"] == "key:claude.ai")
     for _, name in ipairs({ "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN" }) do
       assert(next(given({ [name] = "mine" })) == nil, name)
     end

@@ -173,7 +173,9 @@ the conversation ([`cosmic.agent.loop`]).
 answer, with its own tools. It uses what `ANTHROPIC_API_KEY` or
 `ANTHROPIC_AUTH_TOKEN` has in the environment of `cosmic serve agent`.
 Without these, it uses the token of `cosmic keys add claude`, and then
-its own sign-in. It does not use the key of `cosmic keys add anthropic`. The sandbox does not hold that
+its own sign-in. It does not use the key of `cosmic keys add anthropic`. With that token,
+its tools can use each key that `cosmic keys` keeps, by its name
+(`key:api.github.com`), as the programs of `cosmic machine` can. The sandbox does not hold that
 one. When it asks before a call, `confirm` has the question. MCP
 servers and GitHub are not there.
 
