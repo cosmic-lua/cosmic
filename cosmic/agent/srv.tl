@@ -116,8 +116,8 @@ local record Asked
   --- Who asks, "" if nobody said.
   by: string
   answer: Service.Log
-  --- Why it gets no answer, if it was stopped before its turn.
-  mut dropped?: string
+  --- Whether it waits for the end of the answer that runs, also if the model could take it before.
+  later: boolean
 end
 
 --- The agent of `model`, and the model's name there; "" for none.
@@ -283,8 +283,6 @@ local class Talk
   mut answering: boolean
   mut halted?: string
   mut clears: boolean
-  --- Whether one answer ends now, and the next one begins without an end of the loop.
-  mut steering: boolean
   --- The modules that can answer, by their names. That of the APIs is "".
   runners: {string: Runner}
   --- Returns what the module gets for `text`.
@@ -420,7 +418,7 @@ local class Talk
   function row(self, kept: Sessions.Served): Sessions.Served
     local asked: mut {Sessions.Waiting} = {}
     for _, one in ipairs(self.asked) do
-      asked[#asked + 1] = { text = one.text, by = one.by }
+      asked[#asked + 1] = { text = one.text, by = one.by, later = one.later }
     end
     return { ...kept, asked = asked, by = self.by, used = self.used, open = self.current ~= nil, archived = self.archived, settings = Map.copy(self.settings), ending = self.ending }
   end
@@ -491,7 +489,7 @@ local class Talk
       answer:finish(if self.ending ~= nil then Failure.new(self.ending!) else nil end)
     end
     for _, one in ipairs(kept.asked) do
-      local asked: Asked = { text = one.text, by = one.by, answer = Service.log(), dropped = nil }
+      local asked: Asked = { text = one.text, by = one.by, answer = Service.log(), later = one.later }
       self.asked[#self.asked + 1] = asked
       self.last[asked.by] = asked.answer
       if self.holders == 0 then asked.answer:finish(Failure.new(ELSEWHERE)) end
@@ -643,7 +641,7 @@ local class Talk
       return nil, unnoted
     end
     if self.answering then return true end
-    self.answering, self.holders = true, self.holders + 1
+    self.answering, self.halted, self.clears, self.holders = true, nil, false, self.holders + 1
     self:spawn(function()
       do
         -- Before the loop ends: a text that comes then begins another task.
@@ -651,8 +649,10 @@ local class Talk
           self.answering = false
           self:gives()
         end)
-        while not self.closed and #self.asked > 0 do
-          self:answer()
+        while not self.closed do
+          local at = self:next_at()
+          if at == nil then break end
+          self:answer(at)
         end
       end
       self:rest_tools()
@@ -660,12 +660,12 @@ local class Talk
     return true
   end
 
-  --- Has the agent answer the text `text` of `by`. When it returns, the text is kept.
-  function ask(self, text: string, by: string): (Service.Log) | (nil, Failure)
+  --- Has the agent answer the text `text` of `by`, and `later` only after the answer that runs. When it returns, the text is kept.
+  function ask(self, text: string, by: string, later: boolean): (Service.Log) | (nil, Failure)
     if self.closed then
       return nil, Failure.new(if self.deleted then DELETED else "the conversations are closed" end)
     end
-    local asked: Asked = { text = String.as_utf8(text), by = by, answer = Service.log(), dropped = nil }
+    local asked: Asked = { text = String.as_utf8(text), by = by, answer = Service.log(), later = later }
     local failed: Failure? = nil
     local sending = self:spawn(function()
       local turn, why = self.turn:acquire()
@@ -1121,9 +1121,18 @@ local class Talk
     return clear(self.id)
   end
 
-  --- Begins the answer to the first text that waits.
-  function begin_answer(self): (true) | (nil, Failure)
-    local one = table.remove(self.asked, 1)!
+  --- Returns which of the texts that wait is the next one, or nil if none waits. One that came too late for the model goes before
+  --- each of `later`.
+  function next_at(self): integer?
+    for at, one in ipairs(self.asked) do
+      if not one.later then return at end
+    end
+    return if #self.asked > 0 then 1 else nil end
+  end
+
+  --- Begins the answer to the text `at` of those that wait.
+  function begin_answer(self, at: integer): (true) | (nil, Failure)
+    local one = table.remove(self.asked, at)!
     self.current, self.by = one.answer, one.by
     return self:put("ask", LogLine.ask_fields(one.text, one.by))
   end
@@ -1146,11 +1155,10 @@ local class Talk
     self.words, self.began = {}, nil
   end
 
-  --- Has the module answer the first text that waits, unless it was stopped.
-  function answer(self)
-    local one = self.asked[1]!
-    self.halted = one.dropped
-    local begun, unbegun = self:begin_answer()
+  --- Has the module answer the text `at` of those that wait, unless a stop came before.
+  function answer(self, at: integer)
+    local one = self.asked[at]!
+    local begun, unbegun = self:begin_answer(at)
     local why: string? = if begun == nil then tostring(unbegun) else self.halted end
     -- The next start of this program ends the answer in the log.
     if self.closed then return end
@@ -1178,13 +1186,12 @@ local class Talk
       Poll.shielded(function() local _, _ = task:join() end)
       self.task = nil
     end
-    if self.clears then
-      self.clears = false
-      local _, _ = self:clear_module()
-    end
+    if self.clears then local _, _ = self:clear_module() end
     if self.closed then return end
     -- The disk can be full. Then the log has no end of this answer, and those who read it from `cons` have one.
     local _, _ = self:end_answer(self.halted or why)
+    -- After the end: a stop that came while it was written is not for the next answer.
+    self.halted, self.clears = nil, false
   end
 
   --- Returns the other program that has the loop, for a model with an API. Returns false if none has it and this program cannot
@@ -1262,16 +1269,16 @@ local class Talk
   --- Begins the answers to the texts that came meanwhile, and returns them.
   function steers(self): {string}
     local out: mut {string} = {}
-    self.steering = true
-    local _ <close> = Defer.new(function() self.steering = false end)
     while self.halted == nil do
-      local next_one = self.asked[1]
+      local at = self:next_at()
+      if at == nil then break end
+      local next_one = self.asked[at]!
       -- One with an image waits: the model gets images only with a text of their own.
-      if next_one == nil or next_one.dropped ~= nil or not next_one.text:find("%S") or #Linked.names(next_one.text) > 0 then
+      if next_one.later or not next_one.text:find("%S") or #Linked.names(next_one.text) > 0 then
         break
       end
       local done, why = self:end_answer()
-      if done ~= nil then done, why = self:begin_answer() end
+      if done ~= nil then done, why = self:begin_answer(at) end
       if done == nil then self.halted = tostring(why) end
       -- A stop can come while the lines are written.
       if self.halted == nil then out[#out + 1] = next_one.text end
@@ -1279,12 +1286,10 @@ local class Talk
     return out
   end
 
-  --- Ends the answer of a module, and has the texts that wait get none. With `clears`, the agent forgets the conversation.
+  --- Ends the answer that runs, or the one that is to begin now. The texts behind it keep their turn. With `clears`, the agent
+  --- forgets the conversation.
   function halt(self, clears: boolean): (true) | (nil, Failure)
-    for _, one in ipairs(self.asked) do
-      one.dropped = one.dropped or STOPPED
-    end
-    local answers = self.current ~= nil or self.steering
+    local answers = self.answering
     if answers then
       self.halted = self.halted or STOPPED
       local runner, task = self.runners[self.kept.module or ""], self.task
@@ -1345,8 +1350,10 @@ local class Talk
       local ended, why = self:end_answer(ENDED)
       if ended == nil then return nil, why end
     end
-    while #self.asked > 0 do
-      local begun, unbegun = self:begin_answer()
+    while true do
+      local at = self:next_at()
+      if at == nil then break end
+      local begun, unbegun = self:begin_answer(at)
       if begun == nil then return nil, unbegun end
       local ended, why = self:end_answer(ENDED)
       if ended == nil then return nil, why end
@@ -1607,9 +1614,9 @@ local function files_of(one: Talk): {string: Service.At}
   end
   local function logged(): integer return one.logged end
   --- The file that takes the texts of `by` and gives their answers.
-  local function cons_of(by: string): Service.At
+  local function cons_of(by: string, later?: boolean): Service.At
     return Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
-      return one:ask(text, by)
+      return one:ask(text, by, later == true)
     end, function(): Service.Log?
       one:recall()
       return one.last[by]
@@ -1639,6 +1646,7 @@ local function files_of(one: Talk): {string: Service.At}
       return one:open_loop(how)
     end }),
     cons = cons_of(""),
+    later = cons_of("", true),
     as = Service.folder({}, {
       names = function(): {string}
         one:recall()
@@ -1710,7 +1718,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       holders = 0, frees = nil, taking = lock(), id = id, options = options, settings = Map.copy(kept.settings), kept = kept, turn = lock(), asked = {}, last = {}, current = nil, by = kept.by, recalled = false,
       closed = false, deleted = false, archived = kept.archived, used = kept.used, blocks = {}, words = {}, began = nil, logged = logged, logged_at = kept.used, taken = kept.settled,
       grown = Poll.notifier(), told = "", told_state = "", touches = 0, touched = {}, changes = changes, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      answering = false, halted = nil, clears = false, steering = false, runners = runners, turn_of = turn_of, task = nil, cleared = 0, deciding = {}, putting = lock(), coming = nil,
+      answering = false, halted = nil, clears = false, runners = runners, turn_of = turn_of, task = nil, cleared = 0, deciding = {}, putting = lock(), coming = nil,
       first_text = nil, ending = kept.ending, writing = lock(), held = nil, came = Poll.notifier(), starting = lock(), lines = 0, turns = 0,
     }
     made.told, made.told_state = made:status_text()

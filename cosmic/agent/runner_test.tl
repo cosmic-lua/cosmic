@@ -290,23 +290,37 @@ local function test_an_answer_with_a_call(tmp: string)
   end)
 end
 
-local function test_a_stop_ends_the_answer_and_what_waits(tmp: string)
-  each(tmp, { { calls = "", waits = true }, { words = "Yes." } }, function(m: Machine)
+--- The texts that wait then get their answers: those of `later` after the others.
+local function test_a_stop_ends_only_the_answer_that_runs(tmp: string)
+  each(tmp, { { calls = "", waits = true }, { words = "Two." }, { words = "Three." } }, function(m: Machine)
     local talk = begin(m.at, m.kind.model, "tools machine\n")
     assert(Fs.write(talk .. "/cons", "first"))
     waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
-    assert(has(talk .. "/status", '"works"'))
-    -- The image has it wait for its turn with each module.
-    assert(Fs.write(talk .. "/cons", "second ![](files/no.png)"))
+    assert(Fs.write(talk .. "/later", "third"))
+    assert(Fs.write(talk .. "/cons", "second"))
+    assert(has(talk .. "/status", '"state":"works","turn":1,"waiting":2'))
     assert(Fs.write(talk .. "/ctl", "stop\n"))
-    local none, why = Fs.read(talk .. "/cons")
-    assert(none == nil and tostring(why):find("stopped", 1, true) ~= nil, tostring(why))
     waits(function(): boolean return has(talk .. "/status", '"idle"') end)
     local log = log_of(talk):gsub("\nresult[^\n]*", "")
-    same(log, "ask first\ncall say\nend stopped\nask second ![](files/no.png)\nend stopped")
-    assert(has(talk .. "/status", '"why":"stopped"'))
-    same(ask(talk, "third"), "Yes.")
+    same(log, "ask first\ncall say\nend stopped\nask second\nreply Two.\nend\nask third\nreply Three.\nend")
+    same(assert(Fs.read(talk .. "/status")), '{"state":"idle","turn":3,"waiting":0}\n')
     assert(m.kind.given(2):find("first", 1, true) ~= nil)
+    -- No answer runs, so there is none to end.
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    same(assert(Fs.read(talk .. "/status")), '{"state":"idle","turn":3,"waiting":0}\n')
+  end)
+end
+
+local function test_a_text_that_waits_begins_anew_after_a_clear(tmp: string)
+  each(tmp, { { words = "One." }, { calls = "", waits = true }, { words = "Who?" } }, function(m: Machine)
+    local talk = begin(m.at, m.kind.model, "tools machine\n")
+    same(ask(talk, "my name is Ann"), "One.")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    waits(function(): boolean return has(talk .. "/log", '"kind":"call"') end)
+    assert(Fs.write(talk .. "/later", "who am I?"))
+    assert(Fs.write(talk .. "/ctl", "clear\n"))
+    same(assert(Fs.read(talk .. "/later")), "Who?")
+    assert(m.kind.given(3):find("Ann", 1, true) == nil, m.kind.given(3))
   end)
 end
 
@@ -506,8 +520,8 @@ local function test_each_name_has_its_own_answer(tmp: string)
   end)
 end
 
---- A text that the agent never got has none of the words before it, also after a new start.
-local function test_a_dropped_text_has_no_words_of_another(tmp: string)
+--- A text that the agent cannot take has none of the words before it, also after a new start.
+local function test_a_refused_text_has_no_words_of_another(tmp: string)
   each(tmp, { { words = "To Ann.", calls = "", waits = true } }, function(m: Machine)
     local talk = begin(m.at, m.kind.model, "tools machine\n")
     assert(Fs.write(talk .. "/as/ann", "first"))

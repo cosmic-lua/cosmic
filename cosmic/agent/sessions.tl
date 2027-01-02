@@ -164,6 +164,8 @@ local record Sessions
     text: string
     --- Who sent it, "" if nobody said.
     by: string
+    --- Whether it waits for the end of the answer that runs, also if the model could take it before.
+    later: boolean
   end
 
   --- A conversation of [`cosmic.agent.srv`].
@@ -574,7 +576,7 @@ function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (n
   local ending = served.ending
   local asked: mut {Json.Value} = {}
   for i, one in ipairs(served.asked) do
-    asked[i] = { text = one.text, by = one.by }
+    asked[i] = { text = one.text, by = one.by, later = one.later }
   end
   local module = served.module
   return db:run([[INSERT INTO served (session, module, settled, open, asked, ending, archived, settings, memory, used, by)
@@ -643,7 +645,7 @@ function Sessions.served(db: Sqlite.Handle, id?: string): ({Sessions.Served}) | 
       local asked: mut {Sessions.Waiting} = {}
       for _, value in ipairs(assert(Json.decode_array(row:text(5)))) do
         local one = Json.object_of(value) or {}
-        asked[#asked + 1] = { text = Json.string_of(one["text"]) or "", by = Json.string_of(one["by"]) or "" }
+        asked[#asked + 1] = { text = Json.string_of(one["text"]) or "", by = Json.string_of(one["by"]) or "", later = one["later"] == true }
       end
       local settings: mut {string: string} = {}
       for name, value in pairs(assert(Json.decode_object(row:text(8)))) do
