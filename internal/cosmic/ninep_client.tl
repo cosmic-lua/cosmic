@@ -76,6 +76,22 @@ local function wholly(does: function())
   end
 end
 
+--- Whether the calling task was cancelled before this. What it does then is to put its things away, which goes to its end.
+local function is_cancelled(): boolean
+  local asked = Waits.cancelled
+  return asked ~= nil and asked()
+end
+
+--- Runs `does`, which asks a program for a change that it can take long to make. A cancel ends the wait for that, but not if the
+--- task was cancelled before.
+local function patiently(does: function())
+  if is_cancelled() then
+    wholly(does)
+  else
+    does()
+  end
+end
+
 --- Whether a refused connect says only that the queue of the process `server` is full, as macOS has it. Elsewhere it says
 --- that nobody listens. Nothing tells the two apart where `server` is 0, a process that is not known.
 local function is_busy(server: integer): boolean
@@ -643,6 +659,10 @@ local class Remote is FileTree.Lockable
   mut kept_size: integer
   --- Why the server refused one of those, which the close tells too: the call that heard of it may not be a write.
   mut lost?: {why: string, errno: integer}
+  --- Whether the wait for a change was given up, so that the program that serves the file can still be busy with it.
+  mut left: boolean
+  --- Whether the task was cancelled while this was written, so that the close waits for nothing.
+  mut hurries: boolean
   --- How many changes were made here. What was asked for before one of them may be old.
   mut changes: integer
 
@@ -745,11 +765,18 @@ local class Remote is FileTree.Lockable
     self.changes = self.changes + 1
   end
 
-  --- Asks for a change, which goes on where the calling task is cancelled.
-  function change(self, make: function(tag: integer): string): (true) | (false, string, integer)
+  --- Asks for a change, which goes on where the calling task is cancelled. The wait for it goes on too, but not if `runs`:
+  --- then a program does something before it answers, which can take long. Nobody knows after EINTR whether it was done.
+  function change(self, make: function(tag: integer): string, runs?: boolean): (true) | (false, string, integer)
     self:changed()
     local reply, why, errno: Message?, string?, integer? = nil, nil, nil
-    wholly(function() reply, why, errno = self:ask(make, true) end)
+    local function asks() reply, why, errno = self:ask(make, true) end
+    if runs == true then
+      patiently(asks)
+      if reply == nil and errno == sys.EINTR then self.left = true end
+    else
+      wholly(asks)
+    end
     if reply == nil then return false, why!, errno! end
     return true
   end
@@ -809,7 +836,7 @@ local class Remote is FileTree.Lockable
     local from = 1
     repeat
       local piece = if from == 1 and #data <= most then data else data:sub(from, from + most - 1) end
-      local done, why, errno = self:change(writes(self.fid, at + from - 1, piece))
+      local done, why, errno = self:change(writes(self.fid, at + from - 1, piece), not self.on_disk and not self.gathers)
       if not done then
         -- What was written before this piece is done.
         if (before or from > 1) and self.session.gone then
@@ -889,7 +916,7 @@ local class Remote is FileTree.Lockable
     if lost ~= nil then return false, lost.why, lost.errno end
     return self:change(function(tag: integer): string
       return ninep.encode(ninep.Tfsync, tag, { self.fid })
-    end)
+    end, not self.on_disk)
   end
 
   function close(self, keeps: boolean): (true) | (false, string, integer)
@@ -909,8 +936,13 @@ local class Remote is FileTree.Lockable
     end
     -- What was written may be done, also if this question is not sent.
     if self.session.gone then return false, LOST, sys.ECONNRESET end
+    if self.left then
+      -- Who was told so is not to wait here.
+      self.session:clunk(self.fid, whole)
+      return true
+    end
     local reply, why, errno: Message?, string?, integer? = nil, nil, nil
-    wholly(function()
+    local function closes()
       local function clunk(tag: integer): string
         return ninep.encode(ninep.Tclunk, tag, { self.fid })
       end
@@ -927,7 +959,9 @@ local class Remote is FileTree.Lockable
         local data, at = self:take_kept()
         self.session:clunk_later(self.fid, whole, data, at)
       end
-    end)
+    end
+    -- The program can be busy with what was written, as in `change`.
+    if self.hurries then closes() else patiently(closes) end
     if lost ~= nil then return false, lost.why, lost.errno end
     if reply == nil then
       if self.session.gone then return false, LOST, sys.ECONNRESET end
@@ -1536,7 +1570,7 @@ local class Client is FileTree.Disk
       is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),
       ahead = if not on_disk and beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,
-      lost = nil, changes = 0,
+      lost = nil, left = false, hurries = false, changes = 0,
       gathers = session.worded and steady and not how.appends and is_steady(attr), kept = {}, kept_at = 0, kept_size = 0,
     }
     if on_disk then open.locks = open end
@@ -1595,11 +1629,18 @@ local record ninep_client
 
   parks: function(): boolean
   wholly: function(does: function())
+  is_cancelled: function(): boolean
   apart: function(): Defer
 end
 
 ninep_client.parks = parks
 ninep_client.wholly = wholly
+ninep_client.is_cancelled = is_cancelled
+
+--- Has the close of `open` wait for nothing: the calling task was cancelled while it wrote.
+function ninep_client.hurry(open: FileTree.Open)
+  if open is Remote then open.hurries = true end
+end
 
 --- Has all that this process asks until the closer that it returns is closed go by another connection. It is for what SQLite
 --- calls, which can wait for no task: on the connection of the tasks, one of them can be part way through a message.
@@ -1665,6 +1706,12 @@ function ninep_client.reach(tree: FileTree.Tree, timeout_ns: integer, path: stri
   local why = trouble
   if why == nil then return true end
   return nil, why
+end
+
+--- Whether `tree` is one file and no directory, as the last connection to it said. This asks nothing, so it is false before the first.
+function ninep_client.is_file(tree: FileTree.Tree): boolean
+  local session = if tree is Client then tree:its_session() else nil end
+  return session ~= nil and not session.root_is_dir
 end
 
 --- Ends the connections of `tree`, one of [`ninep_client.new`]. Each later call for a file fails.

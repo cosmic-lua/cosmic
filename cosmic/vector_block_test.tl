@@ -1,4 +1,4 @@
---- Proves the packed blocks of core/vector.c: `vector_block`, the aggregate
+--- Proves the packed blocks of core/vector_block.c: `vector_block`, the aggregate
 --- that packs rows into one blob, `vector_block_search`, the table-valued
 --- function that returns each block's nearest rows, and the corpus loaded
 --- from blocks. A search over blocks gives the ids and order of the

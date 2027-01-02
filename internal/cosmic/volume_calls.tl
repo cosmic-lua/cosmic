@@ -1344,11 +1344,14 @@ local function calls_linked_names(path: string, skip?: {string: boolean}): (sys.
   return { dirs = dirs, files = linked, untold = untold }
 end
 
---- Adds the volumes in the directory `whole` to its `names`, whether the system has a directory of that name or not.
+--- Adds the volumes in the directory `whole` to its `names`, whether the system has a directory of that name or not. To ask who
+--- serves one what it is could take for ever, so one that is not known counts as a directory.
 local function with_mounts(space: Space, names: mut {string: sys.Kind}, whole: string): {string: sys.Kind}
   for _, mount in ipairs(space.mounts) do
     if mount.directory ~= "/" and parent(mount.directory) == whole then
-      names[mount.directory:match("[^/]+$") or ""] = "dir"
+      local files = mount.files
+      local alone = mount.base == "/" and files ~= nil and files.is_file ~= nil and files:is_file()
+      names[mount.directory:match("[^/]+$") or ""] = if alone then "file" else "dir" end
     end
   end
   return names

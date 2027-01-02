@@ -111,12 +111,18 @@ local record Worker
   --- tree.
   MODULES: {string}
 
+  --- Tells a model how to give a snippet more time.
+  LONGER: string
+
   --- Time budget for a call a snippet makes. A long call checks it and stops when time runs out.
   record Budget
     --- Returns true if the snippet's time ran out or the user stopped the turn.
     over: function(): boolean
     --- Returns the time left for the snippet in nanoseconds, 0 if time ran out, or nil if there is no limit.
     left: function(): integer?
+    --- As `left`, for a program that the snippet waits for. It ends a little before the snippet's own time
+    --- ([`HAND_OVER`]), so that the snippet can still tell what the program wrote.
+    program_left: function(): integer?
   end
 
   --- Serves a snippet's call `name` with `args`.
@@ -679,8 +685,12 @@ local function ended_output(output: Output): string
     (if tail:sub(-1) == "\n" then "" else "\n" end) .. "[output cut off here: the snippet was ended]"
 end
 
+--- The most time at a snippet's end that is kept for telling what its program wrote, or a tenth of a shorter limit.
+local HAND_OVER <const> = Clock.seconds(2)
+
 --- Checks and runs `code` in the worker of `set`, starting one under `opts` if none is running. Returns the worker's
---- result, or nil and a failure. A snippet that runs past `opts.seconds` ends the worker, and the failure reports it.
+--- result, or nil and a failure. A snippet that runs past `opts.seconds` ends the worker, and the failure reports it and
+--- what the snippet printed until then.
 function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worker.Answer) | (nil, Failure)
   local lines, why = started(set, opts)
   if lines == nil then return nil, why end
@@ -712,6 +722,10 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
     end,
     left = function(): integer?
       return Clock.left(if deadline ~= nil then deadline + asked_ns else nil end)
+    end,
+    program_left = function(): integer?
+      return Clock.left(if deadline ~= nil then deadline + asked_ns - math.min(HAND_OVER, Clock.seconds(seconds or 0) // 10)
+        else nil end)
     end,
   }
   -- Whether a call made by the snippet finished past the deadline; if so, the snippet timed out even if it responds
@@ -792,7 +806,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
     end
     if timed_out then
       return nil, Failure.new("the snippet ran past " .. String.counted(seconds or 0, "second") .. "; the worker was ended, " ..
-          "and the next run starts a new one" .. ended_output(output))
+          "and the next run starts a new one. " .. Worker.LONGER .. ended_output(output))
     end
     local said = if output.before ~= "" and not output.started then "; it wrote: " ..
         (String.as_utf8(output.before):gsub("[%z\1-\8\11-\31\127]", "")) else "" end
@@ -829,6 +843,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
 end
 
 Worker.OUTPUT_BYTES = 64 * 1024
+Worker.LONGER = "For longer work, call run with a larger `timeout` (seconds; 0 is no limit)"
 Worker.ANSWER_BYTES = 512 * 1024 * 1024
 
 --- Starts cosmic in a child with `set`'s `argv` (without the trailing `agent worker`), and passes it `words` (a cosmic

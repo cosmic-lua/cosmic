@@ -23,6 +23,7 @@ local function os_command(command: Command): integer
     local path = command:join(at, name)
     local opened, why = Commands.open_file(command.host, path, command:path(path), op)
     if opened == nil then
+      if why.errno == sys.EINTR then Flow.give_up(why) end
       command:stop(path .. ": " .. why.message, FAILED)
     end
     command.opened[#command.opened + 1] = opened
