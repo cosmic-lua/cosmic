@@ -37,6 +37,19 @@ local function test_a_string_copied_at_each_step_is_over_ten_times()
   assert(not ok and why:find("bytes", 1, true) ~= nil, why)
 end
 
+--- Work that recurses `n` deep costs in proportion to `n`, also if only the larger work has to grow the stack.
+local function test_a_deep_recursion_counts_the_same_on_any_stack()
+  local function deep(n: integer): integer
+    return if n == 0 then 0 else 1 + deep(n - 1) end
+  end
+  local function base() local _ = deep(200) end
+  local function scaled() local _ = deep(800) end
+  local _, first = Speed.within(base, scaled, 0)
+  local _ = deep(20000)
+  local _, second = Speed.within(base, scaled, 0)
+  assert(first == second, first .. "\n" .. second)
+end
+
 local function test_a_count_is_the_same_each_time()
   local steps, bytes = Steps.count(linear(2345))
   assert(steps > 2 * 2345 and steps < 10 * 2345, tostring(steps) .. " " .. tostring(bytes))

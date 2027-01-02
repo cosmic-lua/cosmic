@@ -22,9 +22,18 @@ local function cost(steps: integer, bytes: integer): integer
   return steps + bytes // BYTES_A_STEP
 end
 
+--- Returns what [`Steps.count`] returns for `work`, called on a new stack. The stack of the caller keeps the size that
+--- earlier work gave it, and the bytes of a deep recursion would depend on that size.
+local function counted(work: function()): integer, integer
+  local steps, bytes = 0, 0
+  local ran, why = coroutine.resume(coroutine.create(function() steps, bytes = Steps.count(work) end))
+  if not ran then error(why, 0) end
+  return steps, bytes
+end
+
 function Speed.within(base: function(), scaled: function(), limit: number): boolean, string
-  local base_steps, base_bytes = Steps.count(base)
-  local scaled_steps, scaled_bytes = Steps.count(scaled)
+  local base_steps, base_bytes = counted(base)
+  local scaled_steps, scaled_bytes = counted(scaled)
   local small, large = cost(base_steps, base_bytes), cost(scaled_steps, scaled_bytes)
   if large <= limit * small then
     return true, ""
