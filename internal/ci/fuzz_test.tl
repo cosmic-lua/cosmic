@@ -183,33 +183,64 @@ local function test_scan_bounds_the_slow_tests_it_keeps()
   assert(#scanned.slow == 60 and scanned.slow[60] == "slow: t60 took 6 min 0 s")
 end
 
---- A checkout whose checked core is a script standing in for it: it
---- says what it was given and ran with, and fails as told.
-local function fake_checkout(root: string, exit: string, body?: {string})
+--- Runs `work` with the checked core stood in for in this process: [`Fuzz.execute`]'s start of it is given to `core`,
+--- which returns what the core says and the status it ends with.
+local function with_core(core: function(argv: {string}, options: Child.Options): string, integer, work: function())
+  local seams = Seams.calls()
+  local run = seams.child_run
+  seams.child_run = function(argv: {string}, options?: Child.Options): Child.Result?, string
+    local given = assert(options)
+    assert(assert(argv[1]):match("/o/sanitized/bin/cosmic$") ~= nil, argv[1])
+    local says, code = core(argv, given)
+    local out = given.stdout
+    if out is integer then
+      assert(given.stderr == "stdout", "the core's errors go elsewhere than its output")
+      assert(Descriptor.put(out, says))
+    else
+      error("the core was given no file for its output")
+    end
+    return { code = code, ok = code == 0, timed_out = false, stdout = "", stderr = "", captured = {}, truncated = false }, ""
+  end
+  local ran, raised = pcall(work)
+  seams.child_run = run
+  if not ran then error(raised, 0) end
+end
+
+--- A core that says what it was given and ran with, and ends with `exit`.
+local function telling(exit: integer): function({string}, Child.Options): string, integer
+  return function(argv: {string}, options: Child.Options): string, integer
+    local env = assert(options.env)
+    local named: mut {string} = { "env:" }
+    for _, name in ipairs({ "FUZZ_SEED", "FUZZ_ITERS", "COSMIC_AUTO_BOOT", "COSMIC_TEST_TIMEOUT", "TMPDIR",
+        "FUZZ_SECONDS", "COSMIC_TEST_DEADLINE" }) do
+      named[#named + 1] = env[name] or ""
+    end
+    return table.concat({ "args: " .. table.concat(argv, " ", 2), table.concat(named, " "),
+      "cwd: " .. assert(Fs.absolute(assert(options.cwd))), "build: PASS", "test: FAIL ./build/a_fuzz_test.tl", "the report" }, "\n") .. "\n", exit
+  end
+end
+
+--- A checkout whose checked core is `core`, a script where a test starts it.
+local function fake_checkout(root: string, core?: string)
   write(root .. "/internal/build/paths.tl", "local record Paths end\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n")
   write(root .. "/AGENTS.md", "fixture\n")
-  write(root .. "/o/sanitized/bin/cosmic", table.concat(body or {
-    "#!/bin/sh",
-    "echo \"args: $*\"",
-    "echo \"env: $FUZZ_SEED $FUZZ_ITERS $COSMIC_AUTO_BOOT $COSMIC_TEST_TIMEOUT $TMPDIR $FUZZ_SECONDS $COSMIC_TEST_DEADLINE\"",
-    "echo \"cwd: $(pwd)\"",
-    "echo 'build: PASS'",
-    "echo 'test: FAIL ./build/a_fuzz_test.tl' >&2",
-    "echo 'the report'",
-    "exit " .. exit,
-  }, "\n") .. "\n", 0x1ed)
+  write(root .. "/o/sanitized/bin/cosmic", core or "fixture core\n", 0x1ed)
 end
 
 local function test_execute_runs_the_checked_core_on_every_property(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "3")
+  fake_checkout(root)
   assert(Fs.mkdirs(temp))
   local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local summary: mut {string} = {}
-  local status = Fuzz.execute({ root = root, temp = temp,
-    env = { FUZZ_SEED = "9", FUZZ_ITERS = "5", PATH = "/usr/bin:/bin" },
-    log = log_fd,
-    summarize = function(text: string) summary[#summary + 1] = text end })
+  local ended: Count = { value = -1 }
+  with_core(telling(3), function()
+    ended.value = Fuzz.execute({ root = root, temp = temp,
+      env = { FUZZ_SEED = "9", FUZZ_ITERS = "5", PATH = "/usr/bin:/bin" },
+      log = log_fd,
+      summarize = function(text: string) summary[#summary + 1] = text end })
+  end)
+  local status = ended.value
   assert(Descriptor.close(log_fd))
   assert(status == 3, tostring(status))
   local out = read(temp .. "/fuzz.out")
@@ -226,12 +257,16 @@ end
 
 local function test_execute_takes_the_seconds_and_the_tests_a_job_names(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "0")
+  fake_checkout(root)
   assert(Fs.mkdirs(temp))
   local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
-  local status = Fuzz.execute({ root = root, temp = temp, selectors = { "core", "lang/a_fuzz_test.tl" },
-    env = { FUZZ_SECONDS = "7" }, log = log_fd,
-    summarize = function(_text: string) end })
+  local ended: Count = { value = -1 }
+  with_core(telling(0), function()
+    ended.value = Fuzz.execute({ root = root, temp = temp, selectors = { "core", "lang/a_fuzz_test.tl" },
+      env = { FUZZ_SECONDS = "7" }, log = log_fd,
+      summarize = function(_text: string) end })
+  end)
+  local status = ended.value
   assert(Descriptor.close(log_fd))
   assert(status == 0)
   local out = read(temp .. "/fuzz.out")
@@ -241,41 +276,46 @@ end
 
 local function test_execute_passes_and_says_so_briefly(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "0")
+  fake_checkout(root)
   assert(Fs.mkdirs(temp))
   local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local summary: mut {string} = {}
-  local status = Fuzz.execute({ root = root, temp = temp, env = {},
-    log = log_fd,
-    summarize = function(text: string) summary[#summary + 1] = text end })
+  local ended: Count = { value = -1 }
+  with_core(telling(0), function()
+    ended.value = Fuzz.execute({ root = root, temp = temp, env = {}, log = log_fd,
+      summarize = function(text: string) summary[#summary + 1] = text end })
+  end)
+  local status = ended.value
   assert(Descriptor.close(log_fd))
   assert(status == 0)
   assert(#summary == 1 and summary[1] == Fuzz.header("", ""))
 end
 
 local function test_execute_lists_the_tests_that_ran_long_whatever_the_status(tmp: string)
-  for _, exit in ipairs({ "0", "3" }) do
-    local root, temp = tmp .. "/checkout" .. exit, tmp .. "/runner-temp" .. exit
-    fake_checkout(root, exit, { "#!/bin/sh",
-      "echo 'test: slow: lang/a_fuzz_test.tl:test_a took 7 min 1 s'",
-      "echo 'test: FAIL b'",
-      "exit " .. exit })
+  for _, exit in ipairs({ 0, 3 }) do
+    local root, temp = tmp .. "/checkout" .. tostring(exit), tmp .. "/runner-temp" .. tostring(exit)
+    fake_checkout(root)
     assert(Fs.mkdirs(temp))
-    local log_fd = assert(Descriptor.open_write(tmp .. "/log" .. exit))
+    local log_fd = assert(Descriptor.open_write(tmp .. "/log" .. tostring(exit)))
     local summary: mut {string} = {}
-    local status = Fuzz.execute({ root = root, temp = temp, env = {}, log = log_fd,
-      summarize = function(text: string) summary[#summary + 1] = text end })
+    local ended: Count = { value = -1 }
+    with_core(function(_argv: {string}, _options: Child.Options): string, integer
+      return "test: slow: lang/a_fuzz_test.tl:test_a took 7 min 1 s\ntest: FAIL b\n", exit
+    end, function()
+      ended.value = Fuzz.execute({ root = root, temp = temp, env = {}, log = log_fd,
+        summarize = function(text: string) summary[#summary + 1] = text end })
+    end)
     assert(Descriptor.close(log_fd))
-    assert(tostring(status) == exit)
+    assert(ended.value == exit)
     local slow = assert(summary[2], "no slow tests listed: " .. table.concat(summary))
     assert(slow:find("~~~~\nslow: lang/a_fuzz_test.tl:test_a took 7 min 1 s\n~~~~\n", 1, true), slow)
-    assert((#summary == 3) == (exit == "3"), tostring(#summary))
+    assert((#summary == 3) == (exit == 3), tostring(#summary))
   end
 end
 
 local function test_execute_raises_for_a_core_it_cannot_execute(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "0")
+  fake_checkout(root)
   assert(Fs.chmod(root .. "/o/sanitized/bin/cosmic", 0x1a4))
   assert(Fs.mkdirs(temp))
   Test.raises(function()
@@ -287,8 +327,8 @@ end
 --- A run that hangs is ended before the job is, and what it said until then is kept.
 local function test_execute_says_a_run_was_ended_at_its_limit(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "0", { "#!/bin/sh", "trap 'sleep 0.2; echo \"test: FAIL b\"; exit 130' TERM",
-    "echo 'test: running 3/4 tests'", "while :; do sleep 0.1; done" })
+  fake_checkout(root, "#!/bin/sh\ntrap 'sleep 0.2; echo \"test: FAIL b\"; exit 130' TERM\n" ..
+      "echo 'test: running 3/4 tests'\nwhile :; do sleep 0.1; done\n")
   assert(Fs.mkdirs(temp))
   local seams = Seams.calls()
   local run = seams.child_run
@@ -326,7 +366,8 @@ end
 local function test_driver_commands_read_the_environment(tmp: string)
   local driver, project = driver_project(tmp)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
-  fake_checkout(root, "1")
+  fake_checkout(root, "#!/bin/sh\necho \"env: $FUZZ_SEED $FUZZ_ITERS $COSMIC_AUTO_BOOT $COSMIC_TEST_TIMEOUT \"\n" ..
+      "echo 'test: FAIL ./build/a_fuzz_test.tl' >&2\nexit 1\n")
   assert(Fs.mkdirs(temp))
   local summary = tmp .. "/summary.md"
   -- The job's own GITHUB_* and RUNNER_TEMP, under CI, are replaced.

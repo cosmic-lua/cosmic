@@ -56,6 +56,9 @@
   "pipes": [
     "pipes of 3"
   ],
+  "tunnel": [
+    "through a proxy 300000"
+  ],
   "directories": [
     "has body ctl event, first",
     "/windows/ctl: no such command",

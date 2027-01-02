@@ -154,6 +154,13 @@ local function line_of(number: integer, turn: integer, kind: string, fields: {{J
   return table.concat(parts, ",") .. "}\n"
 end
 
+--- Returns the fields of a line `ask`: the text `text` of `by`.
+local function ask_fields(text: string, by: string): {{Json.Value}}
+  local fields: mut {{Json.Value}} = { { "text", text } }
+  if by ~= "" then fields[#fields + 1] = { "by", by } end
+  return fields
+end
+
 --- The first text of a conversation.
 local record First
   --- When it came.
@@ -251,10 +258,8 @@ local class Talk
     for _, value in ipairs(waited) do
       local one = object(value)
       local from = Json.string_of(one["from"]) or ""
-      local fields: mut {{Json.Value}} = { { "text", Json.string_of(one["text"]) or "" } }
-      if from ~= "" then fields[#fields + 1] = { "by", from } end
       turn = turn + 1
-      local put, unput = add("ask", fields)
+      local put, unput = add("ask", ask_fields(Json.string_of(one["text"]) or "", from))
       if put ~= nil then put, unput = add("end", { { "why", ENDED } }) end
       if put == nil then return nil, unput end
     end
@@ -268,9 +273,7 @@ local class Talk
 
   --- Puts the text `text` of `from` in the log.
   function put_ask(self, text: string, from: string, saves: boolean): (true) | (nil, Failure)
-    local fields: mut {{Json.Value}} = { { "text", text } }
-    if from ~= "" then fields[#fields + 1] = { "by", from } end
-    return self:put("ask", fields, saves)
+    return self:put("ask", ask_fields(text, from), saves)
   end
 
   --- Returns what is kept beside the log: the settings, the memory and the texts that wait.
@@ -509,6 +512,11 @@ end
 --- `at`, "" at the end.
 function AgentService.first(part: function(at: integer, count: integer): (string) | (nil, Failure)): AgentService.First?
   return first_of(part)
+end
+
+--- Returns the fields of a line `ask` of the log, for the text `text` of `by`, which is "" if nobody said.
+function AgentService.ask_fields(text: string, by: string): {{Json.Value}}
+  return ask_fields(text, by)
 end
 
 --- Returns the fields of a line `usage` of the log.
