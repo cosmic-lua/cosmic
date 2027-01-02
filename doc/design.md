@@ -234,9 +234,8 @@ file too. [`core/wasm/services.mjs`] does that in
 `/dev/machine/host` with the
 services of `cosmic machine --page`.
 
-`PrivateFiles` stores files in the browser's private storage.
-[`cosmic.volume`] stores a tree of files in one database, both there and
-on other systems. A mounted volume replaces the file functions of
+[`cosmic.volume`] stores a tree of files in one database, in a page's
+`Disk` and on other systems. A mounted volume replaces the file functions of
 `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so
 every module above them reads and writes the volume. When no volume is
 mounted, those functions are the core's own. Because SQLite makes its
@@ -470,34 +469,19 @@ and the worker reports the call and the test message
 from, such as `copy_file_range`, triggers a skip only when the test's
 failure message says the call is absent.
 
-`PrivateFiles` keeps a pool of files open from startup because the
-browser only opens files asynchronously and SQLite cannot wait. A log
-makes multi-file changes atomic, so a closed tab or power loss leaves
-either the old state or the new. A write reserves its space in the
-browser's quota before it is accepted and is refused when the quota is
-full, so accepted bytes can be committed, and files can still be read,
-changed, and removed. The journal of a database reserves 1 MiB with its
-first write and keeps them, because SQLite needs a journal to remove
-what fills a disk. A volume deletes a large file in several
-transactions, each with a short journal. Reserved space that no commit
-used is zeros at the end of a file. Each block is sealed with
-XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
-not hide or detect file counts, file lengths, rollback to an older copy
-of a file or block, or file truncation. Other code in the same origin is
-trusted.
-
-`Disk` ([`core/wasm/disk.mjs`]) is a second store, for one database that
-one program has for itself ([`Volume.open`] with `exclusive`). The keys
-of a page are in one. The program that will own a page's other storage
-is to use it too.
+`Disk` ([`core/wasm/disk.mjs`]) stores one database in the browser's
+private storage, for one program that has it for itself ([`Volume.open`]
+with `exclusive`): `cosmic machine` serves it to the others. The keys of
+a page are in a disk too. Its files are open from the start, because the
+browser only opens files asynchronously and SQLite cannot wait.
 SQLite keeps a write-ahead log there, which needs no shared memory with
 one owner. That log says which commits are whole, so the store has none
 of its own, and no cipher either: the volume's key seals the pages. It
-gathers the pages of a commit into one write of
-the log. In Chromium, a small file is written in 1.8 ms, against 3.6 ms in
-`PrivateFiles`, and one of 256 kB in 7 ms, against 14.
+gathers the pages of a commit into one write of the log. In Chromium, a
+small file is written in 1.8 ms, and one of 256 kB in 7 ms. A write is
+refused when the browser's quota is full.
 
-[`core/wasm/host_check.mjs`] interrupts both stores at random points and
+[`core/wasm/host_check.mjs`] interrupts the store at random points and
 verifies the remaining state.
 [`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
 Firefox, and Chrome, where cosmic checks and runs a program whose files
