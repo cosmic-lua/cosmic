@@ -300,7 +300,7 @@ static int make_target (char *target, size_t skip, int directory, bool shown, in
 /* Makes a link at `path`, under the root being built, to `to`, making its
  * parents with the mode each stands for, going through no link and making
  * nothing where something already is: 0, or an errno. Every parent is in
- * the root's own directories, never the host's: core/spawn.c's
+ * the root's own directories, never the host's: core/spawn_root.c's
  * `settle_names` drops a link that lies beneath a placed path. */
 static int make_link (char *path, size_t skip, const char *to) {
   struct stat st;
@@ -607,7 +607,7 @@ static bool mount_root (int fd) {
 
 /* Makes a mount point of each directory on the way from `above`, a name a
  * writable path was just placed at, down to `name`, one placed beneath it
- * (core/spawn.c's `settle_names`' `held`), but those `last`, a name held
+ * (core/spawn_root.c's `settle_names`' `held`), but those `last`, a name held
  * before beneath the same path or NULL, has on its way too: a copy of what
  * the root shows there, moved onto itself, so it is written, run and
  * mapped as the bind it is in. A directory that is a mount point already

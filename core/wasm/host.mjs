@@ -980,7 +980,7 @@ export class Host {
     signals.close = () => { if (this.signals === signals) this.signals = null; };
     return this.signals = signals;
   }
-  /** Hands `signal` to a guard of the program ([`cosmic.signal`]), or says that none holds it. `stamp` counts them as core/spawn.c does. */
+  /** Hands `signal` to a guard of the program ([`cosmic.signal`]), or says that none holds it. `stamp` counts them as core/spawn_signals.c does. */
   guards(signal) {
     if (!this.signals || ![1, 2, 15].includes(signal)) return false;
     this.stamp = (Math.floor((this.stamp ?? 0) / STAMP_UNIT) + 1) * STAMP_UNIT + signal;

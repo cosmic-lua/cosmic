@@ -27,7 +27,7 @@ struct spawn_rlimit {
   rlim_t value;
 };
 
-/* The file an unveiled path named when `spawn` resolved it (core/spawn.c's
+/* The file an unveiled path named when `spawn` resolved it (core/spawn_root.c's
  * `resolve_unveiled`), by device and inode, and so the one file its bind
  * may show (core/sandbox_root.c's `build_root`), where `checked`: a path
  * beneath a grant that gives `w` or `c`, which a program held to it may
@@ -39,12 +39,12 @@ struct sandbox_file_id {
   ino_t ino;
   int checked;
   /* Whether the path is there already at the name it is bound at, in a
-   * bind of a directory above it (core/spawn.c's `settle_names`), which so
+   * bind of a directory above it (core/spawn_root.c's `settle_names`), which so
    * shows the host's directory the path was resolved in. */
   bool shown;
   /* The path placed at its nearest directory above, or -1; whether the
    * directories between the two are mount points of their own; and whether
-   * this path is above one so held (core/spawn.c's `settle_names`,
+   * this path is above one so held (core/spawn_root.c's `settle_names`,
    * core/sandbox_root.c's `hold_way`). */
   int by;
   bool held;
@@ -145,7 +145,7 @@ struct spawn_plan {
   char *const *resolved_paths;
   char *const *given_names;
   /* The links the root makes so each given name resolves there as on the
-   * host (core/spawn.c's `host_links`): `link_count` places, each with
+   * host (core/spawn_root.c's `host_links`): `link_count` places, each with
    * where it leads. */
   char *const *link_places;
   char *const *link_targets;

@@ -340,7 +340,7 @@ static const struct grant basics[] = {
    * `offline`, and Sandbox.restrict only once the network is its own. A
    * start with grants and no promises would have no filter, and its
    * program could listen on an abstract name the host's clients reach:
-   * `spawn` refuses one (core/spawn.c's `read_sandbox`). */
+   * `spawn` refuses one (core/spawn_options.c's `read_sandbox`). */
   R(socketpair, SOCKETPAIR_STREAM), A(bind), A(connect), A(listen), A(accept),
   A(accept4), A(getsockname), A(getpeername), A(sendto), A(recvfrom),
   A(sendmsg), A(recvmsg), A(sendmmsg), A(recvmmsg), A(shutdown),
