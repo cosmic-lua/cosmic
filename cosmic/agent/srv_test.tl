@@ -2,6 +2,7 @@
 
 local agent_fixture = require("internal.build.agent_fixture")
 local Channel = require("cosmic.channel")
+local Client = require("cosmic.agent.client")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
@@ -874,5 +875,78 @@ local function test_a_conversation_whose_agent_is_gone(tmp: string)
       assert(done == nil and tostring(why):find("the agent of this conversation is not here: echo of an older cosmic", 1, true) ~= nil, tostring(why))
     end
     assert(Fs.remove_tree(talk))
+  end)
+end
+
+--- Two programs with the same conversations. Each has its own locks, as flock counts them by the open file.
+local function test_two_programs_share_the_conversations(tmp: string)
+  local goes = false
+  local function answers(turn: Runner.Turn): (true) | (nil, Failure)
+    assert(turn:reply("so: "))
+    while turn.text == "wait" and not goes do
+      local slept, why = Clock.sleep(Clock.ms(1))
+      if slept == nil then return nil, why end
+    end
+    return turn:reply(turn.text)
+  end
+  machine(tmp, answers, function(m: Machine)
+    local function start(): Files.Set
+      return assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", runners = { echo = { answers = answers } } }))
+    end
+    local talk = begin(m.at, "echo/tiny")
+    local id = talk:sub(-8)
+    local second <close> = start()
+    assert(ask(talk, "one") == "so: one")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while not body_of(talk):find("so: \n$") do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- One that starts now leaves the answer alone too.
+    local third <close> = start()
+    for _, other in ipairs({ second, third }) do
+      local function read(name: string): string
+        local open = other.at(id .. "/" .. name, "")!
+        local file = if open.open ~= nil then open.open!({ reads = true, writes = false, appends = false, empties = false }) else nil end
+        return if file ~= nil then assert(file.read!(0, 65536)) else assert(open.read!()) end
+      end
+      assert(read("status") == '{"state":"works","turn":2,"waiting":0}\n', read("status"))
+      local log = read("log")
+      assert(log == assert(Fs.read(talk .. "/log")) and select(2, log:gsub('"kind":"end"', "")) == 1, log)
+      local client = assert(Client.open(other.at, id))
+      for _, done in ipairs({ function(): (true) | (nil, Failure) return client:ask("no") end, function(): (true) | (nil, Failure)
+        return client:ctl("model echo/large")
+      end,
+          function(): (true) | (nil, Failure) return client:ctl("stop") end }) do
+        local ok, why = done()
+        assert(ok == nil and tostring(why):find("is in use by another run", 1, true) ~= nil, tostring(why))
+      end
+      client:close()
+    end
+    goes = true
+    comes(talk .. "/status", idle(2))
+    -- The next one goes on where that one ended, and the first one knows it.
+    local client = assert(Client.open(second.at, id))
+    while not client:ask("three") do
+      -- The first one gives the conversation back soon after its answer.
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    client:close()
+    has(talk .. "/status", idle(3))
+    assert(Fs.read(talk .. "/cons") == "so: three")
+    assert(ask(talk, "four") == "so: four")
+    local lines, number = assert(Fs.read(talk .. "/log")), 0
+    for line in lines:gmatch('{"line":(%d+),') do
+      number = number + 1
+      assert(line == tostring(number), lines)
+    end
+    assert(number == 16, lines)
+    -- What one begins or deletes is so for the other.
+    local new = assert(Client.begin(second.at, { model = "echo/tiny" }))
+    new:close()
+    has(m.at .. "/" .. new.id .. "/ctl", new.id .. "\nmodel echo/tiny\n")
+    while not Fs.remove_tree(talk) do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(second.at(id, "") == nil)
   end)
 end

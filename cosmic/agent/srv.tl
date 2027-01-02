@@ -19,6 +19,10 @@
 --- A line of `log` is in the database before anyone reads it, so an offset has the same bytes after this program starts again. All
 --- programs that show a conversation by `log` agree. The answer ends with this program: the next start puts its `end` in the log, and
 --- that of each text that waited.
+---
+--- Several programs can have the conversations of one database, and [`cosmic.agent`] can use its sessions. One of them has a
+--- conversation at a time ([`Sessions.hold`]), while it answers there or changes it. All can read it meanwhile, and a text or a
+--- command from another one fails.
 
 local type Agent = require("cosmic.agent")
 local ApiAnswers = require("cosmic.agent.api_answers")
@@ -81,10 +85,6 @@ local record Files
     --- key, the sandbox and the instructions, say. This is asked for each text, and a Failure ends the answer. Its `tools` are
     --- those of `own`, in place of [`Files.Options.tools`]. If nil, the key is that of the environment ([`Choice.backend`]).
     api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
-    --- Takes the session `id` before a module answers in it, or it is cleared or deleted, and returns what gives it back. Another
-    --- program can use the sessions of `db` too ([`cosmic.agent`]). Returns nil and a Failure if one has this session. If nil, no
-    --- other program does.
-    hold?: function(id: string): (function()) | (nil, Failure)
     --- What an agent can use in this program: [`Tools.all`] if nil. They can do all that this program can.
     tools?: {Tools.Tool}
     --- Returns a new worker that runs the snippets of these tools, which this program closes: [`Worker.new`] if nil.
@@ -105,6 +105,8 @@ local LOOKS <const> = Clock.ms(50)
 local DELETED <const> = "the conversation was deleted"
 --- How long the program with the loop has to answer a `ping`. One that says nothing is a computer that sleeps.
 local LONGEST_PING <const> = Clock.seconds(5)
+--- What a reader of an answer gets, after its words, if this program does not give that answer.
+local ELSEWHERE <const> = "another program gives this answer, or it was cut off: read on in log"
 --- Why an answer of a module ended that this program did not end.
 local ENDED <const> = "the machine stopped before the end of the answer"
 
@@ -226,15 +228,19 @@ end
 local class Talk
   id: string
   options: Files.Options
-  settings: mut {string: string}
+  mut settings: mut {string: string}
   --- What the database has of it.
   mut kept: Sessions.Served
   --- One text, command or setting is taken at a time.
   turn: Poll.Lock
+  --- How many parts of this program need the session now, what gives it back after the last one, and the lock of who takes it.
+  mut holders: integer
+  mut frees?: function()
+  taking: Poll.Lock
   --- The texts that wait, in their order.
   mut asked: mut {Asked}
   --- The answer to the last text of each name, with "" for `cons`, and that of the text that is answered now.
-  last: mut {string: Service.Log}
+  mut last: mut {string: Service.Log}
   mut current?: Service.Log
   --- Who sent the last text that an answer began for, "" if nobody said.
   mut by: string
@@ -480,6 +486,7 @@ local class Talk
     self.last[self.by] = answer
     if kept.open then
       self.current = answer
+      if self.holders == 0 then answer:finish(Failure.new(ELSEWHERE)) end
     else
       answer:finish(if self.ending ~= nil then Failure.new(self.ending!) else nil end)
     end
@@ -487,8 +494,84 @@ local class Talk
       local asked: Asked = { text = one.text, by = one.by, answer = Service.log(), dropped = nil }
       self.asked[#self.asked + 1] = asked
       self.last[asked.by] = asked.answer
+      if self.holders == 0 then asked.answer:finish(Failure.new(ELSEWHERE)) end
     end
     self:changed()
+  end
+
+  --- Takes from the database what `kept` and a log of `logged` bytes say, if another program has changed the conversation.
+  --- `anew` is for one that can be as before, but whose answers this program is to end.
+  function renew(self, kept: Sessions.Served, logged: integer, anew?: boolean): (true) | (nil, Failure)
+    if anew ~= true and logged == self.logged and Json.encode_any(kept) == Json.encode_any(self.kept) then
+      return true
+    end
+    self.kept, self.settings, self.by, self.used, self.ending = kept, Map.copy(kept.settings), kept.by, kept.used, kept.ending
+    self.taken, self.recalled, self.current, self.asked, self.last = kept.settled, false, nil, {}, {}
+    self.blocks, self.words, self.began = {}, {}, nil
+    self:put_away(kept.archived)
+    if logged ~= self.logged then
+      self.logged = logged
+      self.grown:notify_all()
+    end
+    local read, why = self:read_end()
+    if read == nil then return nil, why end
+    self:recall()
+    return true
+  end
+
+  --- Takes the session from other programs until [`gives`], and ends what one of them left without an end. `free` gives the session
+  --- back if this program took it already.
+  function takes(self, free?: function()): (true) | (nil, Failure)
+    local locked, cancelled = self.taking:acquire()
+    if locked == nil then return nil, cancelled end
+    local _released <close> = Defer.new(function() self.taking:release() end)
+    if self.deleted then return nil, Failure.new(DELETED) end
+    if self.holders > 0 then
+      self.holders = self.holders + 1
+      return true
+    end
+    local db = self.options.db
+    local frees: (function())? = free
+    local taken: Failure? = nil
+    if frees == nil then frees, taken = Sessions.hold(db, self.id) end
+    if frees == nil then return nil, taken! end
+    self.holders, self.frees = 1, frees
+    local rows, why = Sessions.served(db, self.id)
+    local row = if rows ~= nil then rows[1] else nil end
+    if rows ~= nil and row == nil then
+      self:gone()
+      why = Failure.new(DELETED)
+    elseif row ~= nil then
+      local logged, unread = Sessions.logged(db, self.id)
+      why = unread
+      if logged ~= nil then
+        local _, unrenewed = self:renew(row, logged, row.open or #row.asked > 0)
+        why = unrenewed
+      end
+      if why == nil then
+        local _, unrecovered = self:recover()
+        why = unrecovered
+      end
+    end
+    if why ~= nil then
+      self:gives()
+      return nil, why
+    end
+    return true
+  end
+
+  --- Gives the session back, if no other part of this program needs it.
+  function gives(self)
+    self.holders = self.holders - 1
+    if self.holders > 0 then return end
+    self:lets_go()
+  end
+
+  --- Gives the session back.
+  function lets_go(self)
+    local frees = self.frees
+    self.holders, self.frees = 0, nil
+    if frees ~= nil then frees() end
   end
 
   --- Has the agent that the settings name answer the conversation from now on.
@@ -560,11 +643,14 @@ local class Talk
       return nil, unnoted
     end
     if self.answering then return true end
-    self.answering = true
+    self.answering, self.holders = true, self.holders + 1
     self:spawn(function()
       do
         -- Before the loop ends: a text that comes then begins another task.
-        local _ <close> = Defer.new(function() self.answering = false end)
+        local _ <close> = Defer.new(function()
+          self.answering = false
+          self:gives()
+        end)
         while not self.closed and #self.asked > 0 do
           self:answer()
         end
@@ -579,26 +665,30 @@ local class Talk
     if self.closed then
       return nil, Failure.new(if self.deleted then DELETED else "the conversations are closed" end)
     end
-    self:recall()
-    self.used = Clock.now_ns()
     local asked: Asked = { text = String.as_utf8(text), by = by, answer = Service.log(), dropped = nil }
-    self.last[by] = asked.answer
     local failed: Failure? = nil
     local sending = self:spawn(function()
       local turn, why = self.turn:acquire()
       if turn ~= nil then
         -- Shielded: the text is then kept, or it has failed.
         Poll.shielded(function()
+          local taken, untaken = self:takes()
+          why = untaken
+          if taken == nil then return end
+          self:recall()
+          self.used, self.last[by] = Clock.now_ns(), asked.answer
           local _, unsent = self:send(asked)
           why = unsent
+          if unsent ~= nil then
+            self.ending = tostring(unsent)
+            local _, _ = self:keep()
+          end
+          self:gives()
         end)
         self.turn:release()
       end
       if why == nil then return end
-      local words = if self.deleted then DELETED else tostring(why) end
-      self.ending = words
-      if not self.deleted then local _, _ = self:keep() end
-      failed = Failure.new(words)
+      failed = Failure.new(if self.deleted then DELETED else tostring(why) end)
       asked.answer:finish(failed)
       self:changed()
     end)
@@ -1056,24 +1146,12 @@ local class Talk
     self.words, self.began = {}, nil
   end
 
-  --- Takes the session from other programs ([`Files.Options.hold`]), and returns what gives it back.
-  function take_session(self): (function()) | (nil, Failure)
-    local hold = self.options.hold
-    if hold == nil then return function() end end
-    return hold(self.id)
-  end
-
   --- Has the module answer the first text that waits, unless it was stopped.
   function answer(self)
     local one = self.asked[1]!
     self.halted = one.dropped
-    local free, taken = self:take_session()
-    local _frees <close> = Defer.new(function()
-      if free ~= nil then free() end
-    end)
     local begun, unbegun = self:begin_answer()
     local why: string? = if begun == nil then tostring(unbegun) else self.halted end
-    if free == nil then why = why or tostring(taken) end
     -- The next start of this program ends the answer in the log.
     if self.closed then return end
     -- [`Talk.send`] takes no text if it is not here.
@@ -1102,7 +1180,7 @@ local class Talk
     end
     if self.clears then
       self.clears = false
-      if free ~= nil then local _, _ = self:clear_module() end
+      local _, _ = self:clear_module()
     end
     if self.closed then return end
     -- The disk can be full. Then the log has no end of this answer, and those who read it from `cons` have one.
@@ -1229,8 +1307,8 @@ local class Talk
     end
   end
 
-  --- Ends in the log what an agent did not end, because this program stopped.
-  function recover(self): (true) | (nil, Failure)
+  --- Reads the last line of the log.
+  function read_end(self): (true) | (nil, Failure)
     local last, unread = Sessions.log_last(self.options.db, self.id)
     if last == nil then return nil, unread end
     if last ~= "" then
@@ -1239,10 +1317,24 @@ local class Talk
       local line = found or {}
       self.logged_at = time_of(line) or self.logged_at
       self.lines, self.turns = Json.integer_of(line["line"]) or 0, Json.integer_of(line["turn"]) or 0
-      self.told = (self:status_text())
     end
-    local untold = not self:is_api() and self.logged > self.taken
-    if not self.kept.open and #self.kept.asked == 0 and not untold then return true end
+    return true
+  end
+
+  --- Whether an answer has no end, or the messages lack a line of the log.
+  function is_cut(self): boolean
+    return self.kept.open or #self.kept.asked > 0 or self:is_untold()
+  end
+
+  --- Whether the messages lack a line of the log. An API puts them in the database itself.
+  function is_untold(self): boolean
+    return not self:is_api() and self.logged > self.taken
+  end
+
+  --- Ends in the log what an agent did not end, because its program stopped.
+  function recover(self): (true) | (nil, Failure)
+    if not self:is_cut() then return true end
+    local untold = self:is_untold()
     self:recall()
     if untold then
       local caught, uncaught = self:catch_up()
@@ -1279,29 +1371,19 @@ local class Talk
     if self.deleted then
       return nil, if name == "delete" then Failure.system(sys.ENOENT, self.id) else Failure.new(DELETED) end
     end
-    -- The answer that runs has the session already.
-    local free: (function())? = nil
-    local _frees <close> = Defer.new(function()
-      local frees = free
-      if frees ~= nil then frees() end
-    end)
-    if not self.answering and (name == "clear" or name == "delete") then
-      local mine, taken = self:take_session()
-      if mine == nil then return nil, taken end
-      free = mine
-    end
+    local taken, untaken = self:takes()
+    if taken == nil then return nil, untaken end
+    local _gives <close> = Defer.new(function() self:gives() end)
     if name == "delete" then
       -- Before the database: the answer that runs writes there.
       self.deleted = true
       Poll.shielded(function() self:close() end)
-      local deleted, undeleted: true?, Failure? = nil, nil
-      if free == nil then free, undeleted = self:take_session() end
-      if undeleted == nil then deleted, undeleted = Sessions.delete(self.options.db, self.id) end
+      local deleted, undeleted = Sessions.delete(self.options.db, self.id)
       if deleted == nil then
         self.closed, self.deleted = false, false
         self:changed()
         local _, _ = self:recover()
-        return nil, undeleted!
+        return nil, undeleted
       end
       self:gone()
       return true
@@ -1318,6 +1400,7 @@ local class Talk
 
   --- Tells those who read an answer or `event` that the conversation is deleted.
   function gone(self)
+    self.closed, self.deleted = true, true
     self.changes:tell(self.id, "del")
     self:asks_no_more()
     local why = Failure.new(DELETED)
@@ -1373,6 +1456,9 @@ local class Talk
     if turn == nil then return nil, cancelled end
     local _ <close> = Defer.new(function() self.turn:release() end)
     if self.deleted then return nil, Failure.new(DELETED) end
+    local taken, untaken = self:takes()
+    if taken == nil then return nil, untaken end
+    local _gives <close> = Defer.new(function() self:gives() end)
     local module = self.kept.module
     if module ~= nil then
       if self.runners[module] == nil then return nil, not_here(module) end
@@ -1604,10 +1690,11 @@ end
 --- Returns the conversations of `options.db`, in a task of [`Poll.run`], and reads on where an agent still works.
 function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   local db = options.db
-  local swept, unswept = Sessions.sweep(db, options.hold or function(_: string): function()
-    return function() end
-  end)
+  local swept, unswept = Sessions.sweep(db)
   if swept == nil then return nil, unswept end
+  -- Before the conversations: what comes later is then another version.
+  local version, unversioned = Sessions.version(db)
+  if version == nil then return nil, unversioned end
   local served, why = Sessions.served(db)
   if served == nil then return nil, why end
   local talks: mut {string: Talk} = {}
@@ -1620,7 +1707,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     local function lock(): Poll.Lock return Poll.lock("a conversation is used outside a task") end
     local id = kept.id
     local made: Talk = {
-      id = id, options = options, settings = Map.copy(kept.settings), kept = kept, turn = lock(), asked = {}, last = {}, current = nil, by = kept.by, recalled = false,
+      holders = 0, frees = nil, taking = lock(), id = id, options = options, settings = Map.copy(kept.settings), kept = kept, turn = lock(), asked = {}, last = {}, current = nil, by = kept.by, recalled = false,
       closed = false, deleted = false, archived = kept.archived, used = kept.used, blocks = {}, words = {}, began = nil, logged = logged, logged_at = kept.used, taken = kept.settled,
       grown = Poll.notifier(), told = "", told_state = "", touches = 0, touched = {}, changes = changes, questions = {}, confirms = confirms, confirming = {}, tasks = {},
       answering = false, halted = nil, clears = false, steering = false, runners = runners, turn_of = turn_of, task = nil, cleared = 0, deciding = {}, putting = lock(), coming = nil,
@@ -1635,16 +1722,58 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     Poll.shielded(function()
       for _, talk in pairs(talks) do
         talk:close()
+        -- A task that never began gives nothing back.
+        talk:lets_go()
       end
     end)
   end
   for _, kept in ipairs(served) do
     local logged, unread = Sessions.logged(db, kept.id)
     local done, undone: true?, Failure? = nil, unread
-    if logged ~= nil then done, undone = add(kept, logged):recover() end
+    if logged ~= nil then
+      local talk = add(kept, logged)
+      done, undone = talk:read_end()
+      talk.told, talk.told_state = talk:status_text()
+      -- A program that works on an answer has its session, and ends it itself.
+      local free: (function())? = if done ~= nil and talk:is_cut() then (Sessions.hold(db, kept.id)) else nil end
+      if free ~= nil then
+        done, undone = talk:takes(free)
+        if done ~= nil then talk:gives() end
+      elseif done ~= nil and talk:is_cut() then
+        talk:recall()
+      end
+    end
     if done == nil then
       close_all()
       return nil, undone!
+    end
+  end
+  --- Takes what other programs did with the conversations since the last time.
+  local looked = version
+  local function look()
+    local now, _ = Sessions.version(db)
+    if now == nil or now == looked then return end
+    local rows, _ = Sessions.served(db)
+    if rows == nil then return end
+    looked = now
+    local there: mut {string: boolean} = {}
+    for _, row in ipairs(rows) do
+      there[row.id] = true
+      local talk = talks[row.id]
+      if talk ~= nil and (talk.holders > 0 or talk.deleted) then continue end
+      local logged, _ = Sessions.logged(db, row.id)
+      if logged == nil then continue end
+      if talk == nil then
+        local new = add(row, logged)
+        local _, _ = new:read_end()
+        new:recall()
+        changes:tell(row.id, "new")
+      else
+        local _, _ = talk:renew(row, logged)
+      end
+    end
+    for id, talk in pairs(Map.copy(talks)) do
+      if not (there[id] == true) and talk.holders == 0 and not talk.deleted then talk:gone() end
     end
   end
   --- The `ctl` of a new conversation, for each open.
@@ -1660,7 +1789,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
         return Sessions.serve(db, new)
       end)
       if not kept then return nil, unkept end
-      local made = add(new, 0)
+      local made = talks[id] or add(new, 0)
       changes:tell(id, "new")
       return files_of(made)["ctl"]!("", "")!.open!(how)
     end })
@@ -1727,7 +1856,10 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       end,
     }),
   }, { names = function(): {string} return listed(false) end, find = find, remove = remove })
-  return { at = at, ends = close_all }
+  return { at = function(path: string, user: string): Directory.File?
+    look()
+    return at(path, user)
+  end, ends = close_all }
 end
 
 return Files

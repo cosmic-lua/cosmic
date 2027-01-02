@@ -813,6 +813,9 @@ local class Handle
   --- Internal: the connection the core holds. No caller reads or
   --- writes it.
   connection: raw_sqlite.Handle
+  --- The path of the file from the root, as [`Sqlite.open`] was given it, or "" if the database is in memory or the handle is
+  --- borrowed.
+  path: string
 
   --- Runs every statement in `sql` without parameter binding and discards any rows. Use it for schema DDL, PRAGMAs,
   --- or multiple `;`-separated statements; [`Handle.run`], [`Handle.rows`], and the other query methods each prepare
@@ -1477,8 +1480,8 @@ local class Handle
 end
 
 --- A handle that holds `connection`.
-local function handle_of(connection: raw_sqlite.Handle): Handle
-  return { connection = connection }
+local function handle_of(connection: raw_sqlite.Handle, path?: string): Handle
+  return { connection = connection, path = path or "" }
 end
 
 --- A database's tables, declared as the DDL that creates them: see
@@ -2152,11 +2155,12 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     end
   end
   local defensive = not (opts ~= nil and opts.defensive == false)
-  local opened = sqlite.open_result(if path == ":memory:" then path else from_root(path) end, writable, immutable, create, defensive, key)
+  local whole = if path == ":memory:" then path else from_root(path) end
+  local opened = sqlite.open_result(whole, writable, immutable, create, defensive, key)
   if opened.code ~= OK then
     return nil, open_refusal(opened, path, writable == true, create ~= false)
   end
-  local handle = handle_of(opened.handle)
+  local handle = handle_of(opened.handle, if whole == ":memory:" then "" else whole end)
   local function refused(why: Failure): nil, Failure
     local _, _ = handle:close()
     return nil, Failure.about(why, path)

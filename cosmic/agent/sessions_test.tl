@@ -2,7 +2,6 @@
 --- it is another version or another program's, and what a request keeps.
 
 local Clock = require("cosmic.clock")
-local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
@@ -251,20 +250,22 @@ end
 --- Another program can have the session of a conversation that has no text yet.
 local function test_what_another_program_has_is_not_swept(tmp: string)
   local db <close> = assert(Sessions.open(tmp .. "/a.db"))
-  for _, id in ipairs({ "held1", "used1", "free1" }) do
+  for _, id in ipairs({ "held1", "free1" }) do
     assert(Sessions.start(db, "/", "", 1, id))
     assert(Sessions.serve(db, { id = id, module = nil, settled = 0, open = false, asked = {}, ending = nil, archived = false, settings = {}, memory = "", used = 7, by = "" }))
   end
-  local given: mut {string} = {}
-  assert(Sessions.sweep(db, function(id: string): (function()) | (nil, Failure)
-    if id == "held1" then return nil, Failure.new("another program has it") end
-    -- The other program adds its text, and gives the session back.
-    if id == "used1" then
-      assert(Sessions.add(db, id, { role = "user", content = "hello" }, "m"))
-    end
-    return function() given[#given + 1] = id end
-  end))
-  assert(table.concat(given, " ") == "used1 free1", table.concat(given, " "))
-  assert(Sessions.began(db, "held1") == 1 and Sessions.began(db, "used1") == 1 and Sessions.began(db, "free1") == false)
-  assert(#assert(Sessions.served(db)) == 2)
+  local frees = assert(Sessions.hold(db, "held1"))
+  local second, why = Sessions.hold(db, "held1")
+  assert(second == nil and tostring(why) == "session held1 is in use by another run", tostring(why))
+  assert(Sessions.sweep(db))
+  assert(Sessions.began(db, "held1") == 1 and Sessions.began(db, "free1") == false)
+  -- The lock of a session goes with it.
+  assert(Fs.stat(tmp .. "/held-held1.lock") ~= nil and Fs.stat(tmp .. "/held-free1.lock") == nil)
+  frees()
+  assert(Sessions.sweep(db))
+  assert(#assert(Sessions.served(db)) == 0 and Fs.stat(tmp .. "/held-held1.lock") == nil)
+  -- No other program has a database in memory.
+  local memory <close> = assert(Sessions.open(":memory:"))
+  assert(Sessions.hold(memory, "a1"))
+  assert(Sessions.hold(memory, "a1"))
 end
