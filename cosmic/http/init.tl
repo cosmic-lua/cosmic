@@ -21,7 +21,8 @@
 --- Environment proxy settings (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`) work as in curl, with one
 --- exception. A request to this machine (127/8, ::1, localhost and names under it) skips any proxy not on this
 --- machine, so the request and any token in its headers do not leave it. With `follow`, each redirect's own host
---- decides. A proxy on loopback, such as a sandbox's relay, is still used.
+--- decides. A proxy on loopback, such as a sandbox's relay, is still used. In a web page, the browser makes an https
+--- request that the proxy refuses with the status 403.
 ---
 --- Over the network, the client refuses numeric hosts that are not full addresses (`127.1`, `0x7f000001`) and IPv6
 --- addresses with a zone. It also refuses non-ASCII host names; write their punycode (`xn--`).

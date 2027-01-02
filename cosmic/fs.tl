@@ -890,8 +890,8 @@ function Fs.create(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   return staged
 end
 
---- Does all of an [`Fs.write`], or of an [`Fs.save`] if `kept`, with one question to the program that serves the file. Returns
---- false if no program serves it, or if that question is not enough.
+--- Does all of an [`Fs.write`], or of an [`Fs.save`] if `kept`, in one change of the volume that has the file. Returns false if
+--- no volume has it, or if one change is not enough.
 local function stored(path: string, data: string, mode: integer?, kept: boolean): (boolean) | (nil, Failure)
   local mounted = Mounts.now
   if mounted == nil then return false end
@@ -927,10 +927,9 @@ end
 --- Writes `data` to `path` as [`Fs.write`] does, and flushes the bytes and the name to storage. Once it returns true,
 --- a power loss leaves `data` at `path`. Before that, it leaves the old contents. Use it for state that must not be
 --- lost, such as a key or a program's own records. It waits for the disk, which [`Fs.write`] does not. A failure
---- leaves the old contents, unless only the flush of the name failed, or of anything in a volume that another program
---- serves. In that case `path` has `data` (which may still be undone). The directory itself must already be durable; if
---- you just created it, call [`Fs.sync_dir`] on its parent. On macOS, a sync ends at the drive, which may lose what is
---- still in its own cache.
+--- leaves the old contents, unless only the flush of the name failed, or of anything in a volume. In that case `path`
+--- has `data` (which may still be undone). The directory itself must already be durable; if you just created it, call
+--- [`Fs.sync_dir`] on its parent. On macOS, a sync ends at the drive, which may lose what is still in its own cache.
 ---
 ---     assert(Fs.save(dir .. "/state.json", text, 0x180))
 function Fs.save(path: string, data: string, mode?: integer): (true) | (nil, Failure)
