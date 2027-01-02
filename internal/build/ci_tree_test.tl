@@ -108,7 +108,7 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cosmic/factotum/srv_test.tl"] = { GITHUB_TOKEN = true },
   ["cmd/cosmic/machine_keys_tool_test.tl"] = { GITHUB_TOKEN = true },
   ["cmd/cosmic/help/machine.tl"] = { GITHUB_TOKEN = true },
-  ["cmd/cosmic/machine.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true },
+  ["internal/cosmic/machine_services.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true },
   -- The host's side of the interop runs is a step of tailnet-interop.yml, never in a suite's worker: no test reads
   -- them.
   ["test/interop/host.tl"] = { GITHUB_ENV = true },

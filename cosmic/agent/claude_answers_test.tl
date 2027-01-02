@@ -1,19 +1,19 @@
---- [`cosmic.agent.claude_code.srv`] with a stand-in for the process.
+--- [`cosmic.agent.claude_answers`] with a stand-in for the process.
 
-local AgentService = require("cosmic.agent.service")
-local ClaudeService = require("cosmic.agent.claude_code.srv")
+local ClaudeAnswers = require("cosmic.agent.claude_answers")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")
-local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
+local Files = require("cosmic.agent.srv")
 local Fs = require("cosmic.fs")
 local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
-local sys = require("cosmic.sys")
+local Sessions = require("cosmic.agent.sessions")
 local Test = require("cosmic.test")
+local type Tools = require("cosmic.agent.tools")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -102,20 +102,30 @@ local class Fake is Program.Running
   end
 end
 
+--- The input of each call that the tool of this machine got, as JSON.
+local type Calls = mut {string}
+
 --- Runs `body` with a conversation at the path that it is given, and the processes that it starts.
-local function served(tmp: string, body: function(string, {Fake}))
+local function served(tmp: string, body: function(string, {Fake}), calls?: Calls)
+  local fakes: mut {Fake} = {}
+  local claude = ClaudeAnswers.runner(function(words: {string}): (Program.Running) | (nil, Failure)
+    local fake: Fake = { words = words, wrote = {}, out = "", closed = false, writing = false, skip = nil }
+    fakes[#fakes + 1] = fake
+    return fake
+  end)
+  local run: Tools.Tool = { name = "run", snippet = "", guidelines = {}, description = "", schema = { type = "object" },
+    run = function(input: Tools.Object, _: Tools.Context): Tools.Result
+      local got = assert(Json.encode(input))
+      if calls ~= nil then calls[#calls + 1] = got end
+      return { text = "ran", is_error = false }
+    end }
   Poll.run(function()
-    local fakes: mut {Fake} = {}
-    local made = assert(AgentService.new(ClaudeService.agent(function(words: {string}): (Program.Running) | (nil, Failure)
-      local fake: Fake = { words = words, wrote = {}, out = "", closed = false, writing = false, skip = nil }
-      fakes[#fakes + 1] = fake
-      return fake
-    end), tmp .. "/kept.db"))
-    local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { run }, runners = { claude = claude } }))
+    local files <close> = assert(Directory.serve(tmp .. "/n", agents.at))
     local id = assert(Fs.read(tmp .. "/n/clone")):match("^(%w+)")!
+    assert(Fs.append(tmp .. "/n/" .. id .. "/ctl", "model claude\n"))
     body(tmp .. "/n/" .. id, fakes)
-    made.close()
-    files:close()
+    assert(not files.closed)
   end)
 end
 
@@ -149,7 +159,7 @@ local function test_a_text_a_call_and_a_question(tmp: string)
     assert(first.wrote[2]!:find('"behavior":"allow"', 1, true) ~= nil and first.wrote[2]!:find('"command":"ls"', 1, true) ~= nil)
     assert(has(first, "--permission-prompt-tool=stdio") and not has(first, "--tools="))
     -- The next text continues the conversation, with the settings of now.
-    assert(Fs.append(talk .. "/ctl", "tools none\nmodel opus\neffort low\ndir /tmp\n"))
+    assert(Fs.append(talk .. "/ctl", "tools none\nmodel claude/opus\neffort low\ndir /tmp\n"))
     assert(Fs.append(talk .. "/cons", "/context"))
     assert(Fs.read(talk .. "/cons") == "3 tokens")
     -- Claude Code counts from the start of the conversation. The log has what this answer used.
@@ -198,37 +208,18 @@ local function test_a_line_that_cannot_be_read_fails_the_answer(tmp: string)
 end
 
 local function test_the_tools_of_a_machine(tmp: string)
+  local calls: Calls = {}
   served(tmp, function(talk: string, fakes: {Fake})
     assert(Fs.append(talk .. "/ctl", "tools machine\n"))
     assert(Fs.append(talk .. "/cons", "look"))
-    local none, why = Fs.read(talk .. "/cons")
-    assert(none == nil and tostring(why):find("no machine has the tools", 1, true) ~= nil and #fakes == 0, tostring(why))
-    -- A program that only reads the files does not become the machine.
-    local read, unread = Fs.read(talk .. "/mcp")
-    assert(read == nil and tostring(unread):find("MCP server", 1, true) ~= nil, tostring(unread))
-    local fd = assert(sys.open(talk .. "/mcp", sys.O_RDWR))
-    assert(Fs.append(talk .. "/cons", "look"))
-    local asked = ""
-    while true do
-      asked = asked .. assert(sys.read(fd, 1000))
-      local ping, call = asked:match('"id":(%d+),[^\n]*"ping"'), asked:match('"id":(%d+),[^\n]*"tools/call"')
-      if call ~= nil then
-        assert(sys.write(fd, '{"jsonrpc":"2.0","id":' .. call .. ',"result":{"content":'))
-        assert(sys.write(fd, '[]}}\n'))
-        break
-      elseif ping ~= nil and asked:find("initialized", 1, true) == nil then
-        assert(sys.write(fd, '{"jsonrpc":"2.0","id":' .. ping .. ',"result":{}}\n'))
-      end
-    end
     local answer = assert(Fs.read(talk .. "/cons"))
     assert(answer == "Two files.", answer)
-    assert(sys.close(fd))
-    assert(asked:find('"arguments":{"xs":[1,null,2]}', 1, true) ~= nil, asked)
+    assert(table.concat(calls) == '{"xs":[1,null,2]}', table.concat(calls))
     local wrote = table.concat(fakes[1]!.wrote)
-    assert(wrote:find('"mcp_response":{"id":7,"jsonrpc":"2.0","result":{"content":[]}}', 1, true) ~= nil, wrote)
+    assert(wrote:find('"mcp_response":{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"ran","type":"text"}]', 1, true) ~= nil, wrote)
     assert(has(fakes[1]!, "--tools=") and has(fakes[1]!, "--allowedTools=mcp__machine__*"))
     assert(assert(Fs.read(talk .. "/log")):find('"kind":"call","id":"t1","name":"run"', 1, true) ~= nil)
-  end)
+  end, calls)
 end
 
 local function test_images_go_both_ways(tmp: string)
@@ -248,11 +239,5 @@ local function test_images_go_both_ways(tmp: string)
     assert(Fs.append(talk .. "/cons", "![](files/no.png)"))
     local none, why = Fs.read(talk .. "/cons")
     assert(none == nil and tostring(why):find("files/no.png", 1, true) ~= nil and #fakes == 1, tostring(why))
-  end)
-end
-
-local function test_its_entries_are_as_in_each_service(tmp: string)
-  served(tmp, function(at: string, _: {Fake})
-    Entries.check(Fs.dirname(at), { text = "model m\n", closes = "archive" })
   end)
 end

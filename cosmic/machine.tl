@@ -1,7 +1,16 @@
---- A cosmic machine runs a first program, which starts others by itself or through the service `cmd` ([`cosmic.child.srv`]).
---- This module is the kernel of one, wherever the machine runs: in a terminal, in a web page or in an app.
+--- A cosmic machine is a disk, keys and services for the programs that run with them. This module is the kernel of one, wherever the machine
+--- runs: in a terminal, in a web page or in an app. `cosmic machine` is a command that calls it.
 ---
---- The program has the terminal, or what else this process reads and writes ([`Machine.console`]). Or a client shows a
+--- [`Machine.open`] makes the calling program the machine. The program can go on by itself, so that one program is a service with all that it
+--- keeps in one file:
+---
+---     Poll.run(function()
+---       local machine <close> = assert(Machine.open({ disk = "notes.db" }))
+---       assert(Service.run("notes", notes, nil, Net.unix("/run/notes.sock")))
+---     end)
+---
+--- Or it runs a first program, which starts others by itself or through the service `cmd` ([`cosmic.child.srv`]). That program has the terminal,
+--- or what else this process reads and writes ([`Machine.console`]). Or a client shows a
 --- person what programs draw, and is their screen ([`Machine.host`], [`cosmic.draw.srv`]).
 ---
 --- To run commands of this computer from another one, or by files, see [`cosmic.child.srv`].
@@ -20,10 +29,37 @@ local type Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Errnos = require("internal.cosmic.errnos")
 local Wasm = require("internal.cosmic.wasm")
+local machine_services = require("internal.cosmic.machine_services")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
+--- A machine that runs in this process, from [`Machine.open`]. Hold it in a `<close>` variable, or close it with `close`.
+local class Open
+  --- The services that the programs do not have, and why, such as `dump` if the disk has no room for a snapshot. A machine with a name, or with
+  --- [`Machine.Options.keys`], has only `dump` and `draw` here, as it does not start without the others.
+  missing: {Failure}
+  --- What runs. Leave it to the calls of this class.
+  services: machine_services.Services
+
+  --- Ends the services, closes the disk, and gives this process its variables and its current directory back. Programs that were started
+  --- have no disk from then on. A second close does nothing. Returns nil and a [`Failure`] if the disk did not close well.
+  ---
+  --- If this process runs in another machine, it loses that one's services at `/dev/machine` and `/srv` too. A program that runs there
+  --- opens a machine for the rest of its run.
+  function close(self): (true) | (nil, Failure)
+    return self.services:close()
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
 local record Machine
+  --- A machine that runs, as [`Machine.open`] returns it.
+  type Open = Open
+  --- Options for [`Machine.open`].
+  type Options = machine_services.Options
   --- A line that [`Machine.host`] reads. It has `act` or `keys`.
   record Act
     --- For `act`, the program's id, which each line that it draws has; "" for `keys`.
@@ -94,6 +130,40 @@ local function hears(input: Stream.Reader, screen: Draw.Screen, asks?: Machine.A
   local trouble = lines:failure()
   if trouble ~= nil then return nil, trouble end
   return true
+end
+
+--- Makes this process a machine, in a task of [`Poll.run`]: it mounts the disk at `/machine`, and has the services of the machine at
+--- `/dev/machine` and those of its programs at `/srv`. `cosmic help machine` lists them. The programs that this process starts have them too, and
+--- its keys.
+---
+---     local machine <close> = assert(Machine.open({ name = "lab" }))
+---     for _, why in ipairs(machine.missing) do print(why) end
+---     local done = assert(Child.run({ "cosmic", "sh", "-c", "pwd; ls /dev/machine" }, { timeout_ns = Clock.seconds(5) }))
+---
+--- With a disk, this changes the current directory to `/machine`, and the variables `HOME`, `PATH`, `PWD`, `XDG_CACHE_HOME` and `COSMIC_HOST_HOME`. The keys
+--- add the variables of their proxy, and the one with the GitHub token if the person is signed in there. A `name` removes `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
+--- So paths that do not start with `/` are on the disk from then on. Open one machine at a time in a process.
+---
+--- The disk and the services answer while the tasks of this process run. Close the machine after the programs that use it have ended.
+---
+--- Returns nil and a [`Failure`] if the disk cannot be opened, if `disk` and `address` are both given, or if nobody can connect at `serve`. Raises for a key that is not 32
+--- bytes, as [`Volume.open`] does, and for a URL that [`Directory.mount`] does not take. A service that the machine
+--- cannot give is in `missing`, but a machine with a `name` or `keys` fails without its keys or its other services.
+function Machine.open(options: Machine.Options): (Machine.Open) | (nil, Failure)
+  if not Poll.in_task() then error("machine: Machine.open outside a task of Poll.run", 2) end
+  if options.disk ~= nil and options.address ~= nil then
+    return nil, Failure.new("a machine has one disk: give `disk` or `address`")
+  end
+  local services = machine_services.new(options)
+  local runs = false
+  -- Also if the open raises, or if its task is cancelled.
+  local _ <close> = Defer.new(function()
+    if not runs then local _, _ = services:close() end
+  end)
+  local opened, why = services:open()
+  if opened == nil then return nil, why end
+  runs = true
+  return { missing = services.missing, services = services }
 end
 
 --- Returns how to start the first program of `words`, for [`Child.start`]: its command line, environment and descriptors. A first

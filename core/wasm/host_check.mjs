@@ -762,6 +762,10 @@ async function keysOfPage() {
   assert.equal(code, 0);
   assert.deepEqual(posted.map(line => line.replace(/client_id=\w+/, 'client_id=').split(' ')[0]), ['https://github.com/login/device/code', 'https://github.com/login/oauth/access_token']);
   assert.deepEqual(await sent(keys, {authorization: 'Bearer key:github.com', 'x-dropped': '1'}, 'https://api.github.com/user', {method: 'post'}), [{authorization: 'Bearer ghu-secret'}, 'follow']);
+  for (const both of [{}, {authorization: 'Bearer key:github.com'}]) {
+    const [headers, redirect] = await sent(keys, {...both, 'x-api-key': 'key:github.com'}, 'https://api.github.com/user');
+    assert.deepEqual([headers['x-api-key'], redirect], ['ghu-secret', 'manual'], 'a redirect to another host would take that header along');
+  }
   await keys.delete('github.com');
   assert.deepEqual(await keys.hosts(), [HOST, 'typed.example']);
   assert.deepEqual((await sent(keys, {authorization: 'Bearer key:github.com'}, 'https://api.github.com/user'))[0], {}, 'a read of what is public goes with no key');
