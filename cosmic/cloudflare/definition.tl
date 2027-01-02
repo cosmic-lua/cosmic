@@ -5,9 +5,9 @@ local Failure = require("cosmic.failure")
 local record definition
   --- Which copies of a program run.
   enum Copies
-    --- One for the whole world, which keeps its files in /data.
+    --- One for the whole world.
     "one"
-    --- One copy per Cloudflare location near incoming requests. None keeps files.
+    --- One copy per Cloudflare location near incoming requests.
     "near"
   end
 
