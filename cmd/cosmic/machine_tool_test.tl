@@ -153,9 +153,10 @@ local function test_a_signal_ends_a_machine_that_nobody_reads(tmp: string)
   unix_socket.skip_if_refused(tmp)
   -- A pipe of the test's own: a wait for a child reads what it streams.
   local pipe = assert(sys.pipe())
-  local started = Test.cosmic({ "machine", "--screen", "disk.db", "sh", "-c",
-    "cosmic sh -c 'echo $$ > " .. tmp .. "/pid; sleep 1000' & until [ -s " .. tmp .. "/pid ]; do sleep 0.05; done; " ..
-      [[mount /dev/machine/draw /dev/draw; { read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]] },
+  -- The program that draws is one that the first program waits for, so it is not the first program itself.
+  assert(Fs.write(tmp .. "/draws.sh", "echo $$ > " .. tmp .. "/pid\n" ..
+      [[mount /dev/machine/draw /dev/draw; { read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]]))
+  local started = Test.cosmic({ "machine", "--screen", "disk.db", "sh", "-c", "cosmic sh " .. tmp .. "/draws.sh; echo on" },
     { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
   local child <close> = assert(Child.start(started.argv, started.options))
   assert(sys.close(pipe.writer))
