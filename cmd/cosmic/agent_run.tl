@@ -246,7 +246,8 @@ end
 --- Environment variable passed to a held session listing providers using a stored key instead of a user-set one.
 AgentRun.KEPT = "COSMIC_AGENT_KEPT"
 
---- Environment variable passed to a held session naming the model chosen with `cosmic agent model` (cmd/cosmic/agent.tl's `with_chosen`).
+--- Environment variable passed to a held session naming the model chosen with `cosmic agent model`
+--- (cmd/cosmic/agent.tl's `with_chosen`).
 AgentRun.CHOSEN = "COSMIC_AGENT_CHOSEN"
 
 --- Environment variable telling a held session it was restarted, carrying its id and whether auto mode is on.
@@ -377,7 +378,8 @@ function AgentRun.policy_of(r: Run, got: Flags.Parsed, here: string): (Sandbox.P
 end
 
 --- Returns an error message if a file named by `got` or the environment for the agent to read is unsafe to open
---- because a command may have planted a symlink to it, or "" otherwise. Excludes certificates (cmd/cosmic/agent_hold.tl's `session_policy`).
+--- because a command may have planted a symlink to it, or "" otherwise. Excludes certificates
+--- (cmd/cosmic/agent_hold.tl's `session_policy`).
 function AgentRun.planted_file(r: Run, got: Flags.Parsed, here: string, config: Policy.Config?): string
   local named: {{string}} = { { "--run-text", got.values["--run-text"] or "" },
     if got.values["--mcp"] ~= nil then { "--mcp", got.values["--mcp"] or "" } else { "the MCP config", AgentRun.mcp_config(r) } end,

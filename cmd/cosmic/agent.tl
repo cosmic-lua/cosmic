@@ -1,8 +1,13 @@
 --- `cosmic agent` is a small coding agent modeled after pi. It talks to Claude through the Messages API with one
 --- tool, run, which checks and runs snippets in the cosmic environment. Snippets run in a sandbox; they read, write
 --- and edit files, run programs allowed by --commands, and query kept state. The agent starts `cosmic agent worker`
---- ([`cmd.cosmic.agent_worker`]) to run snippets. [`cosmic.agent`] runs the loop; this module parses the command
---- line, opens the sessions database, and writes the model's output.
+--- ([`cmd.cosmic.agent_worker`]) to run snippets. [`cosmic.agent`] runs the loop.
+---
+--- This module reads the command line and starts the subcommand. Its parts are the terminal
+--- ([`cmd.cosmic.agent_terminal`]), the options and places of a run ([`cmd.cosmic.agent_run`]), the session
+--- ([`cmd.cosmic.agent_session`]), the subcommands that run turns ([`cmd.cosmic.agent_talk`]), print
+--- ([`cmd.cosmic.agent_show`]) or choose the model ([`cmd.cosmic.agent_choose`]), the session's own sandbox
+--- ([`cmd.cosmic.agent_hold`]), and the mark of its processes on macOS ([`cmd.cosmic.agent_mark`]).
 ---
 --- `cosmic agent ask [prompt...]` runs one prompt to completion, using the given words or all of standard input.
 --- `chat` reads one prompt per line in a single conversation until `/exit` or end of standard input. `resume`

@@ -1,5 +1,5 @@
 --- On macOS, the end of a `cosmic agent` run ends the process a command or
---- a sandboxed MCP server left behind (cmd/cosmic/agent.tl's
+--- a sandboxed MCP server left behind (cmd/cosmic/agent_mark.tl's
 --- `mark_run`), and the next run ends what a killed one left: one that left
 --- its group and session (`setsid` after a fork) is ended by nothing else
 --- there. Linux ends such a process with its pid namespace.
