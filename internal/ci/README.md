@@ -462,7 +462,8 @@ runs nothing.
   ([`internal/ci/changed_tests.tl`]): it runs the changed test modules
   with `--check-types` (`changed-types`) and unsandboxed
   (`changed-unsandboxed`), at most 30 of them, and none if the changed
-  paths are unknown.
+  paths are unknown. Last, it runs the core for wasm in the runner's
+  Node 24 (`core/wasm/host_check.mjs`).
 
   `product` runs linux-x86_64's assemble and regressions, where a break
   in a train would stop every change in the train. If the driver's pin
