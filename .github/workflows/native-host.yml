@@ -59,10 +59,11 @@
           # reads: core/kernel/kernel_check.mjs
           run: "bin/zig build kernel --prefix \"$RUNNER_TEMP/host\" && node core/kernel/kernel_check.mjs \"$RUNNER_TEMP/host/kernel/kernel.wasm\"",
         },
-        # For macOS too, which this only compiles.
+        # The translated core for macOS and iOS, three quarters of the CPU time, is ci.yml's `native-library` alone, in
+        # its full runs; here the host's own C is compiled for them.
         {
           name: "build the host",
-          run: "bin/zig build native-host --prefix \"$RUNNER_TEMP/host\"",
+          run: "bin/zig build native-host-here --prefix \"$RUNNER_TEMP/host\"",
         },
         {
           name: "build the programs that it runs",

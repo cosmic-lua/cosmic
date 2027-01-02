@@ -548,7 +548,8 @@ native host ([`core/native/host.h`]). `bin/zig build native-host`
 translates the wasm core to C with wabt's wasm2c
 ([`internal/build/native_host.zig`]) and compiles it with the host, as
 `cosmic-host` for this machine and for macOS, and as the library that an
-app links, for iOS too. A boot does not build it.
+app links, for iOS too. A boot does not build it, and a pull request
+builds `native-host-here`: the program for its machine alone.
 Each program is an instance of the core in a thread of its own, and all
 are in one process of the system. The host answers the same calls as
 host.mjs, with the system's files, pipes and sockets. Its table of
