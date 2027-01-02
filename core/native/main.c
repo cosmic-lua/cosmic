@@ -33,13 +33,11 @@ static const char usage[] =
   "  --env NAME=VALUE      of its environment, which has nothing else\n"
   "  --policy JSON         what holds it, as Policy of core/wasm/host.mjs\n"
   "  --url URL=HOST:PORT   where a stream to URL leads instead\n"
-  "  --image FILE          goes on from FILE where it is there, and SIGUSR1 saves the programs to it\n"
-  "  --image-key FILE      the 32 bytes that seal the image, which --image needs\n"
   "  --forward PORT=PORT   listens at the first, of the system's loopback, for the program at the second\n";
 
 struct way { const char *url, *host; int port; };
 struct forward { int fd, port; };
-static struct { struct way *ways; size_t way_count; const char *image; unsigned char key[32]; } known;
+static struct { struct way *ways; size_t way_count; } known;
 static cosmic_host *host;
 
 static void *checked (void *made) {
@@ -135,10 +133,7 @@ static void *forwards (void *given) {
 
 static void *signals (void *given) {
   int signal;
-  while (sigwait(given, &signal) == 0) {
-    if (signal != SIGUSR1) cosmic_host_signal(host, signal);
-    else if (known.image != NULL && !cosmic_host_save(host, known.image, known.key)) fputs("cosmic-host: it was not saved\n", stderr);
-  }
+  while (sigwait(given, &signal) == 0) cosmic_host_signal(host, signal);
   return NULL;
 }
 
@@ -161,7 +156,6 @@ int main (int count, char **words) {
   struct forward *forward = checked(calloc(room, sizeof *forward));
   pthread_t thread;
   known.ways = checked(calloc(room, sizeof *known.ways));
-  bool keyed = false;
   int at = 1;
   for (; at < count && strncmp(words[at], "--", 2) == 0; at += 2) {
     const char *option = words[at];
@@ -171,17 +165,7 @@ int main (int count, char **words) {
     if (strcmp(option, "--mount") == 0) {
       mount[mounts].real = cut(value, '=');
       mount[mounts++].at = value;
-    } else if (strcmp(option, "--image") == 0) known.image = value;
-    else if (strcmp(option, "--image-key") == 0) {
-      FILE *from = fopen(value, "rb");
-      keyed = from != NULL && fread(known.key, 1, sizeof known.key, from) == sizeof known.key && fgetc(from) == EOF;
-      if (from != NULL) fclose(from);
-      if (!keyed) {
-        fprintf(stderr, "cosmic-host: %s: not a file of 32 bytes\n", value);
-        exit(2);
-      }
-    }
-    else if (strcmp(option, "--env") == 0) env[envs++] = value;
+    } else if (strcmp(option, "--env") == 0) env[envs++] = value;
     else if (strcmp(option, "--policy") == 0) policy[policies++] = value;
     else if (strcmp(option, "--url") == 0) {
       char *to = cut(value, '=');
@@ -198,7 +182,7 @@ int main (int count, char **words) {
       }
     } else { at = count; break; }
   }
-  if (at >= count || (known.image != NULL && !keyed)) {
+  if (at >= count) {
     fputs(usage, stderr);
     exit(2);
   }
@@ -209,7 +193,6 @@ int main (int count, char **words) {
   sigaddset(&taken, SIGHUP);
   sigaddset(&taken, SIGINT);
   sigaddset(&taken, SIGTERM);
-  sigaddset(&taken, SIGUSR1);
   pthread_sigmask(SIG_BLOCK, &taken, NULL);
   host = cosmic_host_new(&(struct cosmic_host_options){
     .args = (const char *const *)words + at, .env = env, .streams = { 0, 1, 2 }, .mounts = mount, .mount_count = mounts,
@@ -218,7 +201,6 @@ int main (int count, char **words) {
     fprintf(stderr, "cosmic-host: %s\n", why);
     exit(2);
   }
-  if (known.image != NULL && access(known.image, F_OK) == 0 && !cosmic_host_resume(host, known.image, known.key, &why)) fprintf(stderr, "cosmic-host: it starts anew: %s\n", why);
   if (pthread_create(&thread, NULL, signals, &taken) != 0) abort();
   for (size_t i = 0; i < forward_count; i++) if (pthread_create(&thread, NULL, forwards, &forward[i]) != 0) abort();
   struct cosmic_host_end end = cosmic_host_run(host);
