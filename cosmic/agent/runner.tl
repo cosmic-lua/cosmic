@@ -53,9 +53,11 @@ local record Runner
     text: string
     --- The conversation's id.
     id: string
-    --- The settings by their names: `model`, `effort`, `tools` and `dir`. One that nobody set is "" or has the value of
-    --- [`Runner.settings`].
+    --- The settings by their names: `model`, `effort`, `tools` and `dir`. One that nobody set is nil or has the value
+    --- of [`Runner.settings`].
     settings: {string: string}
+    --- The folder of a conversation with no setting `dir` ([`Files.Options.cwd`]).
+    cwd: string
     --- What [`remember`] kept before this turn, "" at first and after `clear`.
     memory: string
     --- Keeps `memory` for the next turn, also over a new start of the service.
