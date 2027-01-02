@@ -178,7 +178,7 @@ local record McpServer
     tool: Mcp.Tool
     --- The program and its arguments. It reads the call's arguments, a JSON object, on stdin.
     argv: {string}
-    --- The sandbox policy for the program ([`Child.Options.policy`]). The program cannot reach anything the policy
+    --- The sandbox policy for the program (`policy` of [`Child.Options`]). The program cannot reach anything the policy
     --- does not grant, including the server's own files, sockets, and environment. Required: pass `{}` for a tool
     --- that needs nothing (this program starts with no grant of its own), or
     --- `{ grants = { { profile = "system" } } }` for a host program.

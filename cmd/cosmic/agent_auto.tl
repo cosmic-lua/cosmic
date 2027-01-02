@@ -197,7 +197,7 @@ local class Judged
     return found
   end
 
-  --- Returns whether a program may connect to `host` at `port`, for [`Child.Options.ask_connect`].
+  --- Returns whether a program may connect to `host` at `port`, for `ask_connect` of [`Child.Options`].
   function decide(self, host: string, port: integer): Child.Approval?
     local target = Ip.authority(host, port)
     local person = self.person
