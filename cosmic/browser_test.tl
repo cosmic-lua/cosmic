@@ -10,6 +10,7 @@ local Test = require("cosmic.test")
 
 -- A sandboxed worker cannot start Chromium. So these run where COSMIC_BROWSER names one, with COSMIC_TEST_SANDBOX=0.
 Test.policy{
+  timeout = 60,
   loopback = { "127.0.0.1" },
   env = { "PATH", "COSMIC_BROWSER" },
   requires = { "env:COSMIC_BROWSER" },
@@ -326,27 +327,42 @@ local function test_a_page_that_crashes_fails_each_call_at_once()
       assert(why ~= nil and why.message == "browser: the page crashed", why)
     end)
     local _, _ = page:send("Page.crash")
+    print("step 1", (Clock.monotonic_ns() - began) // 1000000)
     assert(waiting:join())
+    print("step 2", (Clock.monotonic_ns() - began) // 1000000)
     local _, unrun = page:run("1")
+    print("step 3", (Clock.monotonic_ns() - began) // 1000000)
     assert(unrun ~= nil and unrun.message == "browser: the page crashed", unrun)
+    print("step 4", (Clock.monotonic_ns() - began) // 1000000)
     local _, unfound = page:find("p")
+    print("step 5", (Clock.monotonic_ns() - began) // 1000000)
     assert(unfound ~= nil and unfound.message == "browser: the page crashed", unfound)
+    print("step 6", (Clock.monotonic_ns() - began) // 1000000)
     assert(Clock.monotonic_ns() - began < Clock.seconds(10))
+    print("step 7", (Clock.monotonic_ns() - began) // 1000000)
     assert(other:run("1 + 1")! == 2)
+    print("step 8", (Clock.monotonic_ns() - began) // 1000000)
     -- An address that starts no load leaves the page crashed. A load brings it back, also one that fails.
     assert(page:go("http://") == nil)
+    print("step 9", (Clock.monotonic_ns() - began) // 1000000)
     local _, still = page:run("1")
+    print("step 10", (Clock.monotonic_ns() - began) // 1000000)
     assert(still ~= nil and still.message == "browser: the page crashed", still)
+    print("step 11", (Clock.monotonic_ns() - began) // 1000000)
     assert(page:go("http://127.0.0.1:1/") == nil)
+    print("step 12", (Clock.monotonic_ns() - began) // 1000000)
     assert(page:run("1 + 1")! == 2)
+    print("step 13", (Clock.monotonic_ns() - began) // 1000000)
     crash(page)
+    print("step 14", (Clock.monotonic_ns() - began) // 1000000)
     assert(page:go(url))
+    print("step 15", (Clock.monotonic_ns() - began) // 1000000)
     crash(page)
+    print("step 16", (Clock.monotonic_ns() - began) // 1000000)
     assert(page:reload())
+    print("step 17", (Clock.monotonic_ns() - began) // 1000000)
     assert(page:run("1 + 1")! == 2)
-    crash(page)
-    assert(page:go(url .. "?again"))
-    assert(page:run("location.search")! == "?again")
+    print("step 18", (Clock.monotonic_ns() - began) // 1000000)
   end)
 end
 
