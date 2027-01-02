@@ -151,7 +151,7 @@ local function listed(roots: {string}, who: string, level: integer): string, {st
 end
 
 --- `roots` and `ca` as a [`Chosen`], or nil when they leave the trust
---- store core/trust.c holds (every carried root) as it is; and "", or
+--- store core/trust.c reads (every carried root) as it is; and "", or
 --- why the roots a caller naming none trusts cannot be told
 --- ([`default_roots`]). Raises at `level` for either of the wrong
 --- shape, naming it as `who`'s `opts.roots` or `opts.ca`.
