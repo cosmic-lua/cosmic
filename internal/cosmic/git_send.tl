@@ -180,4 +180,37 @@ function GitSend.pack(history: GitHistory.History, tips: {string}, haves: {strin
   return table.concat(parts), count
 end
 
+--- Returns `haves` and each commit at which `carrier`'s remote already holds the history of `tips`. Its refs alone do
+--- not tell this: when the remote's branch has moved on to commits that this repository lacks, no ref names the commit
+--- that the work here began at.
+function GitSend.held_by(history: GitHistory.History, carrier: GitTypes.Carrier, tips: {string}, haves: {string}): ({string}) | (nil, Failure)
+  local commits, why = history:new_commits(tips, haves)
+  if commits == nil then return nil, why end
+  local new: mut {string: GitTypes.Commit} = {}
+  for _, c in ipairs(commits) do
+    new[c.oid] = c
+  end
+  local held: mut {string} = { table.unpack(haves) }
+  local queue: mut {string} = { table.unpack(tips) }
+  local at = 1
+  while at <= #queue do
+    local oid = queue[at]!
+    at = at + 1
+    local c = new[oid]
+    if c ~= nil then
+      new[oid] = nil
+      local there, trouble = carrier:holds(oid)
+      if there == nil then return nil, trouble end
+      if there then
+        held[#held + 1] = oid
+      else
+        for _, parent in ipairs(c.parents) do
+          queue[#queue + 1] = parent
+        end
+      end
+    end
+  end
+  return held
+end
+
 return GitSend

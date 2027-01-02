@@ -49,10 +49,26 @@ local class Staging
     if ref == nil then return nil, rtrouble end
     local head, htrouble = self.refs:head()
     if head == nil then return nil, htrouble end
-    local recorded, ctrouble = self.store:recorded_at(head)
-    if recorded == nil then return nil, ctrouble end
     local index, itrouble = GitIndex.read(self:index_path(), self.gitdir)
     if index == nil then return nil, itrouble end
+    -- Where the index knows a directory's tree and HEAD has the same, nothing below is staged and the tree is not read.
+    local known = GitIndex.known_trees(index)
+    local same: mut {string:boolean} = {}
+    local recorded, ctrouble = self.store:recorded_at(head, function(dir: string, oid: string): boolean
+      if known[dir] ~= oid then return false end
+      same[dir] = true
+      return true
+    end)
+    if recorded == nil then return nil, ctrouble end
+    -- Whether `dir` (`""`, `src/`) is in such a directory.
+    local function as_head(dir: string): boolean
+      local is = same[dir]
+      if is == nil then
+        is = dir ~= "" and as_head(dir:match("^(.*/)[^/]*/$") or "")
+        same[dir] = is
+      end
+      return is
+    end
     local staged: mut {GitTypes.Change} = {}
     local unstaged: mut {GitTypes.Change} = {}
     local unmerged: mut {string} = {}
@@ -70,7 +86,9 @@ local class Staging
         local intended = (e.xflags & GitIndex.XFLAG_INTENT_TO_ADD) ~= 0
         in_index[e.path] = not intended
         local was = recorded[e.path]
-        if intended then
+        if was == nil and (same[""] == true or as_head(e.path:match("^(.*/)") or "")) then
+          -- Nothing is staged.
+        elseif intended then
           -- Intent-to-add paths are reported only as unstaged below.
         elseif was == nil then
           staged[#staged + 1] = { path = e.path, kind = "added" }

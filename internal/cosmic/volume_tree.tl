@@ -176,7 +176,7 @@ local class VolumeTree is FileTree.Disk
     last_key = last_key - 1
     local opened: Opened = {
       is_dir = node.kind == "dir", files = self.files, id = id, how = how, number = id, holder = {}, key = last_key, beside = self.beside,
-      taken = nil, locks = nil,
+      taken = nil, locks = nil, asked = nil,
     }
     opened.locks = opened
     return opened

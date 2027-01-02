@@ -144,13 +144,17 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 Once the review is done and its findings are fixed, run
 `bin/cosmic cmd/ci hand-over --title "area: summary" --body FILE`
 ([`internal/ci/hand_over.tl`]). It merges main, checks the tree, runs
-the changed tests with `--check-types` and the whole suite, pushes the
-branch, and opens a PR ready for a train. Add `--draft` to open a draft
-PR. If a check fails, it says which lines failed and pushes nothing.
-Without `--title` and `--body`, it only checks. Run that before the
-review. `--no-suite` leaves the whole suite to the PR's own checks. A
-test whose inputs did not change does not run again. It needs `GH_TOKEN`
-to open a PR. If the merge conflicted, review again.
+the changed tests with `--check-types` and again unsandboxed, runs the
+whole suite, pushes the branch, and opens a PR ready for a train. Add
+`--draft` to open a draft PR. Before the checks, this form refuses a
+branch whose copy on GitHub holds commits yours lacks. If a closed PR
+left that copy there and no PR from the branch is open, the push
+replaces it instead. If a check fails, it says
+which lines failed and pushes nothing. Without `--title` and `--body`,
+it only checks. Run that before the review. `--no-suite` leaves the
+whole suite to the PR's own checks. A test whose inputs did not change
+does not run again, except unsandboxed. It needs `GH_TOKEN` to open a
+PR. If the merge conflicted, review again.
 
 The PR description covers:
 

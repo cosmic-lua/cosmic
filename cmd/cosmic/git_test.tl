@@ -36,14 +36,14 @@ local function run(w: World, ...: string): bare_fixture.Ran
   local opts = w.host:options()
   return bare_fixture.capture(function(io: bare_fixture.Writers): integer
     return git.run(argv, { out = io.out, err = io.err, cwd = w.cwd, token = w.token, api = true, terminal = w.terminal,
-      progress = function(_: integer, _: integer) end, request = assert(opts.request), global_config = w.tmp .. "/global" })
+      progress = function(_: integer, _: integer, _: string) end, request = assert(opts.request), global_config = w.tmp .. "/global" })
   end)
 end
 
---- Runs a line that passes, and returns what it printed.
+--- Runs a line that passes, and returns what it printed. On standard error it tells only its steps.
 local function passes(w: World, ...: string): string
   local ran = run(w, ...)
-  assert(ran.code == 0 and ran.err == "", table.concat({ ... }, " ") .. ": " .. ran.err)
+  assert(ran.code == 0 and ran.err:gsub("git: [^\n]*\n", "") == "", table.concat({ ... }, " ") .. ": " .. ran.err)
   return ran.out
 end
 
@@ -217,4 +217,48 @@ local function test_fetch_on_a_new_branch(tmp: string)
   passes(w, "switch", "-c", "topic")
   holds(passes(w, "fetch"), "origin/main is at ")
   holds(passes(w, "pull", "--depth", "2", "origin", "main"), ": topic is at ")
+end
+
+--- Commits `path` on the host's main branch, over its tip.
+local function theirs(w: World, path: string): string
+  local repo = w.host:repo()
+  GitFixture.put(w.host.root, path, path .. "\n")
+  assert(repo:add({ path }))
+  local who = { name = "Bo", email = "bo@example.com", time = 1700000000, tz = "+0000" }
+  local tip = assert(repo:commit({ message = path .. "\n", author = who, committer = who }))
+  assert(Fs.write(w.host.root .. "/.git/refs/heads/main", tip .. "\n"))
+  return tip
+end
+
+--- Origin's main has moved on since the clone, and the clone's base is a commit that GitHub signed, which its API takes
+--- from nobody: a pull request sends only what the branch added, and tells each step.
+local function test_a_pull_request_from_an_older_base_sends_only_its_own(tmp: string)
+  local w = world(tmp)
+  local plain = assert(w.host:repo():read(THIRD)).data
+  local head, message = plain:match("^(.-)\n(\n.*)$")
+  local signed = GitFixture.loose(w.host.root, "commit", head! ..
+      "\ngpgsig -----BEGIN PGP SIGNATURE-----\n abc\n -----END PGP SIGNATURE-----\n" .. message!)
+  assert(Fs.write(w.host.root .. "/.git/refs/heads/main", signed .. "\n"))
+  cloned(w)
+  theirs(w, "theirs.txt")
+  passes(w, "switch", "-c", "topic")
+  GitFixture.put(w.cwd, "mine.txt", "mine\n")
+  passes(w, "add", ".")
+  passes(w, "commit", "-m", "Mine")
+  w.host.asked = {}
+  local ran = run(w, "pr")
+  assert(ran.code == 0, ran.err)
+  local steps: mut {string} = {}
+  for line in ran.err:gmatch("[^\n]+") do
+    steps[#steps + 1] = line
+  end
+  assert(table.concat(steps, "\n") == "git: asking https://github.com/owner/repo.git for its branches\n" ..
+      "git: sending the commits of topic\ngit: updating origin/topic here\ngit: opening the pull request", ran.err)
+  local sent: mut {string} = {}
+  for _, line in ipairs(w.host.asked) do
+    if line:sub(1, 5) == "POST " then sent[#sent + 1] = line:match("[^/]+$")! end
+  end
+  assert(table.concat(sent, " ") == "blobs trees commits refs pulls", table.concat(sent, " "))
+  local tip = assert(w.host:branches()["refs/heads/topic"])
+  assert(assert(w.host:repo():commit_info(tip)).parents[1] == signed)
 end

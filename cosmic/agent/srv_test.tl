@@ -282,6 +282,15 @@ local function test_a_question_and_a_stop(tmp: string)
     local confirm = assert(sys.open(m.at .. "/confirm", sys.O_RDWR))
     local line = '{"id":"c1","input":{"line":"ls","xs":[1,null]},"name":"run","talk":"' .. id .. '"}\n'
     assert(sys.read(confirm, 1000) == line)
+    -- A write begins it again, also where a part of a question was read.
+    local both = assert(sys.open(m.at .. "/confirm", sys.O_RDWR))
+    assert(sys.read(both, 10) == line:sub(1, 10))
+    local decided, _ = sys.write(both, "allow none1 c1\n")
+    assert(not decided)
+    assert(sys.read(both, 1000) == line)
+    -- It says again what was refused.
+    local closed, _ = sys.close(both)
+    assert(not closed)
     assert(sys.write(confirm, "deny " .. id .. " c1 not now\n"))
     has(talk .. "/cons", "no, not now")
     local _, none = Fs.write(m.at .. "/confirm", "allow " .. id .. " c1\n")
@@ -370,8 +379,7 @@ local function test_a_question_again(tmp: string)
   end)
 end
 
---- The same read of `confirm` can come again, after a lost connection.
-local function test_a_question_whose_reply_was_lost_comes_again(tmp: string)
+local function test_a_question_that_waits_comes_again_after_a_write(tmp: string)
   Poll.run(function()
     local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", runners = { echo = {
       answers = function(turn: Runner.Turn): (true) | (nil, Failure)
@@ -386,18 +394,16 @@ local function test_a_question_whose_reply_was_lost_comes_again(tmp: string)
     assert(assert(ctl.write)("model echo\n"))
     local id = assert(assert(ctl.read)(0, 100)):match("^(%w+)")!
     local confirm = opened("confirm")
-    local read = assert(confirm.read)
+    local more = assert(confirm.next)
     local cons = opened(id .. "/cons")
     assert(assert(cons.write)("go"))
     assert(assert(cons.close)(true))
-    local line = assert(read(0, 1000))
+    local line = assert(more(1000))
     assert(line:find(id, 1, true) ~= nil and line:sub(-1) == "\n", line)
-    assert(read(0, 10) == line:sub(1, 10), "it did not get that")
-    assert(read(10, 1000) == line:sub(11))
     -- Nothing is new, so the next read waits.
     local late = ""
     local reader = Poll.spawn(function()
-      local got = read(#line, 1000)
+      local got = more(1000)
       late = got or "cancelled"
     end)
     assert(Clock.sleep(Clock.ms(5)))
@@ -406,7 +412,7 @@ local function test_a_question_whose_reply_was_lost_comes_again(tmp: string)
     local _, _ = reader:join()
     -- After a write it has what waits still.
     assert(assert(confirm.write)("allow " .. id .. " none\n") == nil)
-    assert(read(500, 1000) == line)
+    assert(more(1000) == line)
   end)
 end
 

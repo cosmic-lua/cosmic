@@ -1006,7 +1006,7 @@ local function serves_directory(): integer
           open = function(_: Directory.How): Directory.Open
             readers = readers + 1
             return {
-              read = function(_: integer, _: integer): (string) | (nil, Failure)
+              next = function(_: integer): (string) | (nil, Failure)
                 waits = waits + 1
                 local came, why = asked:wait()
                 waits = waits - 1

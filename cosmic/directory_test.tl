@@ -90,7 +90,7 @@ local function files(held: Held): Directory.At
         open = function(_: Directory.How): Directory.Open
           held.readers = held.readers + 1
           return {
-            read = function(_: integer, _: integer): (string) | (nil, Failure)
+            next = function(_: integer): (string) | (nil, Failure)
               local event, why = held.events:receive()
               if event == nil then return nil, why end
               return if event == false then "" else event .. "\n" end

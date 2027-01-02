@@ -42,7 +42,7 @@ end
 
 --- Returns a new file with the permission bits `mode`.
 function drafts.new(mode: integer): Draft
-  return { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil, where = nil, locks = nil }
+  return { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil, asked = nil, where = nil, locks = nil }
 end
 
 --- Gives the bytes of `draft` to the file at `to` of `tree`.
