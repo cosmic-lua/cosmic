@@ -24,6 +24,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local type Files = require("cosmic.tailscale.srv")
 local HostName = require("cosmic.net.host_name")
@@ -33,7 +34,9 @@ local type Key = require("cosmic.key")
 local type Net = require("cosmic.net")
 local type Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
+local Proxy = require("cosmic.net.proxy")
 local Router = require("cosmic.net.router")
+local String = require("cosmic.string")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local type Tailscale = require("cosmic.tailscale")
@@ -48,6 +51,13 @@ local RETRY_NS <const>, RETRY_MOST_NS <const> = Clock.seconds(1), Clock.seconds(
 local CHOSEN <const> = "chosen."
 local AWAY <const> = "this machine is not on a tailnet: `up` first"
 
+local ELSEWHERE <const> = "another program with the same keys is on the tailnet now. A `cosmic machine` with a --name has keys of its own"
+
+--- Returns `text` without the auth key `key`, which control can repeat.
+local function hidden(text: string, key?: string): string
+  return if key ~= nil and key ~= "" then table.concat(String.split(text, key), "KEY") else text end
+end
+
 local record Shapes
   --- Where the state of a member is stored.
   interface State
@@ -55,9 +65,9 @@ local record Shapes
     read: function(State): (string | false) | (nil, Failure)
     --- Stores `text` in place of the last one. Returns once it is safe.
     write: function(State, text: string): (true) | (nil, Failure)
-    --- Takes the state for this program alone, because two nodes with the same keys disturb each other. Returns nil and a Failure if
-    --- another program has it.
-    take: function(State): (true) | (nil, Failure)
+    --- Takes the state for this program alone, because two nodes with the same keys disturb each other. Returns false if
+    --- another program has it. Does not wait for that one.
+    take: function(State): (boolean) | (nil, Failure)
     --- Lets other programs take the state.
     release: function(State)
   end
@@ -89,8 +99,12 @@ local class Join
   mut node?: Tailnet.Node
   --- What joins, until the node has joined.
   mut task?: Poll.Task
+  --- Whether another program has the state, and is the node.
+  mut elsewhere: boolean
   --- Where a person approves the node, or "".
   mut login: string
+  --- Whether an admin of the tailnet has to approve the node.
+  mut unapproved: boolean
   --- Why the last try failed, or "".
   mut trouble: string
   --- Why the stored auth key did not work, or "".
@@ -137,7 +151,8 @@ local class Present is Router.Network
   function dial(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     -- An address has no lookup that would have waited.
     local network = if Ip.address(host) ~= nil then self:for_host(host) else self.now() end
-    if network == nil then return nil, Failure.new(AWAY) end
+    -- The machine has just left.
+    if network == nil then return nil, Proxy.outside(host) end
     return network:dial(host, port, timeout_ns)
   end
 end
@@ -177,6 +192,10 @@ local class Membership is Files.Control
   mut now?: Join
   --- Wakes what waits for a change of the join.
   changed: Poll.Waiters
+  --- Held by what takes, changes or releases the state, so one command ends before the next one.
+  turn: Poll.Lock
+  --- Held by each write, so the last one has the last values.
+  writes: Poll.Lock
 
   --- Reads the state.
   function load(self): (true) | (nil, Failure)
@@ -196,6 +215,9 @@ local class Membership is Files.Control
 
   --- Stores the state.
   function store(self): (true) | (nil, Failure)
+    local own, ended = self.writes:acquire()
+    if own == nil then return nil, ended end
+    local _ <close> = Defer.new(function() self.writes:release() end)
     local out: mut {string: Json.Value} = {}
     for name, value in pairs(self.values) do
       out[name] = value
@@ -207,11 +229,12 @@ local class Membership is Files.Control
     return true
   end
 
-  --- Takes the state for this program, and reads what other programs made of it before.
-  function take(self): (true) | (nil, Failure)
+  --- Takes the state for this program, and reads what other programs made of it before. Returns false if another program has it.
+  function take(self): (boolean) | (nil, Failure)
     if self.held then return true end
     local taken, why = self.how.state:take()
     if taken == nil then return nil, why end
+    if not taken then return false end
     self.held = true
     local loaded, unread = self:load()
     if loaded == nil then
@@ -248,7 +271,7 @@ local class Membership is Files.Control
     was.over = true
     if was.node ~= nil then was.node!:close() end
     -- The node closes no connection on which it still waits for the approval of a person.
-    if was.task ~= nil then was.task!:kill() end
+    if was.task ~= nil then was.task!:cancel() end
     self.changed:wake()
   end
 
@@ -279,21 +302,32 @@ local class Membership is Files.Control
       log = function(line: string)
         -- The end of the node cuts its connections, which is no trouble to tell.
         if join.over then return end
-        if self.how.log ~= nil then self.how.log!(line) end
+        if self.how.log ~= nil then self.how.log!(hidden(line, auth_key)) end
         if line:find("^the stored auth key ") ~= nil then join.unkeyed = line end
       end,
       on_login_url = function(url: string)
         join.login = url
         self.changed:wake()
       end,
+      on_unapproved = function()
+        join.login, join.unapproved = "", true
+        self.changed:wake()
+      end,
     }
     return Tailnet.new(if self.how.adapt ~= nil then self.how.adapt!(options) else options end)
   end
 
-  --- Tries to join once. Returns false if the join ended meanwhile.
-  function try(self, join: Join, auth_key?: string): (boolean) | (nil, Failure)
+  --- Returns a node for one try of `join`, or false if the join ended meanwhile.
+  function next_node(self, join: Join, auth_key?: string): (Tailnet.Node | false) | (nil, Failure)
+    local own, ended = self.turn:acquire()
+    if own == nil then return nil, ended end
+    local _ <close> = Defer.new(function() self.turn:release() end)
+    if join.over then return false end
     local taken, why = self:take()
+    if join.over then return false end
     if taken == nil then return nil, why end
+    join.elsewhere = not taken
+    if not taken then return nil, Failure.new(ELSEWHERE) end
     -- Another program had the state until now, and may have left with it.
     if self:choice("on") ~= "yes" then
       join.over = true
@@ -305,9 +339,17 @@ local class Membership is Files.Control
     local node, unmade = self:made(join, auth_key)
     if node == nil then return nil, unmade end
     join.node = node
+    return node
+  end
+
+  --- Tries to join once. Returns false if the join ended meanwhile.
+  function try(self, join: Join, auth_key?: string): (boolean) | (nil, Failure)
+    local node, unmade = self:next_node(join, auth_key)
+    if node == nil then return nil, unmade end
+    if node == false then return false end
     local up, lost = node:up()
     if join.over then return false end
-    join.login = ""
+    join.login, join.unapproved = "", false
     if up == nil then
       node:close()
       join.node = nil
@@ -319,7 +361,7 @@ local class Membership is Files.Control
   --- Joins the tailnet, and tries again until that succeeds or the member leaves. Returns at once.
   function join(self, auth_key?: string): Join
     self:stop()
-    local join: Join = { over = false, joined = false, patience = Clock.monotonic_ns() + WAIT_NS, node = nil, task = nil, login = "", trouble = "", unkeyed = "" }
+    local join: Join = { over = false, joined = false, patience = Clock.monotonic_ns() + WAIT_NS, node = nil, task = nil, elsewhere = false, login = "", unapproved = false, trouble = "", unkeyed = "" }
     self.now = join
     join.task = Poll.spawn(function()
       local pause = RETRY_NS
@@ -335,7 +377,7 @@ local class Membership is Files.Control
           self.changed:wake()
           return
         end
-        join.trouble = lost.message
+        join.trouble = hidden(lost.message, auth_key)
         self.changed:wake()
         if Clock.sleep(pause) == nil or join.over then return end
         pause = math.min(pause * 2, RETRY_MOST_NS)
@@ -388,15 +430,19 @@ local class Membership is Files.Control
       if join.unkeyed ~= "" then health[#health + 1] = join.unkeyed end
     end
     local waits = join ~= nil and join.login ~= ""
-    return { version = "cosmic.tailnet", backend_state = if waits then "NeedsLogin" elseif join ~= nil then "Starting" else "Stopped" end,
+    return { version = "cosmic.tailnet", backend_state = if waits then "NeedsLogin" elseif join ~= nil and join.unapproved then "NeedsMachineAuth" elseif join ~= nil then "Starting" else "Stopped" end,
       auth_url = if waits then join!.login else nil end, self = me, addresses = {}, tailnet = "", magic_dns_suffix = "", magic_dns = false,
       cert_domains = {}, peers = {}, users = {}, health = health }
   end
 
-  --- Joins a tailnet. What `how` leaves out stays as it was.
-  function up(self, how: Files.Up): (true) | (nil, Failure)
+  --- Begins the join that `how` asks for, and returns it. Returns the present one if the node runs and `how` changes nothing.
+  function begins(self, how: Files.Up): (Join) | (nil, Failure)
+    local own, ended = self.turn:acquire()
+    if own == nil then return nil, ended end
+    local _ <close> = Defer.new(function() self.turn:release() end)
     local taken, untaken = self:take()
     if taken == nil then return nil, untaken end
+    if not taken then return nil, Failure.new(ELSEWHERE) end
     local before = self:choice("control")
     local control = how.server or (if before ~= "" then before else CONTROL end)
     local key = how.serverkey or (if control == before then self:choice("control_key") else "" end)
@@ -411,12 +457,24 @@ local class Membership is Files.Control
       if self.now == nil then self:release() end
       return nil, trouble
     end
+    local present = self.now
+    if present ~= nil and present.joined and control == before and key == self:choice("control_key") and (how.name == nil or how.name == self:choice("name")) and
+        assert(self:status()).backend_state == "Running" then
+      return present
+    end
     self:choose({ on = "yes", control = control, control_key = key, name = how.name or self:choice("name"), keyless = if how.authkey == "" then "yes" else "" end })
     -- No wait comes before the join starts: another command in between could leave, and this would join again.
     local join = self:join(how.authkey)
     local stored, unstored = self:store()
     if stored == nil then return nil, unstored end
-    while not join.over and not join.joined and join.login == "" and join.trouble == "" do
+    return join
+  end
+
+  --- Joins a tailnet. What `how` leaves out stays as it was.
+  function up(self, how: Files.Up): (true) | (nil, Failure)
+    local join, unbegun = self:begins(how)
+    if join == nil then return nil, unbegun end
+    while not join.over and not join.joined and join.login == "" and not join.unapproved and join.trouble == "" do
       local woken, cancelled = self.changed:wait()
       if woken == nil then return nil, cancelled end
     end
@@ -429,12 +487,19 @@ local class Membership is Files.Control
 
   --- Ends the join, and has `change` change the state that the next start reads.
   function leave(self, change: function()): (true) | (nil, Failure)
-    local waits = self.now ~= nil and not self.held
+    local own, ended = self.turn:acquire()
+    if own == nil then return nil, ended end
+    local _ <close> = Defer.new(function() self.turn:release() end)
+    local join = self.now
+    local waited = join ~= nil and join.elsewhere
     self:stop()
-    -- This one waited for a program that has the state and is the node. That one goes on.
-    if waits then return true end
     local taken, why = self:take()
     if taken == nil then return nil, why end
+    if not taken then
+      -- This one only waited for the other program, which goes on.
+      if waited then return true end
+      return nil, Failure.new(ELSEWHERE)
+    end
     change()
     local stored, unstored = self:store()
     self:release()
@@ -504,13 +569,15 @@ local class Membership is Files.Control
     if join.login ~= "" then
       return "this machine waits for your approval on its tailnet, at the address in `login`"
     end
+    if join.unapproved then return "an admin of the tailnet has to approve this machine" end
     return "this machine has not joined its tailnet yet" .. (if join.trouble ~= "" then ": " .. join.trouble else "" end)
   end
 
-  --- Returns the tailnet as it is now, as a network, or nil while this machine is not in one.
+  --- Returns the tailnet as it is now, as a network, or nil while this machine is not in one. It is in none while another program
+  --- is the node.
   function network(self): Router.Network?
     local join = self.now
-    if join == nil then return nil end
+    if join == nil or join.elsewhere then return nil end
     return Router.tailnet{ node = if join.joined then join.node else nil end, suffix = self:choice("suffix"), away = Failure.new(self:waits_for(join)), exit = self:choice("exit") ~= "" }
   end
 
@@ -518,7 +585,9 @@ local class Membership is Files.Control
   function joins(self)
     while true do
       local join = self.now
-      if join == nil or join.joined or join.login ~= "" then return end
+      if join == nil or join.joined or join.elsewhere or join.unapproved or join.login ~= "" then
+        return
+      end
       local left = join.patience - Clock.monotonic_ns()
       if left <= 0 or self.changed:wait(left) == nil then return end
     end
@@ -570,7 +639,8 @@ end
 
 --- Returns a member that is in no tailnet until [`Membership.start`] or an `up`.
 function Member.new(options: Shapes.Options): Membership
-  return { how = options, values = {}, held = false, now = nil, changed = Poll.waiters("tailnet: a wait for a join runs only in a task of Poll.run") }
+  return { how = options, values = {}, held = false, now = nil, changed = Poll.waiters("tailnet: a wait for a join runs only in a task of Poll.run"),
+    turn = Poll.lock("tailnet: another command runs"), writes = Poll.lock("tailnet: the state is being stored") }
 end
 
 return Member

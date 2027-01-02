@@ -72,10 +72,11 @@
 ---     echo 'serve notes 5640' > /net/tailnet/ctl  offers the service /srv/notes to the other machines
 ---
 --- - All programs then reach the other machines by their names, with http, https and `mount tcp://mack:5640 /n/mack`. A program that cosmic did not make reaches them
----   if it uses the proxy in `https_proxy` and `http_proxy`. If this computer has a proxy for plain HTTP, such a program reaches them only by https.
+---   if it uses the proxy in `https_proxy` and `http_proxy`. If this computer has a proxy for plain HTTP, the plain HTTP of all programs goes there and not to the tailnet.
 --- - What is not in the tailnet goes by the network of this computer, or by the machine that `exit` chose.
 --- - The next start joins again by itself. The keys of the node are beside the other keys of the machine, in `keys.db`. `logout` deletes them.
---- - The machines with no `--name` have the same keys, so one of them at a time is the node. The others join when it ends, and `status` says so.
+--- - The machines with no `--name` have the same keys, so one of them at a time is the node. The others join when it ends. Until then, `status` says so, and
+---   their programs have only the network of this computer.
 ---   A machine with a name is a node of its own, and asks for that name.
 --- - `serve` takes the name of a service in `/srv` or the path of a socket. With `/dev/machine/cmd`, the other machines can run programs as you.
 ---

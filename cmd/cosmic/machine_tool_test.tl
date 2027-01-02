@@ -354,7 +354,7 @@ local function test_one_machine_at_a_time_is_the_node(tmp: string)
     assert(failed:find("the last try to join failed", 1, true) ~= nil, failed)
     local second <close> = start()
     local refused = says(second, up)
-    assert(refused:find("another `cosmic machine` with the same keys is on the tailnet now", 1, true) ~= nil, refused)
+    assert(refused:find("another program with the same keys is on the tailnet now", 1, true) ~= nil, refused)
   end
   local next_one <close> = start()
   local now = says(next_one, "cat /t/status; echo logout > /t/ctl; cat /t/status")

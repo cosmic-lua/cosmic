@@ -310,7 +310,7 @@ local class TailnetState is Member.State
     return true
   end
 
-  function take(self): (true) | (nil, Failure)
+  function take(self): (boolean) | (nil, Failure)
     local path = self.lock
     if path == nil or self.keys() == nil then return true end
     local fd, why, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x180)
@@ -322,7 +322,7 @@ local class TailnetState is Member.State
     end
     local _, _ = sys.close(fd)
     if lock_errno == sys.ETIMEDOUT then
-      return nil, Failure.new("another `cosmic machine` with the same keys is on the tailnet now. A machine with a --name has a node of its own")
+      return false
     end
     return nil, Failure.of_errno(lock_errno, unheld, path)
   end

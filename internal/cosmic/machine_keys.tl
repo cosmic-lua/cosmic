@@ -58,9 +58,9 @@ local PLAIN <const>: {string} = { "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_
 --- The address of the proxy of a machine, as its programs have it.
 local MACHINES <const> = "^http://machine:%x+@127%.0%.0%.1:%d+$"
 
---- Connects to `host` as a program with the environment `env` does for https: through the proxy that it names, if it names one.
-local function direct(env: {string: string}, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-  local proxy, unread = Environment.of("https", host, function(name: string): string?
+--- Connects to `host` as a program with the environment `env` does for `scheme`, "https" or "http": through the proxy that it names, if it names one.
+local function direct(env: {string: string}, scheme: string, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+  local proxy, unread = Environment.of(scheme, host, function(name: string): string?
     return env[name]
   end)
   if proxy == nil then
@@ -76,9 +76,9 @@ local function direct(env: {string: string}, host: string, port: integer, timeou
 end
 
 --- Returns what connects by `network`, and by [`direct`] to each host that `network` does not take.
-local function onward(env: {string: string}, network: Proxy.Dial): Proxy.Dial
+local function onward(env: {string: string}, network: Proxy.Dial, scheme: string): Proxy.Dial
   return Proxy.or_direct(network, function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    return direct(env, host, port, timeout_ns)
+    return direct(env, scheme, host, port, timeout_ns)
   end)
 end
 
@@ -284,7 +284,7 @@ local class Keys
       end
     end
     local to = if port == 443 then self.hosts[lower] else nil end
-    if to == nil then return onward(way.env, way.network)(host, port, timeout_ns) end
+    if to == nil then return onward(way.env, way.network, "https")(host, port, timeout_ns) end
     local near, far, why = joined()
     if near == nil or far == nil then return nil, why end
     self:runs(function()
@@ -360,7 +360,7 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
     return nil, Proxy.outside(host)
   end
   local function dial(host: string, port: integer): (Net.Conn) | (nil, Failure)
-    return onward(own, inside)(host, port, CONNECT_NS)
+    return onward(own, inside, "https")(host, port, CONNECT_NS)
   end
   local env: mut {string: string} = {}
   local address = ("http://machine:%s@127.0.0.1:%d"):format(password, assert(listener.address.port))
@@ -387,10 +387,15 @@ function MachineKeys.open(tell: function(host: string, state: string, key?: stri
   local keys: Keys = { env = env, way = { authority = authority, trust = trust, dir = dir, listener = listener, env = own, network = inside, dial = dial }, values = {},
     find = finds, found = {}, sign_ins = {}, tell = tell,
     hosts = {}, tasks = {} }
+  -- The computer can have a proxy for https alone.
+  local plainly = onward(own, inside, "http")
   local options: Proxy.Options = { password = password, timeouts = { idle_ns = IDLE_NS },
     dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      -- A machine in this one asks for the target of a plain HTTP request as for any other.
+      if port == 80 then return plainly(host, port, timeout_ns) end
       return keys:reach(host, port, timeout_ns)
-    end }
+    end,
+    dial_plain = plainly }
   keys:runs(function()
     while true do
       local conn, none = listener:accept()

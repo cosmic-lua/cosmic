@@ -77,7 +77,8 @@ Connections are not files: a program dials a machine by its name, as any other.
                    offers the service NAME that a program of this machine runs to the other machines at that port. NAME can also
                    be the path of a socket, such as /dev/machine/disk.
                    The service gets the login name of each caller as the name of its user. `serve NAME` alone ends the
-                   offer. So do `down`, `logout` and the end of the program that serves these files. If another program
+                   offer. So do `down`, `logout` and the end of the program that serves these files, and an `up` that changes
+                   something in a node of the machine itself. If another program
                    moves this computer to another tailnet, end the offer and make it again. With tailscaled, Linux gives
                    only root's programs a port below 1024. A page cannot offer services
 

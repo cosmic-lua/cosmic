@@ -35,13 +35,16 @@ local class Mine is Member.State
 
   function write(self, text: string): (true) | (nil, Failure)
     self.disk.texts[#self.disk.texts + 1] = text
-    if self.disk.slow_ns > 0 then assert(Clock.sleep(self.disk.slow_ns)) end
+    if self.disk.slow_ns > 0 then
+      local slept, ended = Clock.sleep(self.disk.slow_ns)
+      if slept == nil then return nil, ended end
+    end
     if self.disk.full ~= "" then return nil, Failure.new(self.disk.full) end
     return true
   end
 
-  function take(self): (true) | (nil, Failure)
-    if self.disk.owner ~= nil then return nil, Failure.new("another program has it") end
+  function take(self): (boolean) | (nil, Failure)
+    if self.disk.owner ~= nil then return false end
     self.disk.owner = self
     return true
   end
@@ -65,7 +68,7 @@ local function member(on: Disk, wait_ns?: integer, names?: mut {string}): Member
         local slept, why = Clock.sleep(wait_ns)
         if slept == nil then return nil, why end
       end
-      return nil, Failure.new("no server")
+      return nil, Failure.new("no server" .. (if how.auth_key ~= nil then " takes " .. how.auth_key! else "" end))
     end }
   end })
 end
@@ -98,6 +101,24 @@ local function test_to_leave_ends_a_join_that_waits()
   end
 end
 
+--- The machine leaves, and joins again before that is stored. The second command counts, and the state stays with this program.
+local function test_to_join_while_a_leave_is_stored()
+  Poll.run(function()
+    local on = disk()
+    local one <close> = member(on)
+    local _, _ = one:up({ name = "desk" })
+    on.slow_ns = Clock.ms(30)
+    local down = Poll.spawn(function() assert(one:down()) end)
+    assert(Clock.sleep(Clock.ms(5)))
+    local _, _ = one:up({})
+    assert(down:join())
+    assert(assert(one:status()).backend_state == "Starting" and last(on)["chosen.on"] == "yes")
+    assert(on.owner ~= nil, "another program can be the same node")
+    assert(one:logout())
+    assert(next(last(on)) == nil and on.owner == nil, on.texts[#on.texts])
+  end)
+end
+
 --- A state that is not stored is no silent loss: the command fails, and the status tells why.
 local function test_a_state_that_is_not_stored()
   Poll.run(function()
@@ -125,6 +146,9 @@ local function test_the_choice_of_no_key_is_kept()
       assert(done == nil and why.message:find("no server", 1, true) ~= nil, tostring(why))
       assert(last(on)["chosen.keyless"] == (if key == "" then "yes" else "" end), on.texts[#on.texts])
       assert(on.texts[#on.texts]!:find("tskey", 1, true) == nil, "the auth key is stored")
+      -- Each program reads the status, and a server can repeat the key.
+      local trouble = assert(one:status()).health[1]!
+      assert(trouble:find("no server takes " .. (if key == "" then "" else "KEY" end) .. "$") ~= nil, trouble)
       assert(one:down())
     end
   end)
@@ -159,15 +183,21 @@ end
 local function test_two_members_with_one_state()
   Poll.run(function()
     local on = disk()
+    on.texts[1] = '{"chosen.exit":"gate","chosen.exit_address":"100.64.0.9"}'
     local first <close> = member(on)
     local second <close> = member(on)
     local _, _ = first:up({})
     local done, why = second:down()
-    assert(done == nil and why.message:find("another program has it", 1, true) ~= nil, tostring(why))
+    assert(done == nil and why.message:find("another program with the same keys", 1, true) ~= nil, tostring(why))
     second:start()
     assert(Clock.sleep(Clock.ms(20)))
     local now = assert(second:status())
-    assert(now.health[1]!:find("another program has it", 1, true) ~= nil, now.health[1])
+    assert(now.health[1]!:find("another program with the same keys", 1, true) ~= nil, now.health[1])
+    -- Its programs have the network of the computer meanwhile, also if an exit node was chosen.
+    for _, host in ipairs({ "example.com", "printer" }) do
+      local conn, lost = second:router():dialer()(host, 80, Clock.seconds(1))
+      assert(conn == nil and lost!.kind == Proxy.outside(host).kind and lost!.code == Proxy.outside(host).code, tostring(lost))
+    end
     assert(second:down())
     assert(last(on)["chosen.on"] == "yes" and on.owner ~= nil)
     -- The first leaves for good, so the second one has nothing to join.

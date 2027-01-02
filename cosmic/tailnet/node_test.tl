@@ -158,6 +158,8 @@ local record World
   --- opened it: control answers 410 "auth path not found", registers
   --- nothing, and hands out a new login URL to the next register.
   mut expired_links: integer
+  --- Whether an admin has to approve each new node.
+  mut unapproved: boolean
   --- Followups that find their login URL expired and answer a new one
   --- at once, registering nothing.
   mut fresh_followups: integer
@@ -320,7 +322,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, reports = {}, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, reports = {}, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, unapproved = false, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
     limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = {}, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
@@ -330,7 +332,7 @@ local function new_world(): World
   }
 end
 
-local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean): string
+local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean, unapproved?: boolean): string
   local tags: mut {Json.Value} = {}
   for _, t in ipairs(n.tags) do
     tags[#tags + 1] = t
@@ -340,7 +342,7 @@ local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean): 
     Key = TailKey.public_text("node", n.key),
     Machine = TailKey.public_text("machine", n.machine),
     Addresses = { ("100.64.0.%d/32"):format(n.id), ("fd7a:115c:a1e0::%d/128"):format(n.id) },
-    Hostinfo = { Hostname = n.hostname, OS = "cosmic" }, MachineAuthorized = true, Cap = n.cap,
+    Hostinfo = { Hostname = n.hostname, OS = "cosmic" }, MachineAuthorized = unapproved ~= true, Cap = n.cap,
     HomeDERP = if hide_home == true then 0 else n.home end,
   }
   if #tags > 0 then fields["Tags"] = tags end
@@ -431,7 +433,7 @@ local function map_of(world: World, key: string): string
   local peers: mut {string} = {}
   for _, n in ipairs(world.known) do
     if n.key == key then
-      self_json = node_json(n, world.own_home_hidden, world.own_expiry_hidden)
+      self_json = node_json(n, world.own_home_hidden, world.own_expiry_hidden, world.unapproved)
       if world.certs then
         -- The names of the services it hosts join its own, as control's do.
         local names: mut {string} = { '"' .. n.hostname .. '.example.ts.net"' }
@@ -507,7 +509,7 @@ local class FakeClient is Control.Client
   mut user: integer
   mut tags: {string}
   mut open: mut {Poller}
-  --- Whether its connection has failed, as after a GOAWAY: every
+  --- Whether its connection has failed, as after a GOAWAY, or is closed: every
   --- register on it fails.
   mut dead: boolean
 
@@ -737,6 +739,7 @@ local class FakeClient is Control.Client
       p.closed = true
       p.notifier:notify_all()
     end
+    self.dead = true
     return true
   end
 end
@@ -983,7 +986,7 @@ local class Kept is Member.State
     self.text = text
     return true
   end
-  function take(self): (true) | (nil, Failure) return true end
+  function take(self): (boolean) | (nil, Failure) return true end
   function release(self) end
 end
 
@@ -1021,6 +1024,11 @@ local function test_a_member_joins_and_joins_again()
       local now = assert(one:status())
       assert(now.backend_state == "Running" and now.self!.dns_name == "desk.example.ts.net", now.backend_state .. " " .. now.self!.dns_name)
       address = now.addresses[1]!
+      -- The same again changes nothing.
+      local before = world.registers
+      local count = #before
+      assert(one:up({ name = "desk" }))
+      assert(#world.registers == count, "the node joined anew")
       assert(hears(one, "wiki") == "hello" and hears(one, "wiki.example.ts.net") == "hello")
       lost, outside = one:router():dialer()("example.com", 80, WAIT)
       assert(lost == nil and outside!.kind == NetProxy.outside("example.com").kind, tostring(outside))
@@ -1895,6 +1903,44 @@ local function eventually(cond: function(): boolean, what: string)
     assert(Clock.monotonic_ns() < deadline, "never: " .. what)
     local _, _ = Clock.sleep(Clock.ms(10))
   end
+end
+
+--- A member that waits for a person or an admin says so, `up` returns meanwhile, and its end closes the connection to control.
+local function test_a_member_waits_for_an_approval()
+  local world = new_world()
+  world.silent_followups = 1
+  local clients: mut {Control.Client} = {}
+  local kept: Kept = { text = false }
+  local function member(): Member.Membership
+    return Member.new({ state = kept, adapt = function(how: Tailnet.Options): Tailnet.Options
+      local fake = options(world, how.hostname!, 1)
+      return { ...how, control_url = "https://control.test", sock = fake.sock, followup_ns = Clock.seconds(20),
+        control = function(o: Control.Options): (Control.Client) | (nil, Failure)
+          local client, why = assert(fake.control)(o)
+          if client == nil then return nil, why end
+          clients[#clients + 1] = client
+          return client
+        end }
+    end })
+  end
+  Poll.run(function()
+    do
+      local one <close> = member()
+      assert(one:up({}))
+      local now = assert(one:status())
+      assert(now.backend_state == "NeedsLogin" and now.auth_url == LOGIN_URL, now.backend_state)
+    end
+    assert(Clock.sleep(Clock.ms(20)))
+    local first = clients[1]!
+    assert(first is FakeClient and first.dead, "the connection to control is left open")
+    world.unapproved = true
+    local two <close> = member()
+    assert(two:up({ authkey = GOOD_KEY }))
+    assert(assert(two:status()).backend_state == "NeedsMachineAuth", assert(two:status()).backend_state)
+    world.unapproved = false
+    changed(world)
+    eventually(function(): boolean return assert(two:status()).backend_state == "Running" end, "the approval")
+  end)
 end
 
 --- The exit node of a test, `home`: a WireGuard device, a stack at the

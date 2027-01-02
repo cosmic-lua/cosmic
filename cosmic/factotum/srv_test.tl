@@ -580,3 +580,22 @@ local function test_a_network_of_the_program_takes_its_hosts(tmp: string)
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
+
+--- A computer can have a proxy for https alone. Plain HTTP does not go there.
+local function test_plain_http_does_not_go_to_a_proxy_for_https(tmp: string)
+  local troubles = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+    return { status = 200, body = "direct" }
+  end }, function(server: Net.Address)
+    -- Nothing answers at port 1.
+    assert(Env.with("https_proxy", "http://127.0.0.1:1", function()
+      local keys = assert(Factotum.open(tmp .. "/keys.db"))
+      local env = assert(keys:proxy())
+      assert(Env.with("http_proxy", env["http_proxy"], function()
+        local got = assert(Http.get(("http://127.0.0.1:%d/"):format(assert(server.port)), { timeout_ns = Clock.seconds(10) }))
+        assert(got.status == 200 and got.body == "direct", got.body)
+      end))
+      assert(keys:close())
+    end))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
