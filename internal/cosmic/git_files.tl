@@ -106,7 +106,7 @@ end
 --- Returns whether every parent directory of `path` beneath the worktree top is a real directory and not a link. Only
 --- then does git treat `path` as part of the worktree.
 function GitFiles.in_real_dirs(dirs: GitFiles.RealDirs, path: string): boolean
-  local dir = path:match("^(.*)/[^/]*$")
+  local dir = path:match("^(.*)/")
   if dir == nil then return true end
   local known = dirs.known[dir]
   if known == nil then
