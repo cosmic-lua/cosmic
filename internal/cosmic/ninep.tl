@@ -34,6 +34,7 @@ local record ninep
   type Wire = Wire
   changes: function(changes: {FileTree.Change}): string
   changed: function(data: string): {FileTree.Change}?
+  marks: function(data: string, count: integer): {FileTree.Mark}?
   VERSION: string
   WORDED: string
   PLAIN: string
@@ -584,6 +585,20 @@ function ninep.changed(data: string): {FileTree.Change}?
     changes[#changes + 1] = { path = one:sub(2), what = what }
   end
   return changes
+end
+
+--- Returns the `count` marks in the data of an Rmarks, or nil if it has not that many.
+function ninep.marks(data: string, count: integer): {FileTree.Mark}?
+  local marks: mut {FileTree.Mark} = {}
+  local at = 1
+  for i = 1, count do
+    local got, after = fields("<s4s4", data, at)
+    if got == nil then return nil end
+    local name, state = got[1], got[2]
+    if not (name is string) or not (state is string) then return nil end
+    marks[i], at = { name = name, state = state }, after
+  end
+  return marks
 end
 
 --- The fields of a stat after its size.

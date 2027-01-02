@@ -27,13 +27,18 @@
 --- `add` prompts for the key without echoing it, or reads a line from standard input, so the key stays out of the history
 --- of your shell. At a terminal, `add openrouter` also prints a sign-in page, and accepts the code from that page instead of
 --- a key. A new key does not replace the one that is there: delete that one first.
+---
+--- `cosmic keys serve <file>` gives a web page the keys in the database `file`, and not your own, by messages on its standard streams until
+--- its input ends ([`cosmic.factotum.page`]). `keys.mjs` starts it, in a part of the page that no program of the page can read. An app also
+--- starts it to delete a key while its machine runs: it writes the line `{"id":"1","delete":"HOST"}`. With `--encrypted`, the key of the
+--- file is the first 32 bytes of standard input.
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "list, add or delete your API keys",
-  usage = "[add [--app id] NAME | delete NAME]",
+  usage = "[add [--app id] NAME | delete NAME | serve [--encrypted] <file>]",
   examples = {
     { line = "", about = "list which keys are set" },
     { line = "add anthropic", about = "ask for an API key, and keep it" },
@@ -42,11 +47,13 @@ local command: Flags.Command = {
     { line = "delete api.example.com", about = "delete the key for a host" },
   },
   subcommands = {
-    list = { typed = "", about = "list which keys are set, and where", usage = "[add [--app id] NAME | delete NAME]" },
+    list = { typed = "", about = "list which keys are set, and where", usage = "[add [--app id] NAME | delete NAME | serve [--encrypted] <file>]" },
     add = { about = "add the key of a provider (anthropic, openai, gemini, openrouter) or a host, or the token for your Claude subscription (claude), asked for and not shown, or sign in to github",
       usage = "[--app id] NAME",
       spec = { ["--app"] = { value = "id", about = "sign in with this GitHub App client id instead of cosmic's" } } },
     delete = { about = "delete the key of a provider or a host, or the sign-in to github", usage = "NAME" },
+    serve = { about = "serve the keys in a file to a web page, by messages on standard input and output", usage = "[--encrypted] <file>",
+      spec = { ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" } } },
   },
 }
 
