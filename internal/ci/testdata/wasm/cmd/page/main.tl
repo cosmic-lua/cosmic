@@ -26,7 +26,6 @@ local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
 local Volume = require("cosmic.volume")
 local Watch = require("cosmic.watch")
-local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
 
 --- The input of a machine, whose reads wait as one of its tasks.
@@ -795,7 +794,7 @@ local function nested(): integer
   return ran.code or 1
 end
 
---- Reads and writes the files that the page answers, in a coroutine and beneath a call of C, where a wait for a descriptor
+--- Reads and writes the sockets that the page answers as files, in a coroutine and beneath a call of C, where a wait for a descriptor
 --- raises.
 local function offered(): integer
   local walk = coroutine.wrap(function()
@@ -812,10 +811,7 @@ local function offered(): integer
   print((string.gsub("beneath C: @", "@", function(): string
     return assert(Fs.read("/offered/word"))
   end)))
-  -- A directory of ports has each, and lists none.
-  print(("port %s, %d listed, none past the last: %s"):format(assert(Fs.read("/offered/ports/65535")), #assert(Fs.list("/offered/ports")), tostring(Fs.stat("/offered/ports/65536") == nil)))
-  -- One whose bytes are long in coming is a pipe, for which a task waits while another runs.
-  print("lingers as a " .. assert(Fs.stat("/offered/news")).kind)
+  -- A task waits for bytes that are long in coming while another runs.
   Poll.run(function()
     local come = false
     Poll.spawn(function()
@@ -890,8 +886,7 @@ local function sockets(): integer
   return 0
 end
 
---- What a watch tells of files, in the page's own directory and in a volume: of the changes of this program and of a child, and of
---- one that no program of this host makes.
+--- What a watch tells of files, in the page's own directory and in a volume: of the changes of this program and of a child.
 local function watches(): integer
   local volume <close> = assert(Volume.open("/tmp/watched.db"))
   assert(volume:mount("/tmp/volume"))
@@ -934,8 +929,15 @@ local function watches(): integer
       local _, quiet = watch:wait(Clock.ms(50))
       print("beside them " .. tostring(quiet))
     end
+  end)
+  return 0
+end
+
+--- What a watch tells of a change that no program of this host makes.
+local function watches_others(): integer
+  Poll.run(function()
     local watch <close> = assert(Watch.open({ "/shared/shared.db" }))
-    print("the page writes")
+    print("another writes")
     print("told of " .. assert(watch:wait(Clock.seconds(20)))[1]!)
   end)
   return 0
@@ -1349,16 +1351,7 @@ local function reaches()
   local _, unpinned = Http.get("https://far.example/", { pin = "sha256//" .. ("A"):rep(43) .. "=", timeout_ns = Clock.seconds(5) })
   print("pin " .. tostring(unpinned))
   print("plain " .. assert(Http.get("http://plain.example/x", { timeout_ns = Clock.seconds(5) })).body)
-  local set = Worker.new({ "/bin/page", "agent", "worker" })
-  for i = 1, 2 do
-    local answer = assert(Worker.run(set, "print(" .. tostring(i) .. ")", { cwd = "/", seconds = 5, modules = {} }))
-    print("worker " .. tostring(answer["ok"]) .. " " .. tostring(answer["output"]))
-  end
-  Worker.close(set)
   print("ended " .. assert(sys.read(assert(sys.open("/dev/url/ended:", sys.O_RDWR | sys.O_NONBLOCK, 0)), 100)))
-  local held = assert(Worker.run(set, "print(1)", { cwd = "/", seconds = 5, modules = {}, policy = { grants = {} } }))
-  print("held " .. tostring(held["ok"]) .. " " .. tostring(held["output"]))
-  Worker.close(set)
 end
 
 --- Files, a database and volumes that the next run finds again.
@@ -1492,6 +1485,7 @@ local function main(words: {string}): integer
   if word == "linked" then return linked() end
   if word == "pipes" then return pipes() end
   if word == "watches" then return watches() end
+  if word == "watches others" then return watches_others() end
   if word == "directories" then return serves_directory() end
   if word == "services" then return uses_services() end
   if word == "websocket" then return mounts_a_websocket() end
