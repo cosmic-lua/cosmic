@@ -208,6 +208,15 @@ local class Membership is Files.Control
       for name, value in pairs(object) do
         if value is string then values[name] = value end
       end
+      -- TODO: Remove this in February 2027. The node of use.cosmic.as and its apps kept the choices by this name before their machine was the node.
+      for name, value in pairs(object) do
+        local choice = name:match("^page%.(.+)$")
+        if choice ~= nil and value is string then
+          values[name] = nil
+          -- This node never writes that name, so the older one wrote last.
+          values[CHOSEN .. choice] = value
+        end
+      end
     end
     self.values = values
     return true

@@ -147,9 +147,10 @@ Once the review is done and its findings are fixed, run
 the changed tests with `--check-types` and the whole suite, pushes the
 branch, and opens a PR ready for a train. Add `--draft` to open a draft
 PR. If a check fails, it says which lines failed and pushes nothing.
-Without options, it only checks. Run that before the review. A test
-whose inputs did not change does not run again. It needs `GH_TOKEN` to
-open a PR. If the merge conflicted, review again.
+Without `--title` and `--body`, it only checks. Run that before the
+review. `--no-suite` leaves the whole suite to the PR's own checks. A
+test whose inputs did not change does not run again. It needs `GH_TOKEN`
+to open a PR. If the merge conflicted, review again.
 
 The PR description covers:
 

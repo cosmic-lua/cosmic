@@ -453,7 +453,9 @@ local class Session
     self:reply(message.type + 1, message.tag, { qid.type, qid.version, qid.path, self.msize - ninep.HEAD })
   end
 
-  function getattr(self, lane: Lane, tree: Tree, path: string, message: Message)
+  --- Returns the look of the lane's open file, or of `path` if no file is open. If the look fails, answers `message` with
+  --- the reason and returns nil.
+  function looked(self, lane: Lane, tree: Tree, path: string, message: Message): FileTree.Look?
     local open = lane.open
     local look, why, errno: FileTree.Look?, string?, integer? = nil, nil, nil
     if open ~= nil then
@@ -461,18 +463,21 @@ local class Session
     else
       look, why, errno = tree:look(path)
     end
-    if look == nil then
-      self:failed(message.tag, why!, errno!)
-      return
-    end
-    local qid = self:qid_of(path, look, if open ~= nil then lane.version else 0 end)
+    if look == nil then self:failed(message.tag, why!, errno!) end
+    return look
+  end
+
+  function getattr(self, lane: Lane, tree: Tree, path: string, message: Message)
+    local look = self:looked(lane, tree, path, message)
+    if look == nil then return end
+    local qid = self:qid_of(path, look, if lane.open ~= nil then lane.version else 0 end)
     local now = changed_at(look)
     local seconds, ns = now // 1000000000, now % 1000000000
     local changed = look.changed or now
     self:reply(ninep.Rgetattr, message.tag, {
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
       KINDS[look.kind]! | look.mode, sys.geteuid(), sys.getegid(),
-      if look.nameless == true then 0 elseif look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
+      if look.nameless == true then 0 elseif look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, look.size // 512 + (if look.size % 512 > 0 then 1 else 0 end),
       seconds, ns, seconds, ns, changed // 1000000000, changed % 1000000000, 0, 0, if look.on_disk == true then if look.untold == true then ninep.UNTOLD else ninep.ON_DISK end elseif look.steady then ninep.STEADY else 0 end, 0,
     })
   end
@@ -584,19 +589,10 @@ local class Session
   end
 
   function stat(self, lane: Lane, tree: Tree, path: string, message: Message)
-    local open = lane.open
-    local look, why, errno: FileTree.Look?, string?, integer? = nil, nil, nil
-    if open ~= nil then
-      look, why, errno = open:look()
-    else
-      look, why, errno = tree:look(path)
-    end
-    if look == nil then
-      self:failed(message.tag, why!, errno!)
-      return
-    end
+    local look = self:looked(lane, tree, path, message)
+    if look == nil then return end
     local name = if path == lane.root then "/" else FileTree.name_of(path) end
-    local qid = self:qid_of(path, look, if open ~= nil then lane.version else 0 end)
+    local qid = self:qid_of(path, look, if lane.open ~= nil then lane.version else 0 end)
     self:reply(ninep.Rstat, message.tag, { stat_of(name, qid, look, lane.user) })
   end
 

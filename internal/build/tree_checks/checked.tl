@@ -55,7 +55,7 @@ end
 
 --- Returns the name of the running tool's core for salting a memo whose result depends on what the core does (its
 --- globals and declarations). Uses [`check_memo.core_name`]: on CI this is the digest of every byte of the tool ahead
---- of its database, and elsewhere its declarations. Returns nil and an error message if the tool cannot be read.
+--- of its database, and elsewhere its declarations. Returns nil and an error message if the bytes are to name it and the tool cannot be read.
 function tree_checked.core_digest(): string?, string
   local name = check_memo.core_name(prefix)
   if name == nil then return nil, prefix_trouble end

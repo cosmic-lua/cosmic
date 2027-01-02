@@ -105,12 +105,6 @@ local function direct(host: string, env: function(string): string?): boolean
   return false
 end
 
---- Returns whether `host` is this machine. Requests to this machine do not go through a proxy elsewhere. Unspecified
---- addresses reach it too, however spelled.
-local function here(host: string): boolean
-  return Url.loopback(host, { browser = true }) or Ip.unspecified(host)
-end
-
 --- Returns the proxy for a request to `host` with `scheme`, or nil and "" when none applies. When the environment
 --- names an invalid proxy, returns nil and a reason. The environment value, which may hold a password, never appears
 --- in an error. `env` reads a variable, [`Env.get`] if nil.
@@ -123,10 +117,10 @@ function Proxy.of(scheme: string, host: string, env?: function(string): string?)
   -- A path, query, or fragment may be a password containing /, ?, or #, which means the part before it is not a host.
   if parts == nil or (parts.path ~= "" and parts.path ~= "/") or parts.query ~= nil or parts.fragment ~= nil then
     -- Where the proxy cannot be read, nothing says it is on this machine.
-    if here(host) then return nil, "" end
+    if Url.this_machine(host) then return nil, "" end
     return nil, ("%s does not hold a proxy URL such as http://proxy.example:3128"):format(variable)
   end
-  if here(host) and not here(parts.host) then return nil, "" end
+  if Url.this_machine(host) and not Url.this_machine(parts.host) then return nil, "" end
   local kind: Proxy.Scheme
   if parts.scheme == "http" then
     kind = "http"

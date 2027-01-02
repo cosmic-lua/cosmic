@@ -8,6 +8,8 @@
 //
 // The program then sends `authorization: Bearer key:api.example.com`. What HOST answers goes to the program as it is, so a site that shows what
 // it was sent shows it the key too. The programs have the files of the keys (`cosmic.factotum.srv`) at the other end of `files()`.
+//
+// A machine in the page can have the keys itself, with `--screen --keys FILE`. `Keys.of(host)` then asks that machine, and `derived` gives the key of FILE.
 
 import {Disk} from './disk.mjs';
 import {Host} from './host.mjs';
@@ -19,8 +21,8 @@ const CARRIERS = ['authorization', 'x-api-key', 'x-goog-api-key'];
 /** The port with the files of the keys (`Page.PORT` in cosmic/factotum/page.tl), and where the database is. */
 const PORT = 1, AT = '/keys', FILE = `${AT}/disk.db`;
 
-/** The key of the database, which is its own, as the same 32 bytes may open another disk. */
-async function derived(key) {
+/** Returns the key of the database, which is its own, as the same 32 bytes may open another disk. */
+export async function derived(key) {
   if (key.length !== 32) throw new Error('a key of keys has 32 bytes');
   const base = await crypto.subtle.importKey('raw', key, 'HKDF', false, ['deriveBits']);
   return new Uint8Array(await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: INFO}, base, 256));
@@ -44,6 +46,20 @@ export class Keys {
     if (name !== null) keys.disk = await Disk.open(name, {wait});
     return keys;
   }
+  /**
+   * Returns the keys of the machine that runs in `host` with `--screen --keys`. Each line of its output that has `keys` must go to `heard`. Its client
+   * starts and ends the machine, and then calls `close`. Its programs have the files of the keys in /dev/machine/keys, and not by `files()`. `services` and `fault` are as in `open`.
+   */
+  static of(host, {services = [], fault = console.error} = {}) {
+    const keys = new Keys(), {promise, resolve, reject} = Promise.withResolvers();
+    promise.catch(() => {});
+    return Object.assign(keys, {services, fault, disk: null, list: [], running: promise, host, ended: null, closed: false, last: 0, waits: new Map(), within: reject, lists: () => resolve(host)});
+  }
+  /** Takes an event of the program of the keys (`Page.Event` in cosmic/factotum/page.tl). */
+  heard({id, hosts, error, ...event}) {
+    const wait = this.waits.get(id);
+    if (hosts) { this.list = hosts; this.lists(); } else if (!wait) this.fault(error); else { this.waits.delete(id); if (error === undefined) wait.resolve(event); else wait.reject(new Refused(error)); }
+  }
   /** Whether nothing was ever kept. It is false after `close`, because nobody can tell then. */
   get empty() { return !this.closed && !this.running && !this.disk?.list().length; }
   /** Returns the host of the keys when it answers. Starts it if it does not run. */
@@ -56,15 +72,12 @@ export class Keys {
       if (fd !== 1) return void said.push(bytes.slice());
       const lines = (rest + decoder.decode(bytes, {stream: true})).split('\n');
       rest = lines.pop();
-      for (const line of lines) {
-        const {id, hosts, error, ...event} = JSON.parse(line), wait = this.waits.get(id);
-        if (hosts) { this.list = hosts; resolve(host); } else if (!wait) this.fault(error); else { this.waits.delete(id); if (error === undefined) wait.resolve(event); else wait.reject(new Refused(error)); }
-      }
+      for (const line of lines) this.heard(JSON.parse(line));
     }});
     if (this.disk) host.mount(AT, this.disk);
     host.stdin.opened();
     if (this.key) host.stdin.push(this.key.slice());
-    this.host = host;
+    this.host = host; this.lists = () => resolve(host);
     this.ended = host.run(this.module).then(async code => code === 0 && this.closed ? null : new Error(`the program of the keys ended with status ${code}: ${await new Blob(said).text()}`), error => error).then(error => {
       const why = error ?? new Error('the keys are closed');
       this.running = this.host = null;
@@ -77,7 +90,7 @@ export class Keys {
     this.ended.catch(() => {});
     return this.running = promise;
   }
-  tells(what) { this.host?.stdin.push(encoder.encode(JSON.stringify(what) + '\n')); }
+  tells(what) { this.host?.stdin.push(encoder.encode(JSON.stringify(this.within ? {id: '', keys: what} : what) + '\n')); }
   /** Asks the program of the keys (`Page.Request` in cosmic/factotum/page.tl). `signal` ends a wait for a key. */
   async asks(what, signal) {
     await this.starts();
@@ -117,6 +130,12 @@ export class Keys {
   /** Ends the use of the keys, once all that was asked for is kept. A token for renewal works only once, so this waits for the next one. */
   async close() {
     this.closed = true;
+    if (this.within) {
+      const why = new Error('the keys are closed');
+      this.within(why);
+      for (const wait of this.waits.values()) wait.reject(why);
+      return this.waits.clear();
+    }
     try { this.host?.stdin.end(); await this.ended; } finally { this.disk?.close(); this.disk = null; }
   }
   /** Returns the handler of a scheme of a `Host` whose connections lead to the files of the keys, which speak 9P2000.L. */
@@ -133,6 +152,7 @@ export class Keys {
    * while a program reads `needkey`. Otherwise the answer is the status 401 with the reason as `message` of a JSON object, and nothing is sent. `fetching` of worker_http.mjs follows no redirect of a request with a key. The browser follows
    * that of a service, such as to a repository with a new name, and takes `authorization` away if the host changes. The browser
    * removes no other header. So if a request names a key in another header, `signed` does not let the browser follow its redirect.
+   * Nor does it for a program that is `held` to some hosts.
    */
   signed(reach) {
     return async (url, how) => {
@@ -150,7 +170,7 @@ export class Keys {
         }
         for (const name of has) if (given[name] === undefined) headers.delete(name); else headers.set(name, given[name]);
       }
-      return reach(url, {...how, headers, ...service && has.every(name => name === 'authorization') && {redirect: 'follow'}});
+      return reach(url, {...how, headers, ...service && !how.held && has.every(name => name === 'authorization') && {redirect: 'follow'}});
     };
   }
 }

@@ -564,18 +564,6 @@ local function x5c_refusal(statement: Cbor.Item, x5c: Cbor.Item, data: string, h
   return nil
 end
 
---- The strings of the array member `name` of `object`.
-local function strings(object: {string: Json.Value}, name: string): {string}
-  local out: mut {string} = {}
-  local value = object[name]
-  if value == nil then return out end
-  local items, _ = Json.to_array(value)
-  for _, item in ipairs(items or {}) do
-    if item is string then out[#out + 1] = item end
-  end
-  return out
-end
-
 --- Verifies the registration response `answer` (the credential's `toJSON()`, a `RegistrationResponseJSON`) against
 --- `expected` per WebAuthn section 7.1. Returns the registered passkey for `user_handle`, or nil and a failure.
 ---
@@ -659,7 +647,7 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
     user_handle = user_handle,
     backup_eligible = (data.flags & BE) ~= 0,
     backed_up = (data.flags & BS) ~= 0,
-    transports = strings(a.response, "transports"),
+    transports = Json.strings_of(a.response["transports"]),
     user_verified = (data.flags & UV) ~= 0,
     aaguid = aaguid,
   }

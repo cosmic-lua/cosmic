@@ -76,6 +76,40 @@ local function test_a_folder_alone(tmp: string)
   end)
 end
 
+--- A write that would end past the last place that a file has is refused, a file can be as long as that, and the server goes on.
+local function test_a_write_past_the_last_place(tmp: string)
+  assert(Fs.write(tmp .. "/a", "one\n"))
+  Poll.run(function()
+    local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0), nil, tmp))
+    local conn <close> = assert(Net.connect(server.address))
+    local session = assert(ninep_client.over(conn))
+    local function asks(kind: integer, values: {ninep.Value}): ninep.Message
+      local slot = session:send(function(tag: integer): string
+        return ninep.encode(kind, tag, values)
+      end)[1]!
+      assert(session:wait(slot))
+      return (assert(slot.reply, "the server ended"))
+    end
+    assert(asks(ninep.Tversion, { ninep.MSIZE, ninep.VERSION }).type == ninep.Rversion)
+    assert(asks(ninep.Tattach, { 1, ninep.NOFID, "", "", 0 }).type == ninep.Rattach)
+    local walk = session:send(function(tag: integer): string
+      return ninep.walk(tag, 1, 2, { "a" })
+    end)[1]!
+    assert(session:wait(walk) and walk.reply!.type == ninep.Rwalk)
+    assert(asks(ninep.Tlopen, { 2, ninep.O_RDWR }).type == ninep.Rlopen)
+    for _, at in ipairs({ math.maxinteger, math.maxinteger - 1 }) do
+      local refused = asks(ninep.Twrite, { 2, at, "two" })
+      assert(refused.type == ninep.Rlerror and refused:int(1) == 27, tostring(refused.type))
+    end
+    assert(asks(ninep.Tread, { 2, 0, 100 }):str(1) == "one\n")
+    -- A disk can take the longest size there is, and the server tells it.
+    local sized = asks(ninep.Tsetattr, { 2, ninep.SET_SIZE, 0, 0, 0, math.maxinteger, 0, 0, 0, 0 })
+    local look = asks(ninep.Tgetattr, { 2, 0x7ff })
+    assert(look:int(10) == (if sized.type == ninep.Rsetattr then math.maxinteger else 4 end))
+    server:close()
+  end)
+end
+
 --- While the server of the current directory is away, no program starts, as it would begin in another directory. Once the server is
 --- back, this program is still in it.
 local function test_no_program_begins_elsewhere(tmp: string)

@@ -15,6 +15,9 @@
 ---
 --- An event with `hosts` comes at the start, and after each change of the keys.
 ---
+--- A machine whose programs a client shows has its keys itself ([`cosmic.machine`]). That client asks by the same requests, within its
+--- own messages ([`Page.client`]).
+---
 --- In a page, the files of the keys ([`Factotum.Keys.at`]) are at the port [`Page.PORT`]. The page leads its programs there.
 
 local Codec = require("cosmic.codec")
@@ -101,6 +104,16 @@ local record Page
     hosts?: {Factotum.Held}
   end
 
+  --- What takes the requests.
+  record Client
+    --- Takes a request, which is a line of JSON, and returns at once.
+    hear: function(line: string)
+    --- Waits until what was asked is done, and `send` has the answers. A request that waits for a key ends with an error. Returns nil and a Failure if this is cancelled.
+    finish: function(): (true) | (nil, Failure)
+    --- Ends all requests.
+    stop: function()
+  end
+
   --- The port for the files of the keys, at the loopback that the page has for this program alone.
   PORT: integer
 end
@@ -156,20 +169,9 @@ local function answer(keys: Factotum.Keys, request: Page.Request): (Page.Event) 
   return { id = id, done = true }
 end
 
---- Serves `keys` to the page: reads requests from `input` and writes events to `output` until `input` ends, in a task of
---- [`Poll.run`]. A read from `input` with no data must wait with [`Poll.wait`], as one of [`Machine.host`] does. It does not
---- close the keys. `files` is the address for the files of the keys, which any program that reaches it can use; nil for none.
---- Returns nil and a Failure if `input` fails, if nothing can listen at `files`, or if its task is cancelled.
-function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.Keys, files?: Net.Address): (true) | (nil, Failure)
-  local offered: Directory.Served? = nil
-  if files ~= nil then
-    local served, unserved = Directory.listen(files, keys.at)
-    if served == nil then return nil, unserved end
-    offered = served
-  end
-  local _ <close> = Defer.new(function()
-    if offered ~= nil then offered:close() end
-  end)
+--- Takes requests for `keys` in a task of [`Poll.run`], and gives each event to `send` as JSON. A call of `send` begins when the last one has
+--- returned, and a cancel does not end it. Does not close the keys.
+function Page.client(keys: Factotum.Keys, send: function(event: string)): Page.Client
   local turn = Poll.lock("the keys of a page: outside a task")
   local function tell(event: Page.Event)
     local text = assert(Json.encode_any(event))
@@ -177,12 +179,13 @@ function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.
     Poll.shielded(function()
       if turn:acquire() == nil then return end
       local _ <close> = Defer.new(function() turn:release() end)
-      -- A page that is gone ends `input` too.
-      local _, _ = output:write(text .. "\n")
+      send(text)
     end)
   end
 
   local tasks: mut {string: Poll.Task} = {}
+  --- The number of lines that were no requests.
+  local wrong = 0
   --- The requests that can wait for a key.
   local signs: mut {string: Poll.Task} = {}
   local last: string? = nil
@@ -208,25 +211,23 @@ function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.
       if not lists() and keys.changed:wait() == nil then return end
     end
   end)
-  local _ <close> = Defer.new(function()
-    listing:kill()
-    for _, task in pairs(tasks) do
-      task:kill()
-    end
-  end)
-
-  local lines = Stream.lines(input, math.maxinteger)
-  for line in lines:each() do
+  local function hear(line: string)
     local request, unread = Shape.decode_into(line, REQUEST.spec)
     if request == nil then
-      tell({ id = "", error = unread.message })
-      continue
+      -- This call does not wait for a page that does not read.
+      wrong = wrong + 1
+      local name = "wrong " .. tostring(wrong)
+      tasks[name] = Poll.spawn(function()
+        tell({ id = "", error = unread.message })
+        tasks[name] = nil
+      end)
+      return
     end
     local cancel = request.cancel
     if cancel ~= nil then
       local task = signs[cancel]
       if task ~= nil then task:cancel() end
-      continue
+      return
     end
     -- One can wait for a key that a later one adds.
     local task = Poll.spawn(function()
@@ -239,17 +240,56 @@ function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.
     tasks[request.id] = task
     if request.sign ~= nil then signs[request.id] = task end
   end
-  -- Nobody adds a key now. What else was asked is done.
-  for _, task in pairs(signs) do
-    task:cancel()
+  return {
+    hear = hear,
+    finish = function(): (true) | (nil, Failure)
+      -- Nobody adds a key now. What else was asked is done.
+      for _, task in pairs(signs) do
+        task:cancel()
+      end
+      local id, task = next(tasks)
+      while id ~= nil and task ~= nil do
+        local joined, cancelled = task:join()
+        if joined == nil then return nil, cancelled end
+        tasks[id] = nil
+        id, task = next(tasks)
+      end
+      return true
+    end,
+    stop = function()
+      listing:kill()
+      for _, task in pairs(tasks) do
+        task:kill()
+      end
+    end,
+  }
+end
+
+--- Serves `keys` to the page: reads requests from `input` and writes events to `output` until `input` ends, in a task of
+--- [`Poll.run`]. A read from `input` with no data must wait with [`Poll.wait`], as one of [`Machine.host`] does. It does not
+--- close the keys. `files` is the address for the files of the keys, which any program that reaches it can use; nil for none.
+--- Returns nil and a Failure if `input` fails, if nothing can listen at `files`, or if its task is cancelled.
+function Page.serve(input: Stream.Reader, output: Stream.Writer, keys: Factotum.Keys, files?: Net.Address): (true) | (nil, Failure)
+  local offered: Directory.Served? = nil
+  if files ~= nil then
+    local served, unserved = Directory.listen(files, keys.at)
+    if served == nil then return nil, unserved end
+    offered = served
   end
-  local id, task = next(tasks)
-  while id ~= nil and task ~= nil do
-    local joined, cancelled = task:join()
-    if joined == nil then return nil, cancelled end
-    tasks[id] = nil
-    id, task = next(tasks)
+  local _ <close> = Defer.new(function()
+    if offered ~= nil then offered:close() end
+  end)
+  local client = Page.client(keys, function(event: string)
+    -- A page that is gone ends `input` too.
+    local _, _ = output:write(event .. "\n")
+  end)
+  local _ <close> = Defer.new(client.stop)
+  local lines = Stream.lines(input, math.maxinteger)
+  for line in lines:each() do
+    client.hear(line)
   end
+  local finished, cancelled = client.finish()
+  if finished == nil then return nil, cancelled end
   local trouble = lines:failure()
   if trouble ~= nil then return nil, trouble end
   return true

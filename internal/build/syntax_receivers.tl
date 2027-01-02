@@ -39,16 +39,6 @@ local record Receivers
   --- module, recorded as a use of that record's field. An assignment's own target is a definition, not a use. Results
   --- are unique and ordered by line, module, and member.
   references: function(subject: Report.Subject): {Reference}
-
-  --- Returns the unique line numbers, in order, where a field is read or a method is called on a value the checker
-  --- typed as `invalid` (a type that failed to lower, a value reached through a reported error, or a C binding). Uses
-  --- on these lines are not seen, whatever record the value is.
-  blind: function(subject: Report.Subject): {integer}
-
-  --- Returns, in order, the entries from `wanted` (`<line> <name>`) where a field or method of that name is read on a
-  --- value with a known type (not `invalid`), whether or not it is a record declared by a module. These are the
-  --- places the type report speaks for.
-  known: function(subject: Report.Subject, wanted: {string: boolean}): {string}
 end
 
 --- Returns true if `module` is a declaration file of globals that returns nothing (such as lang/stdlib.d.tl, which
@@ -176,53 +166,6 @@ function Receivers.references(subject: Report.Subject): {Receivers.Reference}
     end
     return p.member < q.member
   end)
-  return out
-end
-
-function Receivers.blind(subject: Report.Subject): {integer}
-  local lines: mut {integer: boolean} = {}
-  Node.walk(subject.chunk, function(node: Ast.Node)
-    if (node.kind == "Field") then
-      local t = subject.types[Node.base(node.object).id]
-      if t ~= nil and t.tag == "invalid" then
-        lines[Report.line(subject, Node.base(node).last)] = true
-      end
-    elseif (node.kind == "MethodCall") then
-      local t = subject.types[Node.base(node.object).id]
-      if t ~= nil and t.tag == "invalid" then
-        lines[Report.line(subject, Node.base(node.object).last + 2)] = true
-      end
-    end
-  end)
-  local out: mut {integer} = {}
-  for line in pairs(lines) do
-    out[#out + 1] = line
-  end
-  table.sort(out)
-  return out
-end
-
-function Receivers.known(subject: Report.Subject, wanted: {string: boolean}): {string}
-  local found: mut {string: boolean} = {}
-  local function note(object: Ast.Exp, name: string, line: integer)
-    local at = tostring(line) .. " " .. name
-    local t = subject.types[Node.base(object).id]
-    if wanted[at] == true and t ~= nil and t.tag ~= "invalid" then
-      found[at] = true
-    end
-  end
-  Node.walk(subject.chunk, function(node: Ast.Node)
-    if (node.kind == "Field") then
-      note(node.object, node.name, Report.line(subject, Node.base(node).last))
-    elseif (node.kind == "MethodCall") then
-      note(node.object, node.name, Report.line(subject, Node.base(node.object).last + 2))
-    end
-  end)
-  local out: mut {string} = {}
-  for at in pairs(found) do
-    out[#out + 1] = at
-  end
-  table.sort(out)
   return out
 end
 

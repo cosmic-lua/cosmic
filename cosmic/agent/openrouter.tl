@@ -128,17 +128,11 @@ function OpenRouter.sign(env: function(string): string?): (Auth.Sign) | (nil, Fa
   return Auth.keyed(env, "OPENROUTER_API_KEY", "cosmic.agent.openrouter")
 end
 
---- Returns message `content` as an array of blocks, wrapping a string in a text block.
-local function blocks_of(content?: Json.Value): {Json.Value}
-  if content is string then return { { type = "text", text = content } } end
-  return Json.array_of(content) or {}
-end
-
 --- Returns the text of a tool result, either a string or the joined text of its blocks.
 local function result_text(content?: Json.Value): string
   if content is string then return content end
   local parts: mut {string} = {}
-  for _, item in ipairs(blocks_of(content)) do
+  for _, item in ipairs(Stream.blocks(content)) do
     local block = Json.object_of(item)
     local text = block and block["text"]
     if text is string then parts[#parts + 1] = text end
@@ -208,7 +202,7 @@ local function chat_messages(input: Provider.Input): {Json.Value}
     if message ~= nil and role == "user" then
       local words: mut {string} = {}
       local extras: mut {Json.Value} = {}
-      for _, b in ipairs(blocks_of(message["content"])) do
+      for _, b in ipairs(Stream.blocks(message["content"])) do
         local block = Json.object_of(b)
         local kind = block and block["type"]
         if block ~= nil and (kind == "image" or kind == "input_audio") then
@@ -252,7 +246,7 @@ local function chat_messages(input: Provider.Input): {Json.Value}
     elseif message ~= nil and role == "assistant" then
       local words: mut {string} = {}
       local calls: mut {Json.Value} = {}
-      for _, b in ipairs(blocks_of(message["content"])) do
+      for _, b in ipairs(Stream.blocks(message["content"])) do
         local block = Json.object_of(b)
         local kind = block and block["type"]
         if block ~= nil and kind == "text" then
@@ -296,15 +290,8 @@ end
 --- Converts `tools` to chat completions function definitions.
 local function functions(tools: Json.Value): {Json.Value}
   local out: mut {Json.Value} = {}
-  local items, _ = Json.to_array(tools)
-  for _, item in ipairs(items or {}) do
-    local tool, _ = Json.to_object(item)
-    if tool ~= nil then
-      local name, about, schema = tool["name"], tool["description"], tool["input_schema"]
-      out[#out + 1] = { type = "function", ["function"] = { name = if name is string then name else "" end,
-        description = if about is string then about else "" end,
-        parameters = if schema == nil then NO_INPUT else schema end } }
-    end
+  for _, tool in ipairs(Stream.tools(tools)) do
+    out[#out + 1] = { type = "function", ["function"] = { name = tool.name, description = tool.description, parameters = tool.schema } }
   end
   return out
 end
@@ -326,7 +313,7 @@ local function marked(messages: {Json.Value}): {Json.Value}
     if i ~= at or message == nil then
       out[#out + 1] = m
     else
-      local given = blocks_of(message["content"])
+      local given = Stream.blocks(message["content"])
       local parts: mut {Json.Value} = {}
       for n, block in ipairs(given) do
         local part: mut {string: Json.Value} = {}

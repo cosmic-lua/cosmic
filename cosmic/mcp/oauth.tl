@@ -152,12 +152,6 @@ local CALLBACK <const> = "/callback"
 
 local clip <const> = require("internal.cosmic.clip").quoted
 
---- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
---- unspecified address (`0.0.0.0`, `::`).
-local function on_this_machine(host: string): boolean
-  return Url.loopback(host, { browser = true }) or Ip.unspecified(host)
-end
-
 --- Where the flow's requests may go, and for how long.
 local record Reach
   --- Whether the endpoint is on this machine, and what it names may be too.
@@ -188,7 +182,7 @@ local function secure(text: string, what: string, local_ok: boolean): (Url.Parts
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
         " has a host that is neither a name nor a full address such as 127.0.0.1")
   end
-  if on_this_machine(parts.host) and not local_ok then
+  if Url.this_machine(parts.host) and not local_ok then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
         " is on this machine, and the endpoint is not")
   end
@@ -610,7 +604,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   local endpoint, ewhy = Url.parse(resource)
   if endpoint == nil then error("mcp: oauth: " .. ewhy.message, 2) end
   -- http, and URLs on this machine, only for an endpoint on this machine.
-  local local_ok = on_this_machine(endpoint.host)
+  local local_ok = Url.this_machine(endpoint.host)
   local usable, uwhy = secure(resource, "the endpoint", local_ok)
   if usable == nil then error(uwhy.message, 2) end
   local private_hosts: mut {string} = { endpoint.host }

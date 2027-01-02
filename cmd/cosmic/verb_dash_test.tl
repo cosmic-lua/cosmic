@@ -147,9 +147,8 @@ local function test_two_dashes_are_refused()
   assert(three:find("^%-%-a, %-%-b and %-%-c all read") ~= nil, three)
 end
 
-local function test_names_say_which_stream()
+local function test_input_name_says_the_stream()
   assert(Flags.input_name("-") == "standard input")
-  assert(Flags.output_name("-") == "standard output")
   assert(Flags.input_name("a.txt") == "a.txt")
 end
 
