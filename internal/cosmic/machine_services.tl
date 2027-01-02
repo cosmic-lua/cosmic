@@ -16,6 +16,7 @@ local type Member = require("cosmic.tailnet.member")
 local Mounts = require("internal.cosmic.mounts")
 local Net = require("cosmic.net")
 local Offers = require("cosmic.tailscale.offers")
+local Pages = require("internal.cosmic.page_stream")
 local Programs = require("cosmic.proc.srv")
 local Service = require("cosmic.service")
 local Unix = require("cosmic.net.unix.srv")
@@ -139,7 +140,7 @@ local TAILNET <const> = "tailnet"
 local class TailnetState is Member.State
   --- Returns the keys, or nil if they are not open.
   keys: function(): Factotum.Keys?
-  --- The path of the file whose lock shows which machine is the node, or nil if there are no keys.
+  --- The path of the file whose lock shows which machine is the node, or nil if no other machine can have the keys.
   lock?: string
   mut text: string | false
   --- The open file of the lock, or -1.
@@ -361,7 +362,8 @@ local class Services
   function joins_tailnet(self): Member.Membership
     local keys_at = self.keys_at
     local state: TailnetState = { keys = function(): Factotum.Keys? return self.keys end, text = false, fd = -1,
-      lock = if keys_at ~= nil then keys_at .. "-tailnet" else nil end }
+      -- One page alone has its storage, which takes no other file than a database.
+      lock = if keys_at ~= nil and not Pages.browser then keys_at .. "-tailnet" else nil end }
     -- The machine in a page loads each module over the network.
     local member = require("cosmic.tailnet.member").new({
       state = state,

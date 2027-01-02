@@ -1,6 +1,7 @@
 --- The `machine` verb: reads the command line, and opens the machine ([`Machine.open`]) for a first program or for a page.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local ClientStreams = require("cmd.cosmic.client_streams")
 local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
@@ -19,6 +20,7 @@ local bare = require("internal.build.bare")
 local ninep_address = require("internal.cosmic.ninep_address")
 local type machine_page = require("cmd.cosmic.machine_page")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local type KeysPage = require("cosmic.factotum.page")
 
 local sys = require("cosmic.sys")
 
@@ -92,6 +94,9 @@ local function shared(given: {string}): ({string: machine_page.Given}) | (nil, F
   end
   return services
 end
+
+--- How long a client that is gone has to read the last answers about its keys.
+local GRACE_NS <const> = Clock.seconds(5)
 
 local function run(read: verb_spec.Read): integer
   local file, given, program = read.line.words[1], read.line.words[2], read.line.rest or {}
@@ -244,7 +249,28 @@ local function run(read: verb_spec.Read): integer
       return
     end
     local serving = Poll.spawn(function()
-      local code, why = Machine.host(requests, events, program, screen)
+      -- The client that gave the key of the keys can add and delete them.
+      local own = if keys_key ~= nil then machine.services.keys else nil end
+      local client: KeysPage.Client? = nil
+      local _ <close> = Defer.new(function()
+        if client ~= nil then client!.stop() end
+      end)
+      local code, why = Machine.host(requests, events, program, screen, if own == nil then nil else function(send: function(event: string)): Machine.Asks
+        local made = require("cosmic.factotum.page").client(own, send)
+        client = made
+        return made.hear
+      end end)
+      local asked = client
+      if asked ~= nil then
+        -- A key that the person typed is kept, also if the client ended at once. A client that does not read the answers must not hold the machine.
+        local late = Poll.spawn(function()
+          if Clock.sleep(GRACE_NS) == nil then return end
+          events.over = true
+          Poll.closing(1)
+        end)
+        local _, _ = asked.finish()
+        late:cancel()
+      end
       if code == nil then
         troubles[#troubles + 1] = why
       else
