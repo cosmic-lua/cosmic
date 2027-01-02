@@ -7,6 +7,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
+local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local tool_fixture = require("internal.build.tool_fixture")
@@ -15,11 +16,11 @@ local tool_fixture = require("internal.build.tool_fixture")
 --- projection records, and the closure store a test is otherwise given records none.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" } } }
 
---- The kept compiles in `dir`: the files named `.lua`.
-local function lua_of(dir: string): {string}
+--- The kept compiles in `dir`: the files named `.lua`, or with another `ending`.
+local function lua_of(dir: string, ending?: string): {string}
   local found: mut {string} = {}
   for _, name in ipairs((assert(Fs.list(dir)))) do
-    if name:sub(-4) == ".lua" then found[#found + 1] = name end
+    if String.ends_with(name, ending or ".lua") then found[#found + 1] = name end
   end
   return found
 end
@@ -54,6 +55,43 @@ local function test_the_compile_cache_is_kept_only_where_others_cannot_write(tmp
   assert(run({}) == 3)
 end
 
+--- What a program's files require is kept by their text, so a later run finds the same modules, and a changed file its new ones.
+local function test_what_a_program_requires_is_kept_for_its_texts(tmp: string)
+  local cache = tmp .. "/cache"
+  assert(Fs.mkdirs(tmp .. "/app"))
+  local function put(name: string, text: string) assert(Fs.write(tmp .. "/app/" .. name, text)) end
+  local function run(): integer?
+    local started = Test.cosmic({ "main.tl" }, {
+      cwd = tmp .. "/app", env = { XDG_CACHE_HOME = cache }, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30),
+    })
+    return assert(Child.run(started.argv, started.options)).code
+  end
+  put("main.tl", 'local one = require("one")\nreturn function(_argv: {string}): integer return one.value end\n')
+  put("one.tl", "local record one value: integer end\none.value = 4\nreturn one\n")
+  put("two.tl", "local record two value: integer end\ntwo.value = 6\nreturn two\n")
+  assert(run() == 4)
+  local dir = cache .. "/cosmic/standalone"
+  local kept = lua_of(dir, ".requires")
+  assert(#kept == 1, tostring(#kept))
+  local path = dir .. "/" .. Array.at(kept, 1)
+  local before = assert(Fs.read(path))
+  assert(before:find(" one\n", 1, true) ~= nil, before)
+  assert(run() == 4 and assert(Fs.read(path)) == before)
+  -- A run takes the names from the list. One that read the texts would write the list again, without this name.
+  local more = before:gsub(" one\n", " one absent\n")
+  assert(Fs.write(path, more))
+  local _ = run()
+  assert(assert(Fs.read(path)) == more)
+  assert(Fs.write(path, before))
+  put("one.tl", 'local two = require("two")\nlocal record one value: integer end\none.value = two.value + 1\nreturn one\n')
+  assert(run() == 7)
+  put("two.tl", "local record two value: integer end\ntwo.value = 8\nreturn two\n")
+  assert(run() == 9)
+  -- A list that was cut short only costs the reading of the texts.
+  assert(Fs.write(path, before:sub(1, 20)))
+  assert(run() == 9)
+end
+
 --- A kept compile no run has used in thirty days is removed by the sweep a fresh compile makes, at most once a day;
 --- one a run reads is dated again, so it stays, and a file of no kept compile's name is left.
 local function test_a_kept_compile_unused_for_thirty_days_is_removed(tmp: string)
@@ -82,7 +120,8 @@ local function test_a_kept_compile_unused_for_thirty_days_is_removed(tmp: string
   local short = dir .. "/abc.lua"
   local other = dir .. "/notes"
   local link = dir .. "/" .. string.rep("c", 64) .. ".lua"
-  for _, path in ipairs({ stale, writing, short, other }) do
+  local required = dir .. "/" .. string.rep("d", 64) .. ".requires"
+  for _, path in ipairs({ stale, writing, required, short, other }) do
     assert(Fs.write(path, "return 0", 0x180))
     assert(Fs.set_mtime(path, old))
   end
@@ -90,7 +129,7 @@ local function test_a_kept_compile_unused_for_thirty_days_is_removed(tmp: string
   -- A sweep dated in the future, as a clock set back leaves it, spares nothing.
   assert(Fs.set_mtime(dir .. "/.swept", now + 2 * 24 * 3600))
   run("b.tl", 4)
-  assert(not assert(Fs.status(stale)).exists and not assert(Fs.status(writing)).exists,
+  assert(not assert(Fs.status(stale)).exists and not assert(Fs.status(writing)).exists and not assert(Fs.status(required)).exists,
     "a stale kept compile or its temporary was left")
   assert(assert(Fs.status(dir .. "/" .. kept)).exists and assert(Fs.status(other)).exists and
       assert(Fs.status(short)).exists and sys.lstat(link) ~= nil,
