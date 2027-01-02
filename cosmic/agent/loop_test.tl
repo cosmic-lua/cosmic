@@ -357,7 +357,7 @@ local function test_a_database_that_another_program_has(tmp: string)
         assert(task:join())
       end
       assert(assert(Fs.read(talk .. "/cons")) == "ok", tostring(i))
-      assert(Fs.read(talk .. "/status") == '{"loop":true,"state":"idle","waiting":0}\n', assert(Fs.read(talk .. "/status")))
+      assert(Fs.read(talk .. "/status") == ('{"loop":true,"state":"idle","turn":%d,"waiting":0}\n'):format(i), assert(Fs.read(talk .. "/status")))
     end
     local kept = assert(Sessions.served(db))[1]!
     assert(not kept.open and #kept.asked == 0)
