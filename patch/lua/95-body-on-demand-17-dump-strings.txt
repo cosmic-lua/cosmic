@@ -1,0 +1,104 @@
+file: src/ldump.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). The strings are numbered in the order that the functions name them, so equal functions give equal chunks.
+--- find
+/*
+** Dump a String. First dump its "size":
+** size==0 is followed by an index and means "reuse saved string with
+** that index"; index==0 means NULL.
+** size>=1 is followed by the string contents with real size==size-1 and
+** means that string, which will be saved with the next available index.
+** The real size does not include the ending '\0' (which is not dumped),
+** so adding 1 to it cannot overflow a size_t.
+*/
+static void dumpString (DumpState *D, TString *ts) {
+  if (ts == NULL) {
+    dumpVarint(D, 0);  /* will "reuse" NULL */
+    dumpVarint(D, 0);  /* special index for NULL */
+  }
+  else {
+    TValue idx;
+    int tag = luaH_getstr(D->h, ts, &idx);
+    if (!tagisempty(tag)) {  /* string already saved? */
+      dumpVarint(D, 0);  /* reuse a saved string */
+      dumpVarint(D, l_castS2U(ivalue(&idx)));  /* index of saved string */
+    }
+    else {  /* must write and save the string */
+      TValue key, value;  /* to save the string in the hash */
+      size_t size;
+      const char *s = getlstr(ts, size);
+      dumpSize(D, size + 1);
+      dumpVector(D, s, size + 1);  /* include ending '\0' */
+      D->nstr++;  /* one more saved string */
+      setsvalue(D->L, &key, ts);  /* the string is the key */
+      setivalue(&value, l_castU2S(D->nstr));  /* its index is the value */
+      luaH_set(D->L, D->h, &key, &value);  /* h[ts] = nstr */
+      /* integer value does not need barrier */
+    }
+  }
+}
+
+
+static void dumpCode (DumpState *D, const Proto *f) {
+  dumpInt(D, f->sizecode);
+  dumpAlign(D, sizeof(f->code[0]));
+--- replace
+static void dumpUnsigned (DumpState *D, size_t sz) {
+  unsigned int x = cast_uint(sz);
+  if (l_unlikely(x != sz))  /* the format has four bytes for it */
+    luaM_toobig(D->L);
+  dumpVar(D, x);
+}
+
+
+/*
+** Dump a String: 0 for none, else its place among the strings that open
+** the chunk, counted from 1. The first pass gives each its place, in the
+** order that the functions name them.
+*/
+static void dumpString (DumpState *D, TString *ts) {
+  TValue place;
+  if (ts == NULL) {
+    dumpVarint(D, 0);
+    return;
+  }
+  if (tagisempty(luaH_getstr(D->h, ts, &place))) {  /* a new one? */
+    TValue key;
+    lua_assert(D->measuring);
+    D->nstr++;
+    D->textsize += tsslen(ts) + 1;
+    setsvalue(D->L, &key, ts);
+    setivalue(&place, cast(lua_Integer, D->nstr));
+    luaH_set(D->L, D->h, &key, &place);  /* h[ts] = nstr */
+    /* h[nstr] = ts; no barrier, as the function dumped holds both strings */
+    luaH_set(D->L, D->h, &place, &key);
+  }
+  dumpVarint(D, l_castS2U(ivalue(&place)));
+}
+
+
+/* Dump the strings that open the chunk */
+static void dumpStrings (DumpState *D) {
+  unsigned int i;
+  size_t at = 0;
+  dumpUnsigned(D, D->nstr);
+  for (i = 1; i <= D->nstr; i++) {
+    TValue s;
+    luaH_getint(D->h, cast(lua_Integer, i), &s);
+    dumpUnsigned(D, at);
+    at += tsslen(tsvalue(&s)) + 1;
+  }
+  dumpUnsigned(D, at);
+  for (i = 1; i <= D->nstr; i++) {
+    TValue s;
+    size_t size;
+    const char *text;
+    luaH_getint(D->h, cast(lua_Integer, i), &s);
+    text = getlstr(tsvalue(&s), size);
+    dumpVector(D, text, size + 1);  /* include ending '\0' */
+  }
+}
+
+
+static void dumpCode (DumpState *D, const Proto *f) {
+  dumpInt(D, f->sizecode);
+--- end

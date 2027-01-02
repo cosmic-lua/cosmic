@@ -1,0 +1,7 @@
+file: src/lvm.c
+note: A function's body is read when it is first needed (patch/lua/95-body-on-demand-01-declared.txt). luaC_checkfinalizer may raise, as it reads the body of a finalizer.
+--- find
+        luaC_checkfinalizer(L, gcvalue(s2v(ra)), hvalue(rb));
+--- replace
+        Protect(luaC_checkfinalizer(L, gcvalue(s2v(ra)), hvalue(rb)));
+--- end

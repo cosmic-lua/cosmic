@@ -1058,6 +1058,8 @@ local function test_what_a_search_keeps_for_an_instance_is_within_the_bound_it_s
     return out
   end
   serving(reply, function(opts: Mdns.Options)
+    -- The first search also reads the functions it calls, which stay.
+    assert(Mdns.browse(HTTP, { ...opts, limit = count }))
     collectgarbage()
     collectgarbage()
     local before = collectgarbage("count")

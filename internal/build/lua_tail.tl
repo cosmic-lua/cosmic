@@ -72,10 +72,11 @@ end
 ---
 --- The bytes are the signature, the version and format, the data check,
 --- and the size and value of an int, an instruction, an integer and a
---- number. The format is 1: patch/lua/ adds the instructions of the class
---- form to the official format 0.
+--- number. The format is 2: patch/lua/ adds the instructions of the class
+--- form to the official format 0, and orders a chunk so that a function's
+--- body can be read alone.
 local bytecode_header =
-  "\27LuaU\1\25\147\13\10\26\10" ..
+  "\27LuaU\2\25\147\13\10\26\10" ..
   "\4\136\169\255\255" ..
   "\4\120\86\52\18" ..
   "\8\136\169\255\255\255\255\255\255" ..
@@ -119,100 +120,238 @@ function LuaTail.bytecode_of(code: string, name: string, file: string): string?,
   return bytecode, ""
 end
 
+--- A function of a chunk as ldump.c writes it. `constants`, `debug` and `code` are the parts of its body as they stand
+--- in the dump (`debug` is everything between the functions it defines and its code), and `upvalues` holds the count
+--- of its upvalues and three bytes for each. `count` is the number of its instructions.
+local record Func
+  defined: integer
+  last: integer
+  shape: string
+  upvalues: string
+  constants: string
+  functions: {Func}
+  debug: string
+  code: string
+  count: integer
+end
+
+--- A chunk: what its header says of the main function (`head`), the strings that open it, the place of its source
+--- among them (0 for none) and its main function.
+local record Chunk
+  head: string
+  strings: {string}
+  source: integer
+  main: Func
+end
+
+--- A walk over the dump `dumped` of module `name`. `at` is the read position. A dump of another shape raises
+--- [`said`]'s message.
+local record Walk
+  dumped: string
+  name: string
+  mut at: integer
+end
+
+local function said(walk: Walk, why: string): string
+  return walk.name .. ": a chunk the core dumped in a shape this does not read: " .. why
+end
+
+local function take(walk: Walk, count: integer): string
+  if count < 0 or walk.at + count - 1 > #walk.dumped then error(said(walk, "truncated"), 0) end
+  local piece = walk.dumped:sub(walk.at, walk.at + count - 1)
+  walk.at = walk.at + count
+  return piece
+end
+
+local function take_varint(walk: Walk): integer
+  local value = 0
+  while true do
+    local byte = walk.dumped:byte(walk.at)
+    if byte == nil then error(said(walk, "truncated"), 0) end
+    walk.at = walk.at + 1
+    value = (value << 7) | (byte & 0x7f)
+    if byte < 0x80 then return value end
+  end
+end
+
+--- Reads one of the four-byte numbers ldump.c's `dumpUnsigned` writes.
+local function take_unsigned(walk: Walk): integer
+  return (string.unpack("<I4", take(walk, 4)))
+end
+
+--- Encodes `value` as ldump.c's `dumpVarint`: seven bits per byte, most significant first, with every byte except the
+--- last flagged.
+local function varint_of(value: integer): string
+  local bytes: mut {string} = { string.char(value & 0x7f) }
+  value = value >> 7
+  while value ~= 0 do
+    table.insert(bytes, 1, string.char((value & 0x7f) | 0x80))
+    value = value >> 7
+  end
+  return table.concat(bytes)
+end
+
+--- Reads a function's constants and returns them as the dump holds them, with the place of each string moved up by
+--- `shift`.
+local function take_constants(walk: Walk, shift: integer): string
+  local parts: mut {string} = {}
+  local copied = walk.at
+  for _ = 1, take_varint(walk) do
+    local tag = take(walk, 1):byte()
+    if tag == 19 then
+      take(walk, 8)
+    elseif tag == 3 then
+      take_varint(walk)
+    elseif tag == 4 or tag == 20 then
+      if shift == 0 then
+        take_varint(walk)
+      else
+        parts[#parts + 1] = walk.dumped:sub(copied, walk.at - 1)
+        parts[#parts + 1] = varint_of(take_varint(walk) + shift)
+        copied = walk.at
+      end
+    elseif tag ~= 0 and tag ~= 1 and tag ~= 17 then
+      error(said(walk, "a constant of tag " .. tostring(tag)), 0)
+    end
+  end
+  parts[#parts + 1] = walk.dumped:sub(copied, walk.at - 1)
+  return table.concat(parts)
+end
+
+--- Passes by a function's debug information: the step and the absolute place of each line, the local variables, and the
+--- names of the upvalues.
+local function take_debug(walk: Walk): string
+  local started = walk.at
+  take(walk, take_varint(walk))
+  take(walk, 8 * take_varint(walk))
+  for _ = 1, take_varint(walk) do
+    take_varint(walk)
+    take_varint(walk)
+    take_varint(walk)
+  end
+  for _ = 1, take_varint(walk) do
+    take_varint(walk)
+  end
+  return walk.dumped:sub(started, walk.at - 1)
+end
+
+local function take_function(walk: Walk, shift: integer): Func
+  local defined, last = take_varint(walk), take_varint(walk)
+  local shape = take(walk, 3)
+  local upvalues_at = walk.at
+  take(walk, 3 * take_varint(walk))
+  local upvalues = walk.dumped:sub(upvalues_at, walk.at - 1)
+  local size = take_unsigned(walk)
+  local body_at = walk.at
+  local constants = take_constants(walk, shift)
+  local functions: mut {Func} = {}
+  for _ = 1, take_varint(walk) do
+    functions[#functions + 1] = take_function(walk, shift)
+  end
+  local debug = take_debug(walk)
+  local count = take_varint(walk)
+  local code = take(walk, count * 4)
+  if walk.at ~= body_at + size then error(said(walk, "a function's body of another size"), 0) end
+  return {
+    defined = defined,
+    last = last,
+    shape = shape,
+    upvalues = upvalues,
+    constants = constants,
+    functions = functions,
+    debug = debug,
+    code = code,
+    count = count,
+  }
+end
+
+--- Reads the dump `dumped` of module `name` as ldump.c writes it (format 2 of [`bytecode_header`]; lundump.c says what
+--- it holds), with the place of each constant string moved up by `shift`. Returns nil and an error message if the dump
+--- does not have that shape.
+local function chunk_of(dumped: string, name: string, shift: integer): Chunk?, string
+  local walk: Walk = { dumped = dumped, name = name, at = 1 }
+  local function read(): Chunk
+    local head = take(walk, #bytecode_header + 1)
+    if head:sub(1, #bytecode_header) ~= bytecode_header then
+      error(said(walk, "another header"), 0)
+    end
+    if take_unsigned(walk) ~= #dumped + 1 - walk.at then error(said(walk, "another size"), 0) end
+    local count = take_unsigned(walk)
+    local starts: mut {integer} = {}
+    for index = 1, count + 1 do
+      starts[index] = take_unsigned(walk)
+    end
+    local strings: mut {string} = {}
+    for index = 1, count do
+      local size = (starts[index + 1] or 0) - (starts[index] or 0)
+      strings[index] = take(walk, size):sub(1, -2)
+    end
+    local source = take_varint(walk)
+    local main = take_function(walk, shift)
+    if walk.at ~= #dumped + 1 then error(said(walk, "bytes after the chunk"), 0) end
+    return { head = head, strings = strings, source = source, main = main }
+  end
+  local ok, chunk = pcall(read)
+  if not ok then return nil, tostring(chunk) end
+  return chunk, ""
+end
+
+--- Debug information with nothing in it: no lines, no local variables and no names of upvalues.
+local no_debug <const> = "\0\0\0\0"
+
+--- Returns `func` as ldump.c writes it, and every function it defines. `lines` gives the start and the end line of
+--- each, and sees them in the order that the chunk holds them, a function before those it defines.
+local function function_bytes(func: Func, lines: function(Func): integer, integer): string
+  local defined, last = lines(func)
+  local body: mut {string} = { func.constants, varint_of(#func.functions) }
+  for _, inner in ipairs(func.functions) do
+    body[#body + 1] = function_bytes(inner, lines)
+  end
+  body[#body + 1] = func.debug
+  body[#body + 1] = varint_of(func.count)
+  body[#body + 1] = func.code
+  local bytes = table.concat(body)
+  return varint_of(defined) .. varint_of(last) .. func.shape .. func.upvalues .. string.pack("<I4", #bytes) .. bytes
+end
+
+--- Returns `chunk` as ldump.c writes it, with its functions on the lines that `lines` gives ([`function_bytes`]).
+local function chunk_bytes(chunk: Chunk, lines: function(Func): integer, integer): string
+  local starts: mut {string} = { string.pack("<I4", #chunk.strings) }
+  local text: mut {string} = {}
+  local at = 0
+  for _, one in ipairs(chunk.strings) do
+    starts[#starts + 1] = string.pack("<I4", at)
+    text[#text + 1] = one .. "\0"
+    at = at + #one + 1
+  end
+  starts[#starts + 1] = string.pack("<I4", at)
+  local rest = table.concat(starts) .. table.concat(text) .. varint_of(chunk.source) ..
+    function_bytes(chunk.main, lines)
+  return chunk.head .. string.pack("<I4", #rest) .. rest
+end
+
+--- Returns true if neither `func` nor any function it defines holds debug information.
+local function bare(func: Func): boolean
+  if func.debug ~= no_debug then return false end
+  for _, inner in ipairs(func.functions) do
+    if not bare(inner) then return false end
+  end
+  return true
+end
+
 --- Returns `stripped`, a dump with its debug information left out, rewritten with each function's start and end lines
 --- (`linedefined`, `lastlinedefined`) set to 0. `string.dump` keeps those two fields when debug information is
---- stripped, so a function moved down the file would otherwise differ. They are varints, so the code that follows may
---- need different padding to stay aligned (ldump.c's `dumpAlign`). The whole dump is read as ldump.c writes it
---- (format 1 of [`bytecode_header`]) and written again. Returns nil and an error message if the dump does not have
---- that shape.
+--- stripped, so a function moved down the file would otherwise differ. Returns nil and an error message if the dump
+--- does not have the shape that [`chunk_of`] reads.
 local function without_lines(dumped: string, name: string): string?, string
-  local parts: mut {string} = {}
-  local at, emitted = 1, 0
-  local function said(why: string): string
-    return name .. ": a chunk the core dumped in a shape the line normalizer does not read: " .. why
+  local chunk, trouble = chunk_of(dumped, name, 0)
+  if chunk == nil then return nil, trouble end
+  if chunk.source ~= 0 or not bare(chunk.main) then
+    return nil, name .. ": debug information in a stripped chunk"
   end
-  local function copy(count: integer)
-    if count < 0 or at + count - 1 > #dumped then error(said("truncated"), 0) end
-    local piece = dumped:sub(at, at + count - 1)
-    parts[#parts + 1] = piece
-    at = at + count
-    emitted = emitted + count
-  end
-  local function varint(): integer
-    local value = 0
-    while true do
-      local byte = dumped:byte(at)
-      if byte == nil then error(said("truncated"), 0) end
-      at = at + 1
-      value = (value << 7) | (byte & 0x7f)
-      if byte < 0x80 then return value end
-    end
-  end
-  local function copy_varint(): integer
-    local started = at
-    local value = varint()
-    local piece = dumped:sub(started, at - 1)
-    parts[#parts + 1] = piece
-    emitted = emitted + (at - started)
-    return value
-  end
-  local function zero()
-    parts[#parts + 1] = "\0"
-    emitted = emitted + 1
-  end
-  local function copy_string()
-    local size = copy_varint()
-    if size == 0 then
-      copy_varint()
-    else
-      copy(size)
-    end
-  end
-  local function copy_function()
-    varint()
-    zero()
-    varint()
-    zero()
-    copy(3)
-    local code = copy_varint()
-    -- Write padding for the code's new start offset.
-    at = at + (4 - (at - 1) % 4) % 4
-    local pad = (4 - emitted % 4) % 4
-    local padding = string.rep("\0", pad)
-    parts[#parts + 1] = padding
-    emitted = emitted + pad
-    copy(code * 4)
-    for _ = 1, copy_varint() do
-      local tag = dumped:byte(at)
-      if tag == nil then error(said("truncated"), 0) end
-      copy(1)
-      if tag == 19 then
-        copy(8)
-      elseif tag == 3 then
-        copy_varint()
-      elseif tag == 4 or tag == 20 then
-        copy_string()
-      elseif tag ~= 0 and tag ~= 1 and tag ~= 17 then
-        error(said("a constant of tag " .. tostring(tag)), 0)
-      end
-    end
-    copy(3 * copy_varint())
-    for _ = 1, copy_varint() do
-      copy_function()
-    end
-    copy_string()
-    for _ = 1, 4 do
-      if copy_varint() ~= 0 then error(said("debug information in a stripped chunk"), 0) end
-    end
-  end
-  local ok, trouble = pcall(function()
-    copy(#bytecode_header)
-    copy(1)
-    copy_function()
-    if at ~= #dumped + 1 then error(said("bytes after the chunk"), 0) end
-  end)
-  if not ok then return nil, tostring(trouble) end
-  return table.concat(parts), ""
+  return chunk_bytes(chunk, function(_: Func): integer, integer
+    return 0, 0
+  end), ""
 end
 
 function LuaTail.stripped(bytecode: string, name: string): string?, string
@@ -238,196 +377,26 @@ LuaTail.ordinal_base = 1 << 24
 --- Byte in a function's relative line information that marks an absolute line (ldebug.h's `ABSLINEINFO`).
 local absolute_mark <const> = 0x80
 
---- State for walking the bytecode dump `dumped` of module `name`, in the format ldump.c writes (format 1 of
---- [`bytecode_header`], as [`without_lines`] reads it). `at` is the read position, and `parts` holds the output
---- written so far (`emitted` bytes in total). Used by [`numbered_lines`] and [`LuaTail.instruction_lines`]. An
---- unrecognized format raises `said`'s message.
-local record Walk
-  dumped: string
-  name: string
-  mut at: integer
-  mut emitted: integer
-  parts: mut {string}
-end
-
-local function said(walk: Walk, why: string): string
-  return walk.name .. ": a chunk the core dumped in a shape the line numberer does not read: " .. why
-end
-
-local function take(walk: Walk, count: integer): string
-  if count < 0 or walk.at + count - 1 > #walk.dumped then error(said(walk, "truncated"), 0) end
-  local piece = walk.dumped:sub(walk.at, walk.at + count - 1)
-  walk.at = walk.at + count
-  return piece
-end
-
-local function put(walk: Walk, piece: string)
-  walk.parts[#walk.parts + 1] = piece
-  walk.emitted = walk.emitted + #piece
-end
-
-local function take_varint(walk: Walk): integer
-  local value = 0
-  while true do
-    local byte = walk.dumped:byte(walk.at)
-    if byte == nil then error(said(walk, "truncated"), 0) end
-    walk.at = walk.at + 1
-    value = (value << 7) | (byte & 0x7f)
-    if byte < 0x80 then return value end
-  end
-end
-
---- Encodes `value` as ldump.c's `dumpVarint`: seven bits per byte, most significant first, with every byte except the
---- last flagged.
-local function varint_of(value: integer): string
-  local bytes: mut {string} = { string.char(value & 0x7f) }
-  value = value >> 7
-  while value ~= 0 do
-    table.insert(bytes, 1, string.char((value & 0x7f) | 0x80))
-    value = value >> 7
-  end
-  return table.concat(bytes)
-end
-
---- Skips the padding ldump.c's `dumpAlign` wrote before a vector of `size`-byte items, based on the current input
---- position.
-local function skip_padding(walk: Walk, size: integer)
-  walk.at = walk.at + (size - (walk.at - 1) % size) % size
-end
-
---- Writes the padding `dumpAlign` writes before a vector of `size`-byte items, based on the current output position.
-local function pad(walk: Walk, size: integer)
-  put(walk, string.rep("\0", (size - walk.emitted % size) % size))
-end
-
-local function take_string(walk: Walk): string
-  local started = walk.at
-  local size = take_varint(walk)
-  if size == 0 then
-    take_varint(walk)
-  else
-    take(walk, size)
-  end
-  return walk.dumped:sub(started, walk.at - 1)
-end
-
---- Reads and returns a function's constants unchanged.
-local function take_constants(walk: Walk): string
-  local started = walk.at
-  for _ = 1, take_varint(walk) do
-    local tag = walk.dumped:byte(walk.at)
-    if tag == nil then error(said(walk, "truncated"), 0) end
-    take(walk, 1)
-    if tag == 19 then
-      take(walk, 8)
-    elseif tag == 3 then
-      take_varint(walk)
-    elseif tag == 4 or tag == 20 then
-      take_string(walk)
-    elseif tag ~= 0 and tag ~= 1 and tag ~= 17 then
-      error(said(walk, "a constant of tag " .. tostring(tag)), 0)
-    end
-  end
-  return walk.dumped:sub(started, walk.at - 1)
-end
-
 --- Returns `plain` (a chunk written by [`LuaTail.stripped`]) with its instructions numbered (see
 --- [`LuaTail.numbered`]).
 local function numbered_lines(plain: string, name: string): string?, string
-  local walk: Walk = { dumped = plain, name = name, at = 1, emitted = 0, parts = {} }
+  -- The chunk names the module as its source, which a stripped chunk omits. The hook then counts its lines as the
+  -- module's, the same as for a chunk compiled from text. ldump.c gives the source the first place among the strings,
+  -- so every other string moves up by one.
+  local chunk, trouble = chunk_of(plain, name, 1)
+  if chunk == nil then return nil, trouble end
+  local strings: mut {string} = { "@" .. name }
+  for _, one in ipairs(chunk.strings) do
+    strings[#strings + 1] = one
+  end
   local counted = 0
-  -- Each function sets the module as its source name, which a stripped chunk omits. The hook then counts its lines as
-  -- the module's, the same as for a chunk compiled from text. ldump.c writes each string once and later refers to it
-  -- by its index among the strings written so far (`dumpString`). The module name is written at the end of the first
-  -- function that names it, so it takes the index after the strings written before it and shifts every later index up
-  -- by one.
-  local saved = 0
-  local named_at = 0 -- none yet
-  local function copy_string()
-    local size = take_varint(walk)
-    if size == 0 then
-      local index = take_varint(walk)
-      if named_at > 0 and index >= named_at then index = index + 1 end
-      put(walk, varint_of(0) .. varint_of(index))
-    else
-      saved = saved + 1
-      put(walk, varint_of(size) .. take(walk, size))
-    end
-  end
-  local function name_source()
-    if named_at > 0 then
-      put(walk, varint_of(0) .. varint_of(named_at))
-    else
-      named_at = saved + 1
-      local named = "@" .. walk.name
-      put(walk, varint_of(#named + 1) .. named .. "\0")
-    end
-  end
-  local function copy_constants()
-    local count = take_varint(walk)
-    put(walk, varint_of(count))
-    for _ = 1, count do
-      local tag = walk.dumped:byte(walk.at)
-      if tag == nil then error(said(walk, "truncated"), 0) end
-      put(walk, take(walk, 1))
-      if tag == 19 then
-        put(walk, take(walk, 8))
-      elseif tag == 3 then
-        local started = walk.at
-        take_varint(walk)
-        put(walk, walk.dumped:sub(started, walk.at - 1))
-      elseif tag == 4 or tag == 20 then
-        copy_string()
-      elseif tag ~= 0 and tag ~= 1 and tag ~= 17 then
-        error(said(walk, "a constant of tag " .. tostring(tag)), 0)
-      end
-    end
-  end
-  local function number(main: boolean)
-    if take_varint(walk) ~= 0 or take_varint(walk) ~= 0 then
-      error(said(walk, "a stripped function defined on a line"), 0)
-    end
-    local shape = take(walk, 3)
-    local count = take_varint(walk)
+  local named: Chunk = { head = chunk.head, strings = strings, source = 1, main = chunk.main }
+  return chunk_bytes(named, function(func: Func): integer, integer
     local first = counted
-    counted = counted + count
-    local defined = if main then 0 else LuaTail.ordinal_base + first end
-    put(walk, varint_of(defined))
-    put(walk, varint_of(if main then 0 else defined + count end))
-    put(walk, shape)
-    put(walk, varint_of(count))
-    skip_padding(walk, 4)
-    pad(walk, 4)
-    put(walk, take(walk, count * 4))
-    copy_constants()
-    local upvalues = take_varint(walk)
-    put(walk, varint_of(upvalues))
-    put(walk, take(walk, 3 * upvalues))
-    local protos = take_varint(walk)
-    put(walk, varint_of(protos))
-    for _ = 1, protos do
-      number(false)
-    end
-    if take_string(walk) ~= "\0\0" then error(said(walk, "a source in a stripped chunk"), 0) end
-    name_source()
-    for _ = 1, 4 do
-      if take_varint(walk) ~= 0 then
-        error(said(walk, "debug information in a stripped chunk"), 0)
-      end
-    end
-    -- No line information: the core counts such a function by instruction (core/coverage.c).
-    for _ = 1, 4 do
-      put(walk, varint_of(0))
-    end
-  end
-  local ok, trouble = pcall(function()
-    put(walk, take(walk, #bytecode_header))
-    put(walk, take(walk, 1))
-    number(true)
-    if walk.at ~= #plain + 1 then error(said(walk, "bytes after the chunk"), 0) end
-  end)
-  if not ok then return nil, tostring(trouble) end
-  return table.concat(walk.parts), ""
+    counted = counted + func.count
+    if func == chunk.main then return 0, 0 end
+    return LuaTail.ordinal_base + first, LuaTail.ordinal_base + first + func.count
+  end), ""
 end
 
 function LuaTail.numbered(bytecode: string, name: string): string?, string
@@ -462,78 +431,50 @@ end
 --- Returns the source line of each instruction in `bytecode` ([`LuaTail.instruction_lines`]) and the definition line
 --- of each function it defines ([`LuaTail.defined_lines`]).
 local function lines_of(bytecode: string, name: string): {integer}?, {integer:integer}, string
-  local walk: Walk = { dumped = bytecode, name = name, at = 1, emitted = 0, parts = {} }
-  local placed: mut {integer:integer} = {}
+  local chunk, trouble = chunk_of(bytecode, name, 0)
+  if chunk == nil then return nil, {}, trouble end
+  local lines: mut {integer} = {}
   local defines: mut {integer:integer} = {}
   local counted = 0
-  local lineless = false
-  local function read(main: boolean)
-    local defined = take_varint(walk)
-    take_varint(walk)
-    take(walk, 3)
-    local count = take_varint(walk)
-    local first = counted
-    counted = counted + count
-    if not main then defines[first] = defined end
-    skip_padding(walk, 4)
-    take(walk, count * 4)
-    take_constants(walk)
-    take(walk, 3 * take_varint(walk))
-    for _ = 1, take_varint(walk) do
-      read(false)
-    end
-    take_string(walk)
+  local lineless, unread = false, ""
+  local function read(func: Func)
+    if func ~= chunk.main then defines[counted] = func.defined end
+    counted = counted + func.count
+    local walk: Walk = { dumped = func.debug, name = name, at = 1 }
     local steps = take(walk, take_varint(walk))
     -- A stripped or numbered function has no line entries. Every function has either a line for each instruction or
     -- none.
-    if #steps == 0 and count > 0 then lineless = true end
-    if #steps ~= count and #steps ~= 0 then error(said(walk, "no line for each instruction"), 0) end
-    local absolute: mut {integer:integer} = {}
-    local held = take_varint(walk)
-    if held > 0 then
-      skip_padding(walk, 4)
-      for _ = 1, held do
-        local pc, line = string.unpack("<i4i4", take(walk, 8))
-        absolute[assert(math.tointeger(pc))] = assert(math.tointeger(line))
-      end
+    if #steps == 0 and func.count > 0 then lineless = true end
+    if #steps ~= func.count and #steps ~= 0 then
+      unread = said(walk, "no line for each instruction")
     end
-    local line = defined
+    local absolute: mut {integer:integer} = {}
+    for _ = 1, take_varint(walk) do
+      local pc, line = string.unpack("<i4i4", take(walk, 8))
+      absolute[assert(math.tointeger(pc))] = assert(math.tointeger(line))
+    end
+    local line = func.defined
     for pc = 0, #steps - 1 do
       local step = assert(steps:byte(pc + 1), "a step for each instruction, counted above")
       if step == absolute_mark then
         local at = absolute[pc]
-        if at == nil then error(said(walk, "an absolute line that is not there"), 0) end
+        if at == nil then
+          unread = said(walk, "an absolute line that is not there")
+          return
+        end
         line = at
       else
         line = line + (if step >= 0x80 then step - 0x100 else step end)
       end
-      placed[first + pc + 1] = line
+      lines[#lines + 1] = line
     end
-    for _ = 1, take_varint(walk) do
-      take_string(walk)
-      take_varint(walk)
-      take_varint(walk)
-    end
-    for _ = 1, take_varint(walk) do
-      take_string(walk)
+    for _, inner in ipairs(func.functions) do
+      read(inner)
     end
   end
-  local ok, trouble = pcall(function()
-    if bytecode:sub(1, #bytecode_header) ~= bytecode_header then
-      error(said(walk, "another header"), 0)
-    end
-    take(walk, #bytecode_header)
-    take(walk, 1)
-    read(true)
-    if walk.at ~= #bytecode + 1 then error(said(walk, "bytes after the chunk"), 0) end
-  end)
-  if not ok then return nil, {}, tostring(trouble) end
-  if lineless then return nil, defines, said(walk, "no line information") end
-  -- Entries in `placed` are out of order because a function's lines follow those of the functions it defines.
-  local lines: mut {integer} = {}
-  for ordinal = 1, counted do
-    lines[#lines + 1] = assert(placed[ordinal], "every instruction is placed")
-  end
+  read(chunk.main)
+  if unread ~= "" then return nil, {}, unread end
+  if lineless then return nil, defines, name .. ": no line information" end
   return lines, defines, ""
 end
 

@@ -12,12 +12,20 @@ end
 --- Runs `work` once per allocation it makes, refusing that allocation, and a final time with no refusal. Returns the
 --- number of runs ended by a refusal. A run with no refusal must succeed.
 ---
+--- The first run is one more with no refusal. Lua reads a function at its first call, and what it read under a refusal
+--- stays read, so the runs after it would make fewer allocations and pass over some. What a cleanup does where the
+--- functions it calls are unread is thus not tested here. `work` is called again after it succeeded: where it uses
+--- something up, `settle` makes another.
+---
 --- When given, `settle` runs after each run with allocations enabled again, to release resources the run acquired.
 --- `work` cannot release them itself because a worker's coverage hook runs Lua between any two lines and can itself
 --- be refused. A refusal can therefore fall between a binding's return and the line that would release what it
 --- returned.
 function allocation_fixture.under_every_failure(work: function(), settle?: function()): integer
   local ended = 0
+  work()
+  if settle ~= nil then settle() end
+  collectgarbage("collect")
   for after = 0, 1000000 do
     testing.fail_allocations(after)
     local ok, failure = pcall(work)
