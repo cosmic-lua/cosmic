@@ -15,7 +15,7 @@
 --- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]). In a `cosmic machine`
 ---   with a disk too, it has the home folder of the computer, and its own tools do not find the files on the disk.
 --- - `agent` is conversations with `cosmic agent` ([`cosmic.agent.srv`]), with your keys. They are sessions of sessions.db, so
----   `cosmic agent show` and `cosmic agent chat --session` have them too. Those that `cosmic agent ask`, `chat` and `rpc` start
+---   `cosmic agent show` and `cosmic agent chat --session` have them too. Those that `cosmic agent ask` and `chat` start
 ---   are not there. A model such as `opus` answers, or `claude/opus` while `cosmic serve claude` runs too. The sandbox options
 ---   hold the tools of a model such as `opus`, in the folder that the conversation names. They do not hold those of
 ---   `claude/opus`. MCP servers and GitHub are not there. In a `cosmic machine` with a disk, the tools work in a folder of the

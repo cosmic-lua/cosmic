@@ -133,26 +133,21 @@ end
 
 --- What arrives while a tool runs that is then stopped is not lost in the stopped turn: it begins the next one.
 local function test_a_stopped_tool_leaves_what_waits_to_the_next_turn()
-  for _, kind in ipairs({ "steer", "now" }) do
-    local s, a = kept({ { content = { say_call("t1", "", true) }, stop_reason = "tool_use" }, text_reply("done") })
-    local inbox: Inbox.Queue<string> = Inbox.new()
-    s.steering = function(): {string} return inbox:steering() end
-    s.stopping = function(): boolean return inbox:stopping() end
-    s.on = function(e: Agent.Event)
-      if e.kind ~= "tool" then return end
-      if kind == "now" then
-        inbox:add("not that", "now")
-      else
-        inbox:add("not that", "steer")
-        inbox:stop()
-      end
-    end
-    local ok, _ = s:prompt("go")
-    assert(not ok and s.stopped and #a.sent == 1 and inbox:count() == 1, kind)
-    inbox:begin()
-    assert(s:prompt(inbox:next()!))
-    assert(#a.sent == 2 and said(a, 2):find("not that", 1, true) ~= nil and inbox:count() == 0, kind)
+  local s, a = kept({ { content = { say_call("t1", "", true) }, stop_reason = "tool_use" }, text_reply("done") })
+  local inbox: Inbox.Queue<string> = Inbox.new()
+  local stops = false
+  s.steering = function(): {string} return inbox:steering() end
+  s.stopping = function(): boolean return stops end
+  s.on = function(e: Agent.Event)
+    if e.kind ~= "tool" then return end
+    inbox:add("not that", "steer")
+    stops = true
   end
+  local ok, _ = s:prompt("go")
+  assert(not ok and s.stopped and #a.sent == 1 and inbox:count() == 1)
+  stops = false
+  assert(s:prompt(inbox:next()!))
+  assert(#a.sent == 2 and said(a, 2):find("not that", 1, true) ~= nil and inbox:count() == 0)
 end
 
 local function test_the_user_stops_and_steers_a_turn()
