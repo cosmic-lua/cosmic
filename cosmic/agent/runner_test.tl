@@ -331,7 +331,9 @@ local function test_an_answer_whose_end_is_only_in_the_log(tmp: string)
     local talk = begin(m.at, m.kind.model, "")
     same(ask(talk, "first"), "One.")
     same(ask(talk, "second"), "Two.")
-    waits(function(): boolean return has(talk .. "/body", "Two.") and log_of(talk):find("Two.\nend$") ~= nil end)
+    waits(function(): boolean
+      return has(talk .. "/body", "Two.") and log_of(talk):find("Two.\nend$") ~= nil
+    end)
     local body = body_of(talk)
     do
       local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
@@ -360,7 +362,9 @@ local function test_an_answer_keeps_nothing_after_a_clear(tmp: string)
     if turn.text == "wait" then assert(turn:remember("late")) end
     return turn:reply("ok")
   end }
-  local kind: Kind = { model = "late", other = "late", foreign = "opus", runners = { late = late }, given = function(_: integer): string return "" end }
+  local kind: Kind = { model = "late", other = "late", foreign = "opus", runners = { late = late }, given = function(_: integer): string
+    return ""
+  end }
   with(tmp, kind, function(m: Machine)
     local talk = begin(m.at, "late", "")
     same(ask(talk, "one"), "ok")
