@@ -1,5 +1,5 @@
---- The fake for core/syscalls_tool_test.tl, a [`cosmic.fake`] main that a confined child runs. Its first argument
---- names the case, and the rest are that case's arguments.
+--- The fake for core/syscalls_tool_test.tl and the core/spawn_*_checked_test.tl modules, a [`cosmic.fake`] main that a
+--- confined child runs. Its first argument names the case, and the rest are that case's arguments.
 
 local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
@@ -126,21 +126,6 @@ local cases: {string:function({string}): integer} = {
       local target, _ = sys.readlink("/proc/self/fd/" .. name)
       failed = Steps.print("fd " .. name .. " " .. (target or "?"))
       if failed ~= nil then return failed end
-    end
-    return 0
-  end,
-  swap = function(words: {string}): integer
-    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!)
-  end,
-  -- Repeatedly moves directory `words[1]` to `words[2]` and back until file `words[3]` exists, simulating a program
-  -- writing beneath a grant while a sandbox starts.
-  rename = function(words: {string}): integer
-    local dir, aside, stop = words[1]!, words[2]!, words[3]!
-    while true do
-      local stopped, _, _ = sys.access(stop, 0)
-      if stopped then break end
-      assert(sys.rename(dir, aside))
-      assert(sys.rename(aside, dir))
     end
     return 0
   end,
