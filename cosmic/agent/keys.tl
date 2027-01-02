@@ -143,6 +143,9 @@ function Keys.fault(provider: string, key: string): string?
   local begins = if provider == "anthropic" then "sk-ant-" elseif provider == Keys.CLAUDE then SUBSCRIPTION elseif provider == "openrouter" then "sk-or-" else "sk-" end
   local others = provider == "openai" and (key:sub(1, 7) == "sk-ant-" or key:sub(1, 6) == "sk-or-")
   if key:sub(1, #begins) ~= begins or others then
+    if provider == Keys.CLAUDE then
+      return "this is not the token that claude setup-token prints last, which begins with " .. begins .. " (the code of its web page is another one)"
+    end
     return "a key of " .. provider .. " begins with " .. begins
   end
   if #key < 16 or #key > 1000 or key:find("[^%w_%-]") ~= nil then return "it is not a whole key" end
