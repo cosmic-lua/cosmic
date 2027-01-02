@@ -102,7 +102,7 @@ local function compile(root: string, stage: string, guard: Signal.Guard): (strin
   env["COSMIC_STANDALONE"], env["COSMIC_BUILD_HOME"] = "0", stage .. "/build"
   local argv, its_env, fds = Proc.relaunch_command({ "internal/build/write_wuffs_parsers.tl" }, env, nil, false)
   if argv == nil then error(tostring(its_env)) end
-  -- `Child.run` does not see a signal that came before it.
+  -- [`Child.run`] does not see a signal that came before it.
   if guard:cancelled() ~= 0 then error("interrupted") end
   local result = assert(Child.run(argv, { cwd = tree, env = its_env, fds = fds, timeout_ns = Child.FOREVER }))
   if not result.ok then return nil, Child.shell_status(result) end
