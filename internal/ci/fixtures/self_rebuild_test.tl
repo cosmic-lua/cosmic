@@ -426,6 +426,137 @@ local function test_self_rebuild_prefix_comparison(_tmp: string)
   assert(not mutated_ok, "mutated prefix comparison unexpectedly passed")
 end
 
+-- Marks `internal/build/fix/init.tl`'s verb with an extra line, as the docs marker
+-- does for `docs`: a `fix` the stale tool ran itself would not print it.
+local function apply_fix_marker_edit(tree: string)
+  apply_edit(tree, TreeMarkers.fix_marker)
+end
+
+-- The runner starts tests in this order: the three longest come first, so none runs on alone at the end.
+
+-- `fix` in cosmic's own tree fixes with the tree's rules and layout, so a
+-- tool older than the tree rebuilds itself before it fixes anything.
+local function test_self_rebuild_fix_verb(tmp: string)
+  local fixture_dir = Fixture.required("COSMIC_FIXTURE_RUNTIME")
+  local case_root = tmp .. "/case-fix"
+  local tree = case_root .. "/tree"
+  local cache = case_root .. "/cache"
+  local diagnostics = case_root .. "/logs"
+  Fixture.mkdir(diagnostics)
+  archive_tree(tree)
+  local program = place_runtime(fixture_dir, tree)
+  local before_hash = Fixture.hash(program)
+  apply_fix_marker_edit(tree)
+
+  local seed = seeded_compiles(case_root)
+  local since = Clock.now_ns()
+  local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = cache,
+    COSMIC_BUILD_CACHE = seed.path })
+  local outcome = Fixture.call_with_environment("fix-rebuild",
+    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values,
+    rebuild_timeout_ns)
+  assert(outcome.result.code == 0, "fix: exit status was " ..
+      tostring(outcome.result.code) .. ", want 0")
+  Fixture.contains(outcome.out, "step8-fix-marker")
+  took_compiles("fix", seed, since, Fixture.read(outcome.err))
+  local stale_lines = Fixture.count_occurrences(Fixture.read(outcome.err),
+    "the tool is stale; rebuilding it from the tree")
+  assert(stale_lines == 1, "fix: reported " .. tostring(stale_lines) ..
+      " stale-rebuild lines, want 1")
+  assert(Fixture.hash(program) ~= before_hash,
+    "fix: self-rebuild did not change the artifact")
+
+  local second = Fixture.call_with_environment("fix-fresh",
+    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values)
+  assert(second.result.code == 0, "fix: second exit status was " ..
+      tostring(second.result.code) .. ", want 0")
+  Fixture.contains(second.out, "step8-fix-marker")
+  assert(not Fixture.read(second.err):find("the tool is stale", 1, true),
+    "fix: second invocation reported staleness though the tool is fresh")
+
+  -- Files apart from the tool that the build refuses, one for what it holds and one that requires it: a run that
+  -- names neither passes and says so, and a run that names either fails.
+  Fixture.write(tree .. "/scratch_apart.tl", "local record scratch_apart\n  size: integer\nend\n\n" ..
+      "scratch_apart.size = \"not an integer\"\n\nreturn scratch_apart\n")
+  Fixture.write(tree .. "/scratch_reader.tl",
+    "local Apart = require(\"scratch_apart\")\n\nprint(tostring(Apart.size))\n")
+  local note = "check: note: the build left out files apart from the tool that it refused"
+  for index, named in ipairs({ "internal/build/clock.tl", "scratch_apart.tl", "scratch_reader.tl" }) do
+    local want = if index == 1 then 0 else 1 end
+    local run = Fixture.call_with_environment("check-apart-" .. tostring(index),
+      { program, "check", named }, tree, diagnostics, values)
+    local said = Fixture.read(run.out) .. Fixture.read(run.err)
+    assert(run.result.code == want, "check: with scratch_apart.tl refused, naming " .. named .. " exited " ..
+        tostring(run.result.code) .. ", want " .. tostring(want) .. "; it said:\n" .. said)
+    assert(said:find("scratch_apart.tl:5:", 1, true) ~= nil,
+      "check: naming " .. named .. " did not say why scratch_apart.tl was refused:\n" .. said)
+    assert((said:find(note, 1, true) ~= nil) == (index == 1),
+      "check: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
+  end
+end
+
+-- A stale tool that renames a member of a module it carries is rebuilt twice in the one command: before the rename,
+-- and after it, to go on with a tool that knows the new name. It names one path: the files it wrote link to tests, which
+-- this tree has none of.
+local function test_a_stale_tool_rebuilds_before_and_after_a_rename(tmp: string)
+  local fixture_dir = Fixture.required("COSMIC_FIXTURE_RUNTIME")
+  local case_root = tmp .. "/case-fix-rename"
+  local tree = case_root .. "/tree"
+  local diagnostics = case_root .. "/logs"
+  Fixture.mkdir(diagnostics)
+  archive_tree(tree)
+  local program = place_runtime(fixture_dir, tree)
+  apply_fix_marker_edit(tree)
+  local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = case_root .. "/cache",
+    COSMIC_BUILD_CACHE = seeded_compiles(case_root).path })
+
+  local clock_file = tree .. "/internal/build/clock.tl"
+  Fixture.write(clock_file, (Fixture.read(clock_file):gsub("\nreturn clock\n$", "\nlocal _ = 1\n%0")))
+  local renamed = Fixture.call_with_environment("fix-rename",
+    { program, "fix", "--rename", "internal.build.clock.clock.elapsed_ms=ms_since", "internal/build/clock.tl" }, tree,
+    diagnostics, values, rebuild_timeout_ns)
+  local rename_said = Fixture.read(renamed.err)
+  assert(renamed.result.code == 0, "fix --rename: exit status was " .. tostring(renamed.result.code) .. "; it said:\n" ..
+      rename_said)
+  Fixture.contains(clock_file, "function clock.ms_since(")
+  assert(Fixture.count_occurrences(rename_said, "the tool is stale; rebuilding it from the tree") == 2,
+    "fix --rename: did not rebuild the tool before and after the rename:\n" .. rename_said)
+end
+
+-- A refused module the tool carries: no tool is written, and `check` writes nothing. `fix` writes the checker's rewrite,
+-- and goes on or, run again, passes.
+local function test_a_refused_module_of_the_tool_writes_no_tool_and_fix_mends_it(tmp: string)
+  local fixture_dir = Fixture.required("COSMIC_FIXTURE_RUNTIME")
+  local case_root = tmp .. "/case-fix-refused"
+  local tree = case_root .. "/tree"
+  local diagnostics = case_root .. "/logs"
+  Fixture.mkdir(diagnostics)
+  archive_tree(tree)
+  local program = place_runtime(fixture_dir, tree)
+  local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = case_root .. "/cache",
+    COSMIC_BUILD_CACHE = seeded_compiles(case_root).path })
+
+  local path = tree .. "/cmd/cosmic/docs.tl"
+  local broken = Fixture.read(path):gsub("\nreturn docs_verb\n$",
+    "\nlocal function mended_fixture(n: integer): string\n  return \"n=\" .. n\nend\nmended_fixture(1)\n%0")
+  Fixture.write(path, broken)
+  local checked = Fixture.call_with_environment("check-refused-module",
+    { program, "check", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
+  assert(checked.result.code == 3 and Fixture.read(path) == broken, "check: rewrote a refused module, or took it")
+  -- A project's run, which names files of its own, writes none of the checkout's.
+  local project = case_root .. "/project"
+  Fixture.mkdir(project .. "/cmd")
+  Fixture.write(project .. "/cmd/a.tl", "print(1)\n")
+  local elsewhere = Fixture.call_with_environment("fix-elsewhere", { program, "fix", "cmd" }, project, diagnostics, values,
+    rebuild_timeout_ns)
+  assert(Fixture.read(path) == broken, "fix: a project's run rewrote the checkout; it said:\n" .. Fixture.read(elsewhere.err))
+  Fixture.contains(elsewhere.err, "cmd/cosmic/docs.tl:")
+  local mended = Fixture.call_with_environment("fix-refused-module",
+    { program, "fix", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
+  Fixture.contains(mended.err, "rewrote cmd/cosmic/docs.tl:")
+  Fixture.contains(path, "return \"n=\" .. tostring(n)")
+end
+
 -- Each way of losing the artifact is a test of its own, so each self-rebuild
 -- has a test's whole time limit to itself rather than half of one.
 local function test_self_rebuild_after_a_rename(tmp: string)
@@ -697,12 +828,6 @@ local function test_self_rebuild_past_a_refused_test(tmp: string)
     "refused test: the second run found the tool stale, though it was written")
 end
 
--- Marks `internal/build/fix/init.tl`'s verb with an extra line, as the docs marker
--- does for `docs`: a `fix` the stale tool ran itself would not print it.
-local function apply_fix_marker_edit(tree: string)
-  apply_edit(tree, TreeMarkers.fix_marker)
-end
-
 -- Marks `cmd/cosmic/test.tl`'s verb with an extra line, as the fix marker does
 -- for `fix`: a `test` the stale tool ran itself would not print it.
 local function apply_test_marker_edit(tree: string)
@@ -839,104 +964,6 @@ local function test_a_rebooted_run_refuses_without_waiting(tmp: string)
   if not held_ok then error(failure) end
   assert(Fixture.hash(program) == before_hash,
     "rebooted: a refusing run changed the artifact")
-end
-
--- `fix` in cosmic's own tree fixes with the tree's rules and layout, so a
--- tool older than the tree rebuilds itself before it fixes anything.
-local function test_self_rebuild_fix_verb(tmp: string)
-  local fixture_dir = Fixture.required("COSMIC_FIXTURE_RUNTIME")
-  local case_root = tmp .. "/case-fix"
-  local tree = case_root .. "/tree"
-  local cache = case_root .. "/cache"
-  local diagnostics = case_root .. "/logs"
-  Fixture.mkdir(diagnostics)
-  archive_tree(tree)
-  local program = place_runtime(fixture_dir, tree)
-  local before_hash = Fixture.hash(program)
-  apply_fix_marker_edit(tree)
-
-  local seed = seeded_compiles(case_root)
-  local since = Clock.now_ns()
-  local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = cache,
-    COSMIC_BUILD_CACHE = seed.path })
-  local outcome = Fixture.call_with_environment("fix-rebuild",
-    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values,
-    rebuild_timeout_ns)
-  assert(outcome.result.code == 0, "fix: exit status was " ..
-      tostring(outcome.result.code) .. ", want 0")
-  Fixture.contains(outcome.out, "step8-fix-marker")
-  took_compiles("fix", seed, since, Fixture.read(outcome.err))
-  local stale_lines = Fixture.count_occurrences(Fixture.read(outcome.err),
-    "the tool is stale; rebuilding it from the tree")
-  assert(stale_lines == 1, "fix: reported " .. tostring(stale_lines) ..
-      " stale-rebuild lines, want 1")
-  assert(Fixture.hash(program) ~= before_hash,
-    "fix: self-rebuild did not change the artifact")
-
-  local second = Fixture.call_with_environment("fix-fresh",
-    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values)
-  assert(second.result.code == 0, "fix: second exit status was " ..
-      tostring(second.result.code) .. ", want 0")
-  Fixture.contains(second.out, "step8-fix-marker")
-  assert(not Fixture.read(second.err):find("the tool is stale", 1, true),
-    "fix: second invocation reported staleness though the tool is fresh")
-
-  -- A stale tool that renames a member of a module it carries is rebuilt twice in the one command: before the rename,
-  -- and after it, to go on with a tool that knows the new name. It names one path: the files it wrote link to tests, which
-  -- this tree has none of.
-  local clock_file = tree .. "/internal/build/clock.tl"
-  Fixture.write(clock_file, (Fixture.read(clock_file):gsub("\nreturn clock\n$", "\nlocal _ = 1\n%0")))
-  local renamed = Fixture.call_with_environment("fix-rename",
-    { program, "fix", "--rename", "internal.build.clock.clock.elapsed_ms=ms_since", "internal/build/clock.tl" }, tree,
-    diagnostics, values, rebuild_timeout_ns)
-  local rename_said = Fixture.read(renamed.err)
-  assert(renamed.result.code == 0, "fix --rename: exit status was " .. tostring(renamed.result.code) .. "; it said:\n" ..
-      rename_said)
-  Fixture.contains(clock_file, "function clock.ms_since(")
-  assert(Fixture.count_occurrences(rename_said, "the tool is stale; rebuilding it from the tree") == 2,
-    "fix --rename: did not rebuild the tool before and after the rename:\n" .. rename_said)
-
-  -- Files apart from the tool that the build refuses, one for what it holds and one that requires it: a run that
-  -- names neither passes and says so, and a run that names either fails.
-  Fixture.write(tree .. "/scratch_apart.tl", "local record scratch_apart\n  size: integer\nend\n\n" ..
-      "scratch_apart.size = \"not an integer\"\n\nreturn scratch_apart\n")
-  Fixture.write(tree .. "/scratch_reader.tl",
-    "local Apart = require(\"scratch_apart\")\n\nprint(tostring(Apart.size))\n")
-  local note = "check: note: the build left out files apart from the tool that it refused"
-  for index, named in ipairs({ "internal/build/clock.tl", "scratch_apart.tl", "scratch_reader.tl" }) do
-    local want = if index == 1 then 0 else 1 end
-    local run = Fixture.call_with_environment("check-apart-" .. tostring(index),
-      { program, "check", named }, tree, diagnostics, values)
-    local said = Fixture.read(run.out) .. Fixture.read(run.err)
-    assert(run.result.code == want, "check: with scratch_apart.tl refused, naming " .. named .. " exited " ..
-        tostring(run.result.code) .. ", want " .. tostring(want) .. "; it said:\n" .. said)
-    assert(said:find("scratch_apart.tl:5:", 1, true) ~= nil,
-      "check: naming " .. named .. " did not say why scratch_apart.tl was refused:\n" .. said)
-    assert((said:find(note, 1, true) ~= nil) == (index == 1),
-      "check: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
-  end
-
-  -- A refused module the tool carries: no tool is written, and `check` writes nothing. `fix` writes the checker's rewrite,
-  -- and goes on or, run again, passes.
-  local path = tree .. "/cmd/cosmic/docs.tl"
-  local broken = Fixture.read(path):gsub("\nreturn docs_verb\n$",
-    "\nlocal function mended_fixture(n: integer): string\n  return \"n=\" .. n\nend\nmended_fixture(1)\n%0")
-  Fixture.write(path, broken)
-  local checked = Fixture.call_with_environment("check-refused-module",
-    { program, "check", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
-  assert(checked.result.code == 3 and Fixture.read(path) == broken, "check: rewrote a refused module, or took it")
-  -- A project's run, which names files of its own, writes none of the checkout's.
-  local project = case_root .. "/project"
-  Fixture.mkdir(project .. "/cmd")
-  Fixture.write(project .. "/cmd/a.tl", "print(1)\n")
-  local elsewhere = Fixture.call_with_environment("fix-elsewhere", { program, "fix", "cmd" }, project, diagnostics, values,
-    rebuild_timeout_ns)
-  assert(Fixture.read(path) == broken, "fix: a project's run rewrote the checkout; it said:\n" .. Fixture.read(elsewhere.err))
-  Fixture.contains(elsewhere.err, "cmd/cosmic/docs.tl:")
-  local mended = Fixture.call_with_environment("fix-refused-module",
-    { program, "fix", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
-  Fixture.contains(mended.err, "rewrote cmd/cosmic/docs.tl:")
-  Fixture.contains(path, "return \"n=\" .. tostring(n)")
 end
 
 -- A cosmic that is not the tree's own tool (one outside its build
