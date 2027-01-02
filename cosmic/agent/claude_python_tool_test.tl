@@ -1,5 +1,6 @@
 --- The service of Claude Code in Python, doc/guides/claude.py, beside the one of cosmic ([`cosmic.agent.claude_code.srv`]).
---- Each case runs against both, as programs, with a stand-in for Claude Code.
+--- Each case runs against both, as programs, with a stand-in for Claude Code. Only the service of cosmic has `index`, and lists
+--- a conversation before its first change.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -106,12 +107,22 @@ local function with(name: string, home: string, body: function(at: string, proce
 end
 
 --- Runs `body` against each service, in a home folder of its own.
-local function both(tmp: string, body: function(at: string, home: string))
+local function both(tmp: string, body: function(at: string, home: string, name: string))
   unix_socket.skip_if_refused(tmp)
   for _, name in ipairs({ "python", "cosmic" }) do
     local home = tmp .. "/" .. name
-    with(name, home, function(at: string) body(at, home) end)
+    with(name, home, function(at: string) body(at, home, name) end)
   end
+end
+
+--- The listing of the service `name` with no conversation.
+local function empty_of(name: string): string
+  return "README archive clone confirm event" .. (if name == "cosmic" then " index" else "" end)
+end
+
+--- Returns `readme` from the files of a conversation on. What is before differs.
+local function from_ctl(readme: string): string
+  return readme:sub(readme:find("    ID/ctl", 1, true)!)
 end
 
 local function begun(at: string): string
@@ -141,11 +152,11 @@ local function refused(words: string, done: any, why?: any)
 end
 
 local function test_a_text_a_call_and_a_question(tmp: string)
-  both(tmp, function(at: string, home: string)
-    assert(Fs.read(at .. "/README") == Readmes.SERVICE)
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event")
+  both(tmp, function(at: string, home: string, name: string)
+    local readme = assert(Fs.read(at .. "/README"))
+    assert(from_ctl(readme) == from_ctl(Readmes.SERVICE))
+    assert(table.concat(assert(Fs.list(at)), " ") == empty_of(name))
     local talk = begun(at)
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event", "nothing changed it yet")
     local event <close> = assert(Fs.open_read(talk .. "/event"))
     local confirm <close> = assert(Fs.open_read(at .. "/confirm"))
     assert(Fs.append(talk .. "/as/ann", "look \u{1f600}"))
@@ -265,7 +276,7 @@ local function test_a_read_that_waits_does_not_take_a_part_of_the_next_text(tmp:
 end
 
 local function test_ctl(tmp: string)
-  both(tmp, function(at: string)
+  both(tmp, function(at: string, _: string, name: string)
     local talk = begun(at)
     for line, words in pairs({ ["sing"] = "no such command. Use archive, clear, ", ["tools all"] = "no tools 'all'", ["dir here"] = "not an absolute path",
         ["stop now"] = "stop takes nothing after it" }) do
@@ -274,19 +285,19 @@ local function test_ctl(tmp: string)
     assert(Fs.append(talk .. "/ctl", "tools\tmachine own machine\n"))
     assert(assert(Fs.read(talk .. "/ctl")):find("\ntools machine own\n", 1, true) ~= nil)
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event")
+    assert(table.concat(assert(Fs.list(at)), " ") == empty_of(name))
     assert(Fs.read(at .. "/archive/" .. name_of(talk) .. "/log") == "")
     assert(Fs.append(talk .. "/ctl", "tools own\n"))
     assert(Fs.append(talk .. "/cons", "wait"))
     has("so far", function(): string return log_of(talk) end)
-    assert(#assert(Fs.list(at)) == 6 and #assert(Fs.list(at .. "/archive")) == 0, "a text brings it back")
+    assert(table.concat(assert(Fs.list(at)), " "):find(name_of(talk), 1, true) ~= nil and #assert(Fs.list(at .. "/archive")) == 0, "a text brings it back")
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
     local event <close> = assert(Fs.open_read(talk .. "/event"))
     assert(cons:read(100) == "so far")
     assert(Fs.remove_tree(talk))
     refused("was deleted", cons:read(100))
     assert(event:read(100) == false)
-    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 5)
+    assert(Fs.stat(talk) == nil and table.concat(assert(Fs.list(at)), " "):find(name_of(talk), 1, true) == nil)
   end)
 end
 

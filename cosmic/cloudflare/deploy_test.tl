@@ -268,7 +268,7 @@ local function test_a_first_deploy_makes_the_class_and_opens_the_address()
   local copies = bindings[2]!
   assert(copies.type == "plain_text" and copies.name == "COPIES" and copies.text == "one")
   local body = assert(request.body)
-  for _, name in ipairs({ "worker.mjs", "worker_files.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }) do
+  for _, name in ipairs({ "worker.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }) do
     assert(body:find('name="' .. name .. '"; filename="' .. name .. '"\r\nContent-Type: application/javascript+module\r\n\r\n// ' .. name .. "\r\n", 1, true) ~= nil, name)
   end
   assert(body:find('filename="program.wasm"\r\nContent-Type: application/wasm\r\n\r\n\0asm cmd/hello hello\r\n', 1, true) ~= nil)
