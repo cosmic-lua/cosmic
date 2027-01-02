@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
@@ -63,14 +64,6 @@ local PROJECT <const>: {string: string} = {
   ["lib/broken.tl"] = 'local n: integer = "s"\nreturn n\n',
 }
 
---- Writes `files` below `dir`.
-local function put(dir: string, files: {string: string})
-  for file, text in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(dir .. "/" .. file)))
-    assert(Fs.write(dir .. "/" .. file, text))
-  end
-end
-
 --- Runs `file` in `dir`, with its builds under `home`.
 local function run(dir: string, home: string, file: string, tree?: boolean): Child.Result
   local env = file_run_environment(home)
@@ -84,8 +77,8 @@ end
 local function project(tmp: string, files: {string: string}): (string, string)
   local dir, home = tmp .. "/project", tmp .. "/builds"
   assert(Fs.mkdirs(home))
-  put(dir, PROJECT)
-  put(dir, files)
+  files_fixture.write(dir, PROJECT)
+  files_fixture.write(dir, files)
   return dir, home
 end
 
@@ -98,11 +91,11 @@ local function test_a_file_runs_with_the_modules_it_requires_and_no_build(tmp: s
     assert(result.code == 0 and result.stdout == "part\tscript.tl\n" and result.stderr == "",
       tostring(result.stdout) .. tostring(result.stderr))
   end
-  put(dir, { ["lib/part.tl"] = (PROJECT["lib/part.tl"]!:gsub('"part"', '"other"')) })
+  files_fixture.write(dir, { ["lib/part.tl"] = (PROJECT["lib/part.tl"]!:gsub('"part"', '"other"')) })
   local edited = run(dir, home, "script.tl")
   assert(edited.stdout == "other\tscript.tl\n", tostring(edited.stdout) .. tostring(edited.stderr))
   -- `lib.word` did not change, but the type it rests on did.
-  put(dir, { ["lib/part.tl"] = "local record Part\n  word: integer\nend\nlocal part: Part = { word = 1 }\nreturn part\n" })
+  files_fixture.write(dir, { ["lib/part.tl"] = "local record Part\n  word: integer\nend\nlocal part: Part = { word = 1 }\nreturn part\n" })
   local refused = run(dir, home, "script.tl")
   assert(refused.code == 4 and (refused.stderr or ""):find("lib/word.tl:", 1, true) ~= nil, tostring(refused.stderr))
   assert(#assert(Fs.list(home)) == 0, "a file run built a tree")
@@ -122,7 +115,7 @@ local function test_a_run_is_as_that_of_a_build(tmp: string)
     tostring(alone.stdout) .. tostring(alone.stderr))
   assert(built.code == alone.code and built.stdout == alone.stdout, tostring(built.stdout) .. tostring(built.stderr))
   -- The words of a module, a record's check from another module, and an error that blames the caller.
-  put(dir, { ["lib/point.tl"] = 'local Shape = require("cosmic.shape")\nlocal record Point\n  x: integer\nend\n' ..
+  files_fixture.write(dir, { ["lib/point.tl"] = 'local Shape = require("cosmic.shape")\nlocal record Point\n  x: integer\nend\n' ..
       'local record M\n  shape: Shape.Typed<Point>\nend\nlocal m: M = { shape = Shape.record_of("Point") }\nreturn m\n',
     ["lib/blame.tl"] = 'local name, second = ...\nprint(name, second)\nlocal record Blame\nend\n' ..
       'function Blame.at(n: any)\n  error("bad " .. tostring(n), 2)\nend\nreturn Blame\n',
@@ -145,7 +138,7 @@ local function test_a_module_the_project_does_not_have(tmp: string)
   assert(wrong.code == 4 and (wrong.stderr or ""):find("did you mean `lib.part` (lib/part.tl)?", 1, true) ~= nil,
     tostring(wrong.stderr))
   assert(run(dir, home, "maybe.tl").stdout == "false\n")
-  put(dir, { ["lib/later.tl"] = "return 1\n" })
+  files_fixture.write(dir, { ["lib/later.tl"] = "return 1\n" })
   local found = run(dir, home, "maybe.tl")
   assert(found.stdout == "true\n", tostring(found.stdout) .. tostring(found.stderr))
 end
@@ -161,12 +154,12 @@ local function test_a_module_that_needs_a_build(tmp: string)
   assert(shown.code == 0 and shown.stdout == built.stdout and shown.stderr == built.stderr,
     tostring(shown.stderr) .. tostring(built.stderr))
   assert(#assert(Fs.list(home)) > 0, "the tree was not built")
-  put(dir, { ["lang/lexer.tl"] = "return 1\n", ["named.tl"] = 'local n = require("lang.lexer")\nprint(n)\n' })
+  files_fixture.write(dir, { ["lang/lexer.tl"] = "return 1\n", ["named.tl"] = 'local n = require("lang.lexer")\nprint(n)\n' })
   local named = run(dir, home, "named.tl")
   assert(named.code == 4 and (named.stderr or ""):find("cosmic has a module `lang.lexer` of its own", 1, true) ~= nil,
     tostring(named.stdout) .. tostring(named.stderr))
   assert(Fs.remove(dir .. "/lang/lexer.tl"))
-  put(dir, { ["utf8.tl"] = "return 1\n", ["named.tl"] = 'local n = require("utf8")\nprint(n)\n' })
+  files_fixture.write(dir, { ["utf8.tl"] = "return 1\n", ["named.tl"] = 'local n = require("utf8")\nprint(n)\n' })
   local library = run(dir, home, "named.tl")
   assert(library.code == 4 and (library.stderr or ""):find("is named for `utf8`", 1, true) ~= nil,
     tostring(library.stdout) .. tostring(library.stderr))

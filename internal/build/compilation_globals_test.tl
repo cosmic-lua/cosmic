@@ -1,8 +1,8 @@
 --- A build refuses a `global` in any module it compiles: each kind of
 --- declaration at its own position, a global another module would have
 --- read, a `function NAME()` that declares one, and a project without one.
-local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local importer = require("internal.build.importer")
 local work = require("internal.build.work")
 
@@ -29,14 +29,7 @@ end
 local function compile_project(tmp: string, case: string,
                                files: {string:string}): importer.Result?, string
   local root = tmp .. "/" .. case
-  assert(Fs.mkdirs(root))
-  for filename, source in pairs(files) do
-    local parent = filename:match("^(.+)/[^/]+$")
-    if parent ~= nil then
-      assert(Fs.mkdirs(root .. "/" .. parent))
-    end
-    assert(Fs.write(root .. "/" .. filename, source))
-  end
+  files_fixture.write(root, files)
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
   local result, trouble = importer.compile(handle, "globals-test")

@@ -5,6 +5,7 @@ local Fs = require("cosmic.fs")
 local Glue = require("js.glue")
 local Page = require("js.page")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local Types = require("js.types")
 local tool_fixture = require("internal.build.tool_fixture")
 
@@ -149,10 +150,7 @@ local function test_the_glue_of_every_module_passes_the_checker(tmp: string)
   for path, text in pairs(Glue.files(library)) do
     files[path] = text
   end
-  for path, text in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(tmp .. "/" .. path)))
-    assert(Fs.write(tmp .. "/" .. path, text))
-  end
+  files_fixture.write(tmp, files)
   local ran = tool_fixture.cosmic(tmp, { "build", "--host", "cmd/js" })
   assert(ran.code == 0, ran.err)
 end

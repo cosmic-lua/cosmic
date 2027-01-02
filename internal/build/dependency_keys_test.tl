@@ -4,6 +4,7 @@
 --- with what the module reads of those, its own file and place, and the compiler.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local plans = require("internal.build.plans")
 local importer = require("internal.build.importer")
 local work = require("internal.build.work")
@@ -350,10 +351,7 @@ end
 --- What moves the keys of the module at `file` of a tree of `texts` when `edit` changes the tree, by name.
 local function moved(name: string, texts: {string: string}, edit: function(root: string)): boolean, boolean
   local root = assert(Fs.mkdtemp("cosmic-dependency-keys-moved-"))
-  for path, text in pairs(texts) do
-    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
-    assert(Fs.write(root .. "/" .. path, text))
-  end
+  files_fixture.write(root, texts)
   local function keys_now(): plans.Keys
     local handle = assert(work.open(root))
     assert(work.stage(handle, { own = false }))

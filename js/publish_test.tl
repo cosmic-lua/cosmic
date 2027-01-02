@@ -3,6 +3,7 @@
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local publish = require("js.publish")
 
 local VERSION <const> = "20261226-b9f563291"
@@ -13,10 +14,7 @@ local FILES <const> = { ["core.js"] = "core", ["cosmic.wasm"] = "wasm", ["qr.d.t
 --- go well, by method and key, and `seen` is what its address says instead, by the name of the header, `status` or `body`.
 local function published(up: mut {string:string}, version: string, files: {string:string}, answers?: {string:integer}, seen?: {string:string}): {string}
   local dir = assert(Fs.mkdtemp("js-"))
-  for name, body in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(dir .. "/" .. name)))
-    assert(Fs.write(dir .. "/" .. name, body))
-  end
+  files_fixture.write(dir, files)
   local put: mut {string} = {}
   local with: mut {string: {string:string}} = {}
   publish({ version, dir }, {

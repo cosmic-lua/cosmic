@@ -4,6 +4,7 @@ local Fs = require("cosmic.fs")
 local Patch = require("internal.build.patch")
 local sys = require("cosmic.sys")
 local type Failure = require("cosmic.failure")
+local files_fixture = require("internal.build.files_fixture")
 local Untyped = require("internal.build.untyped_fixture")
 
 --- A checkout at `root` with one vendored tree, `lib`, holding `files`,
@@ -11,14 +12,9 @@ local Untyped = require("internal.build.untyped_fixture")
 local function checkout(root: string, files: {string: string}, records?: {string: string})
   assert(Fs.mkdirs(root .. "/vendor/lib/src"))
   assert(Fs.write(root .. "/vendor/lib/PIN", "url https://example.invalid/lib.tar\n"))
-  for name, data in pairs(files) do
-    assert(Fs.write(root .. "/vendor/lib/" .. name, data))
-  end
+  files_fixture.write(root .. "/vendor/lib", files)
   if records ~= nil then
-    assert(Fs.mkdirs(root .. "/patch/lib"))
-    for name, data in pairs(records) do
-      assert(Fs.write(root .. "/patch/lib/" .. name, data))
-    end
+    files_fixture.write(root .. "/patch/lib", records)
   end
 end
 
@@ -230,14 +226,8 @@ end
 --- A zig library at `dir/lib` holding `files`, and a checkout at
 --- `dir/root` with the records `records` under patch/zig-lib/.
 local function zig_lib(dir: string, files: {string: string}, records: {string: string})
-  for name, data in pairs(files) do
-    assert(Fs.mkdirs(Fs.dirname(dir .. "/lib/" .. name)))
-    assert(Fs.write(dir .. "/lib/" .. name, data))
-  end
-  assert(Fs.mkdirs(dir .. "/root/patch/zig-lib"))
-  for name, data in pairs(records) do
-    assert(Fs.write(dir .. "/root/patch/zig-lib/" .. name, data))
-  end
+  files_fixture.write(dir .. "/lib", files)
+  files_fixture.write(dir .. "/root/patch/zig-lib", records)
 end
 
 --- zig's library is copied whole, its records applied in name order to

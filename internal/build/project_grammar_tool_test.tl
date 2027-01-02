@@ -7,6 +7,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
+local files_fixture = require("internal.build.files_fixture")
 local CheckerDeclarations = require("lang.checker_declarations")
 local nested = require("internal.build.nested_test_fixture")
 
@@ -59,10 +60,7 @@ end
 --- A project of `files` under `tmp`, a tree of its own for a run in `grammar`.
 local function project_of(tmp: string, name: string, files: {string: string}): string
   local root = tmp .. "/" .. name
-  assert(Fs.mkdirs(root))
-  for file, source in pairs(files) do
-    assert(Fs.write(root .. "/" .. file, source))
-  end
+  files_fixture.write(root, files)
   return root
 end
 

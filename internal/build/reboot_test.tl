@@ -24,6 +24,7 @@ local sys = require("cosmic.sys")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
 local code_identity = require("internal.build.code_identity")
+local files_fixture = require("internal.build.files_fixture")
 
 --- A core change boots unless COSMIC_AUTO_BOOT is "0".
 --- How the test runner's tool, which is not built from any tree of a test, is seen at `root`, a tree it is told was
@@ -483,10 +484,7 @@ local function test_an_edited_file_of_the_checker_is_told_from_one_as_head_has_i
     ["internal/build/plans.tl"] = "return {}\n",
     ["cmd/cosmic/docs.tl"] = "return {}\n",
   }
-  for name, text in pairs(files) do
-    assert(Fs.mkdirs(tmp .. "/" .. Fs.dirname(name)))
-    assert(Fs.write(tmp .. "/" .. name, text))
-  end
+  files_fixture.write(tmp, files)
   local function edited(names: {string}): string?
     local handle = assert(work.open(tmp))
     assert(work.stage(handle, { own = true }))

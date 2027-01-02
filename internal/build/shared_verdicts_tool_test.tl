@@ -123,9 +123,7 @@ local type Said = function(string, string, string, arg4?: {string}): string
 --- A shared cache seeded by a first checkout's run under `tmp`: the
 --- environment its runs are given, a `said` that runs `cosmic test` on
 --- a checkout and checks what it printed, and that first run's output,
---- the test skipped where the run shared nothing. Each case
---- below seeds its own, so none starts more nested runs than a test's
---- bound (10 s in CI) holds under load.
+--- the test skipped where the run shared nothing.
 local function seeded(tmp: string): mut {string:string}, Said, string
   -- Resolved: a sandbox gives a host path its suite declares at the
   -- name it resolves to, and the one this test was handed is a link.
@@ -148,8 +146,11 @@ local function seeded(tmp: string): mut {string:string}, Said, string
   return env, said, first
 end
 
+--- A second checkout stands on the first one's verdicts, and so does
+--- one started after the tool rebuilt itself, from a shell that was
+--- elsewhere before its last `cd`: nothing a test is given differs.
 local function test_a_second_checkout_stands_on_the_first_ones_verdicts(tmp: string)
-  local _, said, first = seeded(tmp)
+  local env, said, first = seeded(tmp)
   tmp = assert(Fs.absolute(tmp))
   -- Every file of the second has an inode and times of its own.
   checkout(tmp .. "/second", "one\n")
@@ -165,14 +166,6 @@ local function test_a_second_checkout_stands_on_the_first_ones_verdicts(tmp: str
   assert(not again:find("another checkout", 1, true), again)
   -- And credited the same lines from the rows it kept, which hold them as the cache does.
   assert(covered == again:match("coverage [^\n]*"), second .. again)
-end
-
---- A checkout started after the tool rebuilt itself, from a shell that
---- was elsewhere before its last `cd`, stands on the first one's
---- verdicts: nothing a test is given differs.
-local function test_a_rebooted_run_stands_on_the_first_ones_verdicts(tmp: string)
-  local env, said, _ = seeded(tmp)
-  tmp = assert(Fs.absolute(tmp))
   env["COSMIC_REBOOTED"] = "1"
   env["COSMIC_REBOOTED_PROCESS"] = "42"
   env["OLDPWD"] = tmp .. "/elsewhere"
@@ -180,10 +173,11 @@ local function test_a_rebooted_run_stands_on_the_first_ones_verdicts(tmp: string
   said("rebooted", tmp .. "/rebooted", "0 ran, 5 stood")
 end
 
---- A checkout runs what no shared verdict covers: a file a module
---- declares that differs, or an edit in the checkout itself.
+--- A checkout runs what no shared verdict covers: a file
+--- or a variable it declares that differs, or an edit in the checkout
+--- itself, whether the run chose the edited module alone or not.
 local function test_a_checkout_runs_what_no_shared_verdict_answers_for(tmp: string)
-  local _, said, _ = seeded(tmp)
+  local env, said, _ = seeded(tmp)
   tmp = assert(Fs.absolute(tmp))
   -- A file beneath what a module declares differs: its tests run.
   checkout(tmp .. "/changed", "two\n")
@@ -195,6 +189,12 @@ local function test_a_checkout_runs_what_no_shared_verdict_answers_for(tmp: stri
   assert(Fs.write(tmp .. "/first/suite/data.txt", "three\n"))
   local edited = said("edited", tmp .. "/first", "4 ran, 1 stood")
   assert(not edited:find("shared verdicts: none of", 1, true), edited)
+  -- Chosen alone, the edited module's every test is looked up, and
+  -- none is missing from the cache for want of a run: each ran in this
+  -- checkout before.
+  assert(Fs.write(tmp .. "/first/suite/data.txt", "four\n"))
+  local chosen = said("chosen", tmp .. "/first", "4 ran, 0 stood", { "suite/reads_test.tl" })
+  assert(not chosen:find("shared verdicts: none of", 1, true), chosen)
   -- Asked (--census), a run after the same kind of edit says it, though
   -- the module's tests ran in this checkout before, as CI's checked
   -- suite does in a checkout the local suite ran in. Where an artifact
@@ -217,30 +217,16 @@ local function test_a_checkout_runs_what_no_shared_verdict_answers_for(tmp: stri
   assert(said_parts ~= nil, parts)
   assert(parts:find("test: census: %d+ rows? under ") ~= nil and
       parts:find("under " .. said_parts, 1, true) ~= nil, parts)
-end
-
---- A run that chooses only an edited module runs its tests and says
---- nothing of the cache either, and a checkout whose variable a module
---- declares differs runs that module's tests.
-local function test_a_chosen_edited_module_or_another_variable_runs(tmp: string)
-  local env, said, _ = seeded(tmp)
-  tmp = assert(Fs.absolute(tmp))
-  -- Chosen alone, the edited module's every test is looked up, and
-  -- none is missing from the cache for want of a run: each ran in this
-  -- checkout before.
-  assert(Fs.write(tmp .. "/first/suite/data.txt", "four\n"))
-  local chosen = said("chosen", tmp .. "/first", "4 ran, 0 stood", { "suite/reads_test.tl" })
-  assert(not chosen:find("shared verdicts: none of", 1, true), chosen)
   -- A variable a module declares differs: its tests run.
   env["FLAVOUR"] = "salty"
   checkout(tmp .. "/salty", "one\n")
   said("salty", tmp .. "/salty", "4 ran, 1 stood")
 end
 
---- Asked for every test, or told to stand on no shared verdict, a
---- checkout runs everything.
+--- Asked for every test, told to stand on no shared verdict, or
+--- without the cache, a checkout runs everything.
 local function test_asked_for_or_told_to_share_nothing_every_test_runs(tmp: string)
-  local _, said, _ = seeded(tmp)
+  local env, said, _ = seeded(tmp)
   tmp = assert(Fs.absolute(tmp))
   -- Asked for, every test runs, whatever stands.
   checkout(tmp .. "/all", "one\n")
@@ -248,56 +234,9 @@ local function test_asked_for_or_told_to_share_nothing_every_test_runs(tmp: stri
   -- Told to stand on none of them, a checkout runs everything.
   checkout(tmp .. "/unshared", "one\n")
   said("unshared", tmp .. "/unshared", "5 ran, 0 stood", { "--no-shared" })
-end
-
---- Without the cache, a checkout runs everything.
-local function test_without_the_cache_a_checkout_runs_everything(tmp: string)
-  local env, said, _ = seeded(tmp)
-  tmp = assert(Fs.absolute(tmp))
   env["COSMIC_VERDICT_CACHE"] = "0"
   checkout(tmp .. "/alone", "one\n")
   said("alone", tmp .. "/alone", "5 ran, 0 stood")
-end
-
---- A database a test declares and reads through [`cosmic.sqlite`], in
---- SQLite's C, is keyed by its contents as any declared file is: a
---- checkout whose database holds something else runs the test again,
---- and fails it, while one whose database is the same stands on the
---- first one's verdict.
-local function test_a_database_sqlite_reads_is_keyed_by_its_contents(tmp: string)
-  local env = environment()
-  env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
-  env["COSMIC_TEST_ALL"] = nil
-  local function database_checkout(root: string, value: string)
-    assert(Fs.mkdirs(root .. "/suite"))
-    local db = assert(Sqlite.open(root .. "/suite/data.db", { writable = true }))
-    assert(db:exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('" .. value .. "')"))
-    assert(db:close())
-    assert(Fs.write(root .. "/suite/database_test.tl", [[
-local Sqlite = require("cosmic.sqlite")
-local Test = require("cosmic.test")
-
-Test.policy { grants = { { path = "suite/data.db", letters = "r" } } }
-
-local function test_reads_a_database()
-  local db = assert(Sqlite.open("suite/data.db"))
-  local rows = assert(db:rows("SELECT v FROM t"))
-  assert(db:close())
-  local row = assert(rows[1])
-  assert(row:text(1) == "one", row:text(1))
-end
-]]))
-  end
-  database_checkout(tmp .. "/first", "one")
-  local first = run(tmp .. "/first", tmp .. "/first.out", env)
-  assert(first:find("1 ran, 0 stood", 1, true), first)
-  skip_unless_shared(first)
-  database_checkout(tmp .. "/same", "one")
-  local same = run(tmp .. "/same", tmp .. "/same.out", env)
-  assert(same:find("0 ran, 1 stood", 1, true), same)
-  database_checkout(tmp .. "/changed", "two")
-  local changed = run(tmp .. "/changed", tmp .. "/changed.out", env, nil, true)
-  assert(changed:find("1 of 1 test failed", 1, true), changed)
 end
 
 --- A checkout at `root` whose tests read what `suite/link` is and
@@ -327,10 +266,12 @@ end
 ]]))
 end
 
---- The environment the link cases run in, sharing through a cache in
---- `tmp`, once a first checkout whose link leads to "a" has run and
---- shared its verdicts, the test skipped where it shared nothing.
-local function linked(tmp: string): mut {string:string}
+--- A declared link is keyed by what it is and where it leads,
+--- unfollowed, as `lstat` and `readlink` return: a checkout whose link
+--- leads elsewhere runs what read it again, and fails it, one whose
+--- link is a file instead fails both tests that read it, and one the
+--- same stands on the first one's verdicts.
+local function test_a_link_a_test_reads_is_keyed_by_what_it_is(tmp: string)
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
@@ -338,45 +279,49 @@ local function linked(tmp: string): mut {string:string}
   local first = run(tmp .. "/first", tmp .. "/first.out", env)
   assert(first:find("2 ran, 0 stood", 1, true), first)
   skip_unless_shared(first)
-  return env
-end
-
---- A declared link is keyed by what it is and where it leads,
---- unfollowed, as `lstat` and `readlink` return: a checkout whose link
---- leads elsewhere runs what read it again, and fails it, while one the
---- same stands on the first one's verdicts.
-local function test_a_link_a_test_reads_is_keyed_by_what_it_is(tmp: string)
-  local env = linked(tmp)
   link_checkout(tmp .. "/same", "a")
   local same = run(tmp .. "/same", tmp .. "/same.out", env)
   assert(same:find("0 ran, 2 stood", 1, true), same)
   link_checkout(tmp .. "/retargeted", "b")
   local retargeted = run(tmp .. "/retargeted", tmp .. "/retargeted.out", env, nil, true)
   assert(retargeted:find("1 of 2 tests failed", 1, true), retargeted)
-end
-
---- A checkout whose link is a file instead runs both tests that read
---- it again, and fails them.
-local function test_a_link_made_a_file_runs_what_read_it_again(tmp: string)
-  local env = linked(tmp)
   link_checkout(tmp .. "/file", nil)
   local file = run(tmp .. "/file", tmp .. "/file.out", env, nil, true)
   assert(file:find("2 of 2 tests failed", 1, true), file)
 end
 
---- A database a test attaches through the store ([`cosmic.store`]'s
---- `attach`) is read by SQLite in C too: a checkout whose database
---- holds something else runs the test again, and fails it, while one
---- whose database is the same stands on the first one's verdict. A
---- module that declares the working database, which every run
---- rewrites, runs every time.
-local function test_a_database_attached_through_the_store_is_keyed_by_its_contents(tmp: string)
+--- What a test reads in C or beneath its build directory is an input
+--- like any file of the tree, keyed by its bytes: a database it opens
+--- through [`cosmic.sqlite`], one it attaches through the store
+--- ([`cosmic.store`]'s `attach`), and what the build left in the build
+--- directory, which a grant names `o/`. A checkout where they hold the
+--- same stands on the first one's verdicts, and one where they hold
+--- something else runs the tests again. Modules that declare the
+--- working database, which every run rewrites, run every time.
+local function test_what_c_reads_and_the_builds_output_are_keyed_by_their_bytes(tmp: string)
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
-  local function attached_checkout(root: string, value: string)
+  local function inputs_checkout(root: string, value: string)
     assert(Fs.mkdirs(root .. "/suite"))
     local db = assert(Sqlite.open(root .. "/suite/data.db", { writable = true }))
+    assert(db:exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('" .. value .. "')"))
+    assert(db:close())
+    assert(Fs.write(root .. "/suite/database_test.tl", [[
+local Sqlite = require("cosmic.sqlite")
+local Test = require("cosmic.test")
+
+Test.policy { grants = { { path = "suite/data.db", letters = "r" } } }
+
+local function test_reads_a_database()
+  local db = assert(Sqlite.open("suite/data.db"))
+  local rows = assert(db:rows("SELECT v FROM t"))
+  assert(db:close())
+  local row = assert(rows[1])
+  assert(row:text(1) == "one", row:text(1))
+end
+]]))
+    db = assert(Sqlite.open(root .. "/suite/attached.db", { writable = true }))
     assert(db:exec("CREATE TABLE meta (key TEXT, value TEXT); " ..
         "INSERT INTO meta VALUES ('v', '" .. value .. "')"))
     assert(db:close())
@@ -384,10 +329,10 @@ local function test_a_database_attached_through_the_store_is_keyed_by_its_conten
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
-Test.policy { grants = { { path = "suite/data.db", letters = "r" } } }
+Test.policy { grants = { { path = "suite/attached.db", letters = "r" } } }
 
 local function test_reads_an_attached_database()
-  assert(Store.attach("suite/data.db", { unchecked_bytecode = true }))
+  assert(Store.attach("suite/attached.db", { unchecked_bytecode = true }))
   -- Through the store's own lookup, which searches a database the test
   -- attached ahead of the rest.
   local value = Store.meta("v")
@@ -396,6 +341,7 @@ end
 ]]))
     assert(Fs.write(root .. "/suite/working_test.tl", [[
 local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local sys = require("cosmic.sys")
 local Store = require("cosmic.store")
@@ -413,18 +359,43 @@ local function test_reads_the_working_database()
   assert(Store.attach(built .. "/build.db", { unchecked_bytecode = true }))
   assert(Store.meta("schema") ~= nil, "the working database records its schema")
 end
+
+local function test_reads_the_working_databases_bytes()
+  assert(Fs.read(built .. "/build.db"))
+end
+]]))
+    assert(Fs.mkdirs(support.build_dir(root) .. "/bin"))
+    assert(Fs.write(support.build_dir(root) .. "/bin/tool", value))
+    assert(Fs.write(root .. "/suite/output_test.tl", [[
+local Env = require("cosmic.env")
+local Hash = require("cosmic.hash")
+local sys = require("cosmic.sys")
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+
+Test.policy { grants = { { path = "o/bin/tool", letters = "r" } } }
+
+-- The tree's build directory, named as internal/build/paths.tl names it, under
+-- the base the runner gives a worker.
+local built = assert(Env.get("COSMIC_BUILD_HOME")) .. "/" .. Hash.hex_sha256((assert(sys.realpath("."))))
+
+local function test_reads_the_tool()
+  local tool = built .. "/bin/tool"
+  assert(assert(Fs.read(tool)) == "one")
+  assert(assert(Fs.status(tool)).exists)
+end
 ]]))
   end
-  attached_checkout(tmp .. "/first", "one")
+  inputs_checkout(tmp .. "/first", "one")
   local first = run(tmp .. "/first", tmp .. "/first.out", env)
-  assert(first:find("2 ran, 0 stood", 1, true), first)
+  assert(first:find("5 ran, 0 stood", 1, true), first)
   skip_unless_shared(first)
-  attached_checkout(tmp .. "/same", "one")
+  inputs_checkout(tmp .. "/same", "one")
   local same = run(tmp .. "/same", tmp .. "/same.out", env)
-  assert(same:find("1 ran, 1 stood", 1, true), same)
-  attached_checkout(tmp .. "/changed", "two")
+  assert(same:find("2 ran, 3 stood", 1, true), same)
+  inputs_checkout(tmp .. "/changed", "two")
   local changed = run(tmp .. "/changed", tmp .. "/changed.out", env, nil, true)
-  assert(changed:find("1 of 2 tests failed", 1, true), changed)
+  assert(changed:find("3 of 5 tests failed", 1, true), changed)
 end
 
 --- SQLite names a file with its links resolved: a database a test
@@ -457,66 +428,6 @@ end
   assert(first:find("1 ran, 0 stood", 1, true), first)
   local again = run(root, tmp .. "/again.out", env)
   assert(again:find("0 ran, 1 stood", 1, true), again)
-end
-
---- What the build left in its build directory, which a grant names
---- `o/`, is an input like any file of the tree: a checkout whose build
---- directory holds the same bytes stands on a sibling's verdict of a
---- test that read it, one whose holds other bytes runs it, and a test
---- that read the working database, which every run rewrites, runs
---- every time.
-local function test_a_read_of_the_builds_output_is_keyed_by_its_bytes(tmp: string)
-  local env = environment()
-  env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
-  env["COSMIC_TEST_ALL"] = nil
-  local function said(name: string, tool: string, wanted: string): string
-    local root = tmp .. "/" .. name
-    assert(Fs.mkdirs(root .. "/suite"))
-    assert(Fs.mkdirs(support.build_dir(root) .. "/bin"))
-    assert(Fs.write(support.build_dir(root) .. "/bin/tool", tool))
-    assert(Fs.write(root .. "/suite/output_test.tl", [[
-local Env = require("cosmic.env")
-local Hash = require("cosmic.hash")
-local sys = require("cosmic.sys")
-local Fs = require("cosmic.fs")
-local Test = require("cosmic.test")
-
-Test.policy { grants = { { path = "o/bin/tool", letters = "r" } } }
-
--- The tree's build directory, named as internal/build/paths.tl names it, under
--- the base the runner gives a worker.
-local built = assert(Env.get("COSMIC_BUILD_HOME")) .. "/" .. Hash.hex_sha256((assert(sys.realpath("."))))
-
-local function test_reads_the_tool()
-  local tool = built .. "/bin/tool"
-  assert(Fs.read(tool))
-  assert(assert(Fs.status(tool)).exists)
-end
-]]))
-    assert(Fs.write(root .. "/suite/working_test.tl", [[
-local Env = require("cosmic.env")
-local Hash = require("cosmic.hash")
-local sys = require("cosmic.sys")
-local Fs = require("cosmic.fs")
-local Test = require("cosmic.test")
-
-Test.policy { grants = { { path = "o/build.db", letters = "r" } } }
-
--- The tree's build directory, named as internal/build/paths.tl names it, under
--- the base the runner gives a worker.
-local built = assert(Env.get("COSMIC_BUILD_HOME")) .. "/" .. Hash.hex_sha256((assert(sys.realpath("."))))
-
-local function test_reads_the_working_database()
-  assert(Fs.read(built .. "/build.db"))
-end
-]]))
-    local text = run(root, tmp .. "/" .. name .. ".out", env)
-    assert(text:find(wanted, 1, true), name .. ": " .. text)
-    return text
-  end
-  skip_unless_shared(said("first", "one", "2 ran, 0 stood"))
-  said("same", "one", "1 ran, 1 stood")
-  said("other", "two", "2 ran, 0 stood")
 end
 
 --- A row stands only under the key this checkout reaches for it --
@@ -644,8 +555,10 @@ end
 
 --- A file touched in a checkout, its contents the same, runs nothing
 --- again, with the shared cache on as off: a declared key holds what a
---- file holds, not when it was written.
-local function test_a_touched_file_runs_nothing_again(tmp: string)
+--- file holds, not when it was written. A checkout made again at the
+--- path of one removed, with its build directory, is another checkout:
+--- it stands on what the removed one reached.
+local function test_a_touched_file_and_a_checkout_made_again_run_nothing_again(tmp: string)
   local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   env["FLAVOUR"] = "sweet"
@@ -663,25 +576,11 @@ local function test_a_touched_file_runs_nothing_again(tmp: string)
   touch(tmp .. "/first/suite/data.txt")
   local alone = run(tmp .. "/first", tmp .. "/alone.out", env, words)
   assert(alone:find("0 ran, 4 stood", 1, true), alone)
-end
-
---- A checkout made again at the path of one removed, with its build
---- directory, is another checkout: it stands on what the removed one
---- reached.
-local function test_a_checkout_made_again_at_the_same_path_stands_on_the_last(tmp: string)
-  local env = environment()
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
-  env["FLAVOUR"] = "sweet"
-  env["OUTSIDE"] = tmp
-  local words = { "suite/reads_test.tl" }
-  checkout(tmp .. "/here", "one\n")
-  local first = run(tmp .. "/here", tmp .. "/first.out", env, words)
-  assert(first:find("4 ran, 0 stood", 1, true), first)
-  skip_unless_shared(first)
-  assert(Fs.remove_tree(build_paths.required(tmp .. "/here")))
-  assert(Fs.remove_tree(tmp .. "/here"))
-  checkout(tmp .. "/here", "one\n")
-  local again = run(tmp .. "/here", tmp .. "/again.out", env, words)
+  assert(Fs.remove_tree(build_paths.required(tmp .. "/first")))
+  assert(Fs.remove_tree(tmp .. "/first"))
+  checkout(tmp .. "/first", "one\n")
+  local again = run(tmp .. "/first", tmp .. "/again.out", env, words)
   assert(again:find("0 ran, 4 stood, 4 of them on another checkout's verdict", 1, true), again)
 end
 
@@ -763,7 +662,7 @@ end
 
 --- A test that failed here runs until it passes here, though its
 --- failing run stopped short of a read the passing one elsewhere made
---- under the same key.
+--- under the same key, and without the cache too.
 local function test_a_failure_that_read_less_is_not_answered_from_elsewhere(tmp: string)
   local env, resolved = early_suite(tmp)
   tmp = resolved
@@ -777,17 +676,6 @@ local function test_a_failure_that_read_less_is_not_answered_from_elsewhere(tmp:
   assert(Fs.set_mtime(tmp .. "/outside/f", unready))
   local again = run(tmp .. "/second", tmp .. "/again.out", env, {}, true)
   assert(again:find("1 of 1 test failed", 1, true), again)
-end
-
---- Without the cache too, a test that failed here runs until it passes
---- here.
-local function test_a_failure_here_runs_again_without_the_cache(tmp: string)
-  local env, resolved = early_suite(tmp)
-  tmp = resolved
-  assert(Fs.set_mtime(tmp .. "/outside/f", unready))
-  local failed = run(tmp .. "/second", tmp .. "/failed.out", env, {}, true)
-  assert(failed:find("1 of 1 test failed", 1, true), failed)
-  skip_unless_shared(failed)
   env["COSMIC_VERDICT_CACHE"] = "0"
   local alone = run(tmp .. "/second", tmp .. "/alone.out", env, {}, true)
   assert(alone:find("1 of 1 test failed", 1, true), alone)
