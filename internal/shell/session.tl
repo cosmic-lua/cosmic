@@ -166,7 +166,7 @@ function Session.new(request: Session.Request): Shell
   end
   local mask = Machine.umask()
   return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
-    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false }, {
+    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false, interrupted = false }, {
       builtins = request.builtins or builtins, commands = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
     })
@@ -201,16 +201,25 @@ end
 
 --- Runs `body` as the task that Ctrl-C ends. It returns whether it was ended so, and why the shell is to end, where it is.
 local function attended(shell: Shell, body: function()): boolean, Flow.Quit?
+  local session = shell.session
+  -- Ctrl-C can come between two tasks, and a task that never waits ends as if it had not come.
+  if session.interrupted then
+    session.interrupted = false
+    return true, nil
+  end
   local quit: Flow.Quit? = nil
   local task = Flow.spawn(body, function(by: Flow.Quit) quit = by end)
   shell.tasks[1] = task
   local ok = task:join()
   while #shell.tasks > 0 do table.remove(shell.tasks) end
-  return ok == nil, quit
+  local cut = ok == nil or session.interrupted
+  session.interrupted = false
+  return cut, quit
 end
 
 --- Ends what runs in the foreground.
 local function interrupt(shell: Shell)
+  shell.session.interrupted = true
   for i = #shell.tasks, 1, -1 do
     local task = shell.tasks[i]
     if task ~= nil then task:cancel() end
@@ -269,6 +278,7 @@ local function converse(shell: Shell, input: Flow.Input, language: Session.Langu
   if language ~= nil then
     local stopped, quit = attended(shell, language.begin)
     if stopped or (quit ~= nil and quit.status == 130) then
+      if not interactive or shell.session.ended then return 130 end
       newline(shell)
     elseif quit ~= nil then
       return quit.status
@@ -367,6 +377,8 @@ local function converse(shell: Shell, input: Flow.Input, language: Session.Langu
       if not interactive or shell.session.ended then return 130 end
       if not dropped then newline(shell) end
       entry, waits, until_line = "", {}, nil
+      -- A line that was there already may have been read all the same.
+      runs, asked, ran = nil, nil, nil
       shell.status = 130
       -- The editor took the key, and no signal came of it.
       if dropped and shell.traps["INT"] ~= nil then shell.caught[#shell.caught + 1] = "INT" end
