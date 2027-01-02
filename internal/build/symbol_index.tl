@@ -7,6 +7,7 @@
 --- ([`internal.build.link_resolve`]).
 
 local type Failure = require("cosmic.failure")
+local Array = require("cosmic.array")
 local Sqlite = require("cosmic.sqlite")
 local alias_members = require("internal.cosmic.alias_members")
 local doc_symbols = require("internal.cosmic.symbols")
@@ -323,10 +324,7 @@ local function named_rows(index: symbol_index.Index, query: string): mut {{symbo
   --- Returns the rows of `list` in the order an index of every row holds them, not the order in which their modules
   --- were requested.
   local function in_order(list: {symbol_index.Row}?): {symbol_index.Row}
-    local out: mut {symbol_index.Row} = {}
-    for _, row in ipairs(list or {}) do
-      out[#out + 1] = row
-    end
+    local out = Array.copy(list or {})
     table.sort(out, function(a: symbol_index.Row, b: symbol_index.Row): boolean
       if a.database ~= b.database then return a.database < b.database end
       if a.module ~= b.module then return a.module < b.module end

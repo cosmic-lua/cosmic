@@ -55,15 +55,16 @@ Redirection
   > /dev/null >[2=1] drops both    <{cmd} is a file with its output
 
 Names of directories
-  bind old new     has directory old at new too; bind dir / is a new root
-  bind -b old new  has the names of both, old's first; -a has them last
-  bind -bc old new also makes new files in old
+  bind src dst     has directory src at dst too; bind dir / is a new root
+  bind -b src dst  has the names of both, src's first; -a has them last
+  bind -bc src dst also makes new files in src
   mount addr path [part]
                    has the files of a service there; addr is the path of
                    its socket, or tcp://HOST:PORT, ws://... or wss://...
   mount -l addr path
                    the same, before the service runs (later)
   unmount path     takes what is mounted there
+  ns               lists what is bound and mounted, as such commands
   @{pctl forkns; bind a b; cmd}          for these commands alone
   Each shell begins with the bind, mount and unmount lines of the file
   ~/.config/cosmic/namespace; a mount typed here ends with this shell.

@@ -1,4 +1,4 @@
---- `cosmic keys` lists the keys that you keep: those of model providers and other hosts, and the sign-in to GitHub. It
+--- `cosmic keys` lists the keys that you keep: those of model providers and other hosts, and the sign-ins to Claude and GitHub. It
 --- shows no secret. `cosmic keys add NAME` adds one, and `cosmic keys delete NAME` deletes it.
 ---
 ---     cosmic keys
@@ -13,6 +13,9 @@
 --- `NAME` is one of these:
 ---
 --- - `anthropic`, `openai`, `gemini` or `openrouter`: the API key of that model provider.
+--- - `claude`: the token with which Claude Code uses your Claude subscription, for `cosmic agent ask --model claude/opus` and
+---   `cosmic serve agent`. Run `claude setup-token`, and give `add` the token that it prints. It lasts a year. Without it,
+---   Claude Code uses its own sign-in on this computer.
 --- - `github`: a sign-in with cosmic's GitHub App. Enter the shown code on GitHub's page, and choose the App's repositories at
 ---   the address that it prints. `--app ID` signs in with your own App that has that client id. A run of the agent keeps
 ---   its starting token. GitHub expires that token after 1 to 8 hours unless the App's "Expire user authorization tokens"
@@ -39,12 +42,13 @@ local command: Flags.Command = {
   examples = {
     { line = "", about = "list which keys are set" },
     { line = "add anthropic", about = "ask for an API key, and keep it" },
+    { line = "add claude", about = "ask for the token of claude setup-token, and keep it" },
     { line = "add github", about = "sign in to GitHub with a code" },
     { line = "delete api.example.com", about = "delete the key for a host" },
   },
   subcommands = {
     list = { typed = "", about = "list which keys are set, and where", usage = "[add [--app id] NAME | delete NAME | serve [--encrypted] <file>]" },
-    add = { about = "add the key of a provider (anthropic, openai, gemini, openrouter) or a host, asked for and not shown, or sign in to github",
+    add = { about = "add the key of a provider (anthropic, openai, gemini, openrouter) or a host, or the token for your Claude subscription (claude), asked for and not shown, or sign in to github",
       usage = "[--app id] NAME",
       spec = { ["--app"] = { value = "id", about = "sign in with this GitHub App client id instead of cosmic's" } } },
     delete = { about = "delete the key of a provider or a host, or the sign-in to github", usage = "NAME" },

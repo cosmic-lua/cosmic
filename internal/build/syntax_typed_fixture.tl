@@ -2,6 +2,7 @@
 --- [`lang.syntax_contracts`]). Runs the checker on a program with a small prelude of functions that fail and a
 --- stand-in [`cosmic.log`], against the real standard library's declarations. A test that uses this module grants
 --- [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] for reading.
+local Map = require("cosmic.map")
 local ErrorRender = require("lang.error_render")
 local AnalysisSchema = require("lang.analysis_schema")
 local Rules = require("lang.contract_rules")
@@ -12,7 +13,6 @@ local Receivers = require("internal.build.syntax_receivers")
 local Report = require("lang.syntax_report")
 local SyntaxContracts = require("lang.syntax_contracts")
 local SyntaxCodes = require("lang.syntax_codes")
-local Types = require("lang.types")
 
 local record Fixture
   --- A use of a record's field, as either reader gives it.
@@ -120,18 +120,11 @@ function Fixture.subject(source: string, modules?: {string: string}): Report.Sub
     end
   end
   -- A caller-supplied module with the same name as a binding overrides it.
-  local all: mut {string: string} = {}
-  for module, text in pairs(bindings) do
-    all[module] = text
-  end
+  local all = Map.copy(bindings)
   for module, text in pairs(modules or {}) do
     all[module] = text
   end
-  local names: mut {string} = {}
-  for module in pairs(all) do
-    names[#names + 1] = module
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(all)
   local key: mut {string} = {}
   for _, module in ipairs(names) do
     -- `names` holds the keys of `all`, which nothing has changed since.
@@ -154,10 +147,7 @@ function Fixture.subject(source: string, modules?: {string: string}): Report.Sub
   for _, code in ipairs(run.before) do
     assert(not of_parser(code), "the parser refused the program (" .. code .. "):\n" .. source)
   end
-  local types: mut {integer: Types.Type} = {}
-  for id, t in pairs(run.lowered.types) do
-    types[id] = t
-  end
+  local types = Map.copy(run.lowered.types)
   for id, t in pairs(run.result.types) do
     types[id] = t
   end

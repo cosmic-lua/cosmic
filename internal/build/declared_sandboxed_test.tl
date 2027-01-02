@@ -5,6 +5,7 @@
 --- test's own sandbox, so it declares `nests` and is not applicable where
 --- the host gives no nest (`requires`).
 
+local Map = require("cosmic.map")
 local confine = require("internal.build.confine")
 local fixture = require("internal.build.declared_unenforced_fixture")
 local Test = require("cosmic.test")
@@ -37,10 +38,7 @@ local checkout, environment, says = fixture.checkout, fixture.environment, fixtu
 local function test_a_sandboxed_and_an_unenforced_verdict_stand_apart(tmp: string)
   local function environments(cache: string): {string:string}, {string:string}
     local unenforced = environment(cache)
-    local sandboxed: mut {string:string} = {}
-    for name, value in pairs(unenforced) do
-      sandboxed[name] = value
-    end
+    local sandboxed = Map.copy(unenforced)
     sandboxed["COSMIC_TEST_SANDBOX"] = nil
     sandboxed["UNDECLARED"] = nil
     sandboxed["OUTER_TMPDIR"] = nil

@@ -6,6 +6,7 @@
 --- types first; the display of a type parses and lowers to the same type; and the flags
 --- `open` and `has_mut` are what a plain recursion says. `FUZZ_SEED` and `FUZZ_ITERS` pick
 --- the inputs (cosmic/fuzz.tl).
+local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.types_programs")
 local Test = require("cosmic.test")
@@ -413,10 +414,7 @@ local function fuzz_a_union_does_not_depend_on_the_order_grouping_or_store_of_it
       if not ok then
         return false, reason
       end
-      local doubled: mut {Types.Type} = {}
-      for _, m in ipairs(members) do
-        doubled[#doubled + 1] = m
-      end
+      local doubled = Array.copy(members)
       for _, m in ipairs(Programs.reversed(members)) do
         doubled[#doubled + 1] = m
       end

@@ -4,6 +4,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Map = require("cosmic.map")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local ChildPolicy = require("internal.build.child_policy_fixture")
@@ -67,10 +68,7 @@ local _, _, _, _, _, _, _ = Child, Net, Store.alone, Fs, reads, writes, limit
 --- Runs `chunk` after `PRELUDE` in a child of this program and returns its output. Skips the test if the child
 --- reports `skip=` with a reason, which happens when the host kernel lacks Landlock.
 function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restrict_fixture.Options): sandbox_restrict_fixture.Said
-  local env: mut {string:string} = {}
-  for name, value in pairs(Test.environment()) do
-    env[name] = value
-  end
+  local env = Map.copy(Test.environment())
   for name, value in pairs((opts and opts.env) or {}) do
     env[name] = value
   end

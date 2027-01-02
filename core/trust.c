@@ -48,10 +48,18 @@
  * internal/build/roots.tl fills from Mozilla's bundle), then the
  * certificates in $SSL_CERT_FILE when it names a readable file -- which
  * is how a TLS-intercepting proxy's own CA gets trusted -- in the order
- * they were read. Parsed once and kept for the life of the process. */
-static STACK_OF(X509) *root_list;
+ * they were read. They are here only while [`trust_roots`] runs: parsed they
+ * take about 4 MB, and internal/cosmic/trust.tl keeps the DER. */
+struct roots {
+  STACK_OF(X509) *list;
+  /* How many at the head of `list` are the binary's own; the rest came
+   * from $SSL_CERT_FILE. */
+  int carried;
+};
 
-static int roots_ready;
+/* Whether `revoked` and `distrusted` hold what the binary carries. They
+ * are kept for the life of the process, since each connection asks them. */
+static bool distrust_ready;
 
 /* A carried root Mozilla trusts for no server certificate issued after a
  * date (`ca_roots.distrust_after`, internal/build/roots.tl): the certificate, its
@@ -74,18 +82,14 @@ struct revoked {
   size_t value_len;
 };
 
-/* Every certificate OneCRL revokes, read with the trust store and kept
- * with it. */
+/* Every certificate OneCRL revokes, read with the first load of the roots. */
 static struct revoked *revoked;
 static size_t revoked_count;
 
-/* Every carried root with a distrust date, read with the rest of the
- * trust store and kept with it. */
+/* Every carried root with a distrust date, read with the first load of the
+ * roots. */
 static struct distrusted *distrusted;
 static size_t distrusted_count;
-/* How many certificates at the head of `root_list` are the binary's own
- * roots; the rest came from $SSL_CERT_FILE. */
-static int carried_roots;
 
 /* Whether the errors AWS-LC queued since the last ERR_clear_error say an
  * allocation failed. Empties the queue. */
@@ -113,10 +117,10 @@ static X509 *read_der (const unsigned char *der, size_t len) {
   return crt;
 }
 
-/* Trusts `crt`, which `root_list` then holds. False when there was no
+/* Trusts `crt`, which `list` then holds. False when there was no
  * memory to. */
-static bool trust (X509 *crt) {
-  if (sk_X509_push(root_list, crt) == 0) return false;
+static bool trust (STACK_OF(X509) *list, X509 *crt) {
+  if (sk_X509_push(list, crt) == 0) return false;
   X509_up_ref(crt);
   return true;
 }
@@ -125,7 +129,7 @@ static bool trust (X509 *crt) {
  * or of PEM. One that does not parse is left out, as is every block not
  * of a CERTIFICATE; PEM that is not even that ends the reading. False
  * only when there was no memory. */
-static bool trust_text (const unsigned char *text, size_t len) {
+static bool trust_text (STACK_OF(X509) *list, const unsigned char *text, size_t len) {
   /* DER is a SEQUENCE, so it starts 0x30: tried first, so that a DER
    * certificate whose bytes hold "-----BEGIN " is read as DER. Text
    * that merely starts with "0" falls through to PEM. */
@@ -133,7 +137,7 @@ static bool trust_text (const unsigned char *text, size_t len) {
     ERR_clear_error();
     X509 *crt = read_der(text, len);
     if (crt != NULL) {
-      bool ok = trust(crt);
+      bool ok = trust(list, crt);
       X509_free(crt);
       return ok;
     }
@@ -148,7 +152,7 @@ static bool trust_text (const unsigned char *text, size_t len) {
     bool found;
     X509 *crt = cosmic_x509_next_pem(bio, &found);
     if (crt != NULL) {
-      ok = trust(crt);
+      ok = trust(list, crt);
       X509_free(crt);
     } else {
       ok = !ran_out_of_memory();
@@ -161,14 +165,14 @@ static bool trust_text (const unsigned char *text, size_t len) {
 }
 
 /* Adds the certificates in $SSL_CERT_FILE, when it names a readable
- * regular file, to `roots`. A certificate there that does not parse is
+ * regular file, to `list`. A certificate there that does not parse is
  * left out, trusted no more than one missing. False only when there was
  * no memory to read the file. The file is opened close-on-exec, so
  * a child started meanwhile inherits no descriptor, and without
  * blocking, so a FIFO named there is skipped rather than waited on; a
  * regular file's reads ignore O_NONBLOCK. Read through open(2), since
  * not every libc's fopen takes "e". */
-static bool add_cert_file (void) {
+static bool add_cert_file (STACK_OF(X509) *list) {
   const char *path = getenv("SSL_CERT_FILE");
   if (path == NULL || path[0] == '\0') return true;
   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -186,7 +190,7 @@ static bool add_cert_file (void) {
       /* A file that shrank meanwhile is read as far as it goes; one whose
        * read fails gives no root, as one that cannot be opened. */
       ssize_t got = cosmic_read_full(fd, text, size);
-      ok = got < 0 || trust_text(text, (size_t)got);
+      ok = got < 0 || trust_text(list, text, (size_t)got);
       cosmic_free(text);
     }
   }
@@ -266,12 +270,13 @@ static const char *load_revoked (sqlite3 *db) {
 
 /* Fills `roots` from the `ca_roots` rows of the last database the store
  * searches, which is always the binary's own, so a project's database
- * never adds a root, and `distrusted` from those of them with a distrust
- * date. Returns NULL, or why not, leaving `roots` empty.
+ * never adds a root. The first load that succeeds also fills `distrusted`,
+ * from those of them with a distrust date, and `revoked`; a later one
+ * leaves both alone. Returns NULL, or why not, leaving `roots` empty.
  * A binary with no roots refuses every request, plain http too, rather
  * than trusting some other set: one whose own database is missing or
  * holds none is broken, and says so at its first request. */
-static const char *load_roots (lua_State *L) {
+static const char *load_roots (lua_State *L, struct roots *roots) {
   int count = cosmic_store_count(L);
   sqlite3 *db = count > 0 ? cosmic_store_database(L, count) : NULL;
   if (db == NULL) return "no CA roots: this binary carries no database";
@@ -281,9 +286,9 @@ static const char *load_roots (lua_State *L) {
     sqlite3_finalize(stmt);
     return "no CA roots: the binary's database has no ca_roots table";
   }
-  root_list = sk_X509_new_null();
+  roots->list = sk_X509_new_null();
   const char *trouble = NULL;
-  if (root_list == NULL) trouble = "no memory for the CA roots";
+  if (roots->list == NULL) trouble = "no memory for the CA roots";
   int trusted = 0;
   int rc = SQLITE_DONE;
   while (trouble == NULL && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
@@ -299,9 +304,9 @@ static const char *load_roots (lua_State *L) {
       if (ran_out_of_memory()) trouble = "no memory for the CA roots";
       continue;
     }
-    if (trust(crt)) {
+    if (trust(roots->list, crt)) {
       trusted++;
-      trouble = keep_distrusted(stmt, crt);
+      if (!distrust_ready) trouble = keep_distrusted(stmt, crt);
     } else {
       trouble = "no memory for the CA roots";
     }
@@ -315,14 +320,15 @@ static const char *load_roots (lua_State *L) {
     trouble = "no CA roots: the binary's database holds none; `cosmic pack "
       "<this program> -o <copy> --refresh cacert` writes a copy that has them";
   }
-  carried_roots = trusted;
-  if (trouble == NULL) trouble = load_revoked(db);
-  if (trouble == NULL && !add_cert_file()) {
+  roots->carried = trusted;
+  if (trouble == NULL && !distrust_ready) trouble = load_revoked(db);
+  if (trouble == NULL && !add_cert_file(roots->list)) {
     trouble = "no memory for $SSL_CERT_FILE";
   }
   if (trouble != NULL) {
-    sk_X509_pop_free(root_list, X509_free);
-    root_list = NULL;
+    sk_X509_pop_free(roots->list, X509_free);
+    roots->list = NULL;
+    if (distrust_ready) return trouble;
     for (size_t i = 0; i < distrusted_count; i++) X509_free(distrusted[i].cert);
     cosmic_free(distrusted);
     distrusted = NULL;
@@ -333,7 +339,7 @@ static const char *load_roots (lua_State *L) {
     revoked_count = 0;
     return trouble;
   }
-  roots_ready = 1;
+  distrust_ready = true;
   return NULL;
 }
 
@@ -604,26 +610,33 @@ static int check_certificate (lua_State *L) {
   return 2;
 }
 
+static void release_list (void *resource) {
+  sk_X509_pop_free(resource, X509_free);
+}
+
 /* roots(): the trust store's certificates, as DER, in a table: under
  * `carried` the binary's own roots, each as [`load_roots`] read it, and
  * under `extra` those $SSL_CERT_FILE added; or `nil, err` when the
  * store could not be made. What internal/cosmic/trust.tl builds a
- * client's roots from. */
+ * client's roots from. Each call reads them again and frees what it parsed. */
 static int trust_roots (lua_State *L) {
-  const char *trouble = roots_ready ? NULL : load_roots(L);
+  struct cosmic_guard *guard = cosmic_guard_push(L, release_list);
+  struct roots roots = {0};
+  const char *trouble = load_roots(L, &roots);
+  guard->resource = roots.list;
   if (trouble != NULL) return cosmic_refused(L, trouble);
   lua_createtable(L, 0, 2);
-  lua_createtable(L, carried_roots, 0);
+  lua_createtable(L, roots.carried, 0);
   lua_newtable(L);
   int carried = 0;
   int extra = 0;
-  size_t count = sk_X509_num(root_list);
+  size_t count = sk_X509_num(roots.list);
   for (size_t i = 0; i < count; i++) {
-    X509 *crt = sk_X509_value(root_list, i);
+    X509 *crt = sk_X509_value(roots.list, i);
     if (!cosmic_certificate_push_der(L, crt)) {
       return luaL_error(L, "%s", "a root does not encode as DER");
     }
-    if (carried < carried_roots) {
+    if (carried < roots.carried) {
       lua_rawseti(L, -3, ++carried);
     } else {
       lua_rawseti(L, -2, ++extra);

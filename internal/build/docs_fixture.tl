@@ -7,6 +7,7 @@
 --- [`internal.build.importer.derive`] (the same [`internal.build.syntax_analyzer`] analysis a build runs), and
 --- projects it with [`internal.build.writer.write_result`], which writes `cosmic.db`.
 
+local Map = require("cosmic.map")
 local AnalysisSchema = require("lang.analysis_schema")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
@@ -29,12 +30,7 @@ local written: integer = 0
 --- named `dir`, and no files are written there. `own` specifies whether the tree stands in for cosmic's own.
 local function staged(dir: string, files: {string: string}, own: boolean): work.Handle
   local db = assert(Sqlite.memory({ schema = work_schema.Database }))
-  local paths: mut {string} = {}
-  for path in pairs(files) do
-    paths[#paths + 1] = path
-  end
-  table.sort(paths)
-  for _, path in ipairs(paths) do
+  for _, path in ipairs(Map.sorted_keys(files)) do
     -- A file's bytes are a blob, as the stager writes them ([`internal.build.work`]).
     assert(db:run(
       "INSERT INTO files (path, size, mtime_ns, ino, dev, sha256, data) " ..

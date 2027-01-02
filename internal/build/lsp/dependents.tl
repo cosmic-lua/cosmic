@@ -24,6 +24,7 @@
 --- checked only while no message is waiting to be handled or ready to be read ([`protocol.Frames`]'s `waiting`).
 --- Remaining dependents are checked after that message is handled.
 
+local Map = require("cosmic.map")
 local AnalysisSchema = require("lang.analysis_schema")
 local Hash = require("cosmic.hash")
 local check = require("internal.build.lsp.check")
@@ -184,11 +185,7 @@ function dependents.next(q: Queue, o: publish.Open, waiting: function(): boolean
   if waiting() then return none end
   keyed(q, o)
   if next(q.due) ~= nil then
-    local names: mut {string} = {}
-    for name in pairs(q.due) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(q.due)
     q.due = {}
     for _, name in ipairs(names) do
       for _, found in ipairs(publish.dependents(o, name)) do

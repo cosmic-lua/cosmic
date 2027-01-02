@@ -52,6 +52,7 @@
 --- where it is absent. A loop body is walked once, as if it might not run. List anything this walk cannot see in
 --- `exempt` with the reason, rather than working around it in the checked code.
 
+local Map = require("cosmic.map")
 local String = require("cosmic.string")
 local tree = require("internal.build.c.tree")
 local plural = require("lang.plural")
@@ -487,10 +488,7 @@ local record State
 end
 
 local function copy(state: State): State
-  local held: mut {string: Held} = {}
-  for id, h in pairs(state.held) do
-    held[id] = h
-  end
+  local held = Map.copy(state.held)
   local strings: mut {string: Pointer} = {}
   for id, s in pairs(state.strings) do
     strings[id] = { name = s.name, line = s.line, above = s.above, gone = s.gone }

@@ -5,6 +5,7 @@
 --- portable artifact counts them not applicable. The plans any program is
 --- given are in `test_policy_plan_test.tl`.
 
+local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
@@ -116,9 +117,9 @@ local function test_a_plan_for_a_nesting_worker_grants_the_artifact_only_with_st
   local plain = test_sandbox.plan(root, scratch, bare, {})
   local with = test_sandbox.plan(root, scratch, storing, {})
   assert(with.trouble == "", with.trouble)
-  assert(support.holds(with.reads, artifact), table.concat(with.reads, " "))
+  assert(Array.contains(with.reads, artifact), table.concat(with.reads, " "))
   assert(with.runs[artifact] ~= true, "the artifact is read, not run")
-  assert(not support.holds(plain.reads, artifact),
+  assert(not Array.contains(plain.reads, artifact),
     table.concat(plain.reads, " "))
   assert(test_policy.worker(plain, bare) ~= nil) -- checked: compare_disjoint
   assert(test_policy.worker(with, storing) ~= nil) -- checked: compare_disjoint

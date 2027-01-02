@@ -1,5 +1,6 @@
 --- What `help` prints: the shell's commands in groups.
 
+local Map = require("cosmic.map")
 local Applets = require("internal.shell.applets")
 local Array = require("cosmic.array")
 local Commands = require("internal.shell.command")
@@ -43,11 +44,7 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
       end
       list(Array.at(group, 1), names)
     end
-    local own: mut {string} = {}
-    for one in pairs(shell.builtins) do
-      own[#own + 1] = one
-    end
-    table.sort(own)
+    local own = Map.sorted_keys(shell.builtins)
     list("The shell itself", own)
     local page = Machine.page_programs()
     if page ~= "" then
@@ -75,6 +72,10 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
     return 0
   end
   if shell.builtins[name] ~= nil then
+    local usage = shell.session.usages[name]
+    if usage ~= nil then
+      command.out:write("usage: " .. name .. (if usage == "" then "" else " " .. usage end) .. "\n")
+    end
     command.out:write(name .. " is a command of the shell itself: `cosmic help sh` describes the language\n")
     return 0
   end

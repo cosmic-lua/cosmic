@@ -238,9 +238,9 @@ local record Directory
 
   --- What [`Directory.bind`] takes.
   record BindOptions
-    --- Where the names of `old` are among those that are at `new`: "before" them or "after" them. If nil, `old` takes the place of what is there.
+    --- Where the names of `source` are among those that are at `target`: "before" them or "after" them. If nil, `source` takes the place of what is there.
     order?: volume_calls.Order
-    --- Whether a new name at `new` is made in `old` rather than in a directory after it. Without an `order`, `old` is the only one.
+    --- Whether a new name at `target` is made in `source` rather than in a directory after it. Without an `order`, `source` is the only one.
     creates?: boolean
   end
 
@@ -1030,12 +1030,12 @@ function Directory.mount_services(directory: string, folder: string, options?: D
   return mounted(served_files.services(if Wasm.here then system_path(whole) else Mounts.first_name(whole) end, if options ~= nil then options.without else nil end), directory)
 end
 
---- Has the directory `old` at `new` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
---- what is mounted in it. Both are absolute paths. `old` can be a directory of the system, of a [`cosmic.volume`] or of a
---- program that serves it. The directories above `new` need not be there. What was at `new` is hidden, and what was mounted
+--- Has the directory `source` at `target` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
+--- what is mounted in it. Both are absolute paths. `source` can be a directory of the system, of a [`cosmic.volume`] or of a
+--- program that serves it. The directories above `target` need not be there. What was at `target` is hidden, and what was mounted
 --- there, or in it, is taken away.
 ---
---- With [`Directory.BindOptions.order`], what was at `new` stays, and `new` is a union: it has the names of both directories. So
+--- With [`Directory.BindOptions.order`], what was at `target` stays, and `target` is a union: it has the names of both directories. So
 --- a program finds its user's own apps beside those that came with it, and one of its user's hides the one of the same name:
 ---
 ---     assert(Directory.bind("/home/apps", "/use/apps", { order = "before", creates = true }))
@@ -1043,14 +1043,14 @@ end
 --- - A name is that of the first directory that has it, with all that is in it. Two directories of one name do not become one.
 --- - A directory that gets a name later has it in the union at once. So a path in the union can lead elsewhere from then on, also
 ---   one from the current directory. What was mounted in the directories at the bind comes before such a name.
---- - A new name is made in the first directory that takes them: `old` if `creates` is true, and what was at `new` always. What is
+--- - A new name is made in the first directory that takes them: `source` if `creates` is true, and what was at `target` always. What is
 ---   there is written and removed where it is. A name that was removed can then be that of a later directory.
 --- - A name that is renamed in the union stays in its directory, and hides the new name of a later one. If an earlier one has
 ---   the new name, it is replaced there.
 --- - A directory that cannot be asked, as its service is not there, has no names.
 --- - [`Fs.dir`] refuses a union, as it holds one directory.
 ---
---- If `new` is `/`, `old` is the new root: a path then finds only what is in `old`. So a program keeps some names and lets
+--- If `target` is `/`, `source` is the new root: a path then finds only what is in `source`. So a program keeps some names and lets
 --- go of the others, for itself and for those that it starts:
 ---
 ---     assert(Directory.bind("/mnt/acme", "/tmp/ns/mnt/acme"))
@@ -1079,17 +1079,17 @@ end
 --- On a computer, a new root says what a program finds by its paths, and not what it may do. The program can still connect to the socket of a
 --- service, whose name is the system's, and a program that is not cosmic's finds all that the system has.
 ---
---- A program that a policy holds ([`Child.Options`]) finds all that the system has, as far as the policy gives it. `old` must have the
+--- A program that a policy holds ([`Child.Options`]) finds all that the system has, as far as the policy gives it. `source` must have the
 --- directories of the system that such a program needs, such as `/usr` and `/lib`, by their own names, and the one it starts in.
 ---
---- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
+--- `target` can be neither removed nor renamed: [`Directory.unmount`] takes it.
 ---
---- What differs from Inferno: what is mounted in `old` later is not in `new`, a file cannot be bound, and
+--- What differs from Inferno: what is mounted in `source` later is not in `target`, a file cannot be bound, and
 --- [`Directory.unmount`] takes all that is at a path, and does not bring back what a bind took away.
-function Directory.bind(old: string, new: string, options?: Directory.BindOptions): (true) | (nil, Failure)
+function Directory.bind(source: string, target: string, options?: Directory.BindOptions): (true) | (nil, Failure)
   local order = if options ~= nil then options.order else nil end
-  local done, why, errno = volume_calls.bind(old, new, nil, order, options ~= nil and options.creates == true)
-  if not done then return nil, Failure.of_errno(errno, why, "bind " .. old .. " " .. new) end
+  local done, why, errno = volume_calls.bind(source, target, nil, order, options ~= nil and options.creates == true)
+  if not done then return nil, Failure.of_errno(errno, why, "bind " .. source .. " " .. target) end
   return true
 end
 

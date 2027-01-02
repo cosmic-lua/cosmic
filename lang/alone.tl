@@ -4,6 +4,7 @@
 ---
 --- The refusals are the ones a tree's build has: the checker's own, those of the build ([`lang.build_codes`]) and, where
 --- they are asked for, the error-slot discipline ([`lang.syntax_contracts`]).
+local Array = require("cosmic.array")
 local CheckerDeclarations = require("lang.checker_declarations")
 local Codes = require("lang.check_codes")
 local CompileGrammar = require("lang.compile_grammar")
@@ -461,10 +462,7 @@ function Alone.implied(made: Alone.Made, file: string, text: string, again: func
     lead, body = first, text:sub(#first + 1)
   end
   local y = if lead == "" then 1 else 2 end
-  local names: mut {{string}} = {}
-  for _, pair in ipairs(implicit) do
-    names[#names + 1] = pair
-  end
+  local names = Array.copy(implicit)
   local second = made
   local prefix = ""
   -- A name whose module is none (its require is refused within what was added) is left out, and the rest tried again.
@@ -650,10 +648,7 @@ local function past_syntax(made: Alone.Made, file: string, text: string,
   if repaired == nil then return made end
   local more = again(repaired)
   if #more.told == 0 then return made end
-  local told: mut {Driver.Told} = {}
-  for _, line in ipairs(made.told) do
-    told[#told + 1] = line
-  end
+  local told = Array.copy(made.told)
   told[#told + 1] = { file = file, text = heading }
   for _, line in ipairs(more.told) do
     told[#told + 1] = line

@@ -1,5 +1,6 @@
 --- The tests of [`internal.build.pipeline`]: a module read, checked against its markers and written as Lua and bytecode by the
 --- checker. The Lua is run, and compared with what the generator writes alone ([`lang.codegen`]) over the files of the tree.
+local Map = require("cosmic.map")
 local ShapeStub = require("internal.build.shape_stub")
 local type Ast = require("lang.ast")
 local Codegen = require("lang.codegen")
@@ -1144,10 +1145,7 @@ end
 
 --- The options of [`options`] with one more module of the library, `cosmic.box`, for a kept checker to lower once.
 local function boxed(): Alone.Options
-  local texts: mut {string: string} = {}
-  for name, text in pairs(STANDARD) do
-    texts[name] = text
-  end
+  local texts = Map.copy(STANDARD)
   texts["cosmic.box"] = "local record Box\n  n: integer\n  make: function(n: integer): Box\nend\n" ..
     "Box.make = function(n: integer): Box\n  return { n = n, make = Box.make }\nend\nreturn Box\n"
   local made = options()

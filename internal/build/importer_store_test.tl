@@ -4,6 +4,7 @@
 --- tree's own last projection, document, and a project's uses of the
 --- standard library are read back beside the binary's own rows.
 
+local Map = require("cosmic.map")
 local importer_fixture = require("internal.build.importer_fixture")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -308,11 +309,7 @@ local function test_stored_edges_equal_the_parsed_ones()
     for _, required in ipairs(found) do
       set[required] = true
     end
-    local wanted: mut {string} = {}
-    for required in pairs(set) do
-      wanted[#wanted + 1] = required
-    end
-    table.sort(wanted)
+    local wanted = Map.sorted_keys(set)
     local stored = assert(binary:rows(
       "SELECT requires FROM decl_imports WHERE path = ?1 AND requires <> '' " ..
         "ORDER BY requires",

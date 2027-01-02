@@ -192,6 +192,65 @@ local function test_claude_code_has_no_kept_key(tmp: string)
   assert(key == KEPT, key)
 end
 
+--- The token of `cosmic keys add claude` counts from the next text, also where the service runs already. Claude Code gets a name in
+--- place of it, and the proxy that puts it in.
+local function test_claude_code_uses_the_kept_subscription(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local token <const> = "sk-ant-oat01-0123456789"
+  local env: mut {string: string} = { HOME = tmp, PATH = tmp .. ":/usr/bin:/bin" }
+  assert(Fs.write(tmp .. "/claude", '#!/bin/sh\nread -r line\necho \'{"type":"result","is_error":false,"result":"\'"${CLAUDE_CODE_OAUTH_TOKEN-none} ${https_proxy%@*}"\'"}\'\n', 0x1ed))
+  local program = Test.cosmic({ "serve", "agent" }, { timeout_ns = Clock.seconds(60), cwd = tmp, env = env, stdout = "capture", stderr = "capture" })
+  local child <close> = assert(Child.start(program.argv, program.options))
+  local socket = tmp .. "/.local/state/cosmic/srv/agent.sock"
+  wait_for(socket, child)
+  do
+    local mounted <close> = assert(Directory.mount(tmp .. "/agent", Net.unix(socket)))
+    assert(not mounted.closed)
+    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/clone")):match("^(%w+)")!
+    assert(Fs.write(talk .. "/ctl", "model claude/opus\n"))
+    assert(Fs.write(talk .. "/cons", "hi"))
+    assert(assert(Fs.read(talk .. "/cons")) == "none ")
+    local keep = Test.cosmic({ "keys", "add", "claude" }, { timeout_ns = Clock.seconds(20), env = env, input = token .. "\n", stderr = "capture" })
+    local kept = assert(Child.run(keep.argv, keep.options))
+    assert(kept.code == 0, kept.stderr)
+    assert(Fs.write(talk .. "/cons", "hi"))
+    local answer = assert(Fs.read(talk .. "/cons"))
+    assert(answer:find("^key:claude%.ai http://machine:%x+$") ~= nil, answer)
+  end
+  assert(sys.kill(child.pid, sys.SIGTERM))
+  assert(assert(child:wait()).code == 0)
+end
+
+--- `cosmic agent ask` ends after the answer, though the proxy for Claude Code runs for the whole session. A key of the API that is kept
+--- beside the token is not for Claude Code.
+local function test_ask_uses_the_kept_subscription(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/work"))
+  local env: mut {string: string} = { HOME = tmp, PATH = tmp .. ":/usr/bin:/bin" }
+  assert(Fs.write(tmp .. "/claude", [[
+#!/bin/sh
+say() { printf '{"type":"stream_event","event":%s}\n' "$1"; }
+while read -r line; do
+  case $line in *'"type":"user"'*) break ;; esac
+done
+say '{"type":"message_start","message":{"role":"assistant","content":[]}}'
+say '{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}'
+say '{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"'"$CLAUDE_CODE_OAUTH_TOKEN"'"}}'
+say '{"type":"content_block_stop","index":0}'
+say '{"type":"message_delta","delta":{"stop_reason":"end_turn"}}'
+say '{"type":"message_stop"}'
+echo '{"type":"result","is_error":false}'
+read -r line
+]], 0x1ed))
+  for name, key in pairs({ claude = "sk-ant-oat01-0123456789", anthropic = KEPT }) do
+    local keep = Test.cosmic({ "keys", "add", name }, { timeout_ns = Clock.seconds(20), env = env, input = key .. "\n", stderr = "capture" })
+    local kept = assert(Child.run(keep.argv, keep.options))
+    assert(kept.code == 0, kept.stderr)
+  end
+  local program = Test.cosmic({ "agent", "ask", "--model", "claude/opus", "hi" }, { timeout_ns = Clock.seconds(30), cwd = tmp .. "/work", env = env, stdin = "null", stdout = "capture", stderr = "capture" })
+  local ran = assert(Child.run(program.argv, program.options))
+  assert(ran.code == 0 and ran.stdout == "key:claude.ai\n", tostring(ran.stdout) .. ran.stderr!)
+end
+
 --- A `cosmic machine` with a disk runs the service. A conversation is on the disk, and its tools work there.
 local function test_in_a_machine(tmp: string)
   unix_socket.skip_if_refused(tmp)

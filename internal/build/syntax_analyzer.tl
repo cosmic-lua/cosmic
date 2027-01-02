@@ -18,6 +18,8 @@
 --- - A field or method named `__x` is a metamethod, like one declared with the `metamethod` keyword. The signature
 ---   has no keyword.
 --- - A source cannot jump (`goto`), so a policy is never refused for a jump past its call.
+local Array = require("cosmic.array")
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local BuildCodes = require("lang.build_codes")
 local TestNames = require("lang.test_names")
@@ -1038,16 +1040,8 @@ local function canonicalize_docs(entries: {Entry}, triple: {Entry: boolean}, mar
     end
   end
 
-  local out: mut {Entry} = {}
-  for _, entry in ipairs(entries) do
-    out[#out + 1] = entry
-  end
-  local public_sources: mut {string} = {}
-  for public_source in pairs(members) do
-    public_sources[#public_sources + 1] = public_source
-  end
-  table.sort(public_sources)
-  for _, public_source in ipairs(public_sources) do
+  local out = Array.copy(entries)
+  for _, public_source in ipairs(Map.sorted_keys(members)) do
     local implementation_name = members[public_source] or ""
     local implementation: Entry? = nil
     if implementation_name ~= "" then

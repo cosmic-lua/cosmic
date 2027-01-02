@@ -13,6 +13,7 @@
 --- takes, and the program then asks the browser itself ([`internal.cosmic.page_stream`]). The proxy has the browser make the
 --- requests with a key. A page can also put the keys in by itself ([`cosmic.factotum.page`]).
 
+local Map = require("cosmic.map")
 local Certificate = require("internal.cosmic.relay_certificate")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -133,12 +134,12 @@ local record Way
   dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
 end
 
---- What a store has for a host.
+--- A key that a store has for a host.
 local record Found
   --- The key.
   value: string
-  --- The hosts whose names stand for the key at this host; nil for this host alone.
-  names?: {string}
+  --- The names that stand for the key at this host: `key:NAME` is in place of it.
+  names: {string}
   --- Why the key cannot be used now, after "the key for HOST is"; nil if it can.
   unfit?: string
 end
@@ -152,12 +153,21 @@ local function held_as(host: string, names: {string}, value: string, placeholder
   return out
 end
 
+--- Returns true if a store gave the same keys in `a` and `b`.
+local function same(a: {Found}, b: {Found}): boolean
+  if #a ~= #b then return false end
+  for i, one in ipairs(a) do
+    local other = b[i]!
+    if one.value ~= other.value or one.unfit ~= other.unfit or table.concat(one.names, " ") ~= table.concat(other.names, " ") then
+      return false
+    end
+  end
+  return true
+end
+
 --- Returns the answer to a request with `headers` if it asks by one of `names` for the key of `name`, which is `unfit`.
 local function without(name: string, names: {string}, unfit: string, headers: {string: string}): Credential.Answer?
-  local copy: mut {string: string} = {}
-  for one, value in pairs(headers) do
-    copy[one] = value
-  end
+  local copy = Map.copy(headers)
   local put = Credential.put_in(copy, held_as(name, names, "", "\0"), math.maxinteger)
   if #put.names == 0 then return nil end
   return { status = 502, body = assert(Json.encode({ message = "the key for " .. name .. " is " .. unfit })) }
@@ -167,10 +177,10 @@ local class Keys
   --- What a program's environment has beside the machine's, to use the keys.
   env: {string: string}
   way: Way
-  --- Returns the key that the store has for a host, or false if it has none.
-  find: function(host: string): (Found | false) | (nil, Failure)
-  --- What the store gave last, by the host.
-  found: mut {string: Found}
+  --- Returns the keys that the store has for a host.
+  find: function(host: string): ({Found}) | (nil, Failure)
+  --- What the store gave last, by the host, if that is a key or more.
+  found: mut {string: {Found}}
   --- Where a request goes that ends here, by the host.
   hosts: mut {string: Credential.To}
   --- What accepts connections, and the task of each connection.
@@ -184,7 +194,6 @@ local class Keys
       self.hosts[name] = nil
       return true
     end
-    local names = found.names or { name }
     local before = self.hosts[name]
     local pair = if before ~= nil then before.pair else nil end
     if pair == nil then
@@ -193,12 +202,26 @@ local class Keys
       pair = signed
     end
     -- The store takes each key that some header can carry.
-    local unfit = found.unfit or RelayStart.secret_problem(found.value)
-    local held: mut {Config.Credential} = if unfit == "" then held_as(name, names, found.value, string.rep("*", #found.value)) else {} end
+    local held: mut {Config.Credential} = {}
+    local unfit: mut {Found} = {}
+    for _, one in ipairs(found) do
+      local trouble = one.unfit or RelayStart.secret_problem(one.value)
+      if trouble == "" then
+        for _, credential in ipairs(held_as(name, one.names, one.value, string.rep("*", #one.value))) do
+          held[#held + 1] = credential
+        end
+      else
+        unfit[#unfit + 1] = { ...one, unfit = trouble }
+      end
+    end
     self.hosts[name] = { host = name, held = held, trust = way.trust, pair = pair, certs = if before ~= nil then before.certs else nil end,
       dial = way.dial, head_ns = HEAD_NS, idle_ns = IDLE_NS,
-      first = if unfit == "" then nil else function(headers: {string: string}): Credential.Answer?
-        return without(name, names, unfit, headers)
+      first = if #unfit == 0 then nil else function(headers: {string: string}): Credential.Answer?
+        for _, one in ipairs(unfit) do
+          local answer = without(name, one.names, one.unfit!, headers)
+          if answer ~= nil then return answer end
+        end
+        return nil
       end end }
     return true
   end
@@ -220,12 +243,10 @@ local class Keys
     local way = self.way
     local lower = host:lower()
     if port == 443 and nameable(lower) then
-      local value, _ = self.find(lower)
-      -- If the store cannot be read, the last key of the host stays, and the other hosts need none.
-      local now = if value == nil then self.found[lower] elseif value == false then nil else value end
-      local was = self.found[lower]
-      if (now == nil) ~= (was == nil) or (now ~= nil and was ~= nil and (now.value ~= was.value or now.unfit ~= was.unfit)) then
-        if now ~= nil then self.found[lower] = now else self.found[lower] = nil end
+      local now, _ = self.find(lower)
+      -- If the store cannot be read, the last keys of the host stay, and the other hosts need none.
+      if now ~= nil and not same(now, self.found[lower] or {}) then
+        if #now > 0 then self.found[lower] = now else self.found[lower] = nil end
         local settled, unsettled = self:settle(lower)
         if settled == nil then return nil, unsettled end
       end
@@ -257,10 +278,10 @@ local record MachineKeys
   type Found = Found
 end
 
---- Starts the proxy, in a task of [`Poll.run`]. Each connection to a host asks `find` for the key of the host: it returns false if
---- there is none. `network` is a network that the machine is in by itself: it connects to the hosts that it takes, and fails with
+--- Starts the proxy, in a task of [`Poll.run`]. Each connection to a host asks `find` for the keys of the host, and it returns an
+--- empty list if there are none. `network` is a network that the machine is in by itself: it connects to the hosts that it takes, and fails with
 --- [`Proxy.outside`] for the others.
-function MachineKeys.open(find: function(host: string): (Found | false) | (nil, Failure), network?: Proxy.Dial): (Keys) | (nil, Failure)
+function MachineKeys.open(find: function(host: string): ({Found}) | (nil, Failure), network?: Proxy.Dial): (Keys) | (nil, Failure)
   local trust, untrusted = RelayStart.trust()
   if trust == nil then return nil, Failure.new(untrusted) end
   local authority, unmade = Certificate.authority()

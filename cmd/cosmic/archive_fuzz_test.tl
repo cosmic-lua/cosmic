@@ -159,10 +159,7 @@ local function fuzz_a_staged_extraction_answers_as_a_direct_one_into_the_same_de
       local fields = Fuzz.unpack(input)
       local held = Fuzz.unpack(fields[5] or "")
       local drawn = Fuzz.unpack(fields[6] or "")
-      local extraction: mut {string} = {}
-      for i, field in ipairs(drawn) do
-        extraction[i] = field
-      end
+      local extraction = Array.copy(drawn)
       -- A zip on standard input is spooled to a file and extracted directly, with no stage: its entries go in a tar.
       if extraction[1] == "zip" then extraction[1] = "tar" end
       local bytes = fixture.build(extraction, outside)

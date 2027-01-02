@@ -45,6 +45,7 @@
 --- A place in the current document is found in the rewritten text the checker read and mapped back to the document's
 --- own text ([`Driver.read_byte`], [`Driver.placed`]).
 
+local Map = require("cosmic.map")
 local Ast = require("lang.ast")
 local Driver = require("lang.driver")
 local Lexer = require("lang.lexer")
@@ -166,10 +167,7 @@ local function place_of(request: Request, module: string, symbol: string): Site?
   if home ~= nil and id ~= nil then
     local number = math.tointeger(id) or 0
     if home ~= request.here.module then return elsewhere(request, home, number, symbol) end
-    local nodes: mut {integer:{string:Places.Found}} = {}
-    for key, kept in pairs(request.nested or {}) do
-      nodes[key] = kept
-    end
+    local nodes = Map.copy(request.nested or {})
     local table_of = nodes[number]
     if table_of == nil then
       local built: mut {string:Places.Found} = {}

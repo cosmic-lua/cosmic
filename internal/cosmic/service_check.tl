@@ -1,6 +1,7 @@
 --- Internal: what the tests of a service have in common ([`cosmic.service.entries`], [`cosmic.service.conversations`]). Each
 --- raises an error that begins with the name of the file which is not as it must be.
 
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -137,10 +138,7 @@ end
 function checks.lists(at: string, name: string): boolean
   local names, why = Fs.list(at)
   if names == nil then checks.wrong(at, tostring(why)) end
-  for _, one in ipairs(names) do
-    if one == name then return true end
-  end
-  return false
+  return Array.contains(names, name)
 end
 
 --- Writes `text` to `name`, which must take it.

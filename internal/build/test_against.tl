@@ -17,6 +17,7 @@
 --- batches. The old side must support `--bench`. A SIGHUP, SIGINT or SIGTERM stops the running child, removes the
 --- copied files (for a binary side) and exits this process as the signal would have. A partially written commit
 --- checkout is written again by the next compare.
+local Array = require("cosmic.array")
 local Bench = require("cosmic.bench")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -24,6 +25,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Git = require("cosmic.git")
+local Map = require("cosmic.map")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local logger = require("internal.build.logger")
@@ -237,10 +239,7 @@ local function stop_on_signal(guard: Signal.Guard)
 end
 
 local function child(s: Side, words: {string}, seconds: integer, guard: Signal.Guard): string
-  local argv: mut {string} = {}
-  for _, word in ipairs(s.argv) do
-    argv[#argv + 1] = word
-  end
+  local argv = Array.copy(s.argv)
   for _, word in ipairs({ "test", "--bench", "--json" }) do
     argv[#argv + 1] = word
   end
@@ -295,11 +294,7 @@ end
 --- least `rounds`, shown in the header). Prints one line per bench, or a JSON object with `--json`. Raises if `old`
 --- lacks rounds for a bench.
 local function report(ask: test_against.Ask, copy: Copy, old: Side, new: Side, rounds: integer)
-  local names: mut {string} = {}
-  for name in pairs(new.samples) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(new.samples)
   local width = 32
   for _, name in ipairs(names) do
     width = math.max(width, #shown(copy, name))

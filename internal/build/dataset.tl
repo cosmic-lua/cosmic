@@ -51,9 +51,11 @@
 --- reader from text to rows). Adding a format takes one entry, and `cosmic sql` accepts it by name and by extension
 --- with no other change.
 
+local Array = require("cosmic.array")
 local Csv = require("cosmic.csv")
 local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
@@ -294,12 +296,7 @@ local formats: {string:dataset.Format} = {
 
 --- Returns the sorted names of the available formats: `csv`, `json`, `ndjson`, `tsv`.
 function dataset.names(): {string}
-  local names: mut {string} = {}
-  for name in pairs(formats) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names
+  return Map.sorted_keys(formats)
 end
 
 --- Returns the description of format `name` for messages, or nil if no such format exists.
@@ -482,10 +479,7 @@ function dataset.load(handle: Sqlite.Handle, name: string, rows: dataset.Rows): 
   if not ok then
     return refuse(tostring(trouble))
   end
-  local columns: mut {string} = {}
-  for _, column in ipairs(names) do
-    columns[#columns + 1] = column
-  end
+  local columns = Array.copy(names)
   if whole_rows then
     columns[#columns + 1] = "_json"
   end

@@ -3,6 +3,7 @@
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local GitTypes = require("internal.cosmic.git_types")
 local GitNames = require("internal.cosmic.git_names")
@@ -240,11 +241,7 @@ local function bring(history: GitHistory.History, asking: Asking, opts: GitTypes
   -- Read again, as another process may have cut or deepened the history.
   history.store.shallow_cache = nil
   local shallow = history.store:shallow_set()
-  local cuts: mut {string} = {}
-  for oid in pairs(shallow) do
-    cuts[#cuts + 1] = oid
-  end
-  table.sort(cuts)
+  local cuts = Map.sorted_keys(shallow)
   if #cuts > 0 or depth ~= nil then
     if ad.caps["shallow"] == nil then
       return refuse(url .. " cannot fetch " .. (if depth ~= nil then "a cut history" else "into a shallow repository" end))

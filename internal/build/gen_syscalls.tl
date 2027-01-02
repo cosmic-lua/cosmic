@@ -5,6 +5,7 @@
 --- block's prose as the doc comment `cosmic docs` shows. It refuses a call whose block is missing a slot, so a
 --- binding cannot exist without its type.
 
+local Array = require("cosmic.array")
 local String = require("cosmic.string")
 local AnalysisSchema = require("lang.analysis_schema")
 local plural = require("lang.plural")
@@ -570,10 +571,7 @@ end
 --- Returns the doc comment lines for `call`: its prose, followed by one line for each parameter and result with a
 --- description.
 local function call_comment(call: Call): {string}
-  local lines: mut {string} = {}
-  for _, line in ipairs(call.prose) do
-    lines[#lines + 1] = line
-  end
+  local lines = Array.copy(call.prose)
   for _, p in ipairs(call.parameters) do
     if p.description ~= "" then
       lines[#lines + 1] = "@param " .. p.name .. " " .. p.description
@@ -671,10 +669,7 @@ function generator.declaration(header: string, target?: Target): string?, string
 
   -- A class's field may name an alias, so every alias comes first.
   for _, alias in ipairs(aliases) do
-    local lines: mut {string} = {}
-    for _, line in ipairs(alias.prose) do
-      lines[#lines + 1] = line
-    end
+    local lines = Array.copy(alias.prose)
     lines[#lines + 1] = ""
     for _, member in ipairs(alias.members) do
       lines[#lines + 1] = "- `\"" .. member.value .. "\"`: " .. member.description

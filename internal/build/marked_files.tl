@@ -6,6 +6,7 @@
 --- markers use them. A new marker in a listed file is left to review. Whether each marker holds a finding is checked
 --- elsewhere ([`lang.ceilings`]).
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Markers = require("lang.markers")
 
 local record MarkedFiles
@@ -93,12 +94,7 @@ function MarkedFiles.refused(file: string, text: string): {string}
       end
     end
   end
-  local unheld: mut {string} = {}
-  for code in pairs(left) do
-    unheld[#unheld + 1] = code
-  end
-  table.sort(unheld)
-  for _, code in ipairs(unheld) do
+  for _, code in ipairs(Map.sorted_keys(left)) do
     out[#out + 1] = file .. ": internal/build/marked_files.tl lets it hold " .. code .. ", and no marker does: take the code off its row"
   end
   return out

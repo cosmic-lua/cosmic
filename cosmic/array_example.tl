@@ -17,4 +17,20 @@ function Example.at()
   assert(not ok and tostring(why):find("outside the array of 3", 1, true) ~= nil)
 end
 
+--- An array with one more element, which leaves the caller's array as it was.
+function Example.copy()
+  local given: {string} = { "git", "log" }
+  local argv = Array.copy(given)
+  argv[#argv + 1] = "--oneline"
+  print(table.concat(argv, " "))
+  assert(#given == 2)
+end
+
+--- A search of a short list.
+function Example.contains()
+  local schemes: {string} = { "http", "https" }
+  print(Array.contains(schemes, "https"), Array.contains(schemes, "ftp"))
+  assert(not Array.contains(schemes, "ftp"))
+end
+
 return Example

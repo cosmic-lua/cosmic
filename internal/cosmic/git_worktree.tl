@@ -3,6 +3,7 @@
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local sys = require("cosmic.sys")
 local GitTypes = require("internal.cosmic.git_types")
 local GitNames = require("internal.cosmic.git_names")
@@ -377,12 +378,7 @@ local class Worktree
       if errno == sys.ENOENT then return false end
       return nil, Failure.system(errno, full)
     end
-    local names: mut {string} = {}
-    for name in pairs(kinds) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
-    for _, name in ipairs(names) do
+    for _, name in ipairs(Map.sorted_keys(kinds)) do
       local path = dir .. "/" .. name
       local key = if fold then path:lower() else path end
       if kinds[name] == "dir" then

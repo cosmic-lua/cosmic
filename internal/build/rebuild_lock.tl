@@ -40,6 +40,7 @@
 --- bridge that boot starts) is handed the lock instead (`handed_variable`), because a lock its parent holds keeps it
 --- out.
 
+local Map = require("cosmic.map")
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -361,10 +362,7 @@ end
 --- Returns a copy of `environment` with `handed_variable` set to the lock of `root` held by this process, handing the
 --- lock on to a child that would take it.
 function rebuild_lock.hand(environment: {string:string}, root: string): {string:string}
-  local out: mut {string:string} = {}
-  for name, value in pairs(environment) do
-    out[name] = value
-  end
+  local out = Map.copy(environment)
   out[handed_variable] = build_paths.resolve(root).lock
   return out
 end
@@ -372,10 +370,7 @@ end
 --- Returns a copy of `environment` with `handed_variable` removed, for processes started by a `cosmic test` run,
 --- which do not hold this run's lock.
 function rebuild_lock.unhanded(environment: {string:string}): {string:string}
-  local out: mut {string:string} = {}
-  for name, value in pairs(environment) do
-    out[name] = value
-  end
+  local out = Map.copy(environment)
   out[handed_variable] = nil
   return out
 end

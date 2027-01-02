@@ -6,6 +6,7 @@
 --- the builds of checkouts that share their parses end to end.
 
 local Fs = require("cosmic.fs")
+local Map = require("cosmic.map")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local files_fixture = require("internal.build.files_fixture")
@@ -83,10 +84,7 @@ local function analyzer_checkout(root: string, changed?: {string:string})
   for _, dir in ipairs({ "internal/build", "core" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
   end
-  local files: mut {string:string} = {}
-  for name, source in pairs(analyzer_tree) do
-    files[name] = source
-  end
+  local files = Map.copy(analyzer_tree)
   for name, source in pairs(changed or {}) do
     files[name] = source
   end

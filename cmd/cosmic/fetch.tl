@@ -56,6 +56,7 @@
 --- any request. A `--cacert` file that cannot be read exits 5. A choice that leaves nothing to trust, or a `--cacert`
 --- that holds no certificate, fails the fetch (exit 5).
 
+local Map = require("cosmic.map")
 local bare = require("internal.build.bare")
 local Signal = require("cosmic.signal")
 local Verb = require("cmd.cosmic.help.fetch")
@@ -396,11 +397,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local ok2 = response.status >= 200 and response.status < 300
 
   if head then
-    local names: mut {string} = {}
-    for name in pairs(response.headers) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
+    local names = Map.sorted_keys(response.headers)
     done(response)
     local code: integer
     if as_json then
