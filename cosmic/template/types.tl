@@ -317,13 +317,7 @@ local record Types
 end
 
 local types: Types = {
-  keywords = {
-    ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true,
-    ["end"] = true, ["false"] = true, ["for"] = true, ["function"] = true, ["goto"] = true,
-    ["global"] = true, ["if"] = true, ["in"] = true, ["local"] = true, ["nil"] = true, ["not"] = true,
-    ["or"] = true, ["repeat"] = true, ["return"] = true, ["then"] = true, ["true"] = true,
-    ["until"] = true, ["while"] = true,
-  },
+  keywords = require("internal.cosmic.reserved_words"),
 }
 
 return types
