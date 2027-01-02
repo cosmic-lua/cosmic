@@ -70,7 +70,7 @@ local Stream = require("cosmic.stream")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local String = require("cosmic.string")
 
---- How much is read of a text that came with a bad status.
+--- The size of the longest text that came with a bad status and is shown.
 local SAID_MOST <const> = 300
 
 --- The `cosmic fetch` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -423,9 +423,11 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   if not ok2 then
-    -- Such as why the proxy of a machine does not reach the host. A page of HTML says nothing in its first line.
+    -- Such as why the proxy of a machine does not reach the host. A page of HTML says nothing in its first line. A short text comes with
+    -- the status, and another one could keep this waiting.
     local said = ""
-    if (response.headers["content-type"] or ""):match("^text/plain") ~= nil then
+    local length = math.tointeger(tonumber(response.headers["content-length"] or "")) or math.maxinteger
+    if length <= SAID_MOST and (response.headers["content-type"] or ""):lower():match("^text/plain") ~= nil then
       local text, _ = Stream.read_up_to(response, SAID_MOST)
       said = String.trim((text or ""):match("^[^\r\n]*") or "")
     end
