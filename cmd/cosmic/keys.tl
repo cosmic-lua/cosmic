@@ -7,6 +7,8 @@
 --- - 0: ok.
 --- - 2: refused command line.
 --- - 5: the key is not one, the host has a key already, or the keys cannot be read or changed.
+---
+--- `serve` writes events until its input ends, and exits with 0 then.
 
 local Auth = require("cosmic.agent.auth")
 local ClientStreams = require("cmd.cosmic.client_streams")
@@ -208,7 +210,7 @@ local function serve(path: string, encrypted: boolean): (true) | (nil, Failure)
   return true
 end
 
---- Runs the command in `read` (from Flags.dispatch), reading and writing through `io`, as [`verb.run`] says.
+--- Runs the command in `read` (from Flags.dispatch), reading and writing through `io` except for `serve`, which has the standard streams, as [`verb.run`] says.
 local function run_read(read: verb_spec.Read, io: verb.Io): integer
   local complain = bare.complainer("keys", io.err)
   local refuser = Flags.refuser(Verb, "cosmic keys", complain)
@@ -284,10 +286,10 @@ verb.spec = {
     return run_read(read, standard)
   end,
   exits = "`keys` prints the list or what it did, and nothing after. It exits 0 on success, 2 when it refuses its command line, and 5 when " ..
-    "a key is not valid or is there already, or the keys cannot be read or changed.",
+    "a key is not valid or is there already, or the keys cannot be read or changed. `keys serve` prints events until its input ends, and exits 0 then.",
   passthrough = "it prints a list or one line, so its exit status is the verdict (cmd/cosmic/keys_test.tl)",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.keys_test" },
+  tests = { "cmd.cosmic.keys_test", "cmd.cosmic.machine_keys_tool_test" },
 }
 
 return verb
