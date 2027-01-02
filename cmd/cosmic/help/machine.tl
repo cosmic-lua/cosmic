@@ -148,7 +148,7 @@ local function own_words(argv: {string}, from: integer): integer?
 end
 
 local command: Flags.Command = {
-  about = "run a program with a disk, keys and services of its own",
+  about = "run a program with its own disk and keys",
   usage = "[--encrypted] [--screen] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name> | <file>] [<word>...]",
   examples = {
     { line = "home.db sh", about = "a shell in the machine with the disk home.db, in your terminal" },
