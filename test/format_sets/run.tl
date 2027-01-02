@@ -7,7 +7,7 @@
 ---
 --- It exits 1 where a case differs and `differs.tl` does not list it, and where one it lists for every Python agrees,
 --- so the list stays true. It needs python3 and the network; each download is held to its digest. [`.github/workflows/format-sets.yml`] runs
---- it by hand.
+--- it weekly and by hand.
 local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

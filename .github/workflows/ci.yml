@@ -284,7 +284,7 @@
     # suites of the two other Linux legs, alpine-x86_64's in halves too, and the
     # checked jobs. A push to main runs
     # `check` and every Linux leg's suite, for the caches they save. A scheduled and a manual run have whole legs,
-    # with the portable suite (not on macOS), the attestation and the product, whose bytes
+    # with the portable suite (on macOS on Sundays alone), the attestation and the product, whose bytes
     # the join compares. What only these runs run (internal/ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
     # macOS's leg is two jobs at once, `suite` and `product` (named
