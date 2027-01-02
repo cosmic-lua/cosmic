@@ -80,7 +80,10 @@ local function test_the_token_of_a_claude_subscription_is_kept(tmp: string)
   local token <const> = "sk-ant-oat01-0123456789abcdef"
   local wrong = run(tmp, { "add", "anthropic" }, token)
   assert(wrong.code == Flags.UNDONE and wrong.err:find("cosmic keys add claude", 1, true) ~= nil and wrong.err:find(token, 1, true) == nil, wrong.err)
-  assert(run(tmp, { "add", "claude" }, "sk-ant-api03-0123456789").code == Flags.UNDONE)
+  local code <const> = "0123456789abcdef#0123456789"
+  local other = run(tmp, { "add", "claude" }, code)
+  assert(other.code == Flags.UNDONE and other.err:find("claude setup-token prints last", 1, true) ~= nil and other.err:find(code, 1, true) == nil, other.err)
+  assert(run(tmp, { "add", "claude" }, "  ").err:find("no key was given", 1, true) ~= nil)
   local kept = run(tmp, { "add", "claude" }, token)
   assert(kept.code == 0 and kept.out:find("only to anthropic", 1, true) ~= nil, kept.out .. kept.err)
   assert(run(tmp, {}).out:find("anthropic: none\n.*\nclaude: kept in ") ~= nil)
