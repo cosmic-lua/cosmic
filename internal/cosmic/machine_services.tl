@@ -342,12 +342,12 @@ local class Services
     if keyed then
       local at, unopened = self:opens_keys()
       if at ~= nil then
-        services["keys"] = at
+        services["factotum"] = at
       elseif self.strict then
         -- The keys that the caller gave, and those of a machine with a name, must be there.
         return nil, Failure.within(unopened, "the keys")
       else
-        self:lacks(MACHINE .. "/keys", unopened)
+        self:lacks(MACHINE .. "/factotum", unopened)
       end
     end
     for name, at in pairs(services) do
