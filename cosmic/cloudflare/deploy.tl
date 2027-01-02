@@ -6,7 +6,7 @@
 --- stores first, then Workers in the app's order. Each step leaves state that a second run continues from.
 ---
 --- Each Worker upload is one request, and Cloudflare switches from the old Worker to the new one in one step. The
---- first upload of a program also creates the durable object class that keeps its files, which Cloudflare refuses to
+--- first upload of a program also creates the durable object class that runs it, which Cloudflare refuses to
 --- create twice.
 ---
 --- [`Cloudflare.main`]: init.tl

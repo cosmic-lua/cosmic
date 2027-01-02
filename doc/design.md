@@ -593,8 +593,7 @@ stores by name, tags each Worker with its app, and records the content
 hash on each version. It updates only what differs, detects manual
 changes or rollbacks, and never touches a Worker outside the app. It
 deletes nothing unless a line names it. None of this needs JSPI.
-[`core/wasm/worker_check.mjs`] tests this in Cloudflare's own runtime
-and stops the runtime mid-response.
+[`core/wasm/worker_check.mjs`] tests this in Cloudflare's own runtime.
 
 zig's bundled musl is the libc on Linux, and its libSystem stubs are the
 link target on macOS. The zig pin is therefore the libc pin. A file

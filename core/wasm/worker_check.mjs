@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {request} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -112,6 +112,12 @@ async function alone(program) {
   assert(pulled < 5, `${pulled} pieces were taken`);
   end();
   await assert.rejects(asked);
+
+  // One that breaks off after its head.
+  const broken = {connect: (_, came) => { came.push(Buffer.from('HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nab')); setTimeout(() => came.end(), 5); return {write: () => {}, unsent: () => 0, close: () => {}, taken: () => {}}; }};
+  const cut = await ask(broken, 1, new Request('http://a.example/'));
+  assert.equal(cut.status, 200);
+  await assert.rejects(cut.text());
   ok('a program alone');
 }
 
@@ -202,11 +208,15 @@ try {
   assert.match(log, /the program is over: it ended with 3/);
   ok('a program that ended starts anew');
 
+  // The runtime has a file for each object.
+  const objects = () => readdirSync(`${folder}/worker/.wrangler/state/v3/do/check-Program`).filter(name => /^[0-9a-f]{64}\.sqlite$/.test(name)).length;
+  assert.equal(objects(), 1);
   await stop();
   configure({COPIES: 'near'});
   start();
   await up();
   assert.deepEqual([await text('/visit'), await text('/visit')], ['1', '2']);
+  assert.equal(objects(), 2, 'a copy near whoever asks is an object of its own');
   ok('a copy near whoever asks');
 } catch (error) {
   console.log(log.slice(-4000));
