@@ -8,6 +8,7 @@ local Poll = require("cosmic.poll")
 local Resolver = require("internal.cosmic.resolver")
 local ResolverConfig = require("internal.cosmic.resolver_config")
 local ResolverQuestion = require("internal.cosmic.resolver_question")
+local SocketFixture = require("internal.build.socket_fixture")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -18,9 +19,9 @@ local type Answers = function(query: Dns.Message, tcp: boolean): {string}
 --- Runs `body` with a server that answers as `answers` says, over UDP and TCP at one port.
 local function with_server(answers: Answers, body: function(server: Net.Endpoint))
   Poll.run(function()
-    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local both = SocketFixture.at_one_port()
+    local listener, datagrams = both.tcp, both.udp
     local port = assert(listener.address.port)
-    local datagrams = assert(Net.datagram(Net.udp("127.0.0.1", port)))
     local over_udp = Poll.spawn(function()
       while true do
         local asked = datagrams:receive()
@@ -188,9 +189,9 @@ end
 --- A server that cuts its response short and is then silent over TCP has no more than its share of the time.
 local function test_a_server_silent_over_tcp_gives_way_to_the_next()
   -- Its backlog takes the connection, and nobody reads the query.
-  local mute = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local both = SocketFixture.at_one_port()
+  local mute, cutting = both.tcp, both.udp
   local port = assert(mute.address.port)
-  local cutting = assert(Net.datagram(Net.udp("127.0.0.1", port)))
   with_server(function(query: Dns.Message, _: boolean): {string}
     return { reply(query, "192.0.2.1") }
   end, function(good: Net.Endpoint)

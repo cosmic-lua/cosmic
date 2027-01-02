@@ -298,9 +298,11 @@ end
 --- A lookup that asks a name server, over UDP and then, the response cut short, over TCP: under every refusal it
 --- leaves no descriptor open and no block.
 local function test_a_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
-  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local both = socket_fixture.at_one_port()
+  local listener <close> = both.tcp
+  local server <close> = both.udp
+  listener:set_timeout(Clock.seconds(5))
   local port = assert(listener.address.port)
-  local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", port)))
   local before = AllocationFixture.next_descriptor(tmp)
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
