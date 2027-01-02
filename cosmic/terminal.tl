@@ -21,25 +21,9 @@ end
 --- What a terminal puts before and after the text of a paste, once it is asked to.
 local PASTE <const>, PASTED <const> = "\27[200~", "\27[201~"
 
---- Returns the secret in `typed`, the lines so far, or nil if they end inside a paste. A line break in a paste comes from the
---- copy, as where a narrow terminal split a long token, so it goes, with the blanks around it.
-local function whole(typed: string): string?
-  local out, at = "", 1
-  while true do
-    local first, last = typed:find(PASTE, at, true)
-    if first == nil then return out .. typed:sub(at) end
-    local stop, past = typed:find(PASTED, last! + 1, true)
-    if stop == nil then return nil end
-    local text = typed:sub(last! + 1, stop - 1):gsub("[ \t]*[\r\n][ \t\r\n]*", "")
-    out = out .. typed:sub(at, first - 1) .. text
-    at = past! + 1
-  end
-end
-
---- Writes `question` to stderr and returns the line the person types. Backspace, Ctrl-U and Ctrl-C work as usual in a
---- terminal, and Ctrl-D on an empty line ends the input. End of input fails with kind "closed". A terminal holds at
---- most 4095 bytes per line (1024 on macOS). Pipe longer secrets instead. A paste of more than one line is one secret,
---- without the line breaks, if the terminal marks a paste, as most do.
+--- Writes `question` to stderr and returns the line the person types. Backspace, Ctrl-W, Ctrl-U and Ctrl-C work as usual in a
+--- terminal, and Ctrl-D on an empty line ends the input. End of input fails with kind "closed". If stderr is the terminal and
+--- the terminal marks a paste, as most do, a paste of more than one line is one secret without the line breaks.
 ---
 --- When stdin is not a terminal, reads one line from stdin without asking, so a script can pass the secret:
 --- `pass show server | cosmic deploy.tl`.
@@ -54,10 +38,12 @@ function Terminal.secret(question: string): (string) | (nil, Failure)
   local _ <close> = Defer.new(function()
     if guard ~= nil then local _, _ = guard:close() end
   end)
-  local held, why = Unseen.hold(Fs.stdin.fd)
+  -- Each key as it comes: the terminal's own Backspace would take a part of a mark.
+  local held, why = Unseen.hold(Fs.stdin.fd, true)
   if held == nil then return nil, why end
   local _ <close> = held
-  local marks = held.terminal and not Wasm.here and Proc.tty(Fs.stderr.fd)
+  local edits = held.terminal and not Wasm.here
+  local marks = edits and Proc.tty(Fs.stderr.fd)
   local _ <close> = Defer.new(function()
     if marks then local _, _ = Fs.stderr:write("\27[?2004l") end
   end)
@@ -65,20 +51,41 @@ function Terminal.secret(question: string): (string) | (nil, Failure)
     local asked, broken = Fs.stderr:write((if marks then "\27[?2004h" else "" end) .. question)
     if asked == nil then return nil, broken end
   end
-  local line: mut {string} = {}
+  local text = ""
+  -- Where the paste that has not ended begins in `text`.
+  local pasted: integer? = nil
   while true do
     local key, lost = held:byte(guard)
     if key == nil then return nil, lost end
-    local secret = if key == "\n" or key == false then (if marks then whole(table.concat(line)) else table.concat(line) end) else nil end
-    if key == false or secret ~= nil then
+    local ends = key == false or (key == "\4" and edits and pasted == nil and text == "")
+    if ends or (key == "\n" and pasted == nil) then
       -- The Enter was not shown either.
       if held.terminal then local _, _ = Fs.stderr:write("\n") end
-      if key == false and #line == 0 then
+      if ends and text == "" then
         return nil, Failure.closed("the input ended before a line was typed")
       end
-      return secret or table.concat(line)
+      return text
     end
-    line[#line + 1] = key
+    if not edits or pasted ~= nil then
+      text = text .. tostring(key)
+      if pasted ~= nil and text:sub(-#PASTED) == PASTED then
+        -- A line break comes from the copy, as where a narrow terminal split a long token.
+        text = text:sub(1, pasted - 1) .. text:sub(pasted, -#PASTED - 1):gsub("[ \t]*[\r\n][ \t\r\n]*", "")
+        pasted = nil
+      end
+    elseif key == "\127" or key == "\8" then
+      text = text:gsub("[^\128-\191]?[\128-\191]*$", "", 1)
+    elseif key == "\23" then
+      text = text:gsub("[^ \t]*[ \t]*$", "", 1)
+    elseif key == "\21" then
+      text = ""
+    elseif key ~= "\4" then
+      text = text .. tostring(key)
+      if text:sub(-#PASTE) == PASTE then
+        text = text:sub(1, -#PASTE - 1)
+        pasted = #text + 1
+      end
+    end
   end
 end
 

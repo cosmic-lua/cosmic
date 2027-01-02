@@ -51,7 +51,9 @@ local function test_a_secret_is_not_shown_and_what_follows_it_is_left()
 end
 
 local function test_a_paste_of_two_lines_is_one_secret()
-  for _, keys in ipairs({ "\27[200~\r hu\r\n  sh\r\27[201~\r", "h\27[200~us\27[201~h\r", "\27[200~hu\27[201~\27[200~\rsh\27[201~\r" }) do
+  for _, keys in ipairs({ "\27[200~\r hu\r\n  sh\r\27[201~\r", "h\27[200~us\27[201~h\r", "\27[200~hu\27[201~\27[200~\rsh\27[201~\r",
+      "\27[200~hushh\27[201~\127\r", "\27[200~a\rb\27[201~\21\27[200~hush\27[201~\r", "\27[200~wrong\27[201~\23hu\195\169\127sh\r",
+      "\27[200~" .. ("x"):rep(5000) .. "\27[201~\21hush\r" }) do
     local shown, _ = asked(keys .. "next\n")
     assert(shown:find("^key%? \r\n=hush=\r\n") ~= nil and shown:find("+next+", 1, true) ~= nil, ("%q"):format(shown))
   end
