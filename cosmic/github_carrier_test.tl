@@ -128,6 +128,81 @@ local function test_a_depth_cuts_the_history_and_a_greater_one_mends_it(tmp: str
   assert(#assert(repo:log()) == 3 and not repo:shallow())
 end
 
+--- A cut clone takes what came since, also when that is many commits, and joins it to what it holds. A fetch of more than
+--- the carrier takes asks for no file before it refuses.
+local function test_a_cut_clone_takes_many_new_commits(tmp: string)
+  local host = hosted(tmp, false)
+  local repo = clone(host, "", tmp .. "/clone", 1)
+  local data = assert(host:repo():read(THIRD)).data
+  local tip = THIRD
+  local function grows(count: integer)
+    for _ = 1, count do
+      tip = GitFixture.loose(host.root, "commit", (data:gsub("\nparent %x+", "\nparent " .. tip)))
+    end
+    assert(Fs.write(host.root .. "/.git/refs/heads/main", tip .. "\n"))
+  end
+  local told: mut {string} = {}
+  local function fetched(): (Git.Fetched) | (nil, Failure)
+    local through = GithubCarrier.new("", assert(Github.repository(URL)), { timeout_ns = TIMEOUT,
+      request = host:options().request, progress = function(done: integer, of: integer, part: GithubCarrier.Part)
+        if done == of then told[#told + 1] = tostring(of) .. " " .. part end
+      end })
+    return repo:fetch(URL, { "refs/heads/main" }, { carrier = through, timeout_ns = TIMEOUT, remote = "origin" })
+  end
+  grows(300)
+  assert(fetched())
+  assert(repo:merge_base(THIRD, tip) == THIRD and #assert(repo:log({ from = tip })) == 301)
+  assert(table.concat(told, ", ") == "300 commit", table.concat(told, ", "))
+  grows(GithubCarrier.MOST_COMMITS + 1)
+  host.asked = {}
+  local none, why = fetched()
+  assert(none == nil and tostring(why):find("`--depth`", 1, true) ~= nil, tostring(why))
+  assert(table.concat(host.asked, "\n"):find("git/trees", 1, true) == nil)
+end
+
+--- A branch that began before the cut and was merged since does not bring all the history before it: the fetch cuts at
+--- the commit where the branch began.
+local function test_a_cut_clone_stays_cut_at_an_older_branch(tmp: string)
+  local host = hosted(tmp, false)
+  local repo = clone(host, "", tmp .. "/clone", 1)
+  local data = assert(host:repo():read(THIRD)).data
+  local second = assert(host:repo():commit_info(THIRD)).parents[1]!
+  local side = GitFixture.loose(host.root, "commit", data .. "Side\n")
+  local merge = GitFixture.loose(host.root, "commit",
+    (data:gsub("\nparent %x+", "\nparent " .. THIRD .. "\nparent " .. side)))
+  assert(Fs.write(host.root .. "/.git/refs/heads/main", merge .. "\n"))
+  assert(repo:fetch(URL, { "refs/heads/main" }, { carrier = carrier(host, ""), timeout_ns = TIMEOUT, remote = "origin" }))
+  local came: mut {string:boolean} = {}
+  for _, c in ipairs(assert(repo:log({ from = merge }))) do
+    came[c.oid] = true
+  end
+  for _, oid in ipairs({ merge, side, THIRD, second }) do
+    assert(came[oid] == true, oid)
+  end
+  local first = assert(host:repo():commit_info(second)).parents[1]!
+  assert(not repo:has(first) and repo:shallow() and repo:merge_base(THIRD, merge) == THIRD)
+  -- The next fetch has nothing to bring, and a depth still takes the rest.
+  assert(repo:fetch(URL, { "refs/heads/main" }, { carrier = carrier(host, ""), timeout_ns = TIMEOUT, remote = "origin" }))
+  assert(repo:fetch(URL, { "refs/heads/main" }, { carrier = carrier(host, ""), timeout_ns = TIMEOUT, depth = 9, remote = "origin" }))
+  assert(repo:has(first) and not repo:shallow())
+end
+
+--- A branch with a history of its own comes whole beside one that goes on from the cut.
+local function test_a_cut_clone_takes_an_unrelated_branch(tmp: string)
+  local host = hosted(tmp, false)
+  local repo = clone(host, "", tmp .. "/clone", 1)
+  local data = assert(host:repo():read(THIRD)).data
+  local root = GitFixture.loose(host.root, "commit", (data:gsub("\nparent %x+", "")))
+  local pages = GitFixture.loose(host.root, "commit", (data:gsub("\nparent %x+", "\nparent " .. root)))
+  local tip = GitFixture.loose(host.root, "commit", (data:gsub("\nparent %x+", "\nparent " .. THIRD)))
+  assert(Fs.write(host.root .. "/.git/refs/heads/main", tip .. "\n"))
+  assert(Fs.write(host.root .. "/.git/refs/heads/pages", pages .. "\n"))
+  assert(repo:fetch(URL, { "refs/heads/main", "refs/heads/pages" },
+    { carrier = carrier(host, ""), timeout_ns = TIMEOUT, remote = "origin" }))
+  assert(#assert(repo:log({ from = tip })) == 2 and #assert(repo:log({ from = pages })) == 2)
+  assert(repo:merge_base(THIRD, tip) == THIRD and repo:has(root))
+end
+
 --- A commit GitHub tells with no zone, a signed one, and a tree too large for one list come as they are.
 local function test_commits_and_trees_are_made_again(tmp: string)
   local host = hosted(tmp, false)

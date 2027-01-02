@@ -377,6 +377,36 @@ function GitIndex.cache_tree_without(tree: string, changed: {string:boolean}): s
   return top
 end
 
+--- Returns the raw oid of each directory's tree that `index` knows, by path (`""`, `src/`). git keeps them in the cache
+--- tree, and forgets those above an entry that changes, so the entries below a known directory are what its tree holds.
+--- Returns an empty table if the cache tree is absent or malformed. [`GitIndex.cache_tree_without`] gives its format.
+function GitIndex.known_trees(index: GitIndex.Index): {string:string}
+  local tree = index.cache_tree
+  if tree == nil then return {} end
+  local known: mut {string:string} = {}
+  local at = 1
+  -- Reads the node at `at` under `above`, and returns whether it is well formed.
+  local function node(above: string, depth: integer): boolean
+    local nul = tree:find("\0", at, true)
+    if nul == nil or depth > GitObjects.MAX_TREE_DEPTH then return false end
+    local dir = if depth == 0 then "" else above .. tree:sub(at, nul - 1) .. "/" end
+    local count, subtrees, after = tree:match("^(%-?%d+) (%d+)\n()", nul + 1)
+    if count == nil or subtrees == nil or after == nil then return false end
+    at = after
+    if count:sub(1, 1) ~= "-" then
+      at = after + 20
+      if at > #tree + 1 then return false end
+      known[dir] = tree:sub(after, at - 1)
+    end
+    for _ = 1, math.tointeger(tonumber(subtrees)) or 0 do
+      if not node(dir, depth + 1) then return false end
+    end
+    return true
+  end
+  if not node("", 0) or at ~= #tree + 1 then return {} end
+  return known
+end
+
 --- The offset varint of `n`: what [`GitObjects.offset_varint`] reads.
 local function offset_varint_bytes(n: integer): string
   local out: mut {string} = { string.char(n & 0x7F) }

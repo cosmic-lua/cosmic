@@ -206,9 +206,8 @@ local function bring(history: GitHistory.History, asking: Asking, opts: GitTypes
     if again ~= true then return bring(history, asking, opts, true) end
     return nil, wtrouble
   end
-  -- What the store has that the remote may share: HEAD, the tracking
-  -- and local branches of each ref asked for, and each ref the remote
-  -- has that the store holds too.
+  -- What the store has that the remote may share, the likeliest first: the tracking and local branches of each ref
+  -- asked for, HEAD, and each ref the remote has that the store holds too.
   local haves: mut {string} = {}
   local had: mut {string:boolean} = {}
   local function have(oid: string?)
@@ -221,17 +220,17 @@ local function bring(history: GitHistory.History, asking: Asking, opts: GitTypes
     had[peeled] = true
     haves[#haves + 1] = peeled
   end
-  local mine, _ = history.refs:head()
-  if mine ~= nil and mine ~= false then have(mine) end
   for _, ref in ipairs(order) do
     local branch = (if ref == "HEAD" then asking.head or "" else ref end):match("^refs/heads/(.+)$")
     if branch ~= nil then
-      for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (remote or "origin") .. "/" .. branch }) do
+      for _, local_ref in ipairs({ "refs/remotes/" .. (remote or "origin") .. "/" .. branch, "refs/heads/" .. branch }) do
         local oid, _ = history.refs:resolve_ref(local_ref)
         if oid is string then have(oid) end
       end
     end
   end
+  local mine, _ = history.refs:head()
+  if mine ~= nil and mine ~= false then have(mine) end
   for _, name in ipairs(asking.names) do
     if #haves >= 256 then break end
     local oid = ad.refs[name]!
@@ -285,7 +284,7 @@ local function bring(history: GitHistory.History, asking: Asking, opts: GitTypes
     end
     local entries: mut {string} = {}
     local unpacked: Failure? = nil
-    local carried, ctrouble = carrier:bring({ wants = wants, depth = depth, cuts = shallow,
+    local carried, ctrouble = carrier:bring({ wants = wants, depth = depth, cuts = shallow, haves = haves,
       has_history = function(oid: string): boolean
         return history.store:holds(oid) and (reached == nil or reached[oid] == true)
       end,
@@ -346,8 +345,8 @@ local function bring(history: GitHistory.History, asking: Asking, opts: GitTypes
       end
       local word, oid = line:match("^(%a+) (%x+)\n?$")
       if word == "shallow" or word == "unshallow" then
-        -- A server cuts a history only where it was asked to.
-        if depth == nil or oid == nil or not GitNames.is_oid(oid) then
+        -- A server cuts a history only where it was asked to. A carrier also cuts beside a cut that the store has.
+        if (depth == nil and r.carrier == nil) or oid == nil or not GitNames.is_oid(oid) then
           return refuse(url .. " sent a " .. word .. " line the fetch did not ask for")
         end
         if word == "shallow" then

@@ -7,6 +7,13 @@
 ---
 --- A header's `static inline` helper is left out. Every file that uses it compiles its own copy and inlines it when
 --- it is small, so whether one remaining copy's first line runs says nothing about the tests.
+---
+--- The compiler can leave a function with no line of its own. In a function that only forwards to another one, which
+--- is inlined there, every block lies on a line of that other function. Hits name lines, not blocks, so such a function
+--- counts as entered if the line of its first instruction is hit ([`c_functions.tally`]).
+-- TODO: tell a forwarding function from the function inlined in it, once the core reports which functions were entered
+-- by block (core/coverage.c's `cosmic_native_coverage_entry`). Until then a forwarding function that no test enters
+-- passes if a test runs the other one.
 
 local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
@@ -36,13 +43,15 @@ local record c_functions
   --- internal/ci/unentered.tl).
   share_list: function(index: integer, count: integer, tally: Tally): string
 
-  --- Location of a C function's body: its [`key_of`], its file, its definition line (`first`), and the line after its
-  --- last line (`stop`, or nil for the end of the file).
+  --- Location of a C function's body: its [`key_of`], its file, its definition line (`first`), the line after its
+  --- last line (`stop`, or nil for the end of the file), and the line of its first instruction (`instruction`), which
+  --- lies outside the body if the compiler inlined another function there.
   record Span
     key: string
     path: string
     first: integer
     stop: integer?
+    instruction: integer
   end
 end
 
@@ -263,7 +272,7 @@ function c_functions.spans(functions: {Coverage.Function}, sources?: {string: {s
           end
         end
       end
-      out[#out + 1] = { key = key_of(fn), path = fn.path, first = first, stop = stop }
+      out[#out + 1] = { key = key_of(fn), path = fn.path, first = first, stop = stop, instruction = fn.line }
     end
   end
   return out
@@ -282,18 +291,25 @@ end
 --- `sysname`, the host's uname(2) sysname, adds that host's exemptions (`exempt_on`) to those every host shares.
 --- `unavailable` holds only prerequisites actually found absent, with their reasons: never an unknown result or a
 --- prerequisite the run's leg promised.
+---
+--- `lines` holds every line a hit can land on ([`Coverage.native_lines`]). A function with none of them in its body
+--- is entered when the line `functions` gives is hit. Without `lines`, such a function is never entered.
 function c_functions.tally(functions: {Coverage.Function}, hits: Coverage.Hits,
                            sources?: {string: {string}}, sysname?: string,
-                           unavailable?: {string: string}): c_functions.Tally
+                           unavailable?: {string: string}, lines?: Coverage.Hits): c_functions.Tally
   local here_exempt = (if sysname ~= nil then exempt_on[sysname] else nil end) or {}
   local function exempts(key: string): boolean
     return exempt[key] ~= nil or here_exempt[key] ~= nil
   end
   local entered: mut {string: boolean} = {}
   for _, span in ipairs(c_functions.spans(functions, sources)) do
-    local here = hits[span.path]
-    entered[span.key] = entered[span.key] == true or
-      (here ~= nil and hit_between(here, span.first, span.stop))
+    local here = hits[span.path] or {}
+    local can_hit = if lines ~= nil then lines[span.path] else nil end
+    local is_entered = hit_between(here, span.first, span.stop)
+    if can_hit ~= nil and not hit_between(can_hit, span.first, span.stop) then
+      is_entered = here[span.instruction] == true
+    end
+    entered[span.key] = entered[span.key] == true or is_entered
   end
   local keys: mut {string} = {}
   for key in pairs(entered) do

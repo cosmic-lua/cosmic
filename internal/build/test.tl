@@ -3057,7 +3057,7 @@ local function settle(ctx: Run)
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
     local entered = c_functions.tally(functions, hits, c_functions.sources(ctx.c_texts or {}),
-      if names ~= nil then names.sysname else nil end, ctx.c_unavailable)
+      if names ~= nil then names.sysname else nil end, ctx.c_unavailable, Coverage.native_lines())
     for _, key in ipairs(entered.unentered) do
       failures[#failures + 1] = key .. ": a C function no test enters"
     end
@@ -3080,7 +3080,7 @@ local function settle(ctx: Run)
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
     local entered = c_functions.tally(functions, hits, c_functions.sources(ctx.c_texts or {}),
-      if names ~= nil then names.sysname else nil end, ctx.c_unavailable)
+      if names ~= nil then names.sysname else nil end, ctx.c_unavailable, Coverage.native_lines())
     local out = assert(ctx.unentered_out)
     local listed = c_functions.share_list(this_share.index, this_share.count, entered)
     local wrote, write_trouble = Fs.write(out, listed)
