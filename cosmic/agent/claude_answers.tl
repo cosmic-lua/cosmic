@@ -11,8 +11,9 @@
 --- - `tools machine` gives it the tools of the program that has the loop of the conversation ([`cosmic.agent.loop`]).
 ---   It asks nobody before such a call. `tools own machine` gives it both.
 --- - `dir` is the folder that it works in. Without one, it is [`Files.Options.cwd`].
----   Claude Code finds no files on the disk of a `cosmic machine`. There, `dir` is a folder of the computer. Without one, and with
----   a `cwd` on that disk, it is the home folder of the computer. `tools machine` gives it the disk.
+---   Claude Code finds no files on the disk of a `cosmic machine`. There, `dir` is a folder of the computer. Without one, if
+---   `cwd` is on that disk, Claude Code starts in the folder that [`Program.here`] chooses: the home folder of the computer, if this
+---   process is on that disk too. `tools machine` gives it the disk.
 ---
 --- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` are of its Agent
 --- SDK.
@@ -35,7 +36,7 @@ local NOTHING <const>: Object = {}
 local record ClaudeAnswers
 end
 
---- Starts the words after the first one in the folder that the first one names, or where it is if that is "". Claude Code gets the environment,
+--- Starts the words after the first one in the folder that the first one names, or in the current folder if the first word is "". Claude Code gets the environment,
 --- so it uses an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` there first.
 local IN_FOLDER <const>: {string} = { "sh", "-c", 'if [ -n "$1" ]; then cd -- "$1" || exit; fi; shift; exec "$@"', "sh" }
 local WORDS <const>: {string} = { "claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
@@ -103,7 +104,7 @@ local function has_tools(turn: Runner.Turn, kind: string): boolean
 end
 
 --- Returns the folder that Claude Code starts in for `turn`. Returns "" if nobody set one and `cwd` is on a disk that only
---- programs of cosmic find: [`Program.here`] has a folder for that.
+--- programs of cosmic find. [`Program.here`] then chooses the folder.
 local function folder_of(turn: Runner.Turn): string
   local dir, mounted = turn.settings["dir"], Mounts.now
   if dir ~= nil then return dir end
