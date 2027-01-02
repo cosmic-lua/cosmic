@@ -97,14 +97,15 @@ local MODELS <const> = [[
 
     opus, gpt-6-luna          a model with an API, by its name
     openrouter/VENDOR/NAME    a model of OpenRouter, in the same way
-    claude/opus               the model `opus` of the agent service `claude`
+    claude/opus               the model `opus` of Claude Code, with the sign-in that it has on its computer
     echo                      the agent service `echo`
 
-A conversation can change to another model of the same service, or from one model with an API to another.
+A conversation can change to another model of the same agent, or from one model with an API to another.
 
 A model with an API has the tools of `own`, of `machine`, of both or none. `own` is those of the computer of this service,
-which work in `dir`. With both, the names of those of `machine` begin with `machine_`. Its answer ends if this service ends.
-An agent service works on. The calls of `machine` work in the folder of the program that has `ID/loop`. They fail while there
+which work in `dir`. With both, the names of those of `machine` begin with `machine_`. Claude Code has those of `own` if nobody
+set `tools`, and asks by `confirm` before a call if its settings say so. The answer of a model with an API ends if
+this service ends, and so does that of a Claude Code that this service runs. An agent service works on. The calls of `machine` work in the folder of the program that has `ID/loop`. They fail while there
 is none. If this service can start none, a model with an API has those of `own` from the next text on, and is told so.
 
 A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands

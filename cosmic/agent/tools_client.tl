@@ -50,10 +50,16 @@ local class Client
     end
   end
 
-  --- Returns the result of a request. `stopped` is asked meanwhile, and ends the request if it returns true.
+  --- Sends `message`, which has an id of its own only here, and returns the answer of the server, with the id of `message`. An
+  --- empty object is the answer to a message with no id. `stopped` is asked meanwhile, and ends the request if it returns true.
   --- Fails with the kind "timeout" after `most` nanoseconds.
-  function asks(self, method: string, params: Tools.Object, stopped: function(): boolean, most?: integer): (Tools.Object) | (nil, Failure)
+  function pass(self, message: Tools.Object, stopped: function(): boolean, most?: integer): (Tools.Object) | (nil, Failure)
     if self.closed then return nil, Failure.new(GONE) end
+    local own = message["id"]
+    if own == nil then
+      self.send(assert(Json.encode(message)))
+      return {}
+    end
     self.last = self.last + 1
     local id = self.last
     local wait: Channel.Queue<Tools.Object> = Channel.new({ capacity = 1 })
@@ -62,15 +68,15 @@ local class Client
     local _ends <close> = Defer.new(function()
       self.waits[tostring(id)] = nil
       if answered or self.closed then return end
-      local message: Tools.Object = { jsonrpc = "2.0", method = "notifications/cancelled", params = { requestId = id } }
-      Poll.shielded(function() self.send(assert(Json.encode(message))) end)
+      local cancels: Tools.Object = { jsonrpc = "2.0", method = "notifications/cancelled", params = { requestId = id } }
+      Poll.shielded(function() self.send(assert(Json.encode(cancels))) end)
     end)
-    self.send(assert(Json.encode({ jsonrpc = "2.0", id = id, method = method, params = params })))
+    self.send(assert(Json.encode({ ...message, id = id })))
     local began = Clock.monotonic_ns()
     while true do
-      local message, why = wait:receive(LOOKS)
-      if message == false then return nil, Failure.new(CUT) end
-      if message == nil then
+      local answer, why = wait:receive(LOOKS)
+      if answer == false then return nil, Failure.new(CUT) end
+      if answer == nil then
         if why.kind ~= "timeout" then return nil, why end
         if stopped() then return nil, Failure.new("stopped") end
         if most ~= nil and Clock.monotonic_ns() - began > most then
@@ -79,13 +85,20 @@ local class Client
         continue
       end
       answered = true
-      local result = Json.object_of(message["result"])
-      if result == nil then
-        local trouble = Retold.object(message["error"])
-        return nil, Failure.new(Json.string_of(trouble["message"]) or "the tools gave no answer")
-      end
-      return result
+      return { ...answer, id = own }
     end
+  end
+
+  --- Returns the result of a request ([`Client.pass`]).
+  function asks(self, method: string, params: Tools.Object, stopped: function(): boolean, most?: integer): (Tools.Object) | (nil, Failure)
+    local answer, why = self:pass({ jsonrpc = "2.0", id = 0, method = method, params = params }, stopped, most)
+    if answer == nil then return nil, why end
+    local result = Json.object_of(answer["result"])
+    if result == nil then
+      local trouble = Retold.object(answer["error"])
+      return nil, Failure.new(Json.string_of(trouble["message"]) or "the tools gave no answer")
+    end
+    return result
   end
 
   --- Asks the server once for its tools and for what it tells an agent. Returns the tools. `stopped` is asked meanwhile.

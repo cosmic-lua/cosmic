@@ -93,11 +93,7 @@ local function log_of(talk: string): string
   return table.concat(out, "\n")
 end
 
-local function waits(is: function(): boolean)
-  while not is() do
-    assert(Clock.sleep(Clock.ms(1)))
-  end
-end
+local waits = agent_fixture.waits
 
 local function idle(talk: string)
   waits(function(): boolean

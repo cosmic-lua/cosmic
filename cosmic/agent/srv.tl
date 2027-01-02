@@ -29,8 +29,9 @@
 --- answers, because it has the conversation no more, there is an `end` {at, kind, why} from this module, with no `line`
 --- and no `turn`. A text that the service never took is not there.
 ---
---- With a model that has an API, this program writes the log, with the same kinds of lines. The answer ends with this program: the
---- next start puts its `end` in the log, and that of each text that waited.
+--- A module of this program ([`cosmic.agent.runner`]) answers for a model with an API, and for each agent of
+--- [`Files.Options.runners`], such as Claude Code. This program then writes the log itself, with the same kinds of lines. The answer
+--- ends with this program: the next start puts its `end` in the log, and that of each text that waited.
 
 local type Agent = require("cosmic.agent")
 local AgentService = require("cosmic.agent.service")
@@ -45,9 +46,9 @@ local Json = require("cosmic.json")
 local Linked = require("cosmic.agent.linked")
 local Loop = require("cosmic.agent.loop")
 local Poll = require("cosmic.poll")
-local Prompt = require("cosmic.agent.prompt")
 local Rand = require("cosmic.rand")
 local Readmes = require("cosmic.agent.readmes")
+local type Runner = require("cosmic.agent.runner")
 local Sessions = require("cosmic.agent.sessions")
 local Service = require("cosmic.service")
 local String = require("cosmic.string")
@@ -84,6 +85,9 @@ local record Files
     cwd: string
     --- Returns the directory with the files of an agent service, such as `/n/claude` for `claude`.
     service: function(name: string): (string) | (nil, Failure)
+    --- The agents that run in this program, by the word before the slash in the name of a model: `claude` answers for `claude/opus`.
+    --- No agent service with one of these names gets a new conversation.
+    runners?: {string: Runner}
     --- Runs a program that has the loop of the conversation `id` ([`Loop.hold`]), and returns when it has ended. This is called if
     --- an agent needs the tools of `machine` and no other program has the file `loop`. If nil, this program gives an agent service
     --- its tools, and a model with an API has those of `own`.
@@ -143,14 +147,6 @@ local function has_word(tools: string?, name: string): boolean
   return (" " .. (tools or "") .. " "):find(" " .. name .. " ", 1, true) ~= nil
 end
 local function has_machine(tools?: string): boolean return has_word(tools, "machine") end
-
---- Before the name of a tool of `machine`, for an agent that has those of this program too.
-local MACHINE <const> = "machine_"
---- What such an agent is told.
-local WHERE <const> = "The tools whose names begin with " .. MACHINE .. " run on another computer than your other ones: a cosmic machine, where the person " ..
-  "works. Its files, programs and folders are not those of this computer. There, the tools have no sandbox."
---- What an agent is told that has the tools of this program in place of those of `machine`.
-local AWAY <const> = "The tools of the person's own machine are not here now, as no window there shows this conversation. Your tools run on this computer."
 
 local function copy<V is Some>(of: {string: V}): mut {string: V}
   local out: mut {string: V} = {}
@@ -223,12 +219,6 @@ local function markdown(kept: {Sessions.Kept}, files: {string: boolean}): string
     end
   end
   return if #out == 0 then "" else table.concat(out, "\n\n") .. "\n" end
-end
-
---- The tools of the program that has the loop, and the client that has asked for them.
-local record Theirs
-  tools: {Tools.Tool}
-  client: ToolsClient.Client
 end
 
 --- The start of a program that is to have the loop.
@@ -331,8 +321,18 @@ local class Talk
   mut clears: boolean
   --- Whether one answer ends now, and the next one begins without an end of the loop.
   mut steering: boolean
-  --- What the answers of an API learned of the model.
-  learned: ApiAnswers.Learned
+  --- The modules that can answer, by their names. That of the APIs is "".
+  runners: {string: Runner}
+  --- Returns what the module gets for `text`.
+  turn_of: function(talk: Talk, text: string, settings: {string: string}): Runner.Turn
+  --- The task in which a module answers now.
+  mut task?: Poll.Task
+  --- How often the conversation was cleared. An answer that began before the last time keeps nothing.
+  mut cleared: integer
+  --- The questions of a module, by the ids of their calls, until the module has the answer.
+  mut deciding: mut {string: AgentService.Question}
+  --- One line of a module goes into the log, and is taken, at a time.
+  putting: Poll.Lock
   --- Why the last answer has no normal end.
   mut ending?: string
   --- The lock of the writes to the database.
@@ -369,8 +369,11 @@ local class Talk
     for task in pairs(self.tasks) do
       tasks[#tasks + 1] = task
     end
+    -- All first: one of them can wait for another one.
     for _, task in ipairs(tasks) do
       task:cancel()
+    end
+    for _, task in ipairs(tasks) do
       local _, _ = task:join()
     end
     self:close_tools()
@@ -425,7 +428,9 @@ local class Talk
     self.questions[#self.questions + 1] = question
     local line = copy(question)
     line["talk"] = self.id
-    self.confirming[id] = self.confirms:add(assert(Json.encode(line)) .. "\n")
+    local asked = self.confirms:add(assert(Json.encode(line)) .. "\n")
+    self.confirming[id] = asked
+    if self:is_here() then self.deciding[id] = asked end
     self.confirms.grown:notify_all()
   end
 
@@ -449,6 +454,7 @@ local class Talk
     for _, one in ipairs({ table.unpack(self.questions) }) do
       self:answered(Json.string_of(one["id"]) or "")
     end
+    self.deciding = {}
   end
 
   --- What the database is to have: `kept`, and how the conversation is now.
@@ -522,12 +528,13 @@ local class Talk
     if model == nil then
       return nil, Failure.new("nobody answers yet: write `model NAME` to ctl, such as `model opus` or `model claude/opus`")
     end
-    if ApiAnswers.model(model) ~= nil then
+    local module = self:module_of(model)
+    if module ~= nil then
       for name, value in pairs(self.settings) do
-        local fits, unfit = self:fits(name, value)
+        local fits, unfit = self:fits(module, name, value)
         if fits == nil then return nil, unfit end
       end
-      return self:start(model, "", "")
+      return self:start(model, module, "")
     end
     local service, its_model = parts_of(model)
     local directory, unknown = self.options.service(service)
@@ -558,9 +565,9 @@ local class Talk
     return made
   end
 
-  --- Keeps the new conversation in the database. `talk` is its id at `service`.
+  --- Keeps the new conversation in the database. `talk` is its id at `service`, or "" if `service` is a module of this program.
   function start(self, model: string, service: string, talk: string): (Sessions.Served) | (nil, Failure)
-    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, settled = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false }
+    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, settled = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false, memory = "" }
     local db = self.options.db
     local started, why = db:transact(function(): (true) | (nil, Failure)
       local id, unmade = Sessions.start(db, self.settings["dir"] or self.options.cwd, model, Clock.now_ns() // Clock.seconds(1), self.id)
@@ -593,7 +600,7 @@ local class Talk
     local db = self.options.db
     local mine, unread = Sessions.read_file(db, self.id, name)
     if mine == nil then return nil, unread end
-    if mine ~= false or kept.service == "" then return mine end
+    if mine ~= false or kept.talk == "" then return mine end
     local there, unknown = self:there(kept)
     if there == nil then return nil, unknown end
     local theirs, why = Fs.read(there .. "/files/" .. name)
@@ -698,7 +705,7 @@ local class Talk
       if begun == nil then return nil, why end
       kept = begun
     end
-    if kept.service == "" then return self:queue(asked) end
+    if kept.talk == "" then return self:queue(asked) end
     local there, unknown = self:there(kept)
     if there == nil then return nil, unknown end
     local given, ungiven = self:give_files(there, asked.text)
@@ -923,7 +930,9 @@ local class Talk
     local input: Json.Value = Json.null
     if line["input"] ~= nil then input = line["input"]! end
     if (kind == "reply" or kind == "call") and self.began == nil then self.began = at end
-    if kind == "ask" then
+    if kind == "ask" and self:is_here() then
+      return self:commit(at, { role = "user", content = words })
+    elseif kind == "ask" then
       local before = self.current
       local found: integer? = nil
       if before ~= nil then before:finish() end
@@ -1213,7 +1222,7 @@ local class Talk
   --- Takes a message of the loop.
   function hears(self, held: Held, message: {string: Json.Value})
     local line = Json.string_of(message["mcp"])
-    if line ~= nil and self:is_api() then
+    if line ~= nil and self:is_here() then
       held.client:hears(line)
     elseif line ~= nil then
       held.calls[tostring(message["id"])] = nil
@@ -1225,9 +1234,21 @@ local class Talk
     end
   end
 
-  --- Whether the API of a model answers it.
+  --- Whether a module of this program answers it, and no agent service.
+  function is_here(self): boolean
+    return self.kept ~= nil and self.kept!.talk == ""
+  end
+
+  --- Whether the API of a model answers it. That module puts the messages in the database itself.
   function is_api(self): boolean
-    return self.kept ~= nil and self.kept!.service == ""
+    return self:is_here() and self.kept!.service == ""
+  end
+
+  --- Returns the name of the module of this program that answers for `model`, or nil if an agent service does.
+  function module_of(self, model: string): string?
+    if ApiAnswers.model(model) ~= nil then return "" end
+    local name, _ = parts_of(model)
+    return if name ~= "" and self.runners[name] ~= nil then name else nil end
   end
 
   --- Whether the service itself is there, and not only the directory where it is mounted at other times.
@@ -1327,7 +1348,7 @@ local class Talk
     end
   end
 
-  --- Has the API answer `asked` once its turn comes.
+  --- Has the module answer `asked` once its turn comes.
   function queue(self, asked: Asked): (true) | (nil, Failure)
     asked.sent = true
     self:put_away(false)
@@ -1348,9 +1369,11 @@ local class Talk
     return true
   end
 
-  --- Adds a line to the log of an API's answer. Keeps how the conversation is in the same step, where an answer begins or ends.
-  function put(self, kind: string, fields: {{Json.Value}}): (true) | (nil, Failure)
-    return self:writes(function(row: Sessions.Served): (Sessions.Served) | (nil, Failure)
+  --- Adds a line to the log of a module's answer, and returns it. Keeps how the conversation is in the same step, where an answer
+  --- begins or ends.
+  function put_line(self, kind: string, fields: {{Json.Value}}): (string) | (nil, Failure)
+    local line = ""
+    local put, unput = self:writes(function(row: Sessions.Served): (Sessions.Served) | (nil, Failure)
       local turn = if kind == "ask" then self.turns + 1 else self.turns end
       local text, unsaid = AgentService.line(self.lines + 1, turn, kind, fields)
       if text == nil then return nil, unsaid end
@@ -1365,8 +1388,68 @@ local class Talk
       if not done then return nil, undone end
       self.lines, self.turns, self.logged = self.lines + 1, turn, self.logged + #text
       self.grown:notify_all()
+      line = text
       return if kind == "ask" or kind == "end" then row else self.kept! end
     end)
+    if put == nil then return nil, unput end
+    return line
+  end
+
+  --- Adds a line to the log of a module's answer. Unless the module has put the messages in the database itself, they get what the
+  --- line says.
+  function put(self, kind: string, fields: {{Json.Value}}): (true) | (nil, Failure)
+    if self:is_api() then
+      local line, why = self:put_line(kind, fields)
+      if line == nil then return nil, why end
+      return true
+    end
+    local trouble: Failure? = nil
+    -- Shielded: `stop` must not come between the line and the message.
+    Poll.shielded(function()
+      local held, unheld = self.putting:acquire()
+      if held == nil then
+        trouble = unheld
+        return
+      end
+      local _released <close> = Defer.new(function() self.putting:release() end)
+      local line, unput = self:put_line(kind, fields)
+      if line == nil then
+        trouble = unput
+        return
+      end
+      local _, untaken = self:take_all(line)
+      trouble = untaken
+    end)
+    local why = trouble
+    if why ~= nil then return nil, why end
+    return true
+  end
+
+  --- Keeps `memory` for the next turn, unless the conversation was cleared after `cleared` times.
+  function remember(self, memory: string, cleared: integer): (true) | (nil, Failure)
+    return self:writes(function(row: Sessions.Served): (Sessions.Served) | (nil, Failure)
+      if cleared ~= self.cleared then return self.kept! end
+      local new: Sessions.Served = { ...row, memory = memory }
+      local done, why = Sessions.serve(self.options.db, new)
+      if done == nil then return nil, why end
+      return new
+    end)
+  end
+
+  --- Has the agent forget the conversation.
+  function forget(self): (true) | (nil, Failure)
+    self.cleared = self.cleared + 1
+    local forgot, why = self:remember("", self.cleared)
+    if forgot == nil then return nil, why end
+    return self:clear_module()
+  end
+
+  --- Has the module forget what it keeps of the conversation elsewhere.
+  function clear_module(self): (true) | (nil, Failure)
+    local runner = self.runners[self.kept!.service]
+    local clear = if runner ~= nil then runner.clear else nil end
+    if clear == nil then return true end
+    return clear(self.id)
   end
 
   --- Begins the answer to the first text that waits.
@@ -1376,14 +1459,20 @@ local class Talk
     return self:put("ask", { { "text", one.text } })
   end
 
-  --- Ends the answer of an API. `why` is nil if the agent ended it.
+  --- Ends the answer of a module. `why` is nil if the agent ended it.
   function end_answer(self, why?: string): (true) | (nil, Failure)
     local current = self.current
-    self.current, self.words, self.began = nil, {}, nil
+    self.current = nil
+    if self:is_api() then self:stored() end
     if current ~= nil then current:finish(if why ~= nil then Failure.new(why) else nil end) end
     -- Also if the line cannot be written: the answer is over.
     self.ending = why
     return self:put("end", if why ~= nil then { { "why", String.as_utf8(why) } } else {} end)
+  end
+
+  --- Takes away the words that the database has a message for.
+  function stored(self)
+    self.words, self.began = {}, nil
   end
 
   --- Takes the session from other programs ([`Files.Options.hold`]), and returns what gives it back.
@@ -1393,7 +1482,7 @@ local class Talk
     return hold(self.id)
   end
 
-  --- Has the API answer the first text that waits, unless it was stopped.
+  --- Has the module answer the first text that waits, unless it was stopped.
   function answer(self)
     local one = self.asked[1]!
     self.halted = one.dropped
@@ -1404,18 +1493,38 @@ local class Talk
     local begun, unbegun = self:begin_answer()
     local why: string? = if begun == nil then tostring(unbegun) else self.halted end
     if free == nil then why = why or tostring(taken) end
-    if why == nil then
-      local ran, raised = pcall(function()
-        local done, failed = self:ask_api(one.text)
-        if done == nil then why = tostring(failed) end
+    -- The next start of this program ends the answer in the log.
+    if self.closed then return end
+    local runner = self.runners[self.kept!.service]
+    if runner == nil then
+      why = why or ("this program does not run the agent " .. self.kept!.service)
+    end
+    if why == nil and runner ~= nil then
+      local settings = copy(runner.settings or {})
+      for name, value in pairs(self.settings) do
+        settings[name] = value
+      end
+      if not self:is_api() then
+        local _, its_model = parts_of(settings["model"] or "")
+        settings["model"] = its_model
+      end
+      local turn = self:turn_of(one.text, settings)
+      local task = self:spawn(function()
+        local ran, raised = pcall(function()
+          local done, failed = runner.answers(turn)
+          if done == nil then why = tostring(failed) end
+        end)
+        if not ran then why = tostring(raised) end
       end)
-      if not ran then why = tostring(raised) end
+      self.task = task
+      -- [`Talk.close`] cancels that task too.
+      Poll.shielded(function() local _, _ = task:join() end)
+      self.task = nil
     end
     if self.clears then
       self.clears = false
-      if free ~= nil then local _, _ = ApiAnswers.clear(self.options.db, self.id) end
+      if free ~= nil then local _, _ = self:clear_module() end
     end
-    -- The next start of this program ends the answer in the log.
     if self.closed then return end
     -- The disk can be full. Then the log has no end of this answer, and those who read it from `cons` have one.
     local _, _ = self:end_answer(self.halted or why)
@@ -1447,9 +1556,14 @@ local class Talk
     end
   end
 
-  --- Returns the tools of the program that has the loop, for a model with an API, and the client that has asked for them. Returns false
-  --- if none has it and this program cannot start one.
-  function machine_tools(self, stopped: function(): boolean): (Theirs | false) | (nil, Failure)
+  --- Returns true if the answer of a module must end.
+  function is_stopped(self): boolean
+    return self.halted ~= nil or self.closed
+  end
+
+  --- See [`Runner.Turn.machine`].
+  function machine_tools(self): (Runner.Machine | false) | (nil, Failure)
+    local function stopped(): boolean return self:is_stopped() end
     local held, unready = self:ready(stopped)
     if held == false then return false end
     if held == nil then return nil, unready end
@@ -1467,87 +1581,13 @@ local class Talk
         return now.client:call(tool.name, input, context)
       end }
     end
-    return { tools = out, client = held.client }
-  end
-
-  --- Has the API answer `text`.
-  function ask_api(self, text: string): (true) | (nil, Failure)
-    local options, settings = self.options, self.settings
-    local function stopped(): boolean return self.halted ~= nil or self.closed end
-    local name = ApiAnswers.model(settings["model"] or "") or ""
-    local dir = settings["dir"] or options.cwd
-    local made, why: Agent.Options?, Failure? = nil, nil
-    if options.api ~= nil then
-      made, why = options.api(self.id, name, dir)
-    else
-      made, why = ApiAnswers.options(name, dir)
-    end
-    if made == nil then return nil, why! end
-    local tools: mut {Tools.Tool} = {}
-    local system, where = made.system, made.where
-    local commands = made.commands
-    local own = has_word(settings["tools"], "own")
-    if has_machine(settings["tools"]) then
-      local found, unfound = self:machine_tools(stopped)
-      if found == nil then return nil, unfound end
-      if found == false then
-        own = true
-        where = (where or Prompt.where(dir)) .. "\n\n" .. AWAY
-      elseif own then
-        where = (where or Prompt.where(dir)) .. "\n\n" .. WHERE .. " They work in the folder " .. found.client.cwd .. "." .. (if found.client.told ~= "" then "\n\nWhat follows is about them, and names them without " .. MACHINE .. ".\n\n" .. found.client.told else "" end)
-        for _, tool in ipairs(found.tools) do
-          tools[#tools + 1] = { ...tool, name = MACHINE .. tool.name, description = "In the cosmic machine of the person: " .. tool.description,
-            run = function(input: Tools.Object, context: Tools.Context): Tools.Result
-              local result = tool.run(input, context)
-              -- The line before the part of a long output ([`Sessions.pointer`]) names the tool that can read the whole.
-              return { ...result, text = (result.text:gsub("^(%[The whole output is kept as output %w+: in )run,", "%1" .. MACHINE .. "run,")) }
-            end }
-        end
-      else
-        if found.client.told ~= "" then
-          system, where = found.client.told, ""
-        else
-          where = "The tools run in a cosmic machine, where the person works, in the folder " .. found.client.cwd .. "."
-        end
-        -- The program with the loop runs them as it likes.
-        commands = true
-        for i, tool in ipairs(found.tools) do
-          tools[i] = tool
-        end
-      end
-    end
-    local worker: Worker.Set? = nil
-    local _closes <close> = Defer.new(function()
-      local runs = worker
-      if runs ~= nil then Poll.shielded(function() Worker.close(runs) end) end
-    end)
-    if own then
-      for i, tool in ipairs(made.tools or options.tools or Tools.all()) do
-        table.insert(tools, i, tool)
-      end
-      worker = if options.worker ~= nil then options.worker() else Worker.new() end
-    end
-    -- The model never gets a text that was stopped while the tools started.
-    if stopped() then return nil, Failure.new(self.halted or STOPPED) end
-    return ApiAnswers.answer({
-      text = text, db = options.db, id = self.id, learned = self.learned,
-      options = { ...made, cwd = dir, effort = settings["effort"] or made.effort, tools = tools, worker = worker, system = system, where = where, commands = commands },
-      says = function(kind: string, fields: {{Json.Value}}) self:says(kind, fields) end,
-      stored = function() self.words, self.began = {}, nil end,
-      steers = function(): {string} return self:steers() end,
-      stopped = stopped,
-      read = function(file: string): (string | false) | (nil, Failure)
-        return self:read_file(file)
-      end,
-      write = function(file: string, bytes: string): (true) | (nil, Failure)
-        return self:write_file(file, bytes)
-      end,
-    })
+    return { tools = out, cwd = held.client.cwd, told = held.client.told }
   end
 
   --- Puts what the agent does in the log, and gives its words to those who read the answer.
-  function says(self, kind: string, fields: {{Json.Value}})
-    local words = if kind == "reply" then Json.string_of(fields[1]![2]) else nil end
+  function says(self, kind: string, fields: {{Json.Value}}): (true) | (nil, Failure)
+    -- For another module, [`Talk.take`] does so.
+    local words = if kind == "reply" and self:is_api() then Json.string_of(fields[1]![2]) else nil end
     if words ~= nil then
       self.words[#self.words + 1] = words
       self.began = self.began or Clock.now_ns()
@@ -1557,7 +1597,9 @@ local class Talk
     local put, unput = self:put(kind, fields)
     if put == nil then
       self.halted = self.halted or tostring(unput)
+      return nil, unput
     end
+    return true
   end
 
   --- Begins the answers to the texts that came meanwhile, and returns them.
@@ -1580,7 +1622,7 @@ local class Talk
     return out
   end
 
-  --- Ends the answer of an API, and has the texts that wait get none. With `clears`, the model forgets the conversation.
+  --- Ends the answer of a module, and has the texts that wait get none. With `clears`, the agent forgets the conversation.
   function halt(self, clears: boolean): (true) | (nil, Failure)
     for _, one in ipairs(self.asked) do
       one.dropped = one.dropped or STOPPED
@@ -1588,14 +1630,16 @@ local class Talk
     local answers = self.current ~= nil or self.steering
     if answers then
       self.halted = self.halted or STOPPED
+      local runner, task = self.runners[self.kept!.service], self.task
+      if task ~= nil and runner ~= nil and runner.stops ~= true then task:cancel() end
     end
     if not clears then return true end
     -- The answer that runs can still add a message, and is cleared again at its end. This program can end before that.
     self.clears = answers
-    return ApiAnswers.clear(self.options.db, self.id)
+    return self:forget()
   end
 
-  --- Ends in the log what an API did not end, because this program stopped.
+  --- Ends in the log what a module did not end, because this program stopped.
   function recover(self): (true) | (nil, Failure)
     local last, unread = Sessions.log_last(self.options.db, self.id)
     if last == nil then return nil, unread end
@@ -1604,8 +1648,13 @@ local class Talk
       local line = assert(Json.decode_object(last))
       self.lines, self.turns = Json.integer_of(line["line"]) or 0, Json.integer_of(line["turn"]) or 0
     end
-    if not self.kept!.open and #self.kept!.asked == 0 then return true end
+    local untold = not self:is_api() and self.logged > self.taken
+    if not self.kept!.open and #self.kept!.asked == 0 and not untold then return true end
     self:recall()
+    if untold then
+      local caught, uncaught = self:catch_up()
+      if caught == nil then return nil, uncaught end
+    end
     if self.current ~= nil then
       local ended, why = self:end_answer(ENDED)
       if ended == nil then return nil, why end
@@ -1621,7 +1670,7 @@ local class Talk
 
   --- Has a task read the log.
   function follow(self)
-    if self.following or self.closed or self.kept!.service == "" then return end
+    if self.following or self.closed or self:is_here() then return end
     self.following = true
     self:spawn(function()
       local done, why = self:read_log()
@@ -1672,7 +1721,7 @@ local class Talk
       end
       return true
     end
-    local here = kept.service == ""
+    local here = kept.talk == ""
     local done, undone: true?, Failure? = true, nil
     -- The answer that runs has the session already.
     local free: (function())? = nil
@@ -1759,6 +1808,13 @@ local class Talk
     if kept == nil or question == nil then
       return nil, Failure.new(verdict .. ": no call waits at '" .. self.id .. " " .. id .. "'")
     end
+    if kept.talk == "" then
+      question.allowed, question.words = verdict == "allow", words
+      self:answered(id)
+      self:changed()
+      question.answered:notify_all()
+      return true
+    end
     local directory, unknown = self.options.service(kept.service)
     if directory == nil then return nil, unknown end
     local told, untold = Fs.write(directory .. "/confirm", ("%s %s %s %s\n"):format(verdict, kept.talk, id, words))
@@ -1772,14 +1828,20 @@ local class Talk
     return true
   end
 
-  --- Returns nil and a Failure if the setting `name` cannot have `value` with an API.
-  function fits(self, name: string, value: string): (true) | (nil, Failure)
-    if name == "model" and ApiAnswers.model(value) == nil then
-      return nil, Failure.new("the API of a model answers this conversation: begin a new one for '" .. value .. "'")
+  --- Returns nil and a Failure if the setting `name` cannot have `value` with the module `module`.
+  function fits(self, module: string, name: string, value: string): (true) | (nil, Failure)
+    if name == "model" and self:module_of(value) ~= module then
+      return nil, Failure.new((if module == "" then "the API of a model" else module end) .. " answers this conversation: begin a new one for '" .. value .. "'")
     elseif name == "tools" and value ~= "none" then
+      local runner = self.runners[module]
+      local kinds: {string} = if runner ~= nil and runner.tools ~= nil then runner.tools! else {} end
       for one in value:gmatch("%S+") do
-        if one ~= "own" and one ~= "machine" then
-          return nil, Failure.new("tools: there are no tools '" .. one .. "'. Use none, or own, machine or both")
+        local known = false
+        for _, kind in ipairs(kinds) do
+          known = known or kind == one
+        end
+        if not known then
+          return nil, Failure.new("tools: there are no tools '" .. one .. "'. Use none, or one or more of: " .. table.concat(kinds, ", "))
         end
       end
     elseif name == "dir" and value ~= "" and value:sub(1, 1) ~= "/" then
@@ -1796,8 +1858,8 @@ local class Talk
     local _ <close> = Defer.new(function() self.turn:release() end)
     if self.deleted then return nil, Failure.new(DELETED) end
     local kept = self.kept
-    if kept ~= nil and kept.service == "" then
-      local fits, unfit = self:fits(name, value)
+    if kept ~= nil and kept.talk == "" then
+      local fits, unfit = self:fits(kept.service, name, value)
       if fits == nil then return nil, unfit end
     elseif kept ~= nil then
       local theirs = value
@@ -1837,6 +1899,109 @@ local class Talk
     end
     return markdown(self:with_blocks(kept), files)
   end
+end
+
+--- What a module gets for one text: see [`Runner.Turn`].
+local class Turn is Runner.Turn
+  text: string
+  id: string
+  settings: {string: string}
+  memory: string
+  talk: Talk
+  --- [`Talk.cleared`] as the turn began.
+  cleared: integer
+
+  function remember(self, memory: string): (true) | (nil, Failure)
+    local done, why: true?, Failure? = nil, nil
+    -- Shielded: without its memory, the agent begins anew after a `stop`.
+    Poll.shielded(function() done, why = self.talk:remember(memory, self.cleared) end)
+    if done == nil then return nil, why! end
+    return true
+  end
+
+  function reply(self, text: string): (true) | (nil, Failure)
+    if text == "" then return true end
+    return self.talk:says("reply", { { "text", String.as_utf8(text) } })
+  end
+
+  function call(self, id: string, name: string, input: Json.Value): (true) | (nil, Failure)
+    return self.talk:says("call", { { "id", id }, { "name", name }, { "input", input } })
+  end
+
+  function result(self, id: string, text: string, is_error: boolean): (true) | (nil, Failure)
+    return self.talk:says("result", { { "id", id }, { "text", String.as_utf8(text) }, { "is_error", is_error } })
+  end
+
+  function question(self, id: string, name: string, input: Json.Value): (AgentService.Verdict) | (nil, Failure)
+    local talk = self.talk
+    local put, unput = talk:says("question", { { "id", id }, { "name", name }, { "input", input } })
+    if put == nil then return nil, unput end
+    local question = talk.deciding[id]
+    if question == nil then return nil, Failure.new("the answer ended") end
+    local _gone <close> = Defer.new(function()
+      if talk.deciding[id] == question then
+        talk.deciding[id] = nil
+        talk:answered(id)
+        talk:changed()
+      end
+    end)
+    while question.allowed == nil do
+      local woken, why = question.answered:wait()
+      if woken == nil then return nil, why end
+    end
+    local noted, unnoted = talk:says("decision", { { "id", id }, { "allowed", question.allowed == true } })
+    if noted == nil then return nil, unnoted end
+    return { allowed = question.allowed == true, words = question.words }
+  end
+
+  function mcp(self, message: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+    local function stopped(): boolean return self.talk:is_stopped() end
+    local held, why = self.talk:loop(stopped)
+    if held == nil then return nil, why end
+    return held.client:pass(message, stopped)
+  end
+
+  function content(self): ({Json.Value}) | (nil, Failure)
+    return Linked.content(self.text, function(name: string): (string | false) | (nil, Failure)
+      return self.talk:read_file(name)
+    end)
+  end
+
+  function keep_image(self, block: {string: Json.Value}): (string) | (nil, Failure)
+    return Linked.keep_image(block, function(name: string, bytes: string): (true) | (nil, Failure)
+      return self.talk:write_file(name, bytes)
+    end)
+  end
+
+  function usage(self, usage: AgentService.Usage): (true) | (nil, Failure)
+    return self.talk:says("usage", AgentService.usage_fields(usage))
+  end
+
+  function steers(self): {string}
+    return self.talk:steers()
+  end
+
+  function stopped(self): boolean
+    return self.talk:is_stopped()
+  end
+
+  function machine(self): (Runner.Machine | false) | (nil, Failure)
+    return self.talk:machine_tools()
+  end
+
+  function read_file(self, name: string): (string | false) | (nil, Failure)
+    return self.talk:read_file(name)
+  end
+
+  function stored(self)
+    self.talk:stored()
+  end
+end
+
+--- Returns what the module of `talk` gets for `text`.
+local function turn_of(talk: Talk, text: string, settings: {string: string}): Runner.Turn
+  local turn: Turn = { text = text, id = talk.id, settings = settings, memory = talk.kept!.memory, talk = talk, cleared = talk.cleared }
+  return turn
 end
 
 --- The files of `one`.
@@ -1912,6 +2077,11 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   local ids: mut {string} = {}
   local confirms = AgentService.confirms()
   local changes = Service.changes()
+  local runners: mut {string: Runner} = {}
+  for name, runner in pairs(options.runners or {}) do
+    runners[name] = runner
+  end
+  runners[""] = ApiAnswers.runner({ db = options.db, cwd = options.cwd, api = options.api, tools = options.tools, worker = options.worker })
   local function add(id: string, kept?: Sessions.Served, logged?: integer): Talk
     local read = if kept ~= nil then kept.read else 0 end
     local made: Talk = {
@@ -1919,7 +2089,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), told = "", told_state = "", touches = 0, touched = {}, changes = changes, readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      drafts = {}, answering = false, halted = nil, clears = false, steering = false, learned = {}, coming = nil, first_text = nil, ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
+      drafts = {}, answering = false, halted = nil, clears = false, steering = false, runners = runners, turn_of = turn_of, task = nil, cleared = 0, deciding = {}, putting = Poll.lock("a conversation is used outside a task"), coming = nil, first_text = nil, ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     made.told, made.told_state = made:status_text()
     talks[id] = made
@@ -1940,7 +2110,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       return nil, unread
     end
     local talk = add(kept.id, kept, logged)
-    if kept.service == "" then
+    if kept.talk == "" then
       local done, undone = talk:recover()
       if done == nil then
         close_all()

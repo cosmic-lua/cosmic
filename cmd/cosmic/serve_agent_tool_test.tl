@@ -59,6 +59,10 @@ local function test_a_conversation(tmp: string)
   local env = Test.environment()
   env["HOME"], env["XDG_STATE_HOME"], env["ANTHROPIC_API_KEY"] = home, state, "k"
   env["XDG_CACHE_HOME"], env["XDG_DATA_HOME"] = nil, nil
+  -- A stand-in for Claude Code.
+  assert(Fs.write(base .. "/claude", '#!/bin/sh\nread -r line\necho \'{"type":"result","is_error":false,"result":"From Claude Code."}\'\n'))
+  assert(Fs.chmod(base .. "/claude", 0x1ed))
+  env["PATH"] = base .. ":" .. (env["PATH"] or "/usr/bin:/bin")
   assert(Fs.mkdirs(base .. "/given"))
   assert(Fs.write(base .. "/given/note", "granted"))
   local code = 'local Fs = require("cosmic.fs") print(Fs.write("here", "x")) print((Fs.write("' .. base .. '/there", "x"))) print(Fs.read("' ..
@@ -123,12 +127,15 @@ local function test_a_conversation(tmp: string)
         assert(Fs.remove_tree(talk))
         assert(Fs.stat(talk) == nil)
       end
-      -- No agent service `claude` runs here.
       local other = base .. "/agent/" .. assert(Fs.read(base .. "/agent/clone")):match("^(%w+)")!
-      assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
+      assert(Fs.write(other .. "/ctl", "model echo\n"))
       local sent, _ = Fs.write(other .. "/cons", "hi")
-      assert(sent == nil)
-      assert(assert(Fs.read(other .. "/status")):find("cosmic serve claude", 1, true) ~= nil)
+      assert(sent == nil and assert(Fs.read(other .. "/status")):find("serves no agent echo", 1, true) ~= nil)
+      -- Claude Code needs no service of its own.
+      assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
+      assert(Fs.write(other .. "/cons", "hi"))
+      local answer, unanswered = Fs.read(other .. "/cons")
+      assert(answer == "From Claude Code.", tostring(unanswered))
     end
     assert(sys.kill(child.pid, sys.SIGTERM))
     local ended = assert(child:wait())
