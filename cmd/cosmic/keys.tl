@@ -132,7 +132,7 @@ local function asked(name: string, io: verb.Io): string?, string
   end
   if name ~= "openrouter" then
     local typed = Terminal.secret(if name == Keys.CLAUDE then
-      "Run claude setup-token in another terminal. Paste the token that it prints, which is not shown, then Enter: "
+      "Run claude setup-token in another terminal. Paste the token that it prints last, which is not shown, then Enter: "
       else "Paste the API key for " .. name .. ", which is not shown, then Enter: " end)
     if typed == nil then return nil, "no key was given" end
     return String.trim(typed), ""
@@ -169,7 +169,9 @@ local function add(path: string, name: string, host: string, app: string?, io: v
     return bare.undone
   end
   local fault: string?
-  if Keys.HOSTS[name] ~= nil then
+  if key == "" then
+    fault = "no key was given"
+  elseif Keys.HOSTS[name] ~= nil then
     fault = Keys.fault(name, key)
   else
     local unfit = require("internal.cosmic.relay_start").secret_problem(key)
