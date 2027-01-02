@@ -45,7 +45,7 @@ local function served(tmp: string, does: function(prints: function(line: string,
     local left = ""
     for _ = 1, 1000 do
       left = table.concat(assert(Fs.list(tmp .. "/c")), " ")
-      if left == "clone" then break end
+      if left == "README clone" then break end
       assert(Clock.sleep(Clock.ms(5)))
     end
     assert(left == "README clone", left)
