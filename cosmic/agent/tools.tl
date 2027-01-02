@@ -24,10 +24,12 @@
 
 local AgentMcp = require("cosmic.agent.mcp")
 local Attachment = require("cosmic.agent.attachment")
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local AgentGithub = require("cosmic.agent.github")
+local Map = require("cosmic.map")
 local type AgentEdit = require("cosmic.edit")
 local Json = require("cosmic.json")
 local Mcp = require("cosmic.mcp")
@@ -645,10 +647,7 @@ local function showing(context: Tools.Context, args: Json.Value): (Json.Value) |
   if bytes == nil then return nil, no_base64 end
   local item, no_image = Attachment.new(bytes, "image")
   if item == nil then return nil, no_image end
-  local images: mut {Attachment.Item} = {}
-  for _, one in ipairs(context.images or {}) do
-    images[#images + 1] = one
-  end
+  local images = Array.copy(context.images or {})
   if #images == IMAGES_MOST then
     return nil, Failure.new("a snippet shows at most " .. String.counted(IMAGES_MOST, "image"))
   end
@@ -680,11 +679,7 @@ local function served(context: Tools.Context): Worker.Serve
     if name == "program_left" then return budget.program_left() or Json.null end
     local serve = SERVED[name]
     if serve == nil then
-      local names: mut {string} = {}
-      for known in pairs(SERVED) do
-        names[#names + 1] = known
-      end
-      table.sort(names)
+      local names = Map.sorted_keys(SERVED)
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) .. ": it serves " ..
           table.concat(names, ", ") .. ", use, show and answer")
     end
@@ -889,11 +884,7 @@ local ALL <const>: {Tools.Tool} = {
 ---
 ---     for _, t in ipairs(Tools.all()) do print(t.name) end -- run
 function Tools.all(): mut {Tools.Tool}
-  local out: mut {Tools.Tool} = {}
-  for _, t in ipairs(ALL) do
-    out[#out + 1] = t
-  end
-  return out
+  return Array.copy(ALL)
 end
 
 --- Returns the message for a call to `name` when `name` is not in `tools`. It states that no tool has `name` and

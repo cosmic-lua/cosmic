@@ -8,6 +8,7 @@
 --- @public
 --- @computes
 
+local Array = require("cosmic.array")
 local Json = require("cosmic.json")
 local Mcp = require("cosmic.mcp")
 
@@ -21,10 +22,7 @@ end
 
 --- `list` as a JSON array of strings.
 function McpJson.strings(list: {string}): Json.Value
-  local out: mut {Json.Value} = {}
-  for i, s in ipairs(list) do
-    out[i] = s
-  end
+  local out = Array.copy(list)
   return Json.array(out)
 end
 
@@ -47,10 +45,7 @@ local function annotations(a?: Mcp.Annotations): Json.Value?
   if a == nil then return nil end
   local o: mut {string: Json.Value} = {}
   if a.audience ~= nil then
-    local roles: mut {string} = {}
-    for i, role in ipairs(a.audience) do
-      roles[i] = role
-    end
+    local roles = Array.copy(a.audience)
     put(o, "audience", strings(roles))
   end
   put(o, "priority", a.priority)

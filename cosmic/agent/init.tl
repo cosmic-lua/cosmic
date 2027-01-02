@@ -71,6 +71,7 @@ local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Compaction = require("cosmic.agent.compaction")
 local Http = require("cosmic.http")
@@ -78,6 +79,7 @@ local Attachment = require("cosmic.agent.attachment")
 local Worker = require("cosmic.agent.worker")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
@@ -617,10 +619,7 @@ local function held_policy(s: Agent.Session): (Sandbox.Policy | false) | (nil, F
   end
   local policy, why = joined(layers)
   if policy == nil then return nil, why end
-  local copy: mut {Sandbox.Policy} = {}
-  for _, layer in ipairs(layers or {}) do
-    copy[#copy + 1] = layer
-  end
+  local copy = Array.copy(layers or {})
   if layers ~= nil then
     JOINED[s] = { from = copy, policy = if policy ~= false then policy else nil end }
   else
@@ -1136,10 +1135,7 @@ function Agent.billed(model: string, usage: {string: Json.Value}): number?
     local named = attempt["model"]
     -- The replying attempt corresponds to the top-level usage, which may hold the 5m/1h cache-write split that the
     -- attempt entry omits.
-    local priced: mut {string: Json.Value} = {}
-    for k, v in pairs(attempt) do
-      priced[k] = v
-    end
+    local priced = Map.copy(attempt)
     local split = usage["cache_creation"]
     if attempt["type"] == "fallback_message" and attempt["cache_creation"] == nil and split ~= nil then
       priced["cache_creation"] = split
@@ -2284,10 +2280,7 @@ end
 ---     local agent = Agent.new({ sign = sign, cwd = "/src", effort = "low", system = "Be brief." })
 ---     print(agent.model, agent.effort) -- claude-opus-5-6  low
 function Agent.new(options: Agent.Options): Agent.Session
-  local held: mut {Json.Value} = {}
-  for _, m in ipairs(options.messages or {}) do
-    held[#held + 1] = m
-  end
+  local held = Array.copy(options.messages or {})
   local compacted_at: integer? = nil
   local sounds = false
   -- True if the last stored assistant reply came after the last clear.
@@ -2303,10 +2296,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     -- Ignore audio from before a clear, as no request sends it.
     sounds = not cleared(m) and (sounds or Attachment.holds_audio({ m }))
   end
-  local tools: mut {Tools.Tool} = {}
-  for _, t in ipairs(options.tools or Tools.all()) do
-    tools[#tools + 1] = t
-  end
+  local tools = Array.copy(options.tools or Tools.all())
   local model = options.model or Models.id("opus")
   local github = options.github
   if github ~= nil and github.origin == nil then github = AgentGithub.fixed(github, options.cwd) end

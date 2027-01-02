@@ -31,10 +31,12 @@
 
 local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")
+local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
+local Map = require("cosmic.map")
 
 local record OpenRouter
   --- OpenRouter's chat completions API.
@@ -316,17 +318,11 @@ local function marked(messages: {Json.Value}): {Json.Value}
       local given = Stream.blocks(message["content"])
       local parts: mut {Json.Value} = {}
       for n, block in ipairs(given) do
-        local part: mut {string: Json.Value} = {}
-        for k, v in pairs(Json.object_of(block) or NO_INPUT) do
-          part[k] = v
-        end
+        local part = Map.copy(Json.object_of(block) or NO_INPUT)
         if n == #given then part["cache_control"] = { type = "ephemeral" } end
         parts[#parts + 1] = part
       end
-      local copy: mut {string: Json.Value} = {}
-      for k, v in pairs(message) do
-        copy[k] = v
-      end
+      local copy = Map.copy(message)
       copy["content"] = Json.array(parts)
       out[#out + 1] = copy
     end
@@ -357,10 +353,7 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
   if ask ~= nil then
     -- Append `ask` after the cache marker so the marker stays at the same position as the previous request and the
     -- conversation reads from the cache.
-    local with: mut {Json.Value} = {}
-    for _, m in ipairs(messages) do
-      with[#with + 1] = m
-    end
+    local with = Array.copy(messages)
     with[#with + 1] = { role = "user", content = ask }
     messages = with
   end

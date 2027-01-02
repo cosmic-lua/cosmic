@@ -3,6 +3,7 @@
 --- stdio.
 
 local Child = require("cosmic.child")
+local Map = require("cosmic.map")
 local Client = require("cosmic.mcp.client")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -96,10 +97,7 @@ end
   assert(help.code == 0 and (help.stdout or ""):find("usage: web [options]", 1, true) ~= nil and
       (help.stdout or ""):find("--token-env <name>", 1, true) ~= nil, help.stdout)
   local token = "0123456789abcdef-token"
-  local env: mut {string: string} = {}
-  for k, v in pairs(Test.environment()) do
-    env[k] = v
-  end
+  local env = Map.copy(Test.environment())
   env["MCP_TOKEN"] = token
   local started = Test.cosmic({ "--standalone", script, "--http", "127.0.0.1:0", "--token-env", "MCP_TOKEN" },
     { env = env, stderr = "stream", timeout_ns = Clock.seconds(60) })

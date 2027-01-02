@@ -47,6 +47,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local type Mcp = require("cosmic.mcp")
 local McpClient = require("cosmic.mcp.client")
 local Net = require("cosmic.net")
@@ -239,11 +240,7 @@ local function decode(text: string): ({AgentMcp.Server}) | (nil, Failure)
   if entries == nil then
     return nil, Failure.new("mcp config: servers: want an object of servers by name")
   end
-  local names: mut {string} = {}
-  for name in pairs(entries) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+  local names = Map.sorted_keys(entries)
   local servers: mut {AgentMcp.Server} = {}
   for _, name in ipairs(names) do
     local entry = entries[name]

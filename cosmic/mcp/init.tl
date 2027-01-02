@@ -22,10 +22,12 @@
 --- @public
 --- @computes
 
+local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
+local Map = require("cosmic.map")
 local String = require("cosmic.string")
 
 local record Mcp
@@ -512,10 +514,7 @@ function Mcp.object_schema(properties: {string: Json.Value}, required?: {string}
     additionalProperties = false,
   }
   if required ~= nil and #required > 0 then
-    local names: mut {string} = {}
-    for _, name in ipairs(required) do
-      names[#names + 1] = name
-    end
+    local names = Array.copy(required)
     table.sort(names)
     schema["required"] = Json.array(names)
   end
@@ -590,10 +589,7 @@ end
 
 --- `path` with `step` after it, a copy.
 local function extended(path: {string}, step: string): {string}
-  local below: mut {string} = {}
-  for i, s in ipairs(path) do
-    below[i] = s
-  end
+  local below = Array.copy(path)
   below[#below + 1] = step
   return below
 end
@@ -610,12 +606,7 @@ end
 --- Walks the `properties` of `object`. Each property is reachable if `object` is.
 function Schema.properties(props: {string: Json.Value}, reachable: boolean, path: {string}, depth: integer,
                            w: Walk): Failure?
-  local names: mut {string} = {}
-  for name in pairs(props) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(Map.sorted_keys(props)) do
     local schema = props[name]
     if schema ~= nil then
       local why = Schema.walk(schema, reachable, extended(path, name), depth + 1, w)
@@ -662,12 +653,7 @@ function Schema.walk(node: Json.Value, reachable: boolean, path: {string}, depth
     local mirror: Mcp.Mirror = { header = header, path = path }
     w.mirrors[#w.mirrors + 1] = mirror
   end
-  local keys: mut {string} = {}
-  for key in pairs(object) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(Map.sorted_keys(object)) do
     local value = object[key]
     local props: {string: Json.Value}? = nil
     if key == "properties" and not Json.is_array(value) then
